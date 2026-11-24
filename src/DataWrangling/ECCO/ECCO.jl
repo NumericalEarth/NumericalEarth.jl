@@ -4,7 +4,7 @@ export ECCOMetadatum, adjusted_ECCO_tracers, initialize!
 export ECCO2Monthly, ECCO4Monthly, ECCO2Daily
 export ECCOPrescribedAtmosphere, ECCOPrescribedRadiation
 
-export ECCO2DarwinMonthly, ECCO4DarwinMonthly
+export ECCO2DarwinMonthly, ECCO4DarwinMonthly, ECCO2DarwinClimatology, ECCO4DarwinClimatology
 export retrieve_data
 
 using Adapt: Adapt
@@ -23,7 +23,7 @@ using ..DataWrangling: DataWrangling, binary_data_grid, binary_data_size, defaul
                        latitude_interfaces, netrc_downloader, NearestNeighborInpainting, metadata_path,
                        GramPerKilogramMinus35, Metadata, Metadatum, DownloadProgress,
                        metadata_url, first_date, last_date, all_dates, download_with_retries,
-                       MicromolePerLiter
+                       MicromolePerLiter, NanomolePerSquareMeterPerSecond
 
 download_ECCO_cache::String = ""
 function __init__()
