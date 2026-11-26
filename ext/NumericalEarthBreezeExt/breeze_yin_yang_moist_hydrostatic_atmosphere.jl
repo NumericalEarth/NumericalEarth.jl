@@ -713,8 +713,12 @@ struct PrescribedSnowSurface{C, I, P}
     properties :: P               # albedos and roughness lengths, in the float type of the grid
 end
 
+# The constructor from a grid below also takes three arguments, so the fields are assembled with the type parameters given
+snow_surface(climatology, land_ice, properties) =
+    PrescribedSnowSurface{typeof(climatology), typeof(land_ice), typeof(properties)}(climatology, land_ice, properties)
+
 Adapt.adapt_structure(to, snow::PrescribedSnowSurface) =
-    PrescribedSnowSurface(Adapt.adapt(to, snow.snow_cover_climatology), Adapt.adapt(to, snow.land_ice_fraction), snow.properties)
+    snow_surface(Adapt.adapt(to, snow.snow_cover_climatology), Adapt.adapt(to, snow.land_ice_fraction), snow.properties)
 
 Base.summary(snow::PrescribedSnowSurface) = string("PrescribedSnowSurface", snow.properties)
 
@@ -750,9 +754,9 @@ function PrescribedSnowSurface(grid, snow_cover_climatology, land_ice_fraction;
                      (; snow_free_albedo, land_ice_albedo, snow_albedo, snow_free_momentum_roughness_length,
                         land_ice_momentum_roughness_length, snow_momentum_roughness_length, scalar_roughness_ratio))
 
-    return PrescribedSnowSurface(Oceananigans.Architectures.on_architecture(arch, FT.(snow_cover_climatology)),
-                                 Oceananigans.Architectures.on_architecture(arch, reshape(FT.(land_ice_fraction), Nx, Ny, 1)),
-                                 properties)
+    return snow_surface(Oceananigans.Architectures.on_architecture(arch, FT.(snow_cover_climatology)),
+                        Oceananigans.Architectures.on_architecture(arch, reshape(FT.(land_ice_fraction), Nx, Ny, 1)),
+                        properties)
 end
 
 """
