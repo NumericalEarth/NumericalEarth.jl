@@ -61,6 +61,11 @@ using Breeze.HydrostaticEquations: MoistHydrostaticModel, hydrostatic_water_fiel
                                    layer_pressure_thickness, warm_rain_column_physics!,
                                    column_physics_in_time_step!
 
+using Dates: Dates
+using Adapt: Adapt
+using DocStringExtensions: TYPEDEF
+using NumericalEarth.EarthSystemModels.InterfaceComputations: maybe_write!
+
 using NumericalEarth.YinYangRegridding: YinYangRegridder, GlobalRescaling, UniformRedistribution, transfer_flux!,
                                         interpolate_to_yin_yang!
 
@@ -677,6 +682,134 @@ function snow_proxy_land_albedo!(albedo, temperature; snow_free_albedo = 0.2, sn
     launch!(architecture(grid), grid, :xy, _snow_proxy_land_albedo!, albedo, temperature,
             convert(FT, snow_free_albedo), convert(FT, snow_albedo - snow_free_albedo),
             convert(FT, melting_temperature), convert(FT, temperature_range))
+    return nothing
+end
+
+#####
+##### Prescribed snow on a slab land: surface properties only
+#####
+
+"""
+$(TYPEDEF)
+
+Snow on a slab land as a change of its surface properties, with no snow mass: a prescribed monthly
+climatology of the snow-cover fraction of the land and a permanent land-ice fraction, both on the exchange
+grid. Following the ground albedo of CLM5 (Lawrence et al. 2019, technical note Eq. 2.3.59),
+
+    α = (1 - f) α⁰ + f αˢⁿᵒʷ ,     α⁰ = (1 - fⁱᶜᵉ) αˡᵃⁿᵈ + fⁱᶜᵉ αⁱᶜᵉ ,
+
+with `f` the snow cover at the date and `fⁱᶜᵉ` the land-ice fraction, and the momentum roughness length is
+the logarithmic average with the same weights of the snow-free, bare-ice and snow-covered values. The
+scalar roughness length is `scalar_roughness_ratio` times the momentum one.
+
+The land's temperature, heat capacity and water are untouched: nothing is clipped at the freezing point, no
+latent heat of fusion is exchanged, and frozen precipitation still enters the land's water store as water.
+A prognostic snow store (mass and enthalpy) would replace `snow_cover_fraction` by a function of its mass
+and add the store to the land; the surface properties below would not change.
+"""
+struct PrescribedSnowSurface{C, I, P}
+    snow_cover_climatology :: C   # (Nx, Ny, 12), fraction of the land, calendar mid-month nodes
+    land_ice_fraction :: I        # (Nx, Ny, 1), fraction of the land
+    properties :: P               # albedos and roughness lengths, in the float type of the grid
+end
+
+Adapt.adapt_structure(to, snow::PrescribedSnowSurface) =
+    PrescribedSnowSurface(Adapt.adapt(to, snow.snow_cover_climatology), Adapt.adapt(to, snow.land_ice_fraction), snow.properties)
+
+Base.summary(snow::PrescribedSnowSurface) = string("PrescribedSnowSurface", snow.properties)
+
+"""
+$(TYPEDSIGNATURES)
+
+Build a [`PrescribedSnowSurface`](@ref) on `grid`, the exchange grid, from a `(Nx, Ny, 12)` array of the
+monthly snow-cover fraction of the land and a `(Nx, Ny)` array of its permanent land-ice fraction.
+
+The defaults: `snow_free_albedo` 0.20; `land_ice_albedo` 0.50, the mean of the visible (0.6) and
+near-infrared (0.4) glacier albedos of CLM5; `snow_albedo` 0.80, a broadband value for dry snow (CLM5
+computes the albedo of snow with SNICAR and gives no constant); momentum roughness lengths 0.1 m without
+snow, 0.01 m on bare land ice and 0.0024 m under snow (the last two from CLM5, technical note section 2.5.2).
+"""
+function PrescribedSnowSurface(grid, snow_cover_climatology, land_ice_fraction;
+                               snow_free_albedo = 0.20,
+                               land_ice_albedo = 0.50,
+                               snow_albedo = 0.80,
+                               snow_free_momentum_roughness_length = 0.1,
+                               land_ice_momentum_roughness_length = 0.01,
+                               snow_momentum_roughness_length = 0.0024,
+                               scalar_roughness_ratio = 0.1)
+
+    Nx, Ny, _ = size(grid)
+    size(snow_cover_climatology) == (Nx, Ny, 12) ||
+        throw(ArgumentError("The snow cover climatology must have the size ($Nx, $Ny, 12) of the exchange grid and the months; got $(size(snow_cover_climatology))."))
+    size(land_ice_fraction)[1:2] == (Nx, Ny) ||
+        throw(ArgumentError("The land ice fraction must have the size ($Nx, $Ny) of the exchange grid; got $(size(land_ice_fraction))."))
+
+    FT = eltype(grid)
+    arch = architecture(grid)
+    properties = map(value -> convert(FT, value),
+                     (; snow_free_albedo, land_ice_albedo, snow_albedo, snow_free_momentum_roughness_length,
+                        land_ice_momentum_roughness_length, snow_momentum_roughness_length, scalar_roughness_ratio))
+
+    return PrescribedSnowSurface(Oceananigans.Architectures.on_architecture(arch, FT.(snow_cover_climatology)),
+                                 Oceananigans.Architectures.on_architecture(arch, reshape(FT.(land_ice_fraction), Nx, Ny, 1)),
+                                 properties)
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+The two months whose calendar mid-month nodes bracket `date`, and the weight of the later one: a monthly
+climatology at `date` is `(1 - w) c[m⁻] + w c[m⁺]`, cyclic over the year.
+"""
+function monthly_climatology_interpolation(date::Dates.DateTime)
+    start(year, month) = Dates.DateTime(year, month, 1)
+    middle(year, month) = start(year, month) + (start(year, month) + Dates.Month(1) - start(year, month)) ÷ 2
+    year, month = Dates.year(date), Dates.month(date)
+    earlier = month == 1 ? (year - 1, 12) : (year, month - 1)
+    later = month == 12 ? (year + 1, 1) : (year, month + 1)
+    (before, after) = date < middle(year, month) ? (earlier, (year, month)) : ((year, month), later)
+    w = Dates.value(date - middle(before...)) / Dates.value(middle(after...) - middle(before...))
+    return before[2], after[2], w
+end
+
+# The snow cover of the land at the date. A prognostic snow store would add a method that reads its mass.
+@inline snow_cover_fraction(i, j, snow::PrescribedSnowSurface, m⁻, m⁺, w) =
+    @inbounds clamp((1 - w) * snow.snow_cover_climatology[i, j, m⁻] + w * snow.snow_cover_climatology[i, j, m⁺], 0, 1)
+
+@kernel function _prescribed_snow_surface_properties!(albedo, momentum_roughness_length, scalar_roughness_length, snow_cover,
+                                                      snow, m⁻, m⁺, w)
+    i, j = @index(Global, NTuple)
+    p = snow.properties
+    f = snow_cover_fraction(i, j, snow, m⁻, m⁺, w)
+    fⁱᶜᵉ = @inbounds clamp(snow.land_ice_fraction[i, j, 1], 0, 1)
+
+    α⁰ = (1 - fⁱᶜᵉ) * p.snow_free_albedo + fⁱᶜᵉ * p.land_ice_albedo
+    α = (1 - f) * α⁰ + f * p.snow_albedo
+
+    log_ℓ⁰ = (1 - fⁱᶜᵉ) * log(p.snow_free_momentum_roughness_length) + fⁱᶜᵉ * log(p.land_ice_momentum_roughness_length)
+    ℓ = exp((1 - f) * log_ℓ⁰ + f * log(p.snow_momentum_roughness_length))
+
+    maybe_write!(albedo, i, j, α)
+    maybe_write!(momentum_roughness_length, i, j, ℓ)
+    maybe_write!(scalar_roughness_length, i, j, p.scalar_roughness_ratio * ℓ)
+    maybe_write!(snow_cover, i, j, f)
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the land's surface properties on the exchange grid from the prescribed `snow` at `date`: the `albedo`
+field given to the `land_surface` of the coupled model's radiation, the `momentum_roughness_length` and
+`scalar_roughness_length` fields given to the atmosphere-land flux formulation, and `snow_cover`, the snow
+cover itself (a diagnostic). Any of them may be `nothing`. A driver calls this between coupling steps, so
+that the land absorbs and the radiation mosaic reflects with the same albedo.
+"""
+function update_snow_surface_properties!(snow::PrescribedSnowSurface, date::Dates.DateTime, grid;
+                                         albedo = nothing, momentum_roughness_length = nothing,
+                                         scalar_roughness_length = nothing, snow_cover = nothing)
+    m⁻, m⁺, w = monthly_climatology_interpolation(date)
+    launch!(architecture(grid), grid, :xy, _prescribed_snow_surface_properties!,
+            albedo, momentum_roughness_length, scalar_roughness_length, snow_cover, snow, m⁻, m⁺, convert(eltype(grid), w))
     return nothing
 end
 

@@ -85,3 +85,52 @@ end
         @test Array(interior(albedo))[:, 1, 1] ≈ FT[0.2, 0.2, 0.425, 0.65]
     end
 end
+
+@testset "Prescribed snow surface properties on $(typeof(arch)) with $FT" for arch in test_architectures, FT in (Float64, Float32)
+    Ext = NumericalEarthBreezeExt
+    grid = LatitudeLongitudeGrid(arch, FT; size=(4, 1), longitude=(0, 360), latitude=(-60, 60),
+                                 topology=(Periodic, Bounded, Flat))
+
+    # Four cells: no snow; full snow; half snow in January and none in February; full snow on land ice
+    climatology = zeros(4, 1, 12)
+    climatology[2, 1, :] .= 1
+    climatology[3, 1, 1] = 0.5
+    climatology[4, 1, :] .= 1
+    land_ice = reshape([0.0, 0.0, 0.0, 1.0], 4, 1)
+
+    snow = Ext.PrescribedSnowSurface(grid, climatology, land_ice)
+    @test_throws ArgumentError Ext.PrescribedSnowSurface(grid, zeros(4, 1, 11), land_ice)
+
+    surface_field() = Field{Center, Center, Nothing}(grid)
+    albedo, ℓᵘ, ℓᶜ, cover = surface_field(), surface_field(), surface_field(), surface_field()
+    values(field) = Array(interior(field))[:, 1, 1]
+
+    # At the mid-month node of January (16 January, 12:00) the climatology is January's
+    mid_january = DateTime(1988, 1, 16, 12)
+    @test Ext.monthly_climatology_interpolation(mid_january) == (1, 2, 0.0)
+
+    Ext.update_snow_surface_properties!(snow, mid_january, grid; albedo, momentum_roughness_length=ℓᵘ,
+                                        scalar_roughness_length=ℓᶜ, snow_cover=cover)
+
+    @test values(cover) ≈ FT[0, 1, 0.5, 1]
+    @test values(albedo) ≈ FT[0.2, 0.8, 0.5, 0.8]
+    @test values(ℓᵘ) ≈ FT[0.1, 0.0024, sqrt(0.1 * 0.0024), 0.0024]
+    @test values(ℓᶜ) ≈ FT(0.1) .* values(ℓᵘ)
+
+    # Halfway between the nodes of January and February (2029 is not a leap year: 16 January 12:00 and 15 February 00:00)
+    m⁻, m⁺, w = Ext.monthly_climatology_interpolation(DateTime(2029, 1, 31, 6))
+    @test (m⁻, m⁺) == (1, 2) && w ≈ 0.5
+    Ext.update_snow_surface_properties!(snow, DateTime(2029, 1, 31, 6), grid; albedo, snow_cover=cover)
+    @test values(cover) ≈ FT[0, 1, 0.25, 1]
+    @test values(albedo) ≈ FT[0.2, 0.8, 0.2 + 0.25 * 0.6, 0.8]
+
+    # Before the node of January the bracket is December to January, across the year
+    m⁻, m⁺, w = Ext.monthly_climatology_interpolation(DateTime(1988, 1, 1))
+    @test (m⁻, m⁺) == (12, 1) && 0 < w < 1
+
+    # Bare land ice, where the climatology has no snow
+    bare_ice = Ext.PrescribedSnowSurface(grid, zeros(4, 1, 12), land_ice)
+    Ext.update_snow_surface_properties!(bare_ice, mid_january, grid; albedo, momentum_roughness_length=ℓᵘ)
+    @test values(albedo) ≈ FT[0.2, 0.2, 0.2, 0.5]
+    @test values(ℓᵘ) ≈ FT[0.1, 0.1, 0.1, 0.01]
+end
