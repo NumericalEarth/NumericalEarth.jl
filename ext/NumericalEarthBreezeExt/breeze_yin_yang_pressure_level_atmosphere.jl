@@ -151,6 +151,8 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmosp
                                                                           correction = nothing) =
     yin_yang_component_exchanger(atmosphere, exchange_grid, correction)
 
+# By default the exchange height is one number for the globe (below). A driver that runs over terrain sets
+# `exchange_of(model).per_column_exchange_height = true`: the height is then that of each column, exchanged with the rest of the state.
 # The height of the lowest cell centers above the ground, (Φ₁ - Φˢ) / g, averaged over the owned and halo cells of
 # the first panel on the host. The surface layer height of the exchange is one number (as for the height grids).
 function pressure_level_lowest_height(atmosphere)
@@ -173,13 +175,28 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
     u, v, _ = atmosphere.velocities
     p = atmosphere.dynamics.pressure
     qᵛ = atmosphere.microphysical_fields.qᵛ
-    height = convert(eltype(grid), pressure_level_lowest_height(atmosphere))
+    if exchange_of(atmosphere).per_column_exchange_height
+        # The height of each column's lowest level above its own ground, (Φ₁ - Φˢ) / g: over terrain the lowest layer is thinner where
+        # the ground is high, and one global mean would put the exchange at the wrong height there
+        dynamics = atmosphere.dynamics
+        g = atmosphere.thermodynamic_constants.gravitational_acceleration
 
-    for r in yin_yang_regions
-        region = getregion(grid, r)
-        launch!(architecture(region), region, :xy, _compressible_lowest_level_state!,
-                regional(yin_yang, r), region, getregion(u, r), getregion(v, r), getregion(atmosphere.temperature, r),
-                getregion(qᵛ, r), getregion(p, r), height)
+        for r in yin_yang_regions
+            region = getregion(grid, r)
+            launch!(architecture(region), region, :xy, _lowest_level_state!,
+                    regional(yin_yang, r), region, getregion(u, r), getregion(v, r), getregion(atmosphere.temperature, r),
+                    getregion(qᵛ, r), getregion(p, r), getregion(dynamics.geopotential, r),
+                    getregion(dynamics.surface_geopotential, r), g)
+        end
+    else
+        height = convert(eltype(grid), pressure_level_lowest_height(atmosphere))
+
+        for r in yin_yang_regions
+            region = getregion(grid, r)
+            launch!(architecture(region), region, :xy, _compressible_lowest_level_state!,
+                    regional(yin_yang, r), region, getregion(u, r), getregion(v, r), getregion(atmosphere.temperature, r),
+                    getregion(qᵛ, r), getregion(p, r), height)
+        end
     end
 
     exchange_lowest_level_state!(exchanger, atmosphere, coupled_model)

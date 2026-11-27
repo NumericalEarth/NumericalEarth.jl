@@ -33,7 +33,11 @@ mutable struct CompressibleExchange{S, L}
     const ledger :: L          # what the sources added to each column, accumulated (two-dimensional)
     radiation                  # YinYangGrayRadiation or nothing
     column_physics             # nothing, or `column_physics(model, Δt)` applied after the dynamics of each coupling step
+    per_column_exchange_height :: Bool  # pressure-level atmosphere: exchange at the height of each column's lowest level (see its adapter)
 end
+
+CompressibleExchange(surface_fluxes, ledger, radiation, column_physics) =
+    CompressibleExchange(surface_fluxes, ledger, radiation, column_physics, false)
 
 Base.summary(exchange::CompressibleExchange) =
     string("CompressibleExchange(radiation = ", isnothing(exchange.radiation) ? "nothing" : summary(exchange.radiation),
