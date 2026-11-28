@@ -1,7 +1,8 @@
 using ClimaSeaIce: SeaIceThermodynamics
 using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 
-using .InterfaceComputations: compute_atmosphere_ocean_fluxes!,
+using .InterfaceComputations: realize_implicit_surface_fluxes!,
+                              compute_atmosphere_ocean_fluxes!,
                               compute_atmosphere_land_fluxes!,
                               compute_sea_ice_ocean_fluxes!,
                               update_surface_temperature!
@@ -38,6 +39,13 @@ function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, �
     sea_ice    = coupled_model.sea_ice
     ocean      = coupled_model.ocean
 
+    # An atmosphere that takes the surface fluxes implicitly needs them realized over this step: on the first step, or
+    # when the step changes, the coupling step the fluxes were realized with (the clock's last_Δt) is not Δt
+    if InterfaceComputations.implicit_surface_fluxes(atmosphere) && coupled_model.clock.last_Δt != Δt
+        coupled_model.clock.last_Δt = Δt
+        update_state!(coupled_model)
+    end
+
     compute_land_fluxes!(coupled_model, Δt)
 
     !isnothing(radiation)  && time_step!(radiation, Δt)
@@ -60,6 +68,7 @@ initialize_land_surface!(land) = nothing
 
 function compute_land_fluxes!(coupled_model, Δt)
     compute_atmosphere_land_fluxes!(coupled_model, Δt)
+    realize_implicit_surface_fluxes!(coupled_model, coupled_model.interfaces.atmosphere_land_interface)
     update_net_fluxes!(coupled_model, coupled_model.land)
     update_net_fluxes!(coupled_model, coupled_model.atmosphere)
     apply_air_land_radiative_fluxes!(coupled_model)
@@ -97,6 +106,11 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     compute_atmosphere_ocean_fluxes!(coupled_model)
     compute_atmosphere_sea_ice_fluxes!(coupled_model)
     compute_sea_ice_ocean_fluxes!(coupled_model)
+
+    # Phase 2.25: the atmosphere-surface fluxes realized by an implicit lowest atmospheric layer
+    # (no-op for an atmosphere that takes them explicitly)
+    realize_implicit_surface_fluxes!(coupled_model, coupled_model.interfaces.atmosphere_ocean_interface)
+    realize_implicit_surface_fluxes!(coupled_model, coupled_model.interfaces.atmosphere_sea_ice_interface)
 
     # Phase 2.5: blend the per-surface skin temperatures over the surface partition
     # (no-op unless the model has both land and ocean interfaces)

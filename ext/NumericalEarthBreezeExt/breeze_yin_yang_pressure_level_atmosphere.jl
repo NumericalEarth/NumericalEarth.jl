@@ -133,6 +133,10 @@ function apply_surface_and_radiative_sources!(model::YinYangPressureLevelAtmosph
     return nothing
 end
 
+# The surface fluxes enter the lowest layer as operator-split sources, so the exchange realizes them implicitly
+# over the coupling step (realize_implicit_surface_fluxes!); the sources apply the realized fluxes as they are.
+NumericalEarth.EarthSystemModels.InterfaceComputations.implicit_surface_fluxes(::Simulation{<:YinYangPressureLevelAtmosphere}) = true
+
 function Oceananigans.TimeSteppers.time_step!(atmosphere::Simulation{<:YinYangPressureLevelAtmosphere}, Δt)
     model = atmosphere.model
     exchange = exchange_of(model)

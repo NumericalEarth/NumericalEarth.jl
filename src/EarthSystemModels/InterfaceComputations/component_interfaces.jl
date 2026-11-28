@@ -62,7 +62,10 @@ end
 
 Atmosphere↔surface turbulent flux container, shared by the atmosphere–ocean, atmosphere–land and
 atmosphere–sea-ice interfaces: the five fluxes, and the three characteristic scales of the
-Monin–Obukhov solve.
+Monin–Obukhov solve, and the three exchange conductances of that solve: `momentum_conductance`
+`ρ C_D ΔU = ρ u★² / ΔU` (kg m⁻² s⁻¹), `heat_conductance` `ρ cᵖᵐ u★ Ξθ` (W m⁻² K⁻¹) and
+`vapor_conductance` `ρ u★ Ξq` (kg m⁻² s⁻¹). An atmosphere that applies the fluxes as sources
+uses the conductances to apply them implicitly in its lowest layer.
 """
 struct AtmosphereSurfaceFluxes{F}
     latent_heat       :: F
@@ -73,6 +76,9 @@ struct AtmosphereSurfaceFluxes{F}
     friction_velocity :: F
     temperature_scale :: F
     water_vapor_scale :: F
+    momentum_conductance :: F
+    heat_conductance     :: F
+    vapor_conductance    :: F
 end
 
 function AtmosphereSurfaceFluxes(grid)
@@ -81,10 +87,11 @@ function AtmosphereSurfaceFluxes(grid)
     return AtmosphereSurfaceFluxes(F(grid), F(grid), F(grid),
                                    F(grid; boundary_conditions = velocity_bcs),
                                    F(grid; boundary_conditions = velocity_bcs),
+                                   F(grid), F(grid), F(grid),
                                    F(grid), F(grid), F(grid))
 end
 
-AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 8)...)
+AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 11)...)
 
 Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(Adapt.adapt(to, fluxes.latent_heat),
@@ -94,7 +101,10 @@ Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
                             Adapt.adapt(to, fluxes.y_momentum),
                             Adapt.adapt(to, fluxes.friction_velocity),
                             Adapt.adapt(to, fluxes.temperature_scale),
-                            Adapt.adapt(to, fluxes.water_vapor_scale))
+                            Adapt.adapt(to, fluxes.water_vapor_scale),
+                            Adapt.adapt(to, fluxes.momentum_conductance),
+                            Adapt.adapt(to, fluxes.heat_conductance),
+                            Adapt.adapt(to, fluxes.vapor_conductance))
 
 Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(on_architecture(arch, fluxes.latent_heat),
@@ -104,7 +114,10 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.y_momentum),
                             on_architecture(arch, fluxes.friction_velocity),
                             on_architecture(arch, fluxes.temperature_scale),
-                            on_architecture(arch, fluxes.water_vapor_scale))
+                            on_architecture(arch, fluxes.water_vapor_scale),
+                            on_architecture(arch, fluxes.momentum_conductance),
+                            on_architecture(arch, fluxes.heat_conductance),
+                            on_architecture(arch, fluxes.vapor_conductance))
 
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat :: C
@@ -167,6 +180,9 @@ struct ZeroFluxes{Z}
     friction_velocity       :: Z
     temperature_scale       :: Z
     water_vapor_scale       :: Z
+    momentum_conductance    :: Z
+    heat_conductance        :: Z
+    vapor_conductance       :: Z
     # Sea ice-ocean flux fields
     interface_heat          :: Z
     frazil_heat             :: Z
@@ -177,7 +193,7 @@ struct ZeroFluxes{Z}
     y_momentum_coefficient  :: Z
 end
 
-ZeroFluxes() = ZeroFluxes(ntuple(_ -> ZeroField(), 15)...)
+ZeroFluxes() = ZeroFluxes(ntuple(_ -> ZeroField(), 18)...)
 
 @inline computed_fluxes(::Nothing) = ZeroFluxes()
 

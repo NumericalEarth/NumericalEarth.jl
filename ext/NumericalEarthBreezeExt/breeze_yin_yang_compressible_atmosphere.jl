@@ -162,6 +162,10 @@ end
 
 # One coupling step: radiation of the state at the start of the step, the sources of the step, the dynamics
 # (whose time stepper applies the microphysics of the model itself), and column physics that a driver attached, if any.
+# The surface fluxes enter the lowest layer as operator-split sources, so the exchange realizes them implicitly
+# over the coupling step (`realize_implicit_surface_fluxes!`); the sources below apply the realized fluxes as they are.
+NumericalEarth.EarthSystemModels.InterfaceComputations.implicit_surface_fluxes(::Simulation{<:YinYangCompressibleAtmosphere}) = true
+
 function Oceananigans.TimeSteppers.time_step!(atmosphere::Simulation{<:YinYangCompressibleAtmosphere}, Δt)
     model = atmosphere.model
     exchange = exchange_of(model)

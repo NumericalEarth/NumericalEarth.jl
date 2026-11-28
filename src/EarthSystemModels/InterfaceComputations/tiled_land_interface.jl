@@ -132,6 +132,9 @@ end
         blended_fluxes.friction_velocity[i, j, 1] = f * vegetated_fluxes.friction_velocity[i, j, 1] + (1 - f) * bare_fluxes.friction_velocity[i, j, 1]
         blended_fluxes.temperature_scale[i, j, 1] = f * vegetated_fluxes.temperature_scale[i, j, 1] + (1 - f) * bare_fluxes.temperature_scale[i, j, 1]
         blended_fluxes.water_vapor_scale[i, j, 1] = f * vegetated_fluxes.water_vapor_scale[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_scale[i, j, 1]
+        blended_fluxes.momentum_conductance[i, j, 1] = f * vegetated_fluxes.momentum_conductance[i, j, 1] + (1 - f) * bare_fluxes.momentum_conductance[i, j, 1]
+        blended_fluxes.heat_conductance[i, j, 1] = f * vegetated_fluxes.heat_conductance[i, j, 1] + (1 - f) * bare_fluxes.heat_conductance[i, j, 1]
+        blended_fluxes.vapor_conductance[i, j, 1] = f * vegetated_fluxes.vapor_conductance[i, j, 1] + (1 - f) * bare_fluxes.vapor_conductance[i, j, 1]
 
         # The bare tile is a single skin: its temperature is both its ground surface and
         # its skin, and its turbulent fluxes are all ground fluxes. Canopy quantities are

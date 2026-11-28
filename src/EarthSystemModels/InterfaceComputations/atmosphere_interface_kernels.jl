@@ -69,6 +69,11 @@ end
         interface_fluxes.friction_velocity[i, j, 1] = u★
         interface_fluxes.temperature_scale[i, j, 1] = θ★
         interface_fluxes.water_vapor_scale[i, j, 1] = q★
+
+        # The exchange conductances of the same solve, for an implicit application of the fluxes
+        interface_fluxes.momentum_conductance[i, j, 1] = ifelse(ΔU == 0, zero(ΔU), ρᵃᵗ * u★^2 / ΔU)
+        interface_fluxes.heat_conductance[i, j, 1]     = ρᵃᵗ * cᵖᵐ * u★ * Ψⁱⁿ.fluxes.Ξθ
+        interface_fluxes.vapor_conductance[i, j, 1]    = ρᵃᵗ * u★ * Ψⁱⁿ.fluxes.Ξq
     end
 
     return nothing
