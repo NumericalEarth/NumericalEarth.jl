@@ -418,11 +418,11 @@ const variable_glossary = Dict{Symbol, Symbol}(
     :soil_organic_carbon                  => :SOC
 )
 
-# Only temperature and salinity need a thorough inpainting because of stability,
+# Only temperatures and salinity need a thorough inpainting because of stability,
 # other variables can do with only a couple of passes. Sea ice variables
 # cannot be inpainted because zeros in the data are physical, not missing values.
 function default_inpainting(metadata)
-    if metadata.name in (:temperature, :salinity)
+    if metadata.name in (:temperature, :salinity, :sea_surface_temperature)
         return NearestNeighborInpainting(Inf)
     elseif metadata.name in (:sea_ice_thickness, :sea_ice_concentration)
         return nothing
