@@ -159,8 +159,8 @@ melt_physics(; transfer_coefficients = nothing, convective_limit = nothing,
     zᵈ = -500.0
     properties = (reference_density = 1028.0, heat_capacity = 3991.0)
     ice_state = (; S = 0.0, h = 0.0, hc = 0.0, ℵ = 1.0, T = 0.0)
-    warm = (; T = 1.0, S = 34.5)
-    cold = (; T = -3.0, S = 34.5)
+    warm = (; T = 1.0, S = 34.5, f = 0.0)
+    cold = (; T = -3.0, S = 34.5, f = 0.0)
     steep = fill(1.0, 1, 1, 1)
     flat = fill(0.0, 1, 1, 1)
 
@@ -231,9 +231,9 @@ melt_physics(; transfer_coefficients = nothing, convective_limit = nothing,
         @test Tᵦ ≈ melting_temperature(liquidus, Sᵦ, zᵈ) atol = 1e-10
 
         # Without rotation the log-layer term vanishes
-        𝒬, _, Tᵦ, _ = fluxes(neutral, (; warm..., f = 0.0), liquidus; u★)
+        𝒬, _, Tᵦ, _ = fluxes(neutral, warm, liquidus; u★)
         @test 𝒬 / (ρc * (warm.T - Tᵦ)) ≈ u★ / (1 / (2ξᴺ) - 1 / k + Γᵀ)
-        _, q, _, _ = fluxes(melt_physics(transfer_coefficients = hj), (; warm..., f = 0.0), liquidus; u★)
+        _, q, _, _ = fluxes(melt_physics(transfer_coefficients = hj), warm, liquidus; u★)
         @test isfinite(q) && q > 0
 
         # Meltwater stratification reduces η★ and so the melt rate

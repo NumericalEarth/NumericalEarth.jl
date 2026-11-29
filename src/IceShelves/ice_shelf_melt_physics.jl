@@ -384,9 +384,8 @@ const DefaultMeltPhysics = NamedTuple{(:transfer_coefficients, :convective_limit
 
     κ, Tˢ, ζ = conduction_parameters(physics.ice_heat_conduction, zᵈ, ρᵒᶜ, ℰ)
     sinθ = basal_slope_sine(physics.basal_slope, i, j)
-    f    = coriolis_parameter(physics.transfer_coefficients, ocean_state)
 
-    coefficients = (; ρᵒᶜ, cᵒᶜ, ℰ, κ, Tˢ, ζ, Sˢⁱ = ice_state.S, zᵈ, f)
+    coefficients = (; ρᵒᶜ, cᵒᶜ, ℰ, κ, Tˢ, ζ, Sˢⁱ = ice_state.S, zᵈ, ocean_state.f)
 
     γᵀ = flux.heat_transfer_coefficient * u★
     γˢ = flux.salt_transfer_coefficient * u★
@@ -512,9 +511,6 @@ end
 
 @inline viscous_obukhov_scale(f::StratFeedback, u★, Bᵦ) =
     - u★^4 / (f.von_karman_constant * f.molecular_viscosity * Bᵦ)
-
-@inline coriolis_parameter(transfer_coefficients, ocean_state) = false
-@inline coriolis_parameter(::RotatingBoundaryLayerTransfer, ocean_state) = ocean_state.f
 
 @inline function refine_transfer_coefficients(hj::RotatingBoundaryLayerTransfer, limit, γᵀ, γˢ, Tᵦ, Sᵦ, q,
                                               Tᵒᶜ, Sᵒᶜ, u★, sinθ, flux, liquidus, c)

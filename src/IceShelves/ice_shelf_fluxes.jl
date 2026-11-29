@@ -94,5 +94,6 @@ end
 end
 
 @inline interface_coriolis_parameter(transfer_coefficients, i, j, k, grid, coriolis) = zero(grid)
-@inline interface_coriolis_parameter(::RotatingBoundaryLayerTransfer, i, j, k, grid, coriolis) = convert(eltype(grid), fᶜᶜᵃ(i, j, k, grid, coriolis))
+@inline interface_coriolis_parameter(::RotatingBoundaryLayerTransfer, i, j, k, grid, coriolis) =
+    convert(eltype(grid), fᶜᶜᵃ(i, j, k, grid, coriolis))
 @inline interface_coriolis_parameter(::RotatingBoundaryLayerTransfer, i, j, k, grid, ::Nothing) = zero(grid)
