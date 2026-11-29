@@ -15,6 +15,7 @@ using Oceananigans.Grids: MutableVerticalDiscretization, inactive_cell
 using Oceananigans.ImmersedBoundaries: bottom_height_field, has_active_cells_map
 using Oceananigans.Operators: Azᶜᶜᶜ, Δzᶠᶜᶜ, rotation_angle
 using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
+using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: days
 
@@ -129,6 +130,34 @@ end
     @test iteration(ocean) == 2
     @test ocean.model.parent.clock.time == ocean.model.child.clock.time == 120
     @test !any(isnan, interior(ocean.model.child.tracers.T))
+end
+
+band_levels(band) = (Array(parent(band.previous)), Array(parent(band.current)))
+band_levels(::Nothing) = ()
+
+# The times and both levels of every band, which a step after a restore must reproduce
+exchanger_state(exchanger) = (exchanger.times.previous, exchanger.times.current,
+                              [level for side in exchanger.bands for band in side for level in band_levels(band)]...,
+                              [level for band in exchanger.depth_means for level in band_levels(band)]...)
+
+@testset "A restored nested ocean brings its parent to the checkpoint time on $(arch)" for arch in test_architectures
+    nested(grid) = nested_ocean_model(grid, SyntheticOcean(); dates = synthetic_dates, parent_padding = 10,
+                                      relaxation_width = 3)
+    grid = coastal_grid(arch)
+    continuous = nested(grid)
+    restarted = nested(grid)
+
+    for n in 1:3
+        time_step!(continuous, 60)
+    end
+
+    restore_prognostic_state!(restarted, prognostic_state(continuous))
+    @test restarted.parent.clock.time == restarted.child.clock.time == 180
+    @test (restarted.exchanger.times.previous, restarted.exchanger.times.current) == (180, 180)
+
+    time_step!(continuous, 60)
+    time_step!(restarted, 60)
+    @test exchanger_state(restarted.exchanger) == exchanger_state(continuous.exchanger)
 end
 
 @testset "nested_ocean_model in a full-domain PrescribedOcean on $(arch)" for arch in test_architectures
