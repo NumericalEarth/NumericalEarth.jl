@@ -15,6 +15,15 @@ function NumericalEarth.Lands.land_model(
     return land_model
 end
 
+"""
+$(SIGNATURES)
+
+Build a Terrarium `LandModel` on `grid` in the deferred-flux configuration (surface
+turbulent fluxes computed by NumericalEarth), initialize it, and wrap it in an Oceananigans
+`Simulation` ready to pass as the `land` component of an `AtmosphereLandModel` /
+`EarthSystemModel`. Extra `kwargs` are forwarded to `Terrarium.LandModel` (e.g. `soil`,
+`vegetation`, `snow`); `initializers` and `inputs` are forwarded to `Terrarium.initialize`.
+"""
 function NumericalEarth.Lands.land_simulation(
         grid::AbstractGrid;
         Δt = 300,
