@@ -77,6 +77,14 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  convert_if_number, maybe_write!
 
 # Extended by external land models
+"""
+    land_model(grid; kwargs...)
+
+Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land`
+component of an `AtmosphereLandModel` / `EarthSystemModel`. Land models provide the methods:
+loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) adds one that builds a
+Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+"""
 function land_model end
 
 """
