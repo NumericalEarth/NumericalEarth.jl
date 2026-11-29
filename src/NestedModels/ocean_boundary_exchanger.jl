@@ -35,12 +35,15 @@ struct OceanBoundaryExchanger{S, B, D, F, T, N}
     exterior_net_inflow :: N
 end
 
-# The wet area H Δ of the child's column at each boundary face of every open side (Δ the face's width along the
-# boundary), the target `net_inflow` (m³ s⁻¹, positive into the domain; a number or a `Ref`) and the grid
-struct ExteriorNetInflow{A, T, G}
-    face_areas :: A
-    net_inflow :: T
-    grid       :: G
+# At each boundary face of every open side, with H the child's wet column depth, Δ the face's width along the boundary
+# and p the depth exponent of the child's pin: the wet area H Δ, the weight Hᵖ Δ and the velocity factor Hᵖ⁻¹ (all zero
+# on dry columns); the target `net_inflow` (m³ s⁻¹, positive into the domain; a number or a `Ref`) and the grid
+struct ExteriorNetInflow{A, W, F, T, G}
+    face_areas     :: A
+    face_weights   :: W
+    depth_factors  :: F
+    net_inflow     :: T
+    grid           :: G
 end
 
 normal_velocity_name(side) = boundary_dimension(side) == 1 ? :u : :v
@@ -77,45 +80,56 @@ inflow_sign(side) = side ∈ (:west, :south) ? 1 : -1
 @inline face_width(::Val{1}, face, s, grid) = Δyᶠᶜᶜ(face, s, 1, grid)
 @inline face_width(::Val{2}, face, s, grid) = Δxᶜᶠᶜ(s, face, 1, grid)
 
-@kernel function _compute_face_area!(area, grid, dim, series, face, cell)
+@kernel function _compute_face_geometry!(area, weight, factor, grid, dim, series, face, cell, p)
     i, j = @index(Global, NTuple)
     s = ifelse(dim === Val(1), j, i)
     _, H = wet_column_integral(dim, series, face, cell, s, s, grid, Time(0))
-    @inbounds area[i, j, 1] = H * face_width(dim, face, s, grid)
+    Δ = face_width(dim, face, s, grid)
+    wet = H > 0
+    @inbounds begin
+        area[i, j, 1]   = H * Δ
+        weight[i, j, 1] = ifelse(wet, H^p * Δ, zero(H))
+        factor[i, j, 1] = ifelse(wet, H^(p - 1), zero(H))
+    end
 end
 
-function face_area(grid, side, depth_mean, normal_velocity)
+function face_geometry(grid, side, depth_mean, normal_velocity, p)
     dim = boundary_dimension(side)
     N = size(grid, dim)
     face = boundary_index(Face(), side, N)
     cell = boundary_index(Center(), side, N)
-    area = band_field(grid, depth_mean_location(side), depth_mean.current.indices)
+    new_field() = band_field(grid, depth_mean_location(side), depth_mean.current.indices)
+    area, weight, factor = new_field(), new_field(), new_field()
     Nx, Ny, _ = size(grid)
     params = dim == 1 ? KernelParameters((1, Ny), (face - 1, 0)) : KernelParameters((Nx, 1), (0, face - 1))
-    launch!(architecture(grid), grid, params, _compute_face_area!, area, grid, Val(dim), normal_velocity, face, cell)
-    return area
+    launch!(architecture(grid), grid, params, _compute_face_geometry!, area, weight, factor, grid, Val(dim),
+            normal_velocity, face, cell, convert(eltype(grid), p))
+    return (; area, weight, factor)
 end
 
-exterior_net_inflow(grid, sides, bands, depth_means, ::Nothing) = nothing
+exterior_net_inflow(grid, sides, bands, depth_means, ::Nothing, p) = nothing
 
-function exterior_net_inflow(grid, sides, bands, depth_means, net_inflow)
-    areas = map(side -> face_area(grid, side, depth_means[side], bands[side][normal_velocity_name(side)]), sides)
-    return ExteriorNetInflow(NamedTuple{sides}(areas), net_inflow, grid)
+function exterior_net_inflow(grid, sides, bands, depth_means, net_inflow, p)
+    geometry = NamedTuple{sides}(map(side -> face_geometry(grid, side, depth_means[side], bands[side][normal_velocity_name(side)], p), sides))
+    return ExteriorNetInflow(map(g -> g.area, geometry), map(g -> g.weight, geometry), map(g -> g.factor, geometry),
+                             net_inflow, grid)
 end
 
 adjust_exterior_transport!(depth_means, ::Nothing) = nothing
 
-# ū ← ū - sᵢ (Q - T) / A on every open side i, with sᵢ = ±1 its inflow sign, Q = Σᵢ sᵢ Σ ū H Δ the exterior net
-# inflow, A = Σᵢ Σ H Δ the wet area of the open sides and T the target net inflow
+# ū ← ū - sᵢ (Q - T) Hᵖ⁻¹ / W on every open side i, with sᵢ = ±1 its inflow sign, Q = Σᵢ sᵢ Σ ū H Δ the exterior
+# net inflow, W = Σᵢ Σ Hᵖ Δ and T the target net inflow. Each column's transport then changes by sᵢ (Q - T) Hᵖ Δ / W,
+# distributed as the child's pin distributes its own correction, and the exterior net inflow becomes T.
 function adjust_exterior_transport!(depth_means, correction::ExteriorNetInflow)
     sides = keys(depth_means)
-    areas = correction.face_areas
-    arch  = architecture(correction.grid)
+    areas, weights, factors = correction.face_areas, correction.face_weights, correction.depth_factors
+    arch = architecture(correction.grid)
     # A rank that holds none of the open sides has `sides = ()`, but still joins the reductions
     Q = all_reduce(+, sum(side -> inflow_sign(side) * sum(Base.parent(depth_means[side].current) .* Base.parent(areas[side])), sides; init = zero(correction.grid)), arch)
-    A = all_reduce(+, sum(side -> sum(Base.parent(areas[side])), sides; init = zero(correction.grid)), arch)
+    W = all_reduce(+, sum(side -> sum(Base.parent(weights[side])), sides; init = zero(correction.grid)), arch)
+    shift = (Q - net_inflow_value(correction.net_inflow)) / W
     for side in sides
-        Base.parent(depth_means[side].current) .-= inflow_sign(side) * (Q - net_inflow_value(correction.net_inflow)) / A
+        Base.parent(depth_means[side].current) .-= inflow_sign(side) * shift .* Base.parent(factors[side])
     end
     return nothing
 end
@@ -143,7 +157,7 @@ function roll_bands!(exchanger)
 end
 
 function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width, time, parent_bottom_height = nothing,
-                                net_inflow = nothing)
+                                net_inflow = nothing, net_inflow_depth_exponent = 0)
     sources = map(side_sources -> child_frame_sources(grid, side_sources), parent_ocean_sources(parent, sides))
     times = ParentTimes(time, time)
 
@@ -157,7 +171,7 @@ function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width,
     floors = boundary_floors(grid, sides, parent_bottom_height)
     depth_means = NamedTuple{sides}(map(side -> depth_mean_band(grid, side, floors[side], times), sides))
 
-    net_inflow_shift = exterior_net_inflow(grid, sides, bands, depth_means, net_inflow)
+    net_inflow_shift = exterior_net_inflow(grid, sides, bands, depth_means, net_inflow, net_inflow_depth_exponent)
     exchanger = OceanBoundaryExchanger(sources, bands, depth_means, floors, times, net_inflow_shift)
     sample_bands!(exchanger, time)
     roll_bands!(exchanger)

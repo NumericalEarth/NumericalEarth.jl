@@ -135,13 +135,14 @@ atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea le
 pressure it is forced with (zero when the child has no atmospheric pressure). `net_inflow` (m³ s⁻¹,
 positive into the domain; a number, or a `Ref` to one that a callback may change) pins the net inflow through all open
 sides together at every barotropic substep and leaves its split between the sides to the Flather condition, as the
-volume constraints of NEMO and ROMS do; the parent's depth means are shifted by one common velocity so that the exterior
-transport carries the same net inflow (this needs `parent_bottom_height`, which gives the parent's depth means). The
-exterior shift is a uniform velocity on every open side, whatever the depth exponent, and takes up a changed
-`net_inflow` when the bands are next sampled (every child time step); the child's pin takes it up at every substep. The
-pin shifts each column's transport in proportion to
+volume constraints of NEMO and ROMS do. The child's pin shifts each column's transport in proportion to
 `H^net_inflow_depth_exponent`: `0` (default) uniformly per unit length, `1` as a uniform velocity, `1/2` as a uniform
-shift of the parent's free surface in the Flather condition.
+shift of the parent's free surface in the Flather condition. The parent's depth means at the open sides are shifted the
+same way, so that the exterior transport carries the same net inflow with the same distribution (this needs
+`parent_bottom_height`, which gives the parent's depth means); without that shift, the exterior would carry the
+parent's own net inflow through the child's sides, which differs from the target by the interpolation onto the child's
+bathymetry, and Flather's sea-level term would work against the pin at every substep. The exterior takes up a changed
+`net_inflow` when the bands are next sampled (every child time step), the pin at every substep.
 
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
@@ -182,7 +183,8 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     validate_band_width(grid, open_sides, width, "relaxation_width")
     isnothing(net_inflow) || !isnothing(parent_bottom_height) ||
         throw(ArgumentError("`net_inflow` requires `parent_bottom_height`, through which the exterior transport is shifted."))
-    exchanger = OceanBoundaryExchanger(parent, grid, open_sides; width, time, parent_bottom_height, net_inflow)
+    exchanger = OceanBoundaryExchanger(parent, grid, open_sides; width, time, parent_bottom_height, net_inflow,
+                                       net_inflow_depth_exponent)
 
     inverse_barometer_sea_level = parent_includes_inverse_barometer ? nothing : Field{Center, Center, Nothing}(grid)
 
