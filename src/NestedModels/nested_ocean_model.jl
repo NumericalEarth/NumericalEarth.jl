@@ -136,7 +136,10 @@ pressure it is forced with (zero when the child has no atmospheric pressure). `n
 positive into the domain; a number, or a `Ref` to one that a callback may change) pins the net inflow through all open
 sides together at every barotropic substep and leaves its split between the sides to the Flather condition, as the
 volume constraints of NEMO and ROMS do; the parent's depth means are shifted by one common velocity so that the exterior
-transport carries the same net inflow. The pin shifts each column's transport in proportion to
+transport carries the same net inflow (this needs `parent_bottom_height`, which gives the parent's depth means). The
+exterior shift is a uniform velocity on every open side, whatever the depth exponent, and takes up a changed
+`net_inflow` when the bands are next sampled (every child time step); the child's pin takes it up at every substep. The
+pin shifts each column's transport in proportion to
 `H^net_inflow_depth_exponent`: `0` (default) uniformly per unit length, `1` as a uniform velocity, `1/2` as a uniform
 shift of the parent's free surface in the Flather condition.
 
@@ -177,6 +180,8 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     grid = blend_parent_bathymetry(grid, parent_bottom_height, open_sides; width = bathymetry_blend_width, minimum_depth)
     width = isnothing(relaxation_rate) ? 1 : relaxation_width
     validate_band_width(grid, open_sides, width, "relaxation_width")
+    isnothing(net_inflow) || !isnothing(parent_bottom_height) ||
+        throw(ArgumentError("`net_inflow` requires `parent_bottom_height`, through which the exterior transport is shifted."))
     exchanger = OceanBoundaryExchanger(parent, grid, open_sides; width, time, parent_bottom_height, net_inflow)
 
     inverse_barometer_sea_level = parent_includes_inverse_barometer ? nothing : Field{Center, Center, Nothing}(grid)

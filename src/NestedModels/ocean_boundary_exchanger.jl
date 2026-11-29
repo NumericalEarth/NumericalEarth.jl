@@ -111,8 +111,9 @@ function adjust_exterior_transport!(depth_means, correction::ExteriorNetInflow)
     sides = keys(depth_means)
     areas = correction.face_areas
     arch  = architecture(correction.grid)
-    Q = all_reduce(+, sum(side -> inflow_sign(side) * sum(Base.parent(depth_means[side].current) .* Base.parent(areas[side])), sides), arch)
-    A = all_reduce(+, sum(side -> sum(Base.parent(areas[side])), sides), arch)
+    # A rank that holds none of the open sides has `sides = ()`, but still joins the reductions
+    Q = all_reduce(+, sum(side -> inflow_sign(side) * sum(Base.parent(depth_means[side].current) .* Base.parent(areas[side])), sides; init = zero(correction.grid)), arch)
+    A = all_reduce(+, sum(side -> sum(Base.parent(areas[side])), sides; init = zero(correction.grid)), arch)
     for side in sides
         Base.parent(depth_means[side].current) .-= inflow_sign(side) * (Q - net_inflow_value(correction.net_inflow)) / A
     end

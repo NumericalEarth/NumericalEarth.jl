@@ -618,6 +618,16 @@ isdefined(Oceananigans.BoundaryConditions, :NetInflow) &&
     volume() = (grid = on_architecture(CPU(), child.grid); η = on_architecture(CPU(), child.free_surface.displacement);
                 sum(η[i, j, size(grid, 3) + 1] * Azᶜᶜᶜ(i, j, 1, grid) for i in 1:size(grid, 1), j in 1:size(grid, 2)))
 
+    # The parent's depth means, shifted on construction, carry the target through the open sides too:
+    # Σᵢ sᵢ Σ ū H Δ = net_inflow (without the shift, ~22 Sv)
+    exchanger = model.exchanger
+    face_areas = exchanger.exterior_net_inflow.face_areas
+    exterior = sum(keys(exchanger.depth_means)) do side
+        inflow = side ∈ (:west, :south) ? 1 : -1
+        inflow * sum(Array(Base.parent(exchanger.depth_means[side].current)) .* Array(Base.parent(face_areas[side])))
+    end
+    @test exterior ≈ net_inflow[] rtol = 1e-6
+
     volume₀ = volume()
     for _ in 1:3
         time_step!(model, 60)
