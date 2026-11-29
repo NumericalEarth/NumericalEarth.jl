@@ -3,7 +3,6 @@ using Breeze
 using PythonCall, CondaPkg
 using SpeedyWeather, ConservativeRegridding
 using Terrarium
-using CDSAPI, CopernicusClimateDataStore
 using CUDA
 using Documenter
 using DocumenterCitations
@@ -139,9 +138,9 @@ filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), examples)
 filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), developer_examples)
 
 # Extensions whose docstrings are rendered; their trigger packages are loaded above.
+# The CDSAPI and CopernicusClimateDataStore extensions are left out: they define the same
+# `Downloads.download` methods, so loading both overwrites one and duplicates its docstrings.
 extension_names = (:NumericalEarthBreezeExt,
-                   :NumericalEarthCDSAPIExt,
-                   :NumericalEarthCopernicusClimateDataStoreExt,
                    :NumericalEarthSpeedyWeatherExt,
                    :NumericalEarthTerrariumExt,
                    :NumericalEarthVerosExt)
