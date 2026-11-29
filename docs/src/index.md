@@ -1,6 +1,6 @@
 # NumericalEarth.jl
 
-🌎 A framework for simulating the Earth system at all scales with prescribed or prognostic atmosphere, ocean, sea ice and land components, based on [Oceananigans](https://github.com/CliMA/Oceananigans.jl).
+🌎 A framework for simulating the Earth system at all scales with prescribed or prognostic atmosphere, ocean, sea ice, and land components, based on [Oceananigans](https://github.com/CliMA/Oceananigans.jl).
 
 NumericalEarth provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and land—coupled together or driven by prescribed datasets.
 The coupling interface is generic: plug in Oceananigans for ocean dynamics, [ClimaSeaIce](https://github.com/CliMA/ClimaSeaIce.jl) for sea ice, [Breeze](https://github.com/NumericalEarth/Breeze.jl) or [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) for the atmosphere, [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) for land, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
