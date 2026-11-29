@@ -92,7 +92,7 @@ mutable struct IceShelfOceanInterface{K, A, J, F, M, L, T, S, U, P}
     k_draft :: K
     "fraction of each column's immersed top that is ice, by which the heat, salt and melt fluxes are scaled"
     ice_concentration :: A
-    "2D `interface_heat` (W m⁻²) and `salt` fluxes, positive out of the ocean, `freshwater` volume flux (m s⁻¹), positive into the ocean, and its `freshwater_heat_content`"
+    "2D `interface_heat` (W m⁻²) and `salt` fluxes out of the ocean, `freshwater` flux (m s⁻¹) into it, and `freshwater_heat_content`"
     fluxes :: J
     "`ThreeEquationHeatFlux` or `IceBathHeatFlux`"
     flux_formulation :: F
