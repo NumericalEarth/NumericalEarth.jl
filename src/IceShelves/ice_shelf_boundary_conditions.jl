@@ -63,8 +63,10 @@ function ice_shelf_boundary_conditions(interface::IceShelfOceanInterface;
     u_top = bottom_drag_bc(u_immersed_drag_coefficient, u_immersed_bottom_drag, top_drag, implicit_drag)
     v_top = bottom_drag_bc(v_immersed_drag_coefficient, v_immersed_bottom_drag, top_drag, implicit_drag)
 
-    u_immersed = immersed_drag_condition(u_top, bottom_drag_coefficient, u_immersed_drag_coefficient, u_immersed_bottom_drag, FT, implicit_drag)
-    v_immersed = immersed_drag_condition(v_top, bottom_drag_coefficient, v_immersed_drag_coefficient, v_immersed_bottom_drag, FT, implicit_drag)
+    u_immersed = immersed_drag_condition(u_top, bottom_drag_coefficient, u_immersed_drag_coefficient,
+                                         u_immersed_bottom_drag, FT, implicit_drag)
+    v_immersed = immersed_drag_condition(v_top, bottom_drag_coefficient, v_immersed_drag_coefficient,
+                                         v_immersed_bottom_drag, FT, implicit_drag)
 
     return (T = FieldBoundaryConditions(; T...),
             S = FieldBoundaryConditions(; S...),

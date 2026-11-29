@@ -8,8 +8,9 @@ Absolute Salinity ``Sᴬ`` (g/kg) freezes at sea pressure ``p`` (dbar), from the
 `gsw_CT_freezing_poly` of the Gibbs SeaWater toolbox (McDougall et al., 2014), which is
 accurate to 6 × 10⁻⁴ K. The sea pressure at depth ``z ≤ 0`` is ``p = - ρ₀ g z``.
 
-It is the default liquidus of [`IceShelfOceanInterface`](@ref) (see [`ice_shelf_liquidus`](@ref)). The liquidus is nonlinear in ``Sᴬ``, so the three-equation solve is
-repeated `iterations` times, each with the liquidus linearized about the previous interface salinity.
+It is the default liquidus of [`IceShelfOceanInterface`](@ref) (see [`ice_shelf_liquidus`](@ref)).
+The liquidus is nonlinear in ``Sᴬ``, so the three-equation solve is repeated `iterations` times,
+each with the liquidus linearized about the previous interface salinity.
 
 $(TYPEDFIELDS)
 """
