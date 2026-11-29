@@ -85,8 +85,11 @@ function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
                   reference_density = properties.reference_density,
                   heat_capacity = properties.heat_capacity)
 
-    tracer_forcing = (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = merge(parameters, (; tracer = Val(:T)))),
-                      S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = merge(parameters, (; tracer = Val(:S)))))
+    temperature_parameters = merge(parameters, (; tracer = Val(:T)))
+    salinity_parameters = merge(parameters, (; tracer = Val(:S)))
+
+    tracer_forcing = (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = temperature_parameters),
+                      S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = salinity_parameters))
 
     return merge(tracer_forcing, freshwater_forcing(interface.k_draft.grid, interface.fluxes.freshwater))
 end
