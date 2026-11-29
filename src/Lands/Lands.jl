@@ -78,6 +78,19 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
 
 # Extended by external land models
 function land_model end
+
+"""
+    land_simulation(grid; Δt = 300, initializers = (;), inputs = Terrarium.InputSources(eltype(grid)), kwargs...)
+
+Build a Terrarium `LandModel` on `grid` in the deferred-flux configuration (surface
+turbulent fluxes computed by NumericalEarth), initialize it, and wrap it in an Oceananigans
+`Simulation` ready to pass as the `land` component of an `AtmosphereLandModel` /
+`EarthSystemModel`. Extra `kwargs` are forwarded to `Terrarium.LandModel` (e.g. `soil`,
+`vegetation`, `snow`); `initializers` and `inputs` are forwarded to `Terrarium.initialize`.
+
+Requires [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) to be loaded — the method
+lives in `NumericalEarthTerrariumExt`.
+"""
 function land_simulation end
 
 # Closure interfaces
