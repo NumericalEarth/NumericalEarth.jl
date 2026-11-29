@@ -8,7 +8,6 @@ Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
-ClimaSeaIce = {url = "https://github.com/dkytezab/ClimaSeaIce.jl", rev = "patch-2"} # TODO: remove once CliMA/ClimaSeaIce.jl#220 is released with Oceananigans 0.118 compat
 NumericalEarth = {path = "../.."}
 
 [compat]
