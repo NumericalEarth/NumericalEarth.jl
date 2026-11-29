@@ -12,15 +12,21 @@ const implicit = Ref(false)
 InterfaceComputations.implicit_surface_fluxes(::PrescribedAtmosphere) = implicit[]
 
 @testset "Implicit surface fluxes" begin
-    @testset "Backward-Euler factor" begin
+    @testset "Exact-relaxation factor" begin
         G, C = 0.05, 30.0   # ρ C_D ΔU (kg m⁻² s⁻¹) and ρ Δz (kg m⁻²)
         u = 10.0
         for Δt in (1.0, 720.0, 1440.0, 1e5, 1e9)
+            a = Δt * G / C
             u⁺ = u - Δt * implicit_flux_factor(G, C, Δt) * G * u / C
-            @test 0 ≤ u⁺ ≤ u                               # no reversal for any Δt
-            @test u⁺ ≈ u / (1 + Δt * G / C) rtol=1e-6      # backward Euler (u - Δt F / C cancels at large Δt)
-            @test implicit_flux_factor(G, C, Δt) * G * u ≈ G * u⁺ rtol=1e-6   # the realized flux is the flux at the new state
+            @test 0 ≤ u⁺ ≤ u                                  # monotone: no reversal for any Δt
+            @test u⁺ ≈ u * exp(-a) rtol=1e-6 atol=1e-12       # the exact frozen-coefficient relaxation
         end
+        for a in (1e-12, 1e-8, 1e-4, 1e-3, 0.5, 1.0, 2.0, 5.0, 50.0)
+            @test implicit_flux_factor(a, 1.0, 1.0) ≈ -expm1(-a) / a rtol=1e-12
+            @test 0 < implicit_flux_factor(a, 1.0, 1.0) ≤ 1
+        end
+        @test implicit_flux_factor(1e-6, 1.0, 1.0) ≈ 1 - 1e-6 / 2 + 1e-12 / 6 rtol=1e-14   # small a: no cancellation
+        @test implicit_flux_factor(1.0, 1.0, 1.0) > 1 / 2   # keeps more of the flux than backward Euler at a = 1
         factors = [implicit_flux_factor(G, C, Δt) for Δt in (1.0, 1e-2, 1e-4)]
         @test 1 - factors[3] < 1 - factors[2] < 1 - factors[1]
         @test implicit_flux_factor(G, C, 0.0) == 1
