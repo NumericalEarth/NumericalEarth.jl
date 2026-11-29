@@ -55,6 +55,9 @@ NestedModel(parent, child::AbstractModel{TS, A}, exchanger=nothing, child_callba
 exchange_state!(exchanger, time) = nothing
 exchange_state!(exchangers::NamedTuple, time) = foreach(exchanger -> exchange_state!(exchanger, time), exchangers)
 
+# After a checkpoint restore the exchanger re-brackets at the restored `time`; no-op by default.
+restart_exchange!(exchanger, time) = nothing
+
 # Model-protocol dispatches, forwarded explicitly to the child.
 fields(nm::NestedModel)            = fields(nm.child)
 prognostic_fields(nm::NestedModel) = prognostic_fields(nm.child)
@@ -124,9 +127,16 @@ function copy_clock!(clock, source)
     return nothing
 end
 
-# Checkpointing: only the child has prognostic state.
+# Checkpointing: only the child has prognostic state; the parent is rebuilt at the restored time.
 prognostic_state(nm::NestedModel) = prognostic_state(nm.child)
-restore_prognostic_state!(nm::NestedModel, state) = restore_prognostic_state!(nm.child, state)
+
+function restore_prognostic_state!(nm::NestedModel, state)
+    restore_prognostic_state!(nm.child, state)
+    advance_parent!(nm.parent, nm.child.clock)
+    restart_exchange!(nm.exchanger, nm.child.clock.time)
+    return nm
+end
+
 Base.summary(nm::NestedModel) = string("NestedModel(", summary(nm.parent), " → ", summary(nm.child), ")")
 
 function Base.show(io::IO, nm::NestedModel)

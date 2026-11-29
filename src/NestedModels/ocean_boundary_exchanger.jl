@@ -179,6 +179,15 @@ function exchange_state!(exchanger::OceanBoundaryExchanger, time)
     return nothing
 end
 
+# Both band levels hold the parent at the restored `time`, as at construction
+function restart_exchange!(exchanger::OceanBoundaryExchanger, time)
+    sample_bands!(exchanger, time)
+    roll_bands!(exchanger)
+    exchanger.times.previous = time
+    exchanger.times.current = time
+    return nothing
+end
+
 # The parent steps first, so that the bands bracket the child's step with parent states at its start and end
 function time_step!(nested::NestedModel{<:Any, <:Any, <:OceanBoundaryExchanger}, Δt; callbacks=())
     time = nested.clock.time + Δt
