@@ -430,11 +430,19 @@ function Downloads.download(meta::Metadatum{<:NativeGranularityERA5Dataset}; cli
 end
 
 function Downloads.download(metadata::Metadata{<:NativeGranularityERA5Dataset}; kwargs...)
-    return [Downloads.download(metadatum; kwargs...) for metadatum in metadata]
+    paths = String[]
+    for metadatum in metadata
+        push!(paths, Downloads.download(metadatum; kwargs...))
+    end
+    return paths
 end
 
 function Downloads.download(mset::MetadataSet{<:NativeGranularityERA5Dataset}; kwargs...)
-    return reduce(vcat, [Downloads.download(metadata; kwargs...) for metadata in mset]; init=String[])
+    paths = String[]
+    for metadata in mset
+        append!(paths, Downloads.download(metadata; kwargs...))
+    end
+    return paths
 end
 
 download_native_granularity_era5(client, meta; kwargs...) =
