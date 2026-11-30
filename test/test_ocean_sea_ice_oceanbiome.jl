@@ -60,5 +60,26 @@ using OceanBioME
         time_step!(coupled_model, 1)
 
         @test maximum(ocean.model.tracers.Alk) > 0 # the amazon is doing some flux
+
+        # Replicate carbonate systems: the second has an atmospheric CO₂ of its own (`pCO₂2`), the first the shared one
+        biogeochemistry = ImplicitBiology(grid;
+                                          light_attenuation = PrescribedAttenuationPAR(grid, PARFromShortwave(grid)),
+                                          oxygen = Oxygen(),
+                                          inorganic_carbon = CarbonateSystem(2))
+
+        ocean = ocean_simulation(grid; free_surface, biogeochemistry)
+        sea_ice = sea_ice_simulation(grid, ocean; advection=nothing)
+        atmosphere = synthetic_prescribed_atmosphere(arch; tracers = (; pCO₂, pCO₂2 = Oceananigans.Fields.ConstantField(284.32)))
+
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, land)
+
+        atmosphere_state = coupled_model.interfaces.exchanger.atmosphere.state
+        exchanges = coupled_model.interfaces.properties
+
+        @test exchanges.DIC1.air_concentration.mole_fraction === atmosphere_state.pCO₂
+        @test exchanges.DIC2.air_concentration.mole_fraction === atmosphere_state.pCO₂2
+        @test atmosphere_state.pCO₂2.constant == 284.32
+
+        time_step!(coupled_model, 1)
     end
 end
