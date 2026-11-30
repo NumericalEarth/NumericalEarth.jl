@@ -474,6 +474,7 @@ end_date   = last(dates)
 Nt         = length(dates)
 
 atmosphere = ERA5PrescribedAtmosphere(arch; dataset, start_date, end_date, region,
+                                      pressure = :surface_pressure,
                                       surface_layer_height  = 10,
                                       boundary_layer_height = 800)
 
@@ -763,6 +764,7 @@ function map_forcing_slices!(op!, times, dst_atmos, dst_rad, src_atmos, src_rad)
         op!(dst_atmos.specific_humidity[n],       src_atmos.specific_humidity[n])
         op!(dst_atmos.pressure[n],                src_atmos.pressure[n])
         op!(dst_atmos.precipitation_flux.rain[n], src_atmos.precipitation_flux.rain[n])
+        op!(dst_atmos.precipitation_flux.snow[n], src_atmos.precipitation_flux.snow[n])
         op!(dst_rad.downwelling_shortwave[n],     src_rad.downwelling_shortwave[n])
         op!(dst_rad.downwelling_longwave[n],      src_rad.downwelling_longwave[n])
     end
@@ -771,7 +773,8 @@ end
 
 function inmemory_forcing(land_grid)
     era5_atmos = ERA5PrescribedAtmosphere(CPU(); dataset, start_date = patch_start_date, end_date = patch_end_date,
-                                          region = patch_region, surface_layer_height, boundary_layer_height)
+                                          region = patch_region, pressure = :surface_pressure,
+                                          surface_layer_height, boundary_layer_height)
     era5_rad   = ERA5PrescribedRadiation(CPU(); dataset, start_date = patch_start_date, end_date = patch_end_date,
                                          region = patch_region, land_surface)
     times = era5_atmos.velocities.u.times

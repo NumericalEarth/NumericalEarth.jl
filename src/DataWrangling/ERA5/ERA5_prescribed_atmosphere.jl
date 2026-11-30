@@ -1,8 +1,10 @@
 using ...Atmospheres: Atmospheres, PrescribedPrecipitationFlux, AtmosphereThermodynamicsParameters
 using ...EarthSystemModels.InterfaceComputations: saturation_specific_humidity
+using Adapt: Adapt
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.Fields: CenterField, interior
+using Oceananigans.OutputReaders: OutputReaders, AbstractInMemoryBackend, InMemory, update_field_time_series!, new_backend
 using Thermodynamics: Liquid
 
 const ERA5PrescribedAtmosphere = Atmospheres.PrescribedAtmosphere{<:ERA5Dataset}
@@ -17,6 +19,84 @@ ERA5PrescribedAtmosphere(arch::Distributed; kw...) = ERA5PrescribedAtmosphere(ch
     return saturation_specific_humidity(ℂ, Tᵈ, pˢ, phase)
 end
 
+# A `FieldTimeSeries` backend that derives each in-memory window of specific humidity from the
+# same window of the dewpoint and pressure series, so qᵛ holds `length` snapshots like the
+# other ERA5 fields rather than the whole record.
+struct DewpointHumidityBackend{D, P, C} <: AbstractInMemoryBackend{Int}
+    start :: Int
+    length :: Int
+    dewpoint :: D
+    pressure :: P
+    thermodynamics_parameters :: C
+end
+
+OutputReaders.new_backend(b::DewpointHumidityBackend, start, length) =
+    DewpointHumidityBackend(start, length, b.dewpoint, b.pressure, b.thermodynamics_parameters)
+
+Adapt.adapt_structure(to, b::DewpointHumidityBackend) = InMemory(b.start, b.length)
+
+const DewpointHumidityFTS = FlavorOfFTS{<:Any, <:Any, <:Any, <:Any, <:DewpointHumidityBackend}
+
+# A derived series (the humidity from the dewpoint and pressure, the rain from the total precipitation and snowfall)
+# holds the window of the series it reads. `leader` is also read by the atmosphere directly, so it is brought to the
+# derived series' needed indices (`start` and the next) as the atmosphere's own update would bring it, and the
+# derived series and `follower` (read only through the derived series) take its window. Reading the derived window
+# from `leader` without this drags `leader`'s window a whole window ahead of the atmosphere's indices, and the
+# atmosphere's next update loads it back.
+function align_derived_window!(derived, leader, follower)
+    start = derived.backend.start
+    Nt = length(derived.times)
+    update_field_time_series!(leader, start, min(start + 1, Nt))
+
+    aligned = leader.backend.start
+    if follower.backend.start != aligned
+        follower.backend = new_backend(follower.backend, aligned, length(follower.backend))
+        set!(follower)
+    end
+
+    derived.backend = new_backend(derived.backend, aligned, length(derived.backend))
+    return derived.backend
+end
+
+function Oceananigans.Fields.set!(qᵛ::DewpointHumidityFTS, backend = qᵛ.backend)
+    backend = align_derived_window!(qᵛ, backend.pressure, backend.dewpoint)
+    Tᵈ, p, ℂ = backend.dewpoint, backend.pressure, backend.thermodynamics_parameters
+    for n in time_indices(qᵛ)
+        q = KernelFunctionOperation{Center, Center, Nothing}(specific_humidity_from_dewpoint, qᵛ.grid, Tᵈ[n], p[n], ℂ, Liquid())
+        set!(qᵛ[n], q)
+    end
+    return nothing
+end
+
+@inline function rain_from_total_precipitation(i, j, k, grid, total_precipitation, snowfall)
+    @inbounds Jᵖ = total_precipitation[i, j, k]
+    @inbounds Jˢⁿ = snowfall[i, j, k]
+    return max(Jᵖ - Jˢⁿ, zero(Jᵖ))
+end
+
+struct RainBackend{P, S} <: AbstractInMemoryBackend{Int}
+    start :: Int
+    length :: Int
+    total_precipitation :: P
+    snowfall :: S
+end
+
+OutputReaders.new_backend(b::RainBackend, start, length) = RainBackend(start, length, b.total_precipitation, b.snowfall)
+
+Adapt.adapt_structure(to, b::RainBackend) = InMemory(b.start, b.length)
+
+const RainFTS = FlavorOfFTS{<:Any, <:Any, <:Any, <:Any, <:RainBackend}
+
+function Oceananigans.Fields.set!(Jʳⁿ::RainFTS, backend = Jʳⁿ.backend)
+    backend = align_derived_window!(Jʳⁿ, backend.snowfall, backend.total_precipitation)
+    Jᵖ, Jˢⁿ = backend.total_precipitation, backend.snowfall
+    for n in time_indices(Jʳⁿ)
+        r = KernelFunctionOperation{Center, Center, Nothing}(rain_from_total_precipitation, Jʳⁿ.grid, Jᵖ[n], Jˢⁿ[n])
+        set!(Jʳⁿ[n], r)
+    end
+    return nothing
+end
+
 """
     ERA5PrescribedAtmosphere([architecture = CPU()];
                              dataset = ERA5HourlySingleLevel(),
@@ -26,19 +106,30 @@ end
                              time_indices_in_memory = 24,
                              time_indexing = Cyclical(),
                              surface_layer_height = 10,    # meters
+                             scalar_layer_height = 2,      # meters
                              boundary_layer_height = 512,  # meters
                              thermodynamics_parameters = nothing,
                              region = nothing,
+                             pressure = :mean_sea_level_pressure,
                              other_kw...)
 
 Return a [`PrescribedAtmosphere`](@ref) representing ERA5 single-level reanalysis, suitable for regional hindcast forcing.
-Eastward/northward 10 m winds, 2 m temperature, and surface pressure are loaded directly; specific humidity is derived from
-the 2 m dewpoint and surface pressure (`qᵛ = qᵛ⁺(Tᵈ, pˢ)`); total precipitation is converted from hourly-accumulated depth (m)
-to a mass flux (kg m⁻² s⁻¹) at load time and wrapped in a `PrescribedPrecipitationFlux`.
+Eastward/northward 10 m winds, 2 m temperature, and the `pressure` variable are loaded directly; specific humidity is
+derived from the 2 m dewpoint and that pressure (`qᵛ = qᵛ⁺(Tᵈ, p)`) one in-memory window at a time. Total precipitation and snowfall
+are converted from hourly-accumulated depths (m of water equivalent) to mass fluxes (kg m⁻² s⁻¹) at load time; snowfall is
+the `PrescribedPrecipitationFlux`'s snow and, since ERA5's total precipitation includes it, the rain is
+`max(total precipitation - snowfall, 0)`, also derived one in-memory window at a time.
+
+`surface_layer_height` is the height of the winds and `scalar_layer_height` that of the temperature and specific
+humidity, so the interface fluxes take ERA5's 10 m winds and 2 m temperature and dewpoint at the heights they are given.
 
 `region` (a `BoundingBox`) restricts the download and the native grid to a sub-domain; the coupled model interpolates the
 native-resolution atmosphere onto the exchange grid. Pass `thermodynamics_parameters` to share a specific thermodynamics with
 the rest of the model (defaults to `AtmosphereThermodynamicsParameters` at the data's float type).
+
+`pressure` names the ERA5 pressure variable. The default `:mean_sea_level_pressure` suits ocean and sea ice simulations:
+interpolated onto coastal ocean cells, `:surface_pressure` (the pressure at the land or sea surface) carries the pressure of
+nearby high terrain (tens of kPa lower than at sea level), which acts on the ocean like a sea level step of several meters.
 """
 function ERA5PrescribedAtmosphere(architecture = CPU();
                                   dataset = ERA5HourlySingleLevel(),
@@ -48,9 +139,11 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
                                   time_indices_in_memory = 24,
                                   time_indexing = Cyclical(),
                                   surface_layer_height = 10,
+                                  scalar_layer_height = 2,
                                   boundary_layer_height = 512,
                                   thermodynamics_parameters = nothing,
                                   region = nothing,
+                                  pressure = :mean_sea_level_pressure,
                                   tracers = NamedTuple(),
                                   other_kw...)
 
@@ -61,7 +154,7 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
     # across variables (one CDS request, or one era5cli invocation with concurrent
     # per-variable requests), so the `FieldTimeSeries` below find their files cached.
     mset = MetadataSet(:eastward_velocity, :northward_velocity, :temperature,
-                       :dewpoint_temperature, :surface_pressure, :total_precipitation;
+                       :dewpoint_temperature, pressure, :total_precipitation, :snowfall;
                        dataset, start_date, end_date, dir, region)
     Downloads.download(mset)
 
@@ -71,8 +164,9 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
     v    = era5_fts(:northward_velocity)
     T    = era5_fts(:temperature)
     Tᵈ   = era5_fts(:dewpoint_temperature)
-    p    = era5_fts(:surface_pressure)
-    rain = era5_fts(:total_precipitation)
+    p    = era5_fts(pressure)
+    Jᵖ   = era5_fts(:total_precipitation)
+    Jˢⁿ  = era5_fts(:snowfall)
 
     grid  = u.grid
     times = u.times
@@ -80,16 +174,16 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
 
     ℂ = isnothing(thermodynamics_parameters) ? AtmosphereThermodynamicsParameters(FT) :
                                                 thermodynamics_parameters
-    phase = Liquid()
 
-    qᵛ = FieldTimeSeries{Center, Center, Nothing}(grid, times)
-    for n in eachindex(times)
-        q = KernelFunctionOperation{Center, Center, Nothing}(specific_humidity_from_dewpoint,
-                                                             grid, Tᵈ[n], p[n], ℂ, phase)
-        set!(qᵛ[n], q)
-    end
+    backend = DewpointHumidityBackend(1, length(Tᵈ.backend), Tᵈ, p, ℂ)
+    qᵛ = FieldTimeSeries{Center, Center, Nothing}(grid, times; backend, time_indexing = Tᵈ.time_indexing)
+    set!(qᵛ)
 
-    precipitation_flux = PrescribedPrecipitationFlux(; rain)
+    Jʳⁿ = FieldTimeSeries{Center, Center, Nothing}(Jᵖ.grid, Jᵖ.times; backend = RainBackend(1, length(Jᵖ.backend), Jᵖ, Jˢⁿ),
+                                                   time_indexing = Jᵖ.time_indexing)
+    set!(Jʳⁿ)
+
+    precipitation_flux = PrescribedPrecipitationFlux(rain=Jʳⁿ, snow=Jˢⁿ)
 
     return Atmospheres.PrescribedAtmosphere(grid, times;
                                             source = dataset,
@@ -100,6 +194,7 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
                                             precipitation_flux,
                                             thermodynamics_parameters = ℂ,
                                             surface_layer_height  = convert(FT, surface_layer_height),
+                                            scalar_layer_height   = convert(FT, scalar_layer_height),
                                             boundary_layer_height = convert(FT, boundary_layer_height),
                                             tracers)
 end
