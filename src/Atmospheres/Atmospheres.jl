@@ -25,6 +25,17 @@ using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, Co
 # Can be extended by atmosphere models. `atmosphere_model` builds the model; `atmosphere_simulation`
 # wraps it in a `Simulation`.
 function atmosphere_model end
+
+"""
+    atmosphere_simulation(grid; kwargs...)
+
+Return a simulation of an atmosphere model on `grid`, ready to pass as the `atmosphere`
+component of an `AtmosphereOceanModel` / `EarthSystemModel`. Atmosphere models provide the
+methods: loading [Breeze](https://github.com/NumericalEarth/Breeze.jl) adds one that builds a
+Breeze `AtmosphereModel` (see `NumericalEarthBreezeExt`), and loading
+[SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) adds one on a
+`SpeedyWeather.SpectralGrid` (see `NumericalEarthSpeedyWeatherExt`).
+"""
 function atmosphere_simulation end
 
 """

@@ -141,7 +141,9 @@ function DataWrangling.conversion_units(md::ERA5Metadata)
     return nothing
 end
 
-DataWrangling.default_inpainting(md::ERA5Metadata) = nothing
+# Sea surface temperature is undefined over land, so it is inpainted there from the nearest water.
+DataWrangling.default_inpainting(md::ERA5Metadata) =
+    md.name == :sea_surface_temperature ? NearestNeighborInpainting(Inf) : nothing
 
 # ERA5 accumulations and mean rates cover the hour *ending* at the stamp, so their windows run
 # backwards from it. Every other single-level variable is instantaneous.
