@@ -7,13 +7,13 @@ using NCDatasets: NCDatasets
 using Oceananigans.DistributedComputations: @root
 
 using NumericalEarth: NumericalEarth, TYPEDSIGNATURES
-using NumericalEarth.DataWrangling: CopernicusClimateDataStoreClient, retrieve_with_retries
+using NumericalEarth.DataWrangling: CopernicusClimateDataStoreClient, retrieve_with_retries,
+                                    group_by_calendar_month
 using NumericalEarth.DataWrangling.ERA5: ERA5_dataset_variable_names, ERA5PL_dataset_variable_names,
                                          ERA5HourlySingleLevel, ERA5YearlySingleLevel, ERA5MonthlySingleLevel,
                                          ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,
                                          ERA5HourlyLand, ERA5MonthlyLand, ERA5LandDataset,
-                                         ERA5Land_dataset_variable_names, NativeGranularityERA5Dataset,
-                                         group_by_calendar_month
+                                         ERA5Land_dataset_variable_names, NativeGranularityERA5Dataset
 
 # A multi-member ZIP (CDS's answer to mixed instantaneous/accumulated variables) must reach the
 # shared splitter intact, so it is not unwrapped to its first member.

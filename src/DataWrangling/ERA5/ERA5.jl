@@ -31,7 +31,8 @@ using ..DataWrangling: DataWrangling, Metadata, Metadatum, MetadataSet, Bounding
                        first_date, last_date, native_times, set_metadata_field!, DatasetBackend, PrefetchingBackend,
                        instantiate, DatewiseFilename, window_span, validate_time_coverage, unzip,
                        Column, Nearest, default_download_directory, metadata_filename,
-                       default_cds_client, cds_retrieve, retrieve_with_retries
+                       default_cds_client, cds_retrieve, retrieve_with_retries,
+                       group_by_calendar_month, is_zip, NearestNeighborInpainting
 using ...Grids: PressureLevelVerticalDiscretization, PressureLevelGrid
 using ...EarthSystemModels: default_clock
 

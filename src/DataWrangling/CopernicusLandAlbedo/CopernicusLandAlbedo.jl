@@ -6,19 +6,15 @@ using Dates: Dates, DateTime, Day, Month, year, month, daysinmonth
 using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using Downloads: Downloads
 using NCDatasets: NCDataset, defVar, nomissing
-using Oceananigans: Center
+
+using Oceananigans: Oceananigans, Center
 using Oceananigans.DistributedComputations: @root
 
-using ..DataWrangling: DataWrangling, Metadata, Metadatum, BoundingBox,
-                       metadata_path, default_download_directory, native_convention_longitude,
-                       native_cell_range, write_atomically, unzip,
-                       default_cds_client, cds_retrieve, retrieve_with_retries
-
-# TODO: move `group_by_calendar_month` and `is_zip` (product-agnostic download helpers) from
-# ERA5 into DataWrangling proper, so dataset modules don't reach across siblings.
-using ..ERA5: group_by_calendar_month, is_zip
-
-import Oceananigans
+using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, BoundingBox,
+                                    metadata_path, default_download_directory,
+                                    native_convention_longitude, native_cell_range, write_atomically, unzip,
+                                    group_by_calendar_month, is_zip,
+                                    default_cds_client, cds_retrieve, retrieve_with_retries
 
 download_CopernicusLandAlbedo_cache::String = ""
 function __init__()
