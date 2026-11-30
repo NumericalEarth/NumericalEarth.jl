@@ -18,7 +18,7 @@ NumericalEarth = {path = ".."}
 Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
 
 [compat]
-Breeze = "0.15"
+Breeze = "0.15.4"
 CopernicusClimateDataStore = "0.2"
 CUDA = "6"
 CairoMakie = "0.15"
