@@ -325,11 +325,18 @@ end
 # appearing where it should not when using a surface restoring. Every tracer's concentration is scaled
 # by H / (H - d) so its column content is unchanged: rescaling only T and S removed the biogeochemical
 # tracers with the water, at their column-mean concentration.
-@inline rescale_tracers!(::Tuple{}, i, j, k, f) = nothing
+#
+# One statement for each tracer, written out when the method is generated. A recursion over `Base.tail` is not
+# inferred for a tuple of more than 32 (its splat is given up on), and the GPU compiler then refuses the kernel
+# (`unsupported dynamic function invocation (call to argtail)`): 12 carbonate system replicates have 36 tracers.
+@generated function rescale_tracers!(tracers::Tuple, i, j, k, f)
+    statements = [:(@inbounds tracers[$n][i, j, k] *= f) for n in 1:fieldcount(tracers)]
 
-@inline function rescale_tracers!(tracers, i, j, k, f)
-    @inbounds first(tracers)[i, j, k] *= f
-    return rescale_tracers!(Base.tail(tracers), i, j, k, f)
+    return quote
+        Base.@_inline_meta
+        $(statements...)
+        return nothing
+    end
 end
 
 @kernel function _correct_sea_level!(η, tracers, grid, δ, k_top)
