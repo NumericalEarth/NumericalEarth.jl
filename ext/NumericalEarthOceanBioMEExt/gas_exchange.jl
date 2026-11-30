@@ -65,13 +65,28 @@ biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{1}; kwargs.
 
 function biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{N}; kwargs...) where N
     names = carbon_replicate_names(Val(N))
-    exchanges = ntuple(n -> carbon_dioxide_exchange(exchanger, Symbol(:DIC, n), Symbol(:Alk, n); grid = ocean.model.grid, kwargs...), Val(N))
+    exchanges = ntuple(Val(N)) do n
+        carbon_dioxide_exchange(exchanger, Symbol(:DIC, n), Symbol(:Alk, n);
+                                mole_fraction = replicate_mole_fraction(exchanger.atmosphere.state, n),
+                                grid = ocean.model.grid, kwargs...)
+    end
     return NamedTuple{names}(exchanges)
 end
 
+# Replicate `n` sees the atmosphere tracer `pCO₂n` (`pCO₂2` for the second) when the atmosphere has
+# one, and the shared `pCO₂` otherwise, so some replicates can be held at (say) a preindustrial value
+# while the rest follow a historical series. The name is looked up here, when the interface is built:
+# each exchange holds its own field and the kernels never see the choice
+replicate_mole_fraction(state, n) = haskey(state, Symbol(:pCO₂, n)) ? state[Symbol(:pCO₂, n)] : state.pCO₂
+
 # same solubility as the boundary condition's default, so the air and water sides share a density
-function carbon_dioxide_exchange(exchanger, DIC, Alk; gas_exchange_state, carbon_chemistry = CarbonChemistry(), kwargs...)
-    air_concentration = CarbonDioxideAirConcentration(; mole_fraction = exchanger.atmosphere.state.pCO₂,
+function carbon_dioxide_exchange(exchanger, DIC, Alk;
+                                 gas_exchange_state,
+                                 mole_fraction = exchanger.atmosphere.state.pCO₂,
+                                 carbon_chemistry = CarbonChemistry(),
+                                 kwargs...)
+
+    air_concentration = CarbonDioxideAirConcentration(; mole_fraction,
                                                         atmospheric_pressure = gas_exchange_state.atmospheric_pressure,
                                                         solubility = MolPerKgPerAtmToMMolPerCubicMPerMicroAtm(FF{Float64}(),
                                                                                                               carbon_chemistry.density_function))
