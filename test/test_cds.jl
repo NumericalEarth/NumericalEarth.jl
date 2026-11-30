@@ -133,6 +133,10 @@ start_date = DateTime(2005, 2, 16, 12)
         # default_inpainting is nothing for ERA5 (vs NearestNeighborInpainting for ECCO);
         # accidentally enabling it would massively slow Field construction
         @test NumericalEarth.DataWrangling.default_inpainting(md) === nothing
+
+        # ... except for sea surface temperature, which is undefined over land
+        sst = Metadatum(:sea_surface_temperature; dataset=ds, region, date=start_date)
+        @test NumericalEarth.DataWrangling.default_inpainting(sst).maxiter == Inf
     end
 
     @testset "ERA5 single-level load-time unit conversions" begin
