@@ -52,6 +52,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p mlir_dumps
+          earlyoom -m 3 -s 100 -r 300 --prefer 'julia' &
           julia --project=test/reactant --color=yes --check-bounds=auto -O0 -e '
               using Pkg
               Pkg.instantiate()
