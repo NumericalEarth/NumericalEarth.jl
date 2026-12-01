@@ -46,9 +46,13 @@ include("patches.jl")
 
     Δt = 0.5
     @info "Compiling (raised) time_step!..."
-    compile_time = @elapsed compiled_step! = @with_stack_size Reactant.@compile raise=true raise_first=true sync=true time_step!(model, Δt)
+    compile_time = @elapsed compiled_step! = with_profile("nested") do
+        @with_stack_size Reactant.@compile compile_options = compile_options time_step!(model, Δt)
+    end
     @info "Compiled time_step! in $(round(compile_time, digits=1)) s (peak memory $(peak_memory())); running one step..."
-    @with_stack_size compiled_step!(model, Δt)
+    with_profile("nested") do
+        @with_stack_size compiled_step!(model, Δt)
+    end
     @info "Ran one step (peak memory $(peak_memory()))"
     @test Reactant.to_number(model.clock.time) ≈ Δt
     @test all(isfinite, Array(interior(model.child.momentum.ρu)))

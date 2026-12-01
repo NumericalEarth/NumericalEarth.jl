@@ -104,8 +104,12 @@ end
     end
 
     reactant_model = build_atmosphere_land_model(ReactantState())
-    compiled_run = Reactant.@compile raise=true raise_first=true sync=true run_reactant(reactant_model, Δt, N)
-    T_reactant = Reactant.to_number(compiled_run(reactant_model, Δt, N))
+    compiled_run = with_profile("coupled") do
+        Reactant.@compile raise=true raise_first=true sync=true run_reactant(reactant_model, Δt, N)
+    end
+    T_reactant = with_profile("coupled") do
+        Reactant.to_number(compiled_run(reactant_model, Δt, N))
+    end
 
     @test T_reactant ≈ T_cpu rtol=1e-4
 end

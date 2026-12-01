@@ -90,16 +90,6 @@ else
         Δt     = 10.0
         Nsteps = parse(Int, get(ENV, "NESTED_GRADIENT_STEPS", "360"))
 
-        # TODO: `reactant_compile_options()` of OceananigansReactantExt once Oceananigans 0.119 is released
-        # (CliMA/Oceananigans.jl#6625); these are its options
-        excluded_passes = ["remove_loop_carried_dependencies_from_while_load_operations",
-                           "while_is_copy_simplify",
-                           "loop_unswitch",
-                           "while_elementwise_reduction_to_reduce",
-                           "greedy_while_loop_batch_fission",
-                           "zero_extent_tensor_canon"]
-        compile_options = Reactant.CompileOptions(; raise = true, raise_first = true, sync = true, excluded_passes)
-
         @info "Compiling the gradient of $Nsteps steps of $Δt s..."
         compile_time = @elapsed compiled_grad = Reactant.@compile compile_options = compile_options grad_loss(
             model, dmodel, δρθ, dδρθ, Δt, Nsteps)
