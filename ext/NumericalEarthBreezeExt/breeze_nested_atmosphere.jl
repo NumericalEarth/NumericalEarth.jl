@@ -28,7 +28,6 @@ using Oceananigans:
     prognostic_fields,
     WENO,
     KernelFunctionOperation,
-    @at,
     ValueBoundaryCondition,
     NormalFlowBoundaryCondition,
     Field,
@@ -598,10 +597,10 @@ end
 function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid::OrthogonalSphericalShellGrid, t₀)
     ρuᵉ = interpolate_to_child(prognostic.ρu, child_grid, t₀)
     ρvᵉ = interpolate_to_child(prognostic.ρv, child_grid, t₀)
-    ρuᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_x_component, child_grid, ρuᵉ, ρvᵉ)
-    ρvᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_y_component, child_grid, ρuᵉ, ρvᵉ)
-    set!(ρu, Field(@at (Face, Center, Center) ρuᶜ))
-    set!(ρv, Field(@at (Center, Face, Center) ρvᶜ))
+    ρuᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_x_component, child_grid, ρuᵉ, ρvᵉ)
+    ρvᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_y_component, child_grid, ρuᵉ, ρvᵉ)
+    set!(ρu, ρuᶜᶜᶜ)
+    set!(ρv, ρvᶜᶜᶜ)
     return nothing
 end
 
