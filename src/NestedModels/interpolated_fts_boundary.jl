@@ -19,17 +19,16 @@
 # This whole file collapses to a deprecation shim once an analogous native
 # path lands upstream in Oceananigans (parallel to PR #5575 for `Relaxation`).
 
+using Adapt: Adapt, adapt
 using GPUArraysCore: @allowscalar
-import Oceananigans.BoundaryConditions: regularize_boundary_condition, getbc,
-                                        LeftBoundary, RightBoundary
-import Oceananigans.OutputReaders: FlavorOfFTS
+
+using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
+using Oceananigans.BoundaryConditions: LeftBoundary, RightBoundary
+using Oceananigans.Fields: Field, interior
 using Oceananigans.Grids: node, ξnode, ηnode, ξnodes, ηnodes, topology, Face, Center,
                           OrthogonalSphericalShellGrid, Sides, Connected
-using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
-using Oceananigans.Fields: Field, interior, compute!
 using Oceananigans.Operators: intrinsic_vector
-import Oceananigans.Forcings: evaluate_target
-using Adapt: Adapt, adapt
+using Oceananigans.OutputReaders: FlavorOfFTS
 
 const InterpolatedSource = Union{FlavorOfFTS, Oceananigans.Fields.AbstractField}
 
@@ -120,22 +119,24 @@ Adapt.adapt_structure(to, w::Interpolated{D, S, LX, LY, LZ}) where {D, S, LX, LY
 ##### Regularization: convert the location-less wrapper to the tagged form.
 #####
 
-function regularize_boundary_condition(c::Interpolated{Nothing}, grid, loc, dim, SideType, args...)
+function Oceananigans.BoundaryConditions.regularize_boundary_condition(c::Interpolated{Nothing}, grid, loc, dim, SideType, args...)
     LX = typeof(loc[1])
     LY = typeof(loc[2])
     LZ = typeof(loc[3])
-    on_physical_boundary(topology(grid, dim), SideType) &&
-        validate_source_bracket(c.source, grid, dim, SideType, LX, LY, LZ)
+    # Every rank measures the extent, so all ranks create the same distributed fields in the same
+    # order; only a rank on the domain boundary enforces the bracket.
+    enforce = on_domain_boundary(topology(grid, dim), SideType)
+    validate_source_bracket(c.source, grid, dim, SideType, LX, LY, LZ, enforce)
     return Interpolated{dim, SideType, LX, LY, LZ}(c.source, c.source_grid)
 end
 
 # Every rank regularizes the user's boundary conditions on its own local grid, but a rank whose side
 # borders another rank replaces this condition with halo communication — its local edge is interior to
-# the domain, and a source spanning only the physical boundary need not bracket it. A `Connected`
+# the domain, and a source spanning only the domain boundary need not bracket it. A `Connected`
 # left side borders a rank on its left, a `Connected` right side one on its right.
-on_physical_boundary(topology, SideType) = true
-on_physical_boundary(::Type{<:Sides{Connected}}, ::Type{LeftBoundary}) = false
-on_physical_boundary(::Type{<:Sides{<:Any, Connected}}, ::Type{RightBoundary}) = false
+on_domain_boundary(topology, SideType) = true
+on_domain_boundary(::Type{<:Sides{Connected}}, ::Type{LeftBoundary}) = false
+on_domain_boundary(::Type{<:Sides{<:Any, Connected}}, ::Type{RightBoundary}) = false
 
 # `extrema` needs a real array: a view of an operation is a `SubArray`, not a `Field`, and reduces on
 # the host, while reducing the operation as a `Field` would `MPI.Allreduce` across a partitioned grid,
@@ -146,13 +147,13 @@ function boundary_coordinate_extent(coordinate, grid, dim, SideType, ::Type{LX},
     Nx, Ny, _ = size(operation)
     i = dim == 1 ? (SideType === LeftBoundary ? (1:1) : (Nx:Nx)) : 1:Nx
     j = dim == 2 ? (SideType === LeftBoundary ? (1:1) : (Ny:Ny)) : 1:Ny
-    line = Field(operation; indices = (i, j, 1:1))
-    compute!(line)
+    line = Field(operation; indices = (i, j, 1:1), compute = false)
+    Oceananigans.AbstractOperations.compute_computed_field!(line)
     return @allowscalar extrema(interior(line))
 end
 
-function validate_axis_bracket(label, (src_lo, src_hi), (sim_lo, sim_hi))
-    (src_lo ≤ sim_lo && sim_hi ≤ src_hi) || throw(ArgumentError(
+function validate_axis_bracket(label, (src_lo, src_hi), (sim_lo, sim_hi), enforce)
+    (!enforce || (src_lo ≤ sim_lo && sim_hi ≤ src_hi)) || throw(ArgumentError(
         "Interpolated boundary source $(label)-extent [$src_lo, $src_hi] does not " *
         "bracket model grid $(label)-extent [$sim_lo, $sim_hi]"))
     return nothing
@@ -160,36 +161,36 @@ end
 
 # The source must bracket the boundary horizontally: along the boundary, the child's whole extent;
 # across it, only the boundary itself, which leaves a per-side source free to span only its own side.
-function validate_bracket(source, grid, dim, SideType, ::Type{LX}, ::Type{LY}) where {LX, LY}
+function validate_bracket(source, grid, dim, SideType, ::Type{LX}, ::Type{LY}, enforce) where {LX, LY}
     source_loc  = Oceananigans.instantiated_location(source)
     source_grid = source.grid
 
     # On ReactantState these are views of device arrays, which only reduce element by element on the host
     validate_axis_bracket("x", @allowscalar(extrema(ξnodes(source_grid, source_loc...))),
-                          boundary_coordinate_extent(ξnode, grid, dim, SideType, LX, LY))
+                          boundary_coordinate_extent(ξnode, grid, dim, SideType, LX, LY), enforce)
 
     validate_axis_bracket("y", @allowscalar(extrema(ηnodes(source_grid, source_loc...))),
-                          boundary_coordinate_extent(ηnode, grid, dim, SideType, LX, LY))
+                          boundary_coordinate_extent(ηnode, grid, dim, SideType, LX, LY), enforce)
 
     return nothing
 end
 
 # A vector source brackets the boundary only if both of its components do, each at its own location.
-function validate_bracket(source::VectorComponent, grid, dim, SideType, ::Type{LX}, ::Type{LY}) where {LX, LY}
-    validate_bracket(source.eastward,  grid, dim, SideType, LX, LY)
-    validate_bracket(source.northward, grid, dim, SideType, LX, LY)
+function validate_bracket(source::VectorComponent, grid, dim, SideType, ::Type{LX}, ::Type{LY}, enforce) where {LX, LY}
+    validate_bracket(source.eastward,  grid, dim, SideType, LX, LY, enforce)
+    validate_bracket(source.northward, grid, dim, SideType, LX, LY, enforce)
     return nothing
 end
 
 # A curvilinear grid's coordinates vary along both axes, so its extent comes from the cell corners.
 validate_source_bracket(source, grid::OrthogonalSphericalShellGrid, dim, SideType,
-                        ::Type{LX}, ::Type{LY}, ::Type{LZ}) where {LX, LY, LZ} =
-    validate_bracket(source, grid, dim, SideType, Face, Face)
+                        ::Type{LX}, ::Type{LY}, ::Type{LZ}, enforce) where {LX, LY, LZ} =
+    validate_bracket(source, grid, dim, SideType, Face, Face, enforce)
 
 # A separable grid's comes from the field's own location, with `Face` across the boundary.
 validate_source_bracket(source, grid, dim, SideType,
-                        ::Type{LX}, ::Type{LY}, ::Type{LZ}) where {LX, LY, LZ} =
-    validate_bracket(source, grid, dim, SideType, dim == 1 ? Face : LX, dim == 2 ? Face : LY)
+                        ::Type{LX}, ::Type{LY}, ::Type{LZ}, enforce) where {LX, LY, LZ} =
+    validate_bracket(source, grid, dim, SideType, dim == 1 ? Face : LX, dim == 2 ? Face : LY, enforce)
 
 #####
 ##### getbc: evaluate the source at the boundary-face node.
@@ -206,6 +207,12 @@ validate_source_bracket(source, grid, dim, SideType,
                                     Oceananigans.instantiated_location(fts),
                                     source_grid)
 
+# Without a clock the series is read at the first snapshot in memory
+@inline _query_source(fts::FlavorOfFTS, source_grid, X, loc, ::Nothing, i, j, k, grid) =
+    Oceananigans.Fields.interpolate(X, view(fts.data, :, :, :, 1),
+                                    Oceananigans.instantiated_location(fts),
+                                    source_grid)
+
 @inline _query_source(source, source_grid, X, loc, t, i, j, k, grid) =
     Oceananigans.Fields.interpolate(X, source, loc, source_grid)
 
@@ -216,7 +223,7 @@ validate_source_bracket(source, grid, dim, SideType,
     return ifelse(C === :u, uᵢ, vᵢ)
 end
 
-@inline function evaluate_target(i, j, k, grid, target::VectorComponent, ℓ, time)
+@inline function Oceananigans.Forcings.evaluate_target(i, j, k, grid, target::VectorComponent, ℓ, time)
     X = node(i, j, k, grid, ℓ...)
     return _query_source(target, target.grid, X, ℓ, time, i, j, k, grid)
 end
@@ -224,17 +231,13 @@ end
 @inline _boundary_index(::Type{LeftBoundary},  N) = 1
 @inline _boundary_index(::Type{RightBoundary}, N) = N + 1
 
-# `fill_halo_regions!` is sometimes invoked without a clock — most notably
-# during `set!`-time IC setup, where the kernel is launched with an empty
-# `args` tuple. Default `time = 0` in that case so dispatch succeeds.
-# Return the boundary-evaluation time as the grid's float type so `getbc` is type-stable regardless of
-# the model precision (`clock.time` may be Float32; a bare `0.0` literal would force a Union). The
-# `Nothing` branch (no clock — `set!`-time IC halo fills) evaluates the source at t = 0.
+# The boundary-evaluation time in the grid's float type, so `getbc` is type-stable for any model
+# precision, or `nothing` for halo fills without a clock (`set!`-time initial conditions).
 @inline clock_time(clock, grid) = convert(eltype(grid), clock.time)
-@inline clock_time(::Nothing, grid) = zero(eltype(grid))
+@inline clock_time(::Nothing, grid) = nothing
 
-@inline function getbc(bc::Interpolated{1, S, LX, LY, LZ},
-                       j::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
+@inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{1, S, LX, LY, LZ},
+                                                       j::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     i = _boundary_index(S, grid.Nx)
     # Sample the source at the boundary FACE in the normal direction (not the field's
     # center node). A Value BC's value is the value AT the boundary, so for a Center
@@ -244,15 +247,15 @@ end
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
-@inline function getbc(bc::Interpolated{2, S, LX, LY, LZ},
-                       i::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
+@inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{2, S, LX, LY, LZ},
+                                                       i::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     j = _boundary_index(S, grid.Ny)
     X = node(i, j, k, grid, LX(), Face(), LZ())   # boundary face in the y-normal direction
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
-@inline function getbc(bc::Interpolated{3, S, LX, LY, LZ},
-                       i::Integer, j::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
+@inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{3, S, LX, LY, LZ},
+                                                       i::Integer, j::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     k = _boundary_index(S, grid.Nz)
     X = node(i, j, k, grid, LX(), LY(), Face())   # boundary face in the z-normal direction
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
