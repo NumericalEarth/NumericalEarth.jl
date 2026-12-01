@@ -29,7 +29,7 @@ Oceananigans.Architectures.on_architecture(to, η::InverseBarometerSeaLevel{Dim}
     b = η.sea_level
     i, j = horizontal_indices(Val(Dim), b.index, clamp(s, b.along...))
     ηᴵᴮ = @inbounds η.inverse_barometer[i, j, 1]
-    return getbc(b, s, k, grid, clock, args...) + ηᴵᴮ
+    return BoundaryConditions.getbc(b, s, k, grid, clock, args...) + ηᴵᴮ
 end
 
 with_inverse_barometer(sea_level, ::Nothing) = sea_level
