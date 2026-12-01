@@ -11,6 +11,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 NumericalEarth = {path = "../.."}
+Reactant = {url = "https://github.com/EnzymeAD/Reactant.jl", rev = "dkz/reactant-jll-448"} # TODO: remove once Reactant 0.2.310 is released (EnzymeAD/Reactant.jl#3877), for Reactant_jll 0.0.448 with EnzymeAD/Enzyme-JAX#4013
 
 [compat]
 Breeze = "0.15.4"
