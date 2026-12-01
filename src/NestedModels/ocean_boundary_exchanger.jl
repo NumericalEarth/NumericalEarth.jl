@@ -125,7 +125,7 @@ function restart_exchange!(exchanger::OceanBoundaryExchanger, time)
 end
 
 # The parent steps first, so that the bands bracket the child's step with parent states at its start and end
-function time_step!(nested::NestedModel{<:Any, <:Any, <:OceanBoundaryExchanger}, Δt; callbacks=())
+function Oceananigans.TimeSteppers.time_step!(nested::NestedModel{<:Any, <:Any, <:OceanBoundaryExchanger}, Δt; callbacks=())
     time = nested.clock.time + Δt
 
     Δt_parent = time - nested.parent.clock.time
