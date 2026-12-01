@@ -227,11 +227,11 @@ EarthSystemModels.surface_temperature(::Nothing, ocean_interface::AtmosphereInte
 EarthSystemModels.surface_temperature(::Nothing, ::Nothing) = nothing
 
 # The land's radiating surface, blended with the ocean's where the surface partition shares a cell.
-# Emissivity and albedo are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.
-function radiative_surface(interfaces::ComponentInterfaces, albedo, emissivity)
-    land = radiative_surface(interfaces.atmosphere_land_interface, albedo, emissivity)
+# Emissivity and albedos are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.
+function radiative_surface(interfaces::ComponentInterfaces, direct_albedo, diffuse_albedo, emissivity)
+    land = radiative_surface(interfaces.atmosphere_land_interface, direct_albedo, diffuse_albedo, emissivity)
     isnothing(interfaces.atmosphere_ocean_interface) && return land
-    ocean = radiative_surface(interfaces.atmosphere_ocean_interface, albedo, emissivity)
+    ocean = radiative_surface(interfaces.atmosphere_ocean_interface, direct_albedo, diffuse_albedo, emissivity)
 
     grid = interfaces.exchanger.grid
     ℵᵒᶜ = interfaces.surface_partition.ocean_fraction
@@ -242,7 +242,8 @@ function radiative_surface(interfaces::ComponentInterfaces, albedo, emissivity)
                                                                    ocean.temperature, ocean_units, ocean.emissivity)
 
     return (; temperature,
-              albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.albedo, ocean.albedo),
+              direct_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.direct_albedo, ocean.direct_albedo),
+              diffuse_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.diffuse_albedo, ocean.diffuse_albedo),
               emissivity = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.emissivity, ocean.emissivity))
 end
 
