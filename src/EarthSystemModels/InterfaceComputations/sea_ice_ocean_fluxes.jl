@@ -202,7 +202,6 @@ end
     ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
-    # Friction velocity from the total sea ice-ocean stress (`fluxes.x_momentum` holds only its explicit part)
     sea_ice_fields = (; u = sea_ice_u_velocity, v = sea_ice_v_velocity, h = ice_thickness, ℵ = ice_concentration)
     u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, Nz, grid,
                                sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
