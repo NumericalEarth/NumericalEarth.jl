@@ -3,10 +3,9 @@ using JLD2
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Grids: λnodes, φnodes, Periodic, Bounded, TwoSided, CommunicatingSide, AbstractMutableGrid, Face,
                           interior_indices, ξnode, ηnode, znode, halo_size, topology
-using Oceananigans.Architectures: on_architecture
+using Oceananigans.Architectures: on_architecture, AbstractSerialArchitecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: interpolate, interpolate!, _interpolate!
-using Oceananigans.DistributedComputations: DistributedField
 using Oceananigans.Utils: launch!, KernelParameters
 
 #####
@@ -366,9 +365,16 @@ function interpolate_physical!(to_field, from_field)
     return to_field
 end
 
-# Distributed targets interpolate their halos too, so a load needs no communication and may run
-# on any subset of ranks (eg open-boundary data held only by the ranks that own the boundary).
-function interpolate_physical!(to_field::DistributedField, from_field)
+const ConnectedTopology = Union{TwoSided{<:CommunicatingSide}, TwoSided{<:Any, <:CommunicatingSide}}
+
+# A rank's serial copy of a distributed grid (see `local_serial_grid`), which keeps the `Connected` sides
+const LocallyConnectedGrid = Union{AbstractGrid{<:Any, <:ConnectedTopology, <:Any, <:Any, <:AbstractSerialArchitecture},
+                                   AbstractGrid{<:Any, <:Any, <:ConnectedTopology, <:Any, <:AbstractSerialArchitecture}}
+
+const LocallyConnectedField = Field{<:Any, <:Any, <:Any, <:Any, <:LocallyConnectedGrid}
+
+# Halos facing neighbouring ranks are interpolated from the source, so the load needs no communication
+function interpolate_physical!(to_field::LocallyConnectedField, from_field)
     to_grid       = to_field.grid
     from_grid     = from_field.grid
     arch          = child_architecture(to_grid)
@@ -384,7 +390,7 @@ function interpolate_physical!(to_field::DistributedField, from_field)
     launch!(arch, to_grid, params, interpolation_kernel(to_grid),
             to_field, to_grid, to_location, from_field, from_grid, from_location)
 
-    fill_halo_regions!(to_field; only_local_halos = true)
+    fill_halo_regions!(to_field)
     return to_field
 end
 

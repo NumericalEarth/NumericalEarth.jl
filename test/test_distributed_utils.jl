@@ -5,10 +5,12 @@ MPI.Init()
 
 using CFTime
 using Dates
-using NumericalEarth.DataWrangling: metadata_path, inpainted_metadata_path, NearestNeighborInpainting, BoundingBox, all_dates
+using NumericalEarth.DataWrangling: metadata_path, inpainted_metadata_path, NearestNeighborInpainting, BoundingBox, all_dates,
+                                    local_serial_grid, series_boundary_conditions, interpolate_physical!
 using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.OutputReaders: update_field_time_series!
+using Oceananigans.Architectures: architecture
 using Oceananigans.Grids: halo_size, node, MutableVerticalDiscretization
 using NumericalEarth.DataWrangling.ORCA: ORCAOne
 using Oceananigans.DistributedComputations
@@ -240,8 +242,16 @@ end
 
     # Mid-run, only some ranks may advance a series (eg open-boundary data on boundary ranks)
     alone = FieldTimeSeries(metadata, grid; kw...)
+    @test architecture(alone.grid) isa CPU
+    @test size(alone.grid) == size(grid)
+
     arch.local_rank == 0 && update_field_time_series!(alone, 3)
     @test all_reduce(min, arch.field_count[], arch) == all_reduce(max, arch.field_count[], arch)
+
+    immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-500))
+    immersed = FieldTimeSeries(metadata, immersed_grid; kw...)
+    @test immersed.grid isa ImmersedBoundaryGrid
+    @test architecture(immersed.grid) isa CPU
 
     # The interpolated halo facing a neighbour matches what a halo exchange delivers
     together = FieldTimeSeries(metadata, grid; kw...)
@@ -257,18 +267,21 @@ end
     end
 end
 
-@testset "Distributed interpolation onto a mutable grid" begin
+@testset "Rank-local interpolation onto a mutable grid" begin
     arch = Distributed(CPU(), partition = Partition(2, 2))
-    grid = LatitudeLongitudeGrid(arch; size = (16, 8, 4), halo = (3, 3, 3), longitude = (0, 80), latitude = (-20, 20),
-                                 z = MutableVerticalDiscretization((-1000, 0)))
+    distributed_grid = LatitudeLongitudeGrid(arch; size = (16, 8, 4), halo = (3, 3, 3), longitude = (0, 80), latitude = (-20, 20),
+                                             z = MutableVerticalDiscretization((-1000, 0)))
+    grid = local_serial_grid(distributed_grid)
+    @test grid.z.ηⁿ === distributed_grid.z.ηⁿ
+
     source_grid = LatitudeLongitudeGrid(CPU(); size = (60, 40, 4), longitude = (-30, 110), latitude = (-40, 40), z = (-1000, 0))
     source = CenterField(source_grid)
     set!(source, (λ, φ, z) -> λ + 2φ)
     fill_halo_regions!(source)
 
     for loc in ((Face(), Center(), Center()), (Center(), Face(), Center()), (Face(), Face(), Center()))
-        field = Field(loc, grid)
-        NumericalEarth.DataWrangling.interpolate_physical!(field, source)
+        field = Field(loc, grid; boundary_conditions = series_boundary_conditions(grid, loc))
+        interpolate_physical!(field, source)
 
         Nx, Ny, Nz = size(grid)
         Hx, Hy, _ = halo_size(grid)
