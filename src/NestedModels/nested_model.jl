@@ -20,7 +20,7 @@
 using Oceananigans: Oceananigans, AbstractModel, fields, prognostic_state, restore_prognostic_state!, prognostic_fields, set!
 using Oceananigans.Advection: cell_advection_timescale
 using Oceananigans.Architectures: architecture
-using Oceananigans.Simulations: iteration
+using Oceananigans.Simulations: iteration, new_time_step
 using Oceananigans.TimeSteppers: time_step!, update_state!
 
 """
@@ -131,9 +131,10 @@ Oceananigans.Fields.set!(nm::NestedModel, args...; kwargs...) = set!(nm.child, a
 # step (a 2-level window cannot span a parent interval). `Simulation` calls
 # `time_step!(model, Δt; callbacks=...)`.
 function Oceananigans.TimeSteppers.time_step!(nm::NestedModel, Δt; callbacks=())
-    exchange_state!(nm.exchanger, nm.clock.time + Δt)
-    time_step!(nm.child, Δt; callbacks = (callbacks..., nm.child_callbacks...))
-    advance_parent!(nm.parent, nm.child.clock)
+    parent_time = advance_parent!(nm.parent, nm.child.clock, Δt, nm.parent_Δt)
+    Δt_child = aligned_child_time_step(Δt, nm.clock.time, parent_time)
+    exchange_state!(nm.exchanger, nm.clock.time + Δt_child)
+    time_step!(nm.child, Δt_child; callbacks = (callbacks..., nm.child_callbacks...))
     return nothing
 end
 

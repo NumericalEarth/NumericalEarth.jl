@@ -226,7 +226,7 @@ validate_source_bracket(source, grid, dim, SideType,
 end
 
 @inline function Oceananigans.Forcings.evaluate_target(i, j, k, grid, target::VectorComponent, ℓ, time)
-    X = node(i, j, k, grid, ℓ...)
+    X = interpolation_node(i, j, k, grid, ℓ..., target.grid)
     return _query_source(target, target.grid, X, ℓ, time, i, j, k, grid)
 end
 
