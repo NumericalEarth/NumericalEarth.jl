@@ -7,8 +7,10 @@ using NumericalEarth: IceShelfOceanInterface,
                       ice_shelf_boundary_conditions,
                       ice_shelf_tracer_forcing
 
-using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus, ice_ocean_interface_heat_flux,
+using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus,
                                  melting_temperature_salinity_derivative, U²ᶜᶜᶜ
+
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux
 
 using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
 

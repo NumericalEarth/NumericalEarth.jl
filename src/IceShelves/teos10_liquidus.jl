@@ -76,7 +76,7 @@ end
 @inline reduced_pressure(liquidus::TEOS10Liquidus, z) =
     - liquidus.reference_density * liquidus.gravitational_acceleration * z / 100_000_000
 
-@inline function melting_temperature(liquidus::TEOS10Liquidus, Sᴬ, z)
+@inline function SeaIceThermodynamics.melting_temperature(liquidus::TEOS10Liquidus, Sᴬ, z)
     c₀, c₁, c₂, c₃, c₄, c₅, c₆, c₇, c₈, c₉, c₁₀, c₁₁, c₁₂, c₁₃, c₁₄, c₁₅,
         c₁₆, c₁₇, c₁₈, c₁₉, c₂₀, c₂₁, c₂₂ = liquidus.polynomial_coefficients
 
@@ -130,8 +130,8 @@ end
 end
 
 # Relinearize about each new interface salinity, `liquidus.iterations` times.
-@inline function ice_ocean_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus::TEOS10Liquidus,
-                                               zᵈ, properties, ℰ, u★)
+@inline function InterfaceComputations.ice_ocean_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus::TEOS10Liquidus,
+                                                                     zᵈ, properties, ℰ, u★)
     FT = typeof(ocean_state.S)
     𝒬  = zero(FT)
     Tᵦ = zero(FT)
