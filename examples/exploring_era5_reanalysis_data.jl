@@ -202,8 +202,8 @@ Nt = length(dates)
 λ, φ, _ = nodes(precip_series[1])
 λ_plot = @. ifelse(λ > 180, λ - 360, λ)
 
-## ERA5 `total_precipitation` is in m/hour; convert to mm/day.
-to_mm_day = 1000 * 24
+## `total_precipitation` is loaded as a mass flux in kg m⁻² s⁻¹; 1 kg m⁻² of water is 1 mm.
+to_mm_day = 86400
 to_g_per_kg = 1000
 
 n = Observable(1)
@@ -255,7 +255,7 @@ nothing #hide
 #   A `Column(...; interpolation = Nearest())` option is also available.
 # - We explicitly load all fields in the timeseries into memory through
 #   `FieldTimeSeries...; time_indices_in_memory = Nt)` whereas the default is
-#   to load only two snapshots at a time. Having the full timeseries in memory
+#   to load only three snapshots at a time. Having the full timeseries in memory
 #   facilitates any operations we want to perform on the data — in this case,
 #   a units conversion.
 #
@@ -267,16 +267,16 @@ precip_col_meta = Metadata(:total_precipitation; dataset, dates, region = rico_c
 precip_col_series = @suppress_out FieldTimeSeries(precip_col_meta; time_indices_in_memory = Nt)
 nothing #hide
 
-# ERA5 `total_precipitation` is in m (liquid-water-equivalent depth). Note
-# that this is an *accumulated* rather than instantaneous quantity (more
-# discussion [here](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation#ERA5:datadocumentation-Meanrates/fluxesandaccumulations))
-# with an accumulation period of 1 hour. We convert to a latent-heat-equivalent
-# flux in W/m² to compare with [vanZanten2011](@citet)'s reported 21 W m⁻² mean.
+# ERA5 `total_precipitation` is an *accumulated* rather than instantaneous quantity
+# (more discussion [here](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation#ERA5:datadocumentation-Meanrates/fluxesandaccumulations)):
+# a liquid-water-equivalent depth in m accumulated over 1 hour. NumericalEarth converts
+# it on load to a mass flux in kg m⁻² s⁻¹. We multiply by the latent heat of vaporization
+# to get a latent-heat-equivalent flux in W m⁻² to compare with the 21 W m⁻² mean value
+# reported by [vanZanten2011](@citet).
 
-ρᴸ = 1000   # kg/m³
 Lᵛ = 2.5e6  # J/kg, latent heat of vaporization
 
-to_W_per_m2 = ρᴸ * Lᵛ / 3600  # m/hr → W/m²
+to_W_per_m2 = Lᵛ  # kg m⁻² s⁻¹ → W/m²
 
 precip_W_m2 = interior(precip_col_series, 1, 1, 1, :)
 precip_W_m2 .*= to_W_per_m2
@@ -568,7 +568,7 @@ nothing #hide
 # the endorheic sink of the Caspian Sea, while keeping estuaries that GloFAS
 # treats as land, whose pit sits a few cells inland. Each mouth is then spread
 # over the active ocean cells of `ocean_grid` around it, conserving the total
-# volume of freshwater (see [`build_river_routing`](@ref)).
+# volume of freshwater (see [`build_river_routing`](@ref NumericalEarth.Lands.build_river_routing)).
 
 land = @suppress_out GloFASPrescribedLand(ocean_grid; dataset = glofas,
                                           start_date = discharge_date,

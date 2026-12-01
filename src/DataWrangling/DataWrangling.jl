@@ -17,10 +17,13 @@ export update_restoring_flux!, ConservativeSurfaceFluxRestoringCallback
 export ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels
 export ERA5HourlyLand, ERA5MonthlyLand
 export native_grid
+export CDSAPIClient, CopernicusClimateDataStoreClient
 export fill_gaps!, fill_seasonal_gaps!, gap_fill_provenance, gap_fill_denial
 export class_fractions, valid_area_mean!
 
 using Adapt: Adapt
+using Dates: Dates
+using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
@@ -109,6 +112,29 @@ function unzip(file, exdir = dirname(file))
     end
     close(archive)
     return exdir
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Group an iterable of `DateTime`s by `(year, month)`. Returns a `Dict` whose
+keys are `Tuple{Int, Int}` `(year, month)` pairs and whose values are the
+datetimes that fall in that month. The `00:00` instant of a day belongs to
+that day (not the previous one).
+"""
+function group_by_calendar_month(datetimes)
+    keys = unique([(Dates.year(dt), Dates.month(dt)) for dt in datetimes])
+    return Dict(k => filter(dt -> (Dates.year(dt), Dates.month(dt)) == k, datetimes)
+                for k in keys)
+end
+
+const ZIP_MAGIC = UInt8[0x50, 0x4b, 0x03, 0x04]
+
+function is_zip(path)
+    open(path, "r") do io
+        magic = read(io, 4)
+        return length(magic) ≥ 4 && magic == ZIP_MAGIC
+    end
 end
 
 mutable struct DownloadProgress <: Function
@@ -316,13 +342,25 @@ last_date(::AbstractStaticDataset,  args...) = nothing
 """
     AbstractStaticBathymetry <: AbstractStaticDataset
 
-Supertype for static, two-dimensional bathymetry datasets (e.g. ETOPO, GEBCO, IBCSO, IBCAO).
+Supertype for static, two-dimensional bathymetry datasets (e.g. ETOPO, GEBCO, IBCSO, IBCAO, RTopo).
 Adds defaults for the degenerate vertical axis and a variable-agnostic `Base.size`.
 """
 abstract type AbstractStaticBathymetry <: AbstractStaticDataset end
 
 z_interfaces(::AbstractStaticBathymetry) = (0, 1)
 Base.size(dataset::AbstractStaticBathymetry, variable) = size(dataset)
+
+"""
+$(TYPEDSIGNATURES)
+
+Return the two-dimensional array of `metadata`'s variable on the dataset's native grid.
+Datasets whose file layout differs from their native grid extend this.
+"""
+function retrieve_bathymetry(metadata)
+    return Dataset(metadata_path(metadata), "r") do dataset
+        dataset[dataset_variable_name(metadata)][:, :]
+    end
+end
 
 # Fundamentals
 include("metadata.jl")
@@ -340,6 +378,7 @@ include("time_average.jl")
 include("restoring.jl")
 include("earthdata.jl")
 include("figshare.jl")
+include("cds_clients.jl")
 
 function metadata_time_step end
 function metadata_epoch end
@@ -434,9 +473,11 @@ include("ORCA/ORCA.jl")
 include("WOA/WOA.jl")
 include("JRA55/JRA55.jl")
 include("GloFAS/GloFAS.jl")
+include("GEUS/GEUS.jl")
 include("SoilGrids/SoilGrids.jl")
 include("OpenLandMap/OpenLandMap.jl")
 include("IBCSO/IBCSO.jl")
+include("RTopo/RTopo.jl")
 include("GEBCO/GEBCO.jl")
 include("IBCAO/IBCAO.jl")
 include("CopernicusDEM/CopernicusDEM.jl")
@@ -458,9 +499,11 @@ using .ORCA
 using .WOA
 using .JRA55
 using .GloFAS
+using .GEUS
 using .SoilGrids
 using .OpenLandMap
 using .IBCSO
+using .RTopo
 using .GEBCO
 using .IBCAO
 using .CopernicusDEM
