@@ -39,7 +39,7 @@ ClimaSeaIce = {url = "https://github.com/dkytezab/ClimaSeaIce.jl", rev = "dkzdev
 Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "dkzdev/oceananigans-breeze-main"}
 Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
 NumericalEarth = {path = ".."}
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
+Terrarium = {url = "https://github.com/dkytezab/Terrarium.jl", rev = "dkzdev/oceananigans-breeze-main"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it and it supports Oceananigans 0.119
 
 [compat]
 ArchGDAL = "0.10"
