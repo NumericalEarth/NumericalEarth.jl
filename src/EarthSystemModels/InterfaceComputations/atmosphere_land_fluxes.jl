@@ -421,10 +421,12 @@ land_surface_fluxes(canopy::CanopyInterfaceDiagnostics, interface, Tˡᵃ) =
 """
 $(TYPEDSIGNATURES)
 
-Surface temperature, albedo, and emissivity for outgoing radiation.
+Surface temperature, direct and diffuse albedos, and emissivity for outgoing radiation.
 """
-radiative_surface(interface::AtmosphereInterface, albedo, emissivity) =
-    radiative_surface(interface.temperature, albedo, emissivity)
-radiative_surface(temperature, albedo, emissivity) = (; temperature, albedo, emissivity)
-radiative_surface(temperature::CanopyInterfaceDiagnostics, albedo, emissivity) =
-    (; temperature=temperature.effective, albedo=temperature.effective_albedo, emissivity=1)
+radiative_surface(interface::AtmosphereInterface, direct_albedo, diffuse_albedo, emissivity) =
+    radiative_surface(interface.temperature, direct_albedo, diffuse_albedo, emissivity)
+radiative_surface(temperature, direct_albedo, diffuse_albedo, emissivity) =
+    (; temperature, direct_albedo, diffuse_albedo, emissivity)
+radiative_surface(temperature::CanopyInterfaceDiagnostics, direct_albedo, diffuse_albedo, emissivity) =
+    (; temperature=temperature.effective, direct_albedo=temperature.effective_albedo,
+       diffuse_albedo=temperature.effective_albedo, emissivity=1)
