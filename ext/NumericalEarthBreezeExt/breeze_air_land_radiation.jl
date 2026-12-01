@@ -18,13 +18,13 @@ const GrayBreezeRTM = Breeze.RadiativeTransferModel{<:Number, <:Any, <:Any, Noth
 function NumericalEarth.EarthSystemModels.materialize_earth_system_surface_properties(rtm::BreezeRTM, interfaces)
     land = interfaces.atmosphere_land_interface
     if !isnothing(land)
-        direct_surface = radiative_surface(interfaces, rtm.surface_radiation.direct_surface_albedo,
-                                           rtm.surface_radiation.surface_emissivity)
-        diffuse_surface = radiative_surface(interfaces, rtm.surface_radiation.diffuse_surface_albedo,
-                                            rtm.surface_radiation.surface_emissivity)
-        emissivity = direct_surface.emissivity isa Number ? ConstantField(direct_surface.emissivity) : direct_surface.emissivity
+        properties = radiative_surface(interfaces, rtm.surface_radiation.direct_surface_albedo,
+                                       rtm.surface_radiation.surface_emissivity)
+        diffuse = radiative_surface(interfaces, rtm.surface_radiation.diffuse_surface_albedo,
+                                    rtm.surface_radiation.surface_emissivity)
+        emissivity = properties.emissivity isa Number ? ConstantField(properties.emissivity) : properties.emissivity
         return @set rtm.surface_radiation = Breeze.AtmosphereModels.SurfaceRadiation(
-            direct_surface.temperature, emissivity, direct_surface.albedo, diffuse_surface.albedo)
+            properties.temperature, emissivity, properties.albedo, diffuse.albedo)
     end
 
     !isnothing(rtm.surface_radiation.surface_temperature) && return rtm
