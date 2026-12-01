@@ -48,12 +48,11 @@ jobs:
           Pkg.Registry.update()
       - name: Run the nested gradient test
         timeout-minutes: 150
-        # -O1: the traced Julia methods run once to emit the program, so optimizing them at the default
-        # -O2 only slows the compile
+        # -O0: the traced Julia methods run once to emit the program, so optimizing them only slows the compile
         shell: bash
         run: |
           mkdir -p mlir_dumps
-          julia --project=test/reactant --color=yes --check-bounds=auto -O1 -e '
+          julia --project=test/reactant --color=yes --check-bounds=auto -O0 -e '
               using Pkg
               Pkg.instantiate()
               Pkg.status(["Reactant", "Reactant_jll", "Breeze", "Oceananigans"]; mode = Pkg.PKGMODE_MANIFEST)
