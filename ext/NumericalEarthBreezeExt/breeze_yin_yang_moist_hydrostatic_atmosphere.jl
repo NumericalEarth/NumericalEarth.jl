@@ -67,7 +67,7 @@ using DocStringExtensions: TYPEDEF
 using NumericalEarth.EarthSystemModels.InterfaceComputations: maybe_write!
 
 using NumericalEarth.YinYangRegridding: YinYangRegridder, GlobalRescaling, UniformRedistribution, transfer_flux!,
-                                        interpolate_to_yin_yang!
+                                        interpolate_to_yin_yang!, validation_interval
 
 const MoistHydrostaticAtmosphere = MoistHydrostaticModel
 
@@ -438,7 +438,41 @@ function yin_yang_component_exchanger(atmosphere, exchange_grid, correction)
                           surface_albedo = exchange_column(),
                           downwelling_shortwave = exchange_column(), downwelling_longwave = exchange_column())
 
-    return ComponentExchanger(state, (; regridder, yin_yang, latitude_longitude), nothing)
+    lowest_height = LowestHeightCheck(Oceananigans.Architectures.on_architecture(architecture(exchange_grid),
+                                                                                 fill(convert(eltype(exchange_grid), Inf), 1, 1, 1)), 0)
+
+    return ComponentExchanger(state, (; regridder, yin_yang, latitude_longitude, lowest_height), nothing)
+end
+
+# The lowest height of the exchange over the exchanges whose check has not been read yet
+mutable struct LowestHeightCheck{S}
+    const lowest :: S   # one-element array on the architecture of the exchange grid
+    pending :: Int      # exchanges since the last reading
+end
+
+# The height of the exchange must be positive in every column. Reading its minimum copies from the device,
+# which waits for it. When the validation of the regridder is deferred (`defer_validation!`), the lowest height
+# since the last reading stays on the device and is read once in as many exchanges: the error is then raised
+# up to that many exchanges after the one that failed.
+function check_lowest_height!(check::LowestHeightCheck, regridder, height)
+    interval = validation_interval(regridder)
+
+    if interval == 1
+        lowest = minimum(height)
+    else
+        check.lowest .= min.(check.lowest, minimum(interior(height); dims = (1, 2, 3)))
+        check.pending += 1
+        check.pending < interval && return nothing
+        check.pending = 0
+        lowest = Array(check.lowest)[1]
+        fill!(check.lowest, Inf)
+    end
+
+    lowest > 0 ||
+        throw(DomainError(lowest, "the lowest level of the hydrostatic atmosphere is not above the ground: " *
+                                  "its height must be positive in every column."))
+
+    return nothing
 end
 
 # The height on the exchange grid is filled when the state is first exchanged, before any flux is computed.
@@ -507,11 +541,7 @@ function exchange_lowest_level_state!(exchanger, atmosphere, coupled_model)
 
     height = coupled_model.interfaces.properties.surface_layer_height
     transfer_flux!(height, regridder, yin_yang.height)
-
-    lowest = minimum(height)
-    lowest > 0 ||
-        throw(DomainError(lowest, "the lowest level of the hydrostatic atmosphere is not above the ground: " *
-                                  "its height must be positive in every column."))
+    check_lowest_height!(exchanger.regridder.lowest_height, regridder, height)
 
     exchange_precipitation!(coupled_model.interfaces.atmosphere_land_interface, state, regridder, yin_yang)
     exchange_downwelling_radiation!(exchange_of(atmosphere).radiation, coupled_model, regridder, latitude_longitude)
