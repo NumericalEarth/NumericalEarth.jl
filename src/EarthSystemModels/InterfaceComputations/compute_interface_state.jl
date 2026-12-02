@@ -37,19 +37,26 @@ end
 
 @inline bracketing(xᵃ, xᵇ, iteration, fixed::FixedIterations) = iteration < fixed.iterations
 
+@inline converges_to_tolerance(stop_criteria) = stop_criteria isa ConvergenceStopCriteria
+
 #####
 ##### The solver
 #####
 
+@inline compute_interface_state(interface_formulation, initial_interface_state, atmosphere_state, interior_state,
+                                radiation_state, atmosphere_properties, interior_properties, Δt = 0) =
+    fixed_point_interface_state(interface_formulation, initial_interface_state, atmosphere_state, interior_state,
+                                radiation_state, atmosphere_properties, interior_properties, Δt)
+
 # Iterating condition for the characteristic scales solvers
-@inline function compute_interface_state(interface_formulation,
-                                         initial_interface_state,
-                                         atmosphere_state,
-                                         interior_state,
-                                         radiation_state,
-                                         atmosphere_properties,
-                                         interior_properties,
-                                         Δt = 0)
+@inline function fixed_point_interface_state(interface_formulation,
+                                             initial_interface_state,
+                                             atmosphere_state,
+                                             interior_state,
+                                             radiation_state,
+                                             atmosphere_properties,
+                                             interior_properties,
+                                             Δt)
 
     Ψₐ = atmosphere_state
     Ψᵢ = interior_state
