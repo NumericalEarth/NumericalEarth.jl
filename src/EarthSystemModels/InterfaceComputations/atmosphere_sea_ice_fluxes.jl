@@ -117,7 +117,7 @@ end
     ice_free = ℵˢⁱ == 0
 
     stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
-    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
+    needs_to_converge = converges_to_tolerance(stop_criteria)
 
     if (needs_to_converge && not_water) || ice_free
         Tᶠ = convert_to_kelvin(sea_ice_properties.temperature_units, melting_temperature(sea_ice_properties.liquidus, Sᵒᶜ))
