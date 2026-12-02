@@ -3,7 +3,7 @@ using Reactant
 using Reactant: @trace
 using Enzyme
 using Statistics: mean
-using Oceananigans: Oceananigans, CenterField, interior, set!, prognostic_fields
+using Oceananigans: Oceananigans, CenterField, UpwindBiased, interior, set!, prognostic_fields
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: Bounded, LatitudeLongitudeGrid
 using Oceananigans.TimeSteppers: Clock, time_step!, update_state!
@@ -76,11 +76,14 @@ else
         # A fixed number of acoustic substeps: the adaptive count does not trace. The device clock makes the
         # model time advance through the compiled loop; the exchanger holds every parent snapshot.
         dynamics = CompressibleDynamics(SplitExplicitTimeDiscretization(substeps = 6); base_pressure = 1e5)
-        # Construction fills the exchanger's window and initializes the child from it, each as one `@jit` program
+        # Construction fills the exchanger's window and initializes the child from it, each as one `@jit` program.
+        # Upwind-biased advection on the default WENO's stencils: the gradient of the WENO child does not compile
+        # in the runner's memory. TODO: back to the default once it does.
         @info "Constructing and initializing the nested atmosphere model..."
         construction_time = @elapsed model = @with_stack_size nested_atmosphere_model(parent_atmosphere, child_grid;
                     dynamics, clock = Clock(child_grid), time_indices_in_memory = length(times),
                     relaxation_rate = 1/300, relaxation_width = 4,
+                    momentum_advection = UpwindBiased(order = 9), scalar_advection = UpwindBiased(order = 5),
                     coriolis = nothing, terrain = nothing, parent_condensates = nothing)
         @info "Constructed in $(round(construction_time, digits = 1)) s (peak memory $(peak_memory()))"
 

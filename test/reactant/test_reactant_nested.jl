@@ -1,6 +1,6 @@
 using Test
 using Reactant
-using Oceananigans: Oceananigans, interior, set!
+using Oceananigans: Oceananigans, UpwindBiased, interior, set!
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: Bounded, LatitudeLongitudeGrid
 using Oceananigans.TimeSteppers: time_step!
@@ -34,8 +34,10 @@ include("patches.jl")
     @info "Constructing and initializing the nested atmosphere model..."
     # A fixed number of acoustic substeps: the adaptive count does not trace.
     dynamics = CompressibleDynamics(SplitExplicitTimeDiscretization(substeps = 3); base_pressure = 1e5)
+    # Upwind-biased advection, as in the gradient test
     construction_time = @elapsed model = @with_stack_size nested_atmosphere_model(parent, child_grid; dynamics,
                 relaxation_rate = 1/300, relaxation_width = 3,
+                momentum_advection = UpwindBiased(order = 9), scalar_advection = UpwindBiased(order = 5),
                 coriolis = nothing, terrain = nothing, parent_condensates = nothing)
 
     @info "Constructed in $(round(construction_time, digits=1)) s (peak memory $(peak_memory()))"
