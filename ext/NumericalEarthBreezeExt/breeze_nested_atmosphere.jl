@@ -47,7 +47,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, geographic
 using Oceananigans.TurbulenceClosures: closure_required_tracers
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: KernelParameters
+using Oceananigans.Utils: ExplicitTimeDiscretization, KernelParameters
 using Oceananigans.Simulations: Callback
 
 using GPUArraysCore: @allowscalar
@@ -154,6 +154,9 @@ function relax_boundary_strips!(model, strips)
     return nothing
 end
 
+# `Relaxation` has a trailing time discretization field since CliMA/Oceananigans.jl#6548 (Oceananigans 0.119).
+relaxation_time_discretization() = fieldcount(Relaxation) == 7 ? (ExplicitTimeDiscretization(),) : ()
+
 # Lateral boundary relaxation toward the strips' derived prognostics, applied over each strip's region by a
 # tendency callback. Momentum and energy relax the specific state weighted by the child's own coupling
 # density; moisture relaxes its density.
@@ -167,7 +170,8 @@ function boundary_relaxation(child, prognostic, rate, mask, width)
     fts_target(target::VectorComponent) = target
 
     relaxation(field, target) = Relaxation(rate, field, mask, fts_target(target),
-                                           Oceananigans.instantiated_location(field), nothing)
+                                           Oceananigans.instantiated_location(field), nothing,
+                                           relaxation_time_discretization()...)
     specific(name, field, target) = SpecificForcing(relaxation(field, target), ρᵈ,
                                                     Oceananigans.instantiated_location(child_fields[name]))
 
