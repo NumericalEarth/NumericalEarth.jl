@@ -4,7 +4,7 @@
 ##### rotation axis and whose x-axis crosses the equator at longitude 0.
 #####
 
-struct RegionGeometry{A, V, F, B}
+struct RegionGeometry{A, V, F, B, W, S}
     area :: A         # owned area of each cell (m²): the cell area times its owned fraction
     radial :: V       # (x, y, z) components of the radial unit vector at (Center, Center)
     east :: V         # (x, y, z) components of the region's x-direction unit vector at (Center, Center)
@@ -15,8 +15,13 @@ struct RegionGeometry{A, V, F, B}
     y_face_north :: F # the y-direction unit vector at (Center, Face), or `nothing`
     x_face_area :: B  # owned area at (Face, Center): the mean of the two adjacent cells', or `nothing`
     y_face_area :: B  # owned area at (Center, Face): the mean of the two adjacent cells', or `nothing`
-    workspace :: A    # integrands, summed pairwise
+    workspaces :: W   # integrands of the integrals of one measurement, each summed pairwise
+    integrals :: S    # the integrals: one-element arrays on the architecture of the region (`integrate!`)
+    total_area :: A   # Σ area, a one-element array on the architecture of the region
 end
+
+# The integrals of one measurement: 6 for the force and torque of a vector at cell centers, 12 for a C-grid pair
+integral_count(face_vectors) = face_vectors ? 12 : 6
 
 geometry_fields(geometry::RegionGeometry) = map(name -> getfield(geometry, name), fieldnames(RegionGeometry))
 
@@ -85,8 +90,12 @@ function RegionGeometry(grid, owned_fraction; face_vectors=false)
         x_face_east = x_face_north = y_face_east = y_face_north = x_face_area = y_face_area = nothing
     end
 
+    count = integral_count(face_vectors)
+    workspaces = ntuple(n -> zero(area), count)
+    integrals = ntuple(n -> zeros(FT, 1, 1, 1), count)
+
     geometry = RegionGeometry(area, radial, east, north, x_face_east, x_face_north, y_face_east, y_face_north,
-                              x_face_area, y_face_area, zero(area))
+                              x_face_area, y_face_area, workspaces, integrals, zeros(FT, 1, 1, 1))
     update_face_areas!(geometry)
 
     return geometry

@@ -137,15 +137,21 @@ end
 fill_vector_halos!(components::Tuple{LatitudeLongitudeField, LatitudeLongitudeField}, locations) = foreach(fill_halo_regions!, components)
 fill_vector_halos!(components::Tuple{YinYangField, YinYangField}, locations) = locations == staggered_pair ? fill_halo_regions!(components) : nothing
 
-# The force and torque of `components`, measured where they live, and their Cartesian form at cell centers
-# in the scratch of their grid
+# Write the Cartesian form of `components` at cell centers into `cartesian`, the scratch of their grid, and
+# leave the integrals of their force and torque, measured where they live, in the geometries of their grid.
+# Returns `(geometries, layout)`, which is what `net_force_and_torque` reads them with.
 function measure_force_and_torque!(cartesian, regridder, components)
     geometries = region_geometries(regridder, first(components))
     locations = vector_locations(regridder, components)
     horizontal_to_cartesian!(cartesian, regridder, components)
-    return locations == staggered_pair ? staggered_force_and_torque(geometries, components) :
-                                         force_and_torque(geometries, cartesian)
+    layout = locations == staggered_pair ? integrate_staggered_force_and_torque!(geometries, components) :
+                                           integrate_force_and_torque!(geometries, first(components).grid, cartesian)
+    return geometries, layout
 end
+
+# Without a correction the force and torque of the source are not needed
+measure_target!(cartesian, regridder, components, ::Nothing) = horizontal_to_cartesian!(cartesian, regridder, components)
+measure_target!(cartesian, regridder, components, correction) = measure_force_and_torque!(cartesian, regridder, components)
 
 """
 $(SIGNATURES)
@@ -160,7 +166,8 @@ reductions on a Yin-Yang grid, and an approximation of the area owned at a face.
 """
 function surface_force_and_torque(regridder::YinYangRegridder, components::Tuple)
     cartesian = cartesian_scratch(regridder, first(components))
-    return measure_force_and_torque!(cartesian, regridder, components)
+    geometries, layout = measure_force_and_torque!(cartesian, regridder, components)
+    return net_force_and_torque(host_integrals(geometries), layout)
 end
 
 validate_vector_correction(correction) = nothing
@@ -178,7 +185,9 @@ function regrid_vector!(destination, regridder, source, operator, correction)
     grid = first(destination).grid
     geometries = region_geometries(regridder, first(destination))
 
-    target = measure_force_and_torque!(source_cartesian, regridder, source)
+    corrections = regridder.corrections
+
+    target = measure_target!(source_cartesian, regridder, source, correction)
 
     for d in 1:3
         regrid_interior!(cartesian[d], regridder, source_cartesian[d], operator)
@@ -188,13 +197,13 @@ function regrid_vector!(destination, regridder, source, operator, correction)
 
     if locations == centered_pair
         shift_operator = rigid_shift_operator(regridder, first(destination))
-        correct_force_and_torque!(cartesian, grid, geometries, shift_operator, target, correction)
+        correct_force_and_torque!(cartesian, corrections, grid, geometries, shift_operator, target, correction)
         cartesian_to_horizontal!(destination, regridder, cartesian)
     else
         # The correction acts on the components that are applied: at the faces, after the conversion
         cartesian_to_horizontal!(destination, regridder, cartesian)
         shift_operator = regridder.rigid_shift_operators.yin_yang_staggered
-        correct_staggered_force_and_torque!(destination, geometries, shift_operator, target, correction)
+        correct_staggered_force_and_torque!(destination, corrections, geometries, shift_operator, target, correction)
         isnothing(correction) || fill_vector_halos!(destination, locations)
     end
 

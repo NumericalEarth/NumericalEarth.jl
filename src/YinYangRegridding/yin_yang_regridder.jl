@@ -14,7 +14,7 @@ to be loaded.
 """
 function cell_intersection_areas end
 
-struct YinYangRegridder{G, L, C, I, Y, E, S, M, N}
+struct YinYangRegridder{G, L, C, I, Y, E, S, M, N, D, V}
     yin_yang_grid :: G
     latitude_longitude_grid :: L
     to_latitude_longitude :: C       # area-weighted tables (Yin, Yang) → latitude-longitude, or `nothing`
@@ -25,6 +25,8 @@ struct YinYangRegridder{G, L, C, I, Y, E, S, M, N}
     scratch :: S                     # Cartesian vector components on both grids
     rigid_shift_operators :: M       # 6 × 6 matrices of the force and torque of a rigid shift, per representation
     grid_signatures :: N             # the geometry the tables were built for
+    corrections :: D                 # the shift, factor and rigid shift of the corrections: small arrays on the architecture
+    validation :: V                  # what the checks of `GlobalRescaling` found, and when it is read: `DeferredValidation`
 end
 
 function Base.summary(regridder::YinYangRegridder)
@@ -120,16 +122,29 @@ function YinYangRegridder(yin_yang_grid::YinYangGrid, latitude_longitude_grid::L
     scratch = (yin_yang = cartesian_fields(yin_yang_grid),
                latitude_longitude = cartesian_fields(latitude_longitude_grid))
 
+    # The total areas are summed where the fields are, by the reduction that sums their integrals
+    yin_yang_geometry = move_to_architecture(arch, yin_yang_geometry)
+    latitude_longitude_geometry = move_to_architecture(arch, latitude_longitude_geometry)
+    foreach(integrate_total_area!, yin_yang_geometry)
+    foreach(integrate_total_area!, latitude_longitude_geometry)
+
+    corrections = (shift = on_architecture(arch, zeros(Float64, 1, 1, 1)),
+                   rescaling = on_architecture(arch, fill((1.0, no_violation), 1, 1, 1)),
+                   rigid_shift = on_architecture(arch, zeros(FT, 6)),
+                   zero_bits = on_architecture(arch, zeros(UInt64, 1)))
+
     return YinYangRegridder(yin_yang_grid,
                             latitude_longitude_grid,
                             move_to_architecture(arch, to_latitude_longitude),
                             move_to_architecture(arch, to_yin_yang),
                             move_to_architecture(arch, interpolation),
-                            move_to_architecture(arch, yin_yang_geometry),
-                            move_to_architecture(arch, latitude_longitude_geometry),
+                            yin_yang_geometry,
+                            latitude_longitude_geometry,
                             scratch,
                             rigid_shift_operators,
-                            grid_signatures)
+                            grid_signatures,
+                            corrections,
+                            DeferredValidation(arch))
 end
 
 # Float64 CPU copies of the grids of a regridder (see `YinYangRegridder`)

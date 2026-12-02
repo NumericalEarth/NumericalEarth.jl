@@ -29,17 +29,22 @@ end
 # that weights with a fraction in halo cells therefore clamps it where it reads it: the net fluxes of a Breeze
 # atmosphere do (`bounded_fraction` in `NumericalEarthBreezeExt`), and the radiation mosaic and the blended
 # skin temperature read the interior only.
+#
+# The range stays on the architecture of the field (`interior_bounds`), where the clamp reads it.
 function fill_bounded_halos!(field, regridder)
     fill_halo_regions!(field)
-    regions = eachindex(region_geometries(regridder, field))
-    lowest = minimum(r -> minimum(regional_interior(field, r)), regions)
-    highest = maximum(r -> maximum(regional_interior(field, r)), regions)
-    for r in regions
+    geometries = region_geometries(regridder, field)
+    bounds = interior_bounds(field, geometries)
+    for r in eachindex(geometries)
         data = parent(getregion(field, r))
-        data .= clamp.(data, lowest, highest)
+        data .= clamp_within.(data, bounds...)
     end
     return nothing
 end
+
+# Clamp to the range of one region, or of both
+@inline clamp_within(x, b) = clamp(x, b[1], b[2])
+@inline clamp_within(x, b₁, b₂) = clamp(x, min(b₁[1], b₂[1]), max(b₁[2], b₂[2]))
 
 """
 $(SIGNATURES)
@@ -113,7 +118,8 @@ seam between the panels is not conserved.
 
 - `nothing`: no correction. The integral differs by the conservation residual of the averages.
 - `GlobalRescaling()`: one multiplicative factor, for finite, non-negative scalars. A source with negative,
-  NaN or infinite values is an error, raised before `destination` is written.
+  NaN or infinite values is an error, raised before `destination` is written; `defer_validation!` raises
+  it later instead, so that no transfer waits for the device.
 - `UniformRedistribution()`: a uniform additive shift, for scalars of either sign and for vectors, whose
   net force and net torque are both closed. For a C-grid pair they are measured and closed at the faces,
   after the conversion from the centers; see `surface_force_and_torque`.

@@ -24,10 +24,11 @@ module YinYangRegridding
 
 export YinYangRegridder, interpolate_to_yin_yang!, transfer_flux!,
        GlobalRescaling, UniformRedistribution,
-       surface_integral, surface_force_and_torque
+       surface_integral, surface_force_and_torque,
+       defer_validation!, check_validation!
 
 using Oceananigans: Oceananigans, instantiated_location
-using Oceananigans.Architectures: CPU, architecture, on_architecture
+using Oceananigans.Architectures: CPU, architecture, on_architecture, device
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field, interior
 using Oceananigans.Grids: Center, Face, Periodic, LatitudeLongitudeGrid, topology, λnode, φnode, λnodes, φnodes, halo_size
@@ -37,8 +38,9 @@ using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
 using Oceananigans.Utils: getregion, launch!
 
 using Adapt: Adapt, adapt
+using GPUArraysCore: AbstractGPUArray
 using KernelAbstractions: @kernel, @index
-using StaticArrays: SVector, SMatrix
+using StaticArrays: SVector, SMatrix, lu
 
 using ..NumericalEarth: SIGNATURES
 
