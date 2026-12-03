@@ -44,8 +44,6 @@ EarthSystemModels.intercepted_snowfall(::FreezingLimitedOceanTemperature) = Zero
 EarthSystemModels.reference_density(::FreezingLimitedOceanTemperature) = 0
 EarthSystemModels.heat_capacity(::FreezingLimitedOceanTemperature) = 0
 Oceananigans.TimeSteppers.time_step!(::FreezingLimitedOceanTemperature, Δt) = nothing
-
-# No clock to reset: `reset_clock!(::EarthSystemModel)` visits every component.
 Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothing
 
 # FreezingLimitedOceanTemperature handles temperature limiting in compute_sea_ice_ocean_fluxes!
