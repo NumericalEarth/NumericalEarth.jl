@@ -181,3 +181,28 @@ end
         @test ocean.model.clock.iteration == 0
     end
 end
+
+@testset "reset! rewinds prescribed forcing windows and the ocean Simulation" begin
+    for arch in test_architectures
+        grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1e6), y=(0, 1e6), z=(-10, 0))
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+        ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing,
+                                 closure=nothing, free_surface)
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        coupled_model = EarthSystemModel(radiation, atmosphere, nothing, nothing, ocean)
+
+        # Step past two monthly records so both two-record windows slide forward.
+        for n = 1:70
+            time_step!(coupled_model, 86400)
+        end
+        @test atmosphere.velocities.u.backend.start > 1
+        @test radiation.downwelling_shortwave.backend.start > 1
+
+        Oceananigans.TimeSteppers.reset!(coupled_model)
+        @test coupled_model.clock.time == 0
+        @test atmosphere.velocities.u.backend.start == 1
+        @test radiation.downwelling_shortwave.backend.start == 1
+        @test !ocean.initialized
+    end
+end
