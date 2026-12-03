@@ -34,7 +34,11 @@ criteria. Select it by passing it as the `solver_stop_criteria` of `SimilarityTh
 
 At each `u★`, an interface with a sea-ice `SkinTemperature` or with a massless `EnergyBalanceTemperature` over
 land has the temperature that closes its surface energy budget, and an interface with a `BulkTemperature` has
-that temperature. Interfaces with any other state are solved by fixed-point iteration, with the same stop criteria.
+that temperature. Interfaces with any other state, such as a prognostic skin or a `CanopyInterface`, are solved
+by fixed-point iteration, with the same stop criteria.
+
+A massless `EnergyBalanceTemperature` over land is solved by this search whatever the stop criteria of its
+`SimilarityTheoryFluxes`, because the fixed point does not close its energy budget in calm air.
 
 Example
 ========
@@ -402,7 +406,10 @@ end
 ##### Interfaces solved by the root search
 #####
 
-@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:RootSolvedFluxes},
+# A massless land skin is diagnosed by the root search whatever the stop criteria of its similarity fluxes, which
+# stop every search. Other flux formulations keep the fixed point, as does a skin with a heat capacity, which is
+# prognostic and held fixed.
+@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:SimilarityTheoryFluxes},
                              Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
     friction_velocity_root_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
 

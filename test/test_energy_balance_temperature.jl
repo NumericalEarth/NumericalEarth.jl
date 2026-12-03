@@ -4,7 +4,10 @@ using Oceananigans
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     SoilSkinTemperature, BulkTemperature, FractionalHumidity, CanopyInterface, SoilConductiveFlux,
     SimilarityTheoryFluxes, MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
-    ConvectiveGustiness, CanopyConductanceHumidity
+    ConvectiveGustiness, CanopyConductanceHumidity,
+    compute_interface_temperature,
+    AirLandInterfaceState, InterfaceFluxScales, InterfaceVelocities
+using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
 # Skin temperature, turbulent flux sum, and conductive flux Λᵍʳⁿᵈ(Tˡᵃ − Tᵍʳⁿᵈ) over a 300 K slab with Λᵍʳⁿᵈ = 1.5 / 0.05.
@@ -36,6 +39,17 @@ end
         T, F, G = skin_column(CPU(), SoilSkinTemperature(FT(1.5), FT(0.05)), FT)
         @test T isa FT
         @test F ≈ G rtol=1e-3
+
+        # The Newton step a massless skin takes inside the fixed point.
+        Ψⁱⁿ = AirLandInterfaceState(InterfaceFluxScales(FT(0.3), FT(0.1), FT(-2e-4)), InterfaceVelocities(FT(0), FT(0)),
+                                   FT(300), FT(8e-3))
+        Ψₐ = (T=FT(290), p=FT(1e5), q=FT(6e-3), z=FT(10))
+        Ψˡᵃ = (T=FT(300), 𝒮=FT(0.6))
+        Ψᵣ = (σ=FT(0), α=FT(0), ϵ=FT(0), ℐꜜˢʷ=FT(0), ℐꜜˡʷ=FT(0))
+        ℙⁱⁿ = (; state = (; specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency=FT(1))))
+        ℙₐ = (thermodynamics_parameters=AtmosphereThermodynamicsParameters(FT), gravitational_acceleration=FT(9.81))
+        skin = SoilSkinTemperature(FT(1.5), FT(0.05))
+        @test @inferred(compute_interface_temperature(skin, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, (;))) isa FT
     end
 end
 
