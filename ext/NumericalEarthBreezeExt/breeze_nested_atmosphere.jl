@@ -155,12 +155,20 @@ function relax_boundary_strips!(model, strips)
 end
 
 # `Relaxation` has a trailing time discretization field since CliMA/Oceananigans.jl#6548 (Oceananigans 0.119).
-relaxation_time_discretization() = fieldcount(Relaxation) == 7 ? (ExplicitTimeDiscretization(),) : ()
+time_discretization_argument(time_discretization) = fieldcount(Relaxation) == 7 ? (time_discretization,) : ()
+
+# The lateral boundary relaxation is explicit. An implicit one hands its decay to the vertical tridiagonal
+# solve, which sees neither the tendency callback of `boundary_relaxation` nor through a `SpecificForcing`,
+# so the decay would be dropped and only the pull toward the target would remain.
+validate_relaxation_time_discretization(::ExplicitTimeDiscretization) = nothing
+validate_relaxation_time_discretization(time_discretization) =
+    throw(ArgumentError("relaxation_time_discretization must be ExplicitTimeDiscretization(), got " *
+                        "$(time_discretization): the lateral boundary relaxation is not integrated implicitly yet."))
 
 # Lateral boundary relaxation toward the strips' derived prognostics, applied over each strip's region by a
 # tendency callback. Momentum and energy relax the specific state weighted by the child's own coupling
 # density; moisture relaxes its density.
-function boundary_relaxation(child, prognostic, rate, mask, width)
+function boundary_relaxation(child, prognostic, rate, mask, width, time_discretization)
     child_fields = Oceananigans.prognostic_fields(child)
     moisture_name = moisture_prognostic_name(child.microphysics)
     ρᵈ = continuity_density(child.dynamics)
@@ -171,7 +179,7 @@ function boundary_relaxation(child, prognostic, rate, mask, width)
 
     relaxation(field, target) = Relaxation(rate, field, mask, fts_target(target),
                                            Oceananigans.instantiated_location(field), nothing,
-                                           relaxation_time_discretization()...)
+                                           time_discretization_argument(time_discretization)...)
     specific(name, field, target) = SpecificForcing(relaxation(field, target), ρᵈ,
                                                     Oceananigans.instantiated_location(child_fields[name]))
 
@@ -310,6 +318,9 @@ interpolate that side's strip, and the lateral boundary relaxation acts only on 
 relaxation zone, through a tendency callback the `NestedModel` adds to the child's at every time step.
 `parent_condensates` is then keyed by side.
 
+`relaxation_time_discretization` is the time discretization of the lateral boundary relaxation. Only
+`ExplicitTimeDiscretization()`, the default, is supported.
+
 Liquid/ice inputs to the combine default to the parent's hydrometeors — total liquid `qᶜˡ + qʳ`
 (cloud liquid + rain) and total ice `qᶜⁱ + qˢ` (cloud ice + snow) — but may be supplied from any
 source via `parent_condensates`, a `NamedTuple` with `qᶜˡ`/`qʳ`/`qᶜⁱ`/`qˢ` entries. Any missing or
@@ -351,6 +362,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     relaxation_rate = nothing,
     relaxation_width = default_relaxation_width,
     relaxation_mask = boundary_relaxation_mask(child_grid, relaxation_width),
+    relaxation_time_discretization = ExplicitTimeDiscretization(),
     sides = (:west, :east, :south, :north),
     thermodynamic_constants = ThermodynamicConstants(eltype(child_grid)),
     base_pressure = nothing,
@@ -377,6 +389,8 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     forcing = NamedTuple(),
     time_indices_in_memory = resident_time_indices(parent_atmosphere),
     kw...)
+
+    validate_relaxation_time_discretization(relaxation_time_discretization)
 
     if !isnothing(terrain)
         blend_width = something(terrain_blend_width, default_terrain_blend_width(child_grid, terrain_blend_length))
@@ -441,7 +455,8 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     # specific form would gain a `θ Δρᵈ / ρᵈ` cross-term and the density-weighted form would be unbiased.
     # The wrap is explicit and keyed by the density-weighted prognostic rather than left to Breeze's
     # specific-key dispatch, so a caller's own `θ`/`u`/`v` forcing combines with the relaxation instead
-    # of replacing it in the `merge` below.
+    # of replacing it in the `merge` below. `parent_forcings` builds its `Relaxation`s with the keyword
+    # constructor, whose time discretization is explicit, the one `relaxation_time_discretization` allowed.
     relax_mask = relaxation_mask isa Number ? Returns(relaxation_mask) : relaxation_mask
     boundary_parent = parent_atmosphere isa BoundaryPrescribedComponent
     relax = if isnothing(relaxation_rate) || boundary_parent
@@ -467,7 +482,8 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
         kw...)
 
     child_callbacks = isnothing(relaxation_rate) || !boundary_parent ? () :
-                      (boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width),)
+                      (boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width,
+                                          relaxation_time_discretization),)
 
     return NestedModel(parent_atmosphere, child, exchanger, child_callbacks)
 end
