@@ -1,5 +1,6 @@
 using KernelAbstractions: @kernel, @index
 using Oceananigans: initialize!
+using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: architecture, on_architecture, CPU
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.Units: Time
@@ -19,12 +20,11 @@ using ..EarthSystemModels: reference_density,
 ##### Container for organizing information related to fluxes
 #####
 
-mutable struct AtmosphereInterface{J, F, ST, SQ, P}
+mutable struct AtmosphereInterface{J, ST, SQ, F}
     fluxes :: J
-    flux_formulation :: F
     temperature :: ST
     specific_humidity :: SQ
-    properties :: P
+    formulation :: F
 end
 
 """
@@ -206,20 +206,69 @@ Base.show(io::IO, crf::ComponentInterfaces) = print(io, summary(crf))
 # closures it differs from `land.temperature`. With both land and ocean interfaces the
 # surface partition's blended temperature wins; otherwise the land interface, then the
 # atmosphere-ocean interface; `nothing` when the atmosphere touches neither.
-EarthSystemModels.surface_temperature(interface::AtmosphereInterface) = interface.temperature
+# A `CanopyInterface` interface holds several diagnostic temperatures; the atmosphere-facing
+# one is the canopy-air node.
+@inline interface_node_temperature(t) = t
+@inline interface_node_temperature(t::CanopyInterfaceDiagnostics) = t.interface
+EarthSystemModels.surface_temperature(interface::AtmosphereInterface) =
+    interface_node_temperature(interface.temperature)
 
 function EarthSystemModels.surface_temperature(interfaces::ComponentInterfaces)
-    Tₛ = interfaces.surface_partition.surface_temperature
-    isnothing(Tₛ) || return Tₛ
+    Tⁱⁿ = interfaces.surface_partition.surface_temperature
+    isnothing(Tⁱⁿ) || return Tⁱⁿ
     return EarthSystemModels.surface_temperature(interfaces.atmosphere_land_interface,
                                                  interfaces.atmosphere_ocean_interface)
 end
 
 EarthSystemModels.surface_temperature(land_interface::AtmosphereInterface, ocean_interface) =
-    land_interface.temperature
+    interface_node_temperature(land_interface.temperature)
 EarthSystemModels.surface_temperature(::Nothing, ocean_interface::AtmosphereInterface) =
     ocean_interface.temperature
 EarthSystemModels.surface_temperature(::Nothing, ::Nothing) = nothing
+
+# The land's radiating surface, blended with the ocean's where the surface partition shares a cell.
+# Emissivity and albedos are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.
+function radiative_surface(interfaces::ComponentInterfaces, direct_albedo, diffuse_albedo, emissivity)
+    land = radiative_surface(interfaces.atmosphere_land_interface, direct_albedo, diffuse_albedo, emissivity)
+    isnothing(interfaces.atmosphere_ocean_interface) && return land
+    ocean = radiative_surface(interfaces.atmosphere_ocean_interface, direct_albedo, diffuse_albedo, emissivity)
+
+    grid = interfaces.exchanger.grid
+    ℵᵒᶜ = interfaces.surface_partition.ocean_fraction
+    ocean_units = interfaces.ocean_properties.temperature_units
+
+    temperature = KernelFunctionOperation{Center, Center, Nothing}(radiative_temperature, grid, ℵᵒᶜ,
+                                                                   land.temperature, land.emissivity,
+                                                                   ocean.temperature, ocean_units, ocean.emissivity)
+
+    return (; temperature,
+              direct_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.direct_albedo, ocean.direct_albedo),
+              diffuse_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.diffuse_albedo, ocean.diffuse_albedo),
+              emissivity = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.emissivity, ocean.emissivity))
+end
+
+@inline function area_mean(i, j, k, grid, ocean_fraction, land_value, ocean_value)
+    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
+    return (1 - ℵᵒᶜ) * state2dindex(land_value, i, j) + ℵᵒᶜ * state2dindex(ocean_value, i, j)
+end
+
+@inline function radiative_temperature(i, j, k, grid, ocean_fraction, land_temperature, land_emissivity,
+                                       ocean_temperature, ocean_units, ocean_emissivity)
+    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
+    Tˡᵃ = state2dindex(land_temperature, i, j)
+    ϵˡᵃ = state2dindex(land_emissivity, i, j)
+    Tᵒᶜ = convert_to_kelvin(ocean_units, state2dindex(ocean_temperature, i, j))
+    ϵᵒᶜ = state2dindex(ocean_emissivity, i, j)
+    ϵ = (1 - ℵᵒᶜ) * ϵˡᵃ + ℵᵒᶜ * ϵᵒᶜ
+    return sqrt(sqrt(((1 - ℵᵒᶜ) * ϵˡᵃ * Tˡᵃ^4 + ℵᵒᶜ * ϵᵒᶜ * Tᵒᶜ^4) / ϵ))
+end
+
+ground_conductance(interface::AtmosphereInterface) = ground_conductance(temperature_formulation(interface.formulation.state))
+
+land_state_accessors(interface::AtmosphereInterface) = land_state_accessors(interface.formulation)
+
+validate_zero_plane_displacement(interface::AtmosphereInterface, zᵃᵗ) =
+    validate_zero_plane_displacement(interface.formulation.turbulent_fluxes, zᵃᵗ)
 
 #####
 ##### Atmosphere-Ocean Interface
@@ -239,15 +288,14 @@ function atmosphere_ocean_interface(grid,
 
     ao_fluxes = AtmosphereSurfaceFluxes(grid)
 
-    ao_properties = InterfaceProperties(specific_humidity_formulation,
-                                        temperature_formulation,
-                                        velocity_formulation)
+    formulation = InterfaceFormulation(ao_flux_formulation,
+                                       (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
+                                       velocity_formulation)
 
     interface_temperature = Field{Center, Center, Nothing}(grid)
     interface_specific_humidity = Field{Center, Center, Nothing}(grid)
 
-    return AtmosphereInterface(ao_fluxes, ao_flux_formulation, interface_temperature,
-                               interface_specific_humidity, ao_properties)
+    return AtmosphereInterface(ao_fluxes, interface_temperature, interface_specific_humidity, formulation)
 end
 
 #####
@@ -263,16 +311,14 @@ function atmosphere_sea_ice_interface(grid,
                                       sea_ice,
                                       ai_flux_formulation,
                                       temperature_formulation,
-                                      velocity_formulation)
+                                      velocity_formulation,
+                                      specific_humidity_formulation)
 
     fluxes = AtmosphereSurfaceFluxes(grid)
 
-    phase = AtmosphericThermodynamics.Ice()
-    specific_humidity_formulation = ImpureSaturationSpecificHumidity(phase)
-
-    properties = InterfaceProperties(specific_humidity_formulation,
-                                     temperature_formulation,
-                                     velocity_formulation)
+    formulation = InterfaceFormulation(ai_flux_formulation,
+                                       (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
+                                       velocity_formulation)
 
     snow_thermo = sea_ice.model.snow_thermodynamics
     interface_temperature = if isnothing(snow_thermo)
@@ -283,8 +329,7 @@ function atmosphere_sea_ice_interface(grid,
 
     interface_specific_humidity = Field{Center, Center, Nothing}(grid)
 
-    return AtmosphereInterface(fluxes, ai_flux_formulation, interface_temperature,
-                               interface_specific_humidity, properties)
+    return AtmosphereInterface(fluxes, interface_temperature, interface_specific_humidity, formulation)
 end
 
 #####
@@ -354,7 +399,7 @@ function default_ao_specific_humidity(ocean)
 end
 
 """
-    ComponentInterfaces(atmosphere, ocean, sea_ice=nothing; kwargs...)
+$(SIGNATURES)
 
 Construct component interfaces for atmosphere-ocean-sea ice coupling.
 
@@ -376,6 +421,9 @@ Keyword Arguments
    `InteriorDiffusivity()` assessed from the ocean turbulence closure.
 - `atmosphere_ocean_interface_specific_humidity`: specific humidity formulation. Default: `default_ao_specific_humidity(ocean)`.
 - `atmosphere_sea_ice_interface_temperature`: temperature formulation for atmosphere-sea ice interface. Default: `default_ai_temperature(sea_ice)`.
+- `atmosphere_sea_ice_interface_specific_humidity`: specific humidity formulation for atmosphere-sea ice interface.
+   Default: `ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice())`.
+- `atmosphere_land_interface_state`: a coupled canopy formulation or a named tuple of temperature and humidity formulations.
 - `ocean_fraction`: fraction of each exchange-grid cell covered by ocean (anything `set!` accepts:
    a `Field`, function, or number), forming the [`SurfacePartition`](@ref) that weights the
    atmosphere's net surface fluxes. Required when the model has both land and ocean interfaces;
@@ -403,14 +451,13 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                              atmosphere_ocean_interface_specific_humidity = default_ao_specific_humidity(ocean),
                              atmosphere_sea_ice_interface_temperature = default_ai_temperature(sea_ice),
                              atmosphere_sea_ice_velocity_difference = RelativeVelocity(),
-                             atmosphere_land_interface_temperature = BulkTemperature(),
+                             atmosphere_sea_ice_interface_specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice()),
                              atmosphere_land_velocity_difference = RelativeVelocity(),
-                             atmosphere_land_interface_specific_humidity = default_al_specific_humidity(land),
+                             atmosphere_land_interface_state = default_al_interface_state(land),
                              atmosphere_land_interface = atmosphere_land_interface(exchange_grid, atmosphere, land;
                                                                                    fluxes              = atmosphere_land_fluxes,
-                                                                                   temperature         = atmosphere_land_interface_temperature,
-                                                                                   velocity_difference = atmosphere_land_velocity_difference,
-                                                                                   specific_humidity   = atmosphere_land_interface_specific_humidity),
+                                                                                   state               = atmosphere_land_interface_state,
+                                                                                   velocity_difference = atmosphere_land_velocity_difference),
                              ocean_fraction = nothing,
                              ocean_reference_density = reference_density(ocean),
                              ocean_heat_capacity = heat_capacity(ocean),
@@ -468,21 +515,24 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                                 sea_ice,
                                                 atmosphere_sea_ice_fluxes,
                                                 atmosphere_sea_ice_interface_temperature,
-                                                atmosphere_sea_ice_velocity_difference)
+                                                atmosphere_sea_ice_velocity_difference,
+                                                atmosphere_sea_ice_interface_specific_humidity)
 
     # `atmosphere_land_interface` is either user-supplied or built from the four
     # sibling kwargs above by the same-named keyword default.
-    al_interface = atmosphere_land_interface
 
-    surface_partition = SurfacePartition(exchange_grid, atmosphere, ocean_fraction, ao_interface, al_interface)
+    surface_partition = SurfacePartition(exchange_grid, atmosphere, ocean_fraction, ao_interface, atmosphere_land_interface)
 
     # Total interface fluxes
     total_fluxes = (ocean      = net_fluxes(ocean),
                     sea_ice    = net_fluxes(sea_ice),
                     atmosphere = net_fluxes(atmosphere))
 
+    land_accessors = isnothing(atmosphere_land_interface) ? (;) : land_state_accessors(atmosphere_land_interface)
+
     exchanger = StateExchanger(exchange_grid, radiation, atmosphere, land, ocean, sea_ice;
-                               atmosphere_correction = exchanger_correction)
+                               atmosphere_correction = exchanger_correction,
+                               land_accessors)
 
     # The surface-layer (MOST reference) height is fixed by the atmosphere grid, so
     # build it once here rather than per coupled step. Scalar for prescribed
@@ -491,8 +541,8 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
     # refreshed every step in the flux builders.
     zᵃᵗ = surface_layer_height(atmosphere, exchange_grid)
 
-    for interface in (ao_interface, ai_interface, al_interface)
-        isnothing(interface) || validate_zero_plane_displacement(interface.flux_formulation, zᵃᵗ)
+    for interface in (ao_interface, ai_interface, atmosphere_land_interface)
+        isnothing(interface) || validate_zero_plane_displacement(interface, zᵃᵗ)
     end
 
     properties = merge((; gravitational_acceleration, surface_layer_height = zᵃᵗ),
@@ -501,7 +551,7 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
     return ComponentInterfaces(ao_interface,
                                ai_interface,
                                io_interface,
-                               al_interface,
+                               atmosphere_land_interface,
                                atmosphere_properties,
                                ocean_properties,
                                sea_ice_properties,
@@ -511,12 +561,8 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                surface_partition)
 end
 
-# Default land surface humidity formulation: bulk (saturated where wet, dry
-# otherwise). The binary saturation is read from `saturation` per cell
-# by the flux kernel and threaded through the iteration's `S` slot.
-default_al_specific_humidity(::Nothing) = nothing
-default_al_specific_humidity(land) =
-    BulkHumidity(AtmosphericThermodynamics.Liquid())
+default_al_interface_state(land) = (temperature = BulkTemperature(),
+                                    specific_humidity = BulkHumidity(AtmosphericThermodynamics.Liquid()))
 
 # Default atmosphere--land flux formulation. Aerodynamic roughness lengths and the
 # zero-plane displacement are properties of the flux closure, not the land model:
@@ -535,11 +581,3 @@ function default_atmosphere_land_fluxes(land, FT; solver_stop_criteria = nothing
                                    water_vapor_roughness_length = convert(FT, 0.01),
                                    solver_stop_criteria)
 end
-
-#####
-##### Chekpointing (not needed for ComponentInterfaces)
-#####
-
-Oceananigans.prognostic_state(::ComponentInterfaces) = nothing
-Oceananigans.restore_prognostic_state!(ci::ComponentInterfaces, state) = ci
-Oceananigans.restore_prognostic_state!(ci::ComponentInterfaces, ::Nothing) = ci

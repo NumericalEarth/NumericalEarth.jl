@@ -5,10 +5,22 @@ MPI.Init()
 
 using CFTime
 using Dates
-using NumericalEarth.DataWrangling: metadata_path
+using NumericalEarth.DataWrangling: metadata_path, inpainted_metadata_path, NearestNeighborInpainting, BoundingBox
+using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily
 using NumericalEarth.DataWrangling.ORCA: ORCAOne
 using Oceananigans.DistributedComputations
-using Oceananigans.DistributedComputations: concatenate_local_sizes, local_size, reconstruct_global_grid
+using Oceananigans.DistributedComputations: all_reduce, concatenate_local_sizes, local_size, reconstruct_global_grid
+using Oceananigans.Grids: Sides, Closed
+using Oceananigans.Operators: Azᶜᶜᶜ
+using NumericalEarth.Lands: build_flux_routing
+using NumericalEarth.Oceans: river_mouth_vertical_diffusivity
+using Oceananigans.BoundaryConditions: regularize_boundary_condition, LeftBoundary
+using Oceananigans.Grids: topology
+using Oceananigans: prognostic_fields
+using NumericalEarth.NestedModels: nested_atmosphere_model, blend_parent_terrain!
+
+using CopernicusMarine
+using Breeze
 
 @testset "Distributed ECCO download" begin
     dates = DateTimeProlepticGregorian(1992, 1, 1) : Month(1) : DateTimeProlepticGregorian(1994, 4, 1)
@@ -98,6 +110,196 @@ end
         local_bottom  = local_grid.immersed_boundary.bottom_height[1:length(irange), 1:length(jrange), 1]
         global_bottom = global_grid.immersed_boundary.bottom_height[irange, jrange, 1]
         @test local_bottom == global_bottom
+    end
+end
+
+@testset "Distributed inpainted-data cache" begin
+    # one data directory for all ranks
+    dir = MPI.bcast(mktempdir(), MPI.COMM_WORLD)
+    metadatum  = Metadatum(:temperature; dataset = SyntheticOcean(), dir)
+    inpainting = NearestNeighborInpainting(10)
+    @root download(metadatum)
+
+    # Only rank 0 needs this field: it inpaints it and caches it without waiting for the other ranks
+    MPI.Comm_rank(MPI.COMM_WORLD) == 0 && Field(metadatum; inpainting)
+    @test MPI.Allreduce(1, +, MPI.COMM_WORLD) == MPI.Comm_size(MPI.COMM_WORLD)
+    @test isfile(inpainted_metadata_path(metadatum))
+
+    cached = Field(metadatum; inpainting)
+    fresh  = Field(metadatum; inpainting, cache_inpainted_data = false)
+    @test interior(cached) == interior(fresh)
+    MPI.Barrier(MPI.COMM_WORLD)    # the directory goes when rank 0 exits
+end
+
+# Every rank regularizes the west boundary condition, but only the westmost ranks keep it, so a source
+# spanning only the child's west edge must not be checked against the other ranks' local edges.
+@testset "Distributed interpolated boundary source bracket" begin
+    loc = (Center(), Center(), Center())
+
+    for (longitude, valid) in (((-101, -99), true), ((-99, -97), false))
+        source_grid = LatitudeLongitudeGrid(CPU(); size = (8, 8, 4), longitude, latitude = (29, 41), z = (0, 1),
+                                            topology = (Bounded, Bounded, Bounded))
+        source = NumericalEarth.NestedModels.Interpolated(CenterField(source_grid))
+
+        for partition in (Partition(4, 1), Partition(2, 2))
+            grid = LatitudeLongitudeGrid(Distributed(CPU(); partition); size = (20, 20, 4), longitude = (-100, -90),
+                                         latitude = (30, 40), z = (0, 1), topology = (Bounded, Bounded, Bounded))
+            west_rank = topology(grid, 1) <: Sides{Closed}
+
+            if valid || !west_rank
+                @test regularize_boundary_condition(source, grid, loc, 1, LeftBoundary) isa NumericalEarth.NestedModels.Interpolated
+            else
+                @test_throws ArgumentError regularize_boundary_condition(source, grid, loc, 1, LeftBoundary)
+            end
+        end
+    end
+end
+
+# Every mouth is routed by exactly one rank, so the ranks together deposit the serial total
+@testset "Distributed river routing" begin
+    function coastal_grid(arch)
+        underlying = LatitudeLongitudeGrid(arch; size = (20, 20, 1), longitude = (-10, 10), latitude = (-10, 10),
+                                           z = (-10, 0), halo = (4, 4, 4))
+        return ImmersedBoundaryGrid(underlying, GridFittedBottom((λ, φ) -> ifelse(λ < 0, -10, 10)))
+    end
+
+    # A JRA55-like per-area flux on the coastal land column of a finer source grid
+    source_grid = LatitudeLongitudeGrid(CPU(); size = (40, 40), longitude = (-10, 10), latitude = (-10, 10),
+                                        topology = (Bounded, Bounded, Flat))
+    flux_time_series = FieldTimeSeries{Center, Center, Nothing}(source_grid, [0.0])
+    coast_i = findfirst(>(0), Array(λnodes(source_grid, Center(), Center(), Center())))
+    interior(flux_time_series[1])[coast_i, :, 1] .= 1:40
+    source_flux = Array(interior(flux_time_series[1]))[:, :, 1]
+
+    function deposited_mass_rate(routing, grid)
+        ti, tj, offsets = Array(routing.target_i), Array(routing.target_j), Array(routing.offsets)
+        oi, oj, weight = Array(routing.contribution_outlet_i), Array(routing.contribution_outlet_j), Array(routing.contribution_weight)
+        return sum((weight[k] * source_flux[oi[k], oj[k]] * Azᶜᶜᶜ(ti[c], tj[c], 1, grid)
+                    for c in eachindex(ti) for k in offsets[c]:offsets[c+1]-1); init = 0.0)
+    end
+
+    serial_grid = coastal_grid(CPU())
+    serial_mass_rate = deposited_mass_rate(build_flux_routing(serial_grid, flux_time_series), serial_grid)
+    @test serial_mass_rate ≈ sum(source_flux[coast_i, j] * Azᶜᶜᶜ(coast_i, j, 1, source_grid) for j in 1:40)
+
+    for partition in (Partition(1, 4), Partition(2, 2))
+        arch = Distributed(CPU(); partition)
+        local_grid = coastal_grid(arch)
+        routing = build_flux_routing(local_grid, flux_time_series)
+        @test all_reduce(+, deposited_mass_rate(routing, local_grid), arch) ≈ serial_mass_rate
+
+        river_mixing = river_mouth_vertical_diffusivity(local_grid, (; rivers = routing))
+        @test count(>(0), interior(river_mixing.κ.parameters)) == length(routing.target_i)
+    end
+end
+
+@testset "Distributed GLORYS set! matches serial" begin
+    # A bbox-restricted GLORYS field, set! onto a distributed target grid, must
+    # reproduce the serial result rank-by-rank: each rank's local interior equals
+    # the matching window of the field assembled on a single process.
+    region = BoundingBox(longitude=(200, 210), latitude=(30, 40))
+    md = Metadatum(:temperature; dataset=GLORYSDaily(), region)
+
+    # The CopernicusMarine extension already guards the subset call with `@root`.
+    download(md)
+    MPI.Barrier(MPI.COMM_WORLD)
+
+    target_grid(arch) = LatitudeLongitudeGrid(arch;
+                                              size = (20, 20, 10),
+                                              longitude = (201, 209),
+                                              latitude = (31, 39),
+                                              z = (-1000, 0))
+
+    serial = CenterField(target_grid(CPU()))
+    set!(serial, md; inpainting=nothing)
+    serial_interior = Array(interior(serial))
+
+    for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
+        arch = Distributed(CPU(); partition)
+        local_field = CenterField(target_grid(arch))
+        set!(local_field, md; inpainting=nothing)
+
+        Nx, Ny, _ = size(local_field.grid)
+        rx, ry, _ = arch.local_index
+        irange = (rx - 1) * Nx + 1 : rx * Nx
+        jrange = (ry - 1) * Ny + 1 : ry * Ny
+
+        @test Array(interior(local_field)) ≈ serial_interior[irange, jrange, :]
+    end
+end
+
+# Every rank treats its seams as interior to the nested domain, so each rank's window of a partitioned
+# nested atmosphere steps exactly as the serial one.
+@testset "Distributed nested atmosphere matches serial on $(arch)" for arch in test_architectures
+    ext   = Base.get_extension(NumericalEarth, :NumericalEarthBreezeExt)
+    times = [0.0, 4.0, 8.0]
+
+    function parent_atmosphere(longitude, latitude, Nx, Ny, times = times)
+        grid = LatitudeLongitudeGrid(arch; size = (Nx, Ny, 8), longitude, latitude, z = (0, 16000),
+                                     halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
+        atmosphere = PrescribedAtmosphere(grid, times)
+        set!(atmosphere.temperature,       (λ, φ, z, t) -> 288 - 6.5e-3 * z + λ + t / 4)
+        set!(atmosphere.specific_humidity, (λ, φ, z, t) -> 0.006)
+        set!(atmosphere.velocities.u,      (λ, φ, z, t) -> 8 + t / 10)
+        set!(atmosphere.velocities.v,      (λ, φ, z, t) -> φ - 36.6)
+        set!(atmosphere.pressure,          (λ, φ, z, t) -> 1e5 * exp(-z / 8000))
+        return atmosphere
+    end
+
+    strips = BoundaryPrescribedComponent(west  = parent_atmosphere((-2, 0), (34.6, 38.6), 6, 12),
+                                         east  = parent_atmosphere((0, 2),  (34.6, 38.6), 6, 12),
+                                         south = parent_atmosphere((-2, 2), (34.6, 36.6), 12, 6),
+                                         north = parent_atmosphere((-2, 2), (36.6, 38.6), 12, 6))
+    snapshot = parent_atmosphere((-2, 2), (34.6, 38.6), 12, 12, times[1:1])
+    width = 3
+
+    child_grid(child_arch) = LatitudeLongitudeGrid(child_arch; size = (24, 24, 8), longitude = (-1, 1),
+                                                   latitude = (35.6, 37.6), z = (0, 16000), halo = (5, 5, 5),
+                                                   topology = (Bounded, Bounded, Bounded))
+
+    function stepped_child(child_arch)
+        model = nested_atmosphere_model(strips, child_grid(child_arch); relaxation_rate = 1/30,
+                                        relaxation_width = width, base_pressure = 1e5, coriolis = nothing,
+                                        parent_condensates = nothing)
+        prognostic = ext.child_prognostic_state(snapshot, model.exchanger)
+        ext.initialize_nested_child!(model, nothing, first(times), ""; balancer = false, prognostic)
+        for _ in 1:4
+            time_step!(model, 0.5)
+        end
+        return model.child
+    end
+
+    function blended_terrain(child_arch)
+        elevation = Field{Center, Center, Nothing}(child_grid(child_arch))
+        set!(elevation, 1)
+        blend_parent_terrain!(elevation, Field{Center, Center, Nothing}(elevation.grid); width)
+        return elevation
+    end
+
+    serial_child   = stepped_child(arch)
+    serial_terrain = Array(interior(blended_terrain(arch)))
+
+    for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
+        distributed_arch = Distributed(arch; partition)
+        child = stepped_child(distributed_arch)
+        Nx, Ny, _ = size(child.grid)
+        rx, ry, _ = distributed_arch.local_index
+
+        # A face field on the last rank of a bounded direction carries the closing face
+        function serial_window(serial, local_field)
+            nx, ny, _ = size(local_field)
+            return serial[(rx - 1) * Nx .+ (1:nx), (ry - 1) * Ny .+ (1:ny), :]
+        end
+
+        terrain = Array(interior(blended_terrain(distributed_arch)))
+        @test terrain == serial_window(serial_terrain, terrain)
+
+        # The turbulent kinetic energy ρe stays near zero, so it needs an absolute tolerance for roundoff
+        for (name, field) in pairs(prognostic_fields(child))
+            local_interior = Array(interior(field))
+            serial = Array(interior(prognostic_fields(serial_child)[name]))
+            @test local_interior ≈ serial_window(serial, local_interior) rtol = 1e-12 atol = 1e-12
+        end
     end
 end
 

@@ -1,18 +1,18 @@
 using Adapt: Adapt
 using Statistics: mean
-using Oceananigans.AbstractOperations: KernelFunctionOperation
-using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans: instantiated_location
-using Oceananigans.Fields: Field, compute!, interior
-using Oceananigans.OutputReaders: FieldTimeSeries
-using Oceananigans.Grids: AbstractVerticalCoordinate, AbstractUnderlyingGrid, Center, Face, Flat, LatitudeLongitudeGrid, topology
-using Oceananigans.OutputReaders: TimeSeriesInterpolation
 
-import Oceananigans.Architectures: on_architecture
-import Oceananigans.Grids: rnode, rnodes, znodes, generate_coordinate,
-                           validate_dimension_specification
-import Oceananigans.Fields: _fractional_indices, fractional_x_index,
-                            fractional_y_index, FractionalIndices, fractional_index
+using Oceananigans: Oceananigans, instantiated_location
+using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Oceananigans.Architectures: on_architecture
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: Field, compute!, interior, set!,
+                           FractionalIndices, fractional_index, fractional_x_index, fractional_y_index
+using Oceananigans.Grids: AbstractVerticalCoordinate, AbstractUnderlyingGrid, Center, Face, Flat, LatitudeLongitudeGrid, topology,
+                          rnode, rnodes
+using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, conformal_conic_fractional_indices
+using Oceananigans.OutputReaders: FieldTimeSeries, TimeSeriesInterpolation
+
+using NumericalEarth: SIGNATURES
 
 """
     PressureLevelVerticalDiscretization
@@ -48,9 +48,7 @@ struct PressureLevelVerticalDiscretization{G, Geo, S} <: AbstractVerticalCoordin
 end
 
 """
-    PressureLevelVerticalDiscretization(geopotential;
-                                        gravitational_acceleration,
-                                        surface_geopotential = nothing)
+$(SIGNATURES)
 
 Build a discretization backed by per-column `geopotential` (m²/s²). `znode`
 divides by `gravitational_acceleration` at read time.
@@ -69,14 +67,14 @@ function PressureLevelVerticalDiscretization(geopotential;
 end
 
 # Skip the generic validator (which would `length`-check the missing 1-D fields).
-validate_dimension_specification(T, ξ::PressureLevelVerticalDiscretization, dir, N, FT) = ξ
+Oceananigans.Grids.validate_dimension_specification(T, ξ::PressureLevelVerticalDiscretization, dir, N, FT) = ξ
 
 # Compute `Lz` from the actual geopotential data instead of a placeholder vector.
 # The returned discretization carries the geopotential (transferred to `arch`)
 # but nothing else — `znodes` will error and `rnode` reads `geopotential` directly.
-function generate_coordinate(FT, topo, sz, halo,
-                             coord::PressureLevelVerticalDiscretization,
-                             coordinate_name, dim::Int, arch)
+function Oceananigans.Grids.generate_coordinate(FT, topo, sz, halo,
+                                                coord::PressureLevelVerticalDiscretization,
+                                                coordinate_name, dim::Int, arch)
     dim == 3              || throw(ArgumentError("PressureLevelVerticalDiscretization requires dim=3"))
     coordinate_name == :z || throw(ArgumentError("PressureLevelVerticalDiscretization requires coordinate_name=:z"))
 
@@ -117,7 +115,7 @@ Adapt.adapt_structure(to, z::PressureLevelVerticalDiscretization) =
                                         Adapt.adapt(to, z.geopotential),
                                         Adapt.adapt(to, z.surface_geopotential))
 
-on_architecture(arch, z::PressureLevelVerticalDiscretization) =
+Oceananigans.Architectures.on_architecture(arch, z::PressureLevelVerticalDiscretization) =
     PressureLevelVerticalDiscretization(z.gravitational_acceleration,
                                         on_architecture(arch, z.geopotential),
                                         on_architecture(arch, z.surface_geopotential))
@@ -180,17 +178,17 @@ end
 #####
 
 # znode falls through to rnode in Oceananigans; only rnode needs overriding.
-@inline rnode(i, j, k, grid::PressureLevelGrid, ℓx, ℓy, ℓz) =
+@inline Oceananigans.Grids.rnode(i, j, k, grid::PressureLevelGrid, ℓx, ℓy, ℓz) =
     @inbounds grid.z.geopotential[i, j, k] / grid.z.gravitational_acceleration
 
 # `rnodes(grid, ...)` returns the column-mean z profile as a 1-D
 # `Vector{Float64}` of length `Nz`. This matches what plot recipes, `Lz`,
 # and length consumers expect when only the grid is in hand. Per-cell access
 # via a `Field` is exposed through `znodes(::Field)` below.
-@inline rnodes(grid::PressureLevelGrid, ℓz::Center;          kwargs...) = mean_height_profile(grid)
-@inline rnodes(grid::PressureLevelGrid, ℓz::Face;            kwargs...) = mean_height_profile(grid)
-@inline rnodes(grid::PressureLevelGrid, ℓx, ℓy, ℓz;          kwargs...) = mean_height_profile(grid)
-@inline rnodes(grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz; kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Center;          kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Face;            kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓx, ℓy, ℓz;          kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz; kwargs...) = mean_height_profile(grid)
 
 function mean_height_profile(grid::PressureLevelGrid)
     g = grid.z.gravitational_acceleration
@@ -219,7 +217,7 @@ function surface_elevation(grid::PressureLevelGrid)
     Φˢᶠᶜ = grid.z.surface_geopotential
     isnothing(Φˢᶠᶜ) && return nothing
     elevation = Field{Center, Center, Nothing}(Φˢᶠᶜ.grid)
-    interior(elevation) .= interior(Φˢᶠᶜ) ./ grid.z.gravitational_acceleration
+    set!(elevation, Φˢᶠᶜ / grid.z.gravitational_acceleration)
     fill_halo_regions!(elevation)
     return elevation
 end
@@ -245,8 +243,8 @@ const PressureLevelField =
 const PressureLevelFieldTimeSeries =
     FieldTimeSeries{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:PressureLevelGrid}
 
-znodes(f::PressureLevelField; kwargs...)            = znodes_for_plg(f; kwargs...)
-znodes(fts::PressureLevelFieldTimeSeries; kwargs...) = znodes_for_plg(fts; kwargs...)
+Oceananigans.Grids.znodes(f::PressureLevelField; kwargs...)            = znodes_for_plg(f; kwargs...)
+Oceananigans.Grids.znodes(fts::PressureLevelFieldTimeSeries; kwargs...) = znodes_for_plg(fts; kwargs...)
 
 function znodes_for_plg(f; kwargs...)
     grid = f.grid
@@ -279,25 +277,44 @@ end
 @inline Base.getindex(c::ColumnView, k::Int) =
     rnode(c.i, c.j, k, c.grid, Center(), Center(), Center())
 
-@inline function _fractional_indices((x, y, z)::NTuple{3, Any},
-                                      grid::PressureLevelGrid, ℓx, ℓy, ℓz)
+@inline function Oceananigans.Fields._fractional_indices((x, y, z)::NTuple{3, Any},
+                                                         grid::PressureLevelGrid, ℓx, ℓy, ℓz)
     ii = fractional_x_index(x, (ℓx, ℓy, ℓz), grid)
     jj = fractional_y_index(y, (ℓx, ℓy, ℓz), grid)
     kk = column_fractional_z_index(z, ii, jj, grid)
     return FractionalIndices(ii, jj, kk)
 end
 
+# More specific than both the `PressureLevelGrid` method above and Oceananigans' own
+# `ConformalConicGrid` method: the conic horizontal with the per-column vertical.
+const ConformalConicPressureLevelGrid = ConformalConicGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
+
+@inline function Oceananigans.Fields._fractional_indices(
+        (λ, φ, z)::NTuple{3, Any}, grid::ConformalConicPressureLevelGrid,
+        ℓx::Union{Center, Face}, ℓy::Union{Center, Face}, ℓz::Union{Center, Face}
+    )
+    ii, jj = conformal_conic_fractional_indices(λ, φ, grid, ℓx, ℓy)
+    kk = column_fractional_z_index(z, ii, jj, grid)
+    return FractionalIndices(ii, jj, kk)
+end
+
 # Column-region source (Flat-Flat-Bounded): there's only one (i,j)=(1,1), so
 # bisect that single column directly. Mirrors the 3-D form's column logic.
-@inline function _fractional_indices((z,)::NTuple{1, Any},
-                                      grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz)
+@inline function Oceananigans.Fields._fractional_indices((z,)::NTuple{1, Any},
+                                                         grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz)
     kk = column_fractional_z_index(z, 1, 1, grid)
     return FractionalIndices(nothing, nothing, kk)
 end
 
+# `ii`/`jj` are 1-based node indices, and a query on a node lands a few ulp either side of the
+# integer, so truncation drops a whole column. `unsafe_trunc(x + 1/2)` rounds half-up; `unsafe_trunc`
+# rather than `round` for GPU safety, and the `clamp` below bounds a non-positive or non-finite `x`.
+@inline nearest_column_index(ii) = Base.unsafe_trunc(Int, ii + oftype(ii, 0.5))
+@inline nearest_column_index(ii::Integer) = Int(ii)   # the column-region path passes literal 1, 1
+
 @inline function column_fractional_z_index(z, ii, jj, grid)
-    i = clamp(Base.unsafe_trunc(Int, ii), 1, grid.Nx)
-    j = clamp(Base.unsafe_trunc(Int, jj), 1, grid.Ny)
+    i = clamp(nearest_column_index(ii), 1, grid.Nx)
+    j = clamp(nearest_column_index(jj), 1, grid.Ny)
     kk = fractional_index(z, ColumnView(grid, i, j), grid.Nz)
     FT = eltype(grid)
     # An index outside [1, Nz] reads the interpolator out of bounds.

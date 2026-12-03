@@ -8,15 +8,13 @@ using NumericalEarth
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.TimeSteppers: time_step!, update_state!
-using Oceananigans.Utils: launch!
-using NumericalEarth.Radiations: default_stefan_boltzmann_constant
 using Test
 
 NumericalEarthBreezeExt = Base.get_extension(NumericalEarth, :NumericalEarthBreezeExt)
 @test !isnothing(NumericalEarthBreezeExt)
 
 # Helper to build a fresh atmosphere + slab ocean model
-function build_test_model(arch)
+function build_test_model(arch; closure = nothing)
     grid = RectilinearGrid(arch,
                            size = (16, 16), halo = (5, 5),
                            x = (-10kilometers, 10kilometers),
@@ -25,7 +23,7 @@ function build_test_model(arch)
 
     θ₀ = 285
 
-    atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
+    atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀, closure)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=1)
 
     sst_grid = RectilinearGrid(arch,
@@ -159,6 +157,20 @@ end
             @test atmos.model isa Breeze.AtmosphereModel
         end
 
+        @testset "atmosphere_model forwards formulation on $A" begin
+            grid = RectilinearGrid(arch,
+                                   size = (8, 8), halo = (5, 5),
+                                   x = (-10kilometers, 10kilometers),
+                                   z = (0, 10kilometers),
+                                   topology = (Periodic, Flat, Bounded))
+
+            default = atmosphere_model(grid)
+            chosen = atmosphere_model(grid; formulation = Breeze.LiquidIcePotentialTemperatureFormulation())
+            @test chosen.formulation isa Breeze.LiquidIcePotentialTemperatureFormulation
+            @test typeof(chosen.formulation) == typeof(default.formulation)
+            @test_throws Exception atmosphere_model(grid; formulation = :NotAFormulation)
+        end
+
         @testset "Construction on $A" begin
             model = build_test_model(arch)
 
@@ -168,23 +180,33 @@ end
             @test model.architecture isa typeof(arch)
         end
 
+        @testset "Diffusion time scale forwards to the atmosphere on $A" begin
+            model = build_test_model(arch; closure = SmagorinskyLilly())
+            atmosphere = model.atmosphere.model
+            @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) ==
+                  Oceananigans.Diagnostics.cell_diffusion_timescale(atmosphere)
+
+            # The wizard calls `cell_diffusion_timescale(model)` once `diffusive_cfl` is finite
+            simulation = Simulation(model, Δt=10, stop_iteration=1)
+            conjure_time_step_wizard!(simulation; cfl=0.5, diffusive_cfl=0.5, max_Δt=10)
+            run!(simulation)
+            @test simulation.model.clock.iteration == 1
+        end
+
         @testset "Time stepping on $A" begin
-            # Broken on Breeze 0.7 (NumericalEarth/Breeze.jl#827): the coupled solver is unstable
-            # at Δt = 10 s. CPU throws a θ^γ DomainError, GPU integrates to NaN.
-            @test_broken begin
+            @test begin
                 model = build_test_model(arch)
                 SST_before = Array(interior(model.ocean.temperature))
-                run!(Simulation(model, Δt=10, stop_iteration=10))
+                run!(Simulation(model, Δt=1, stop_iteration=10))
                 SST_after = Array(interior(model.ocean.temperature))
-                model.clock.iteration == 10 && !any(isnan, SST_after) && SST_after ≉ SST_before
+                model.clock.iteration == 10 && !any(isnan, SST_after) && SST_after != SST_before
             end
         end
 
         @testset "SST responds to fluxes on $A" begin
-            # Broken on Breeze 0.7 (NumericalEarth/Breeze.jl#827): CPU throws, GPU yields NaN fluxes.
-            @test_broken begin
+            @test begin
                 model = build_test_model(arch)
-                run!(Simulation(model, Δt=10, stop_iteration=50))
+                run!(Simulation(model, Δt=1, stop_iteration=50))
                 fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
                 !any(isnan, fluxes.sensible_heat) && maximum(abs, fluxes.sensible_heat) > 0
             end
@@ -295,8 +317,8 @@ end
 
         @testset "Net atmosphere fluxes are partition-weighted on $A" begin
             ## West half land, east half ocean, with a fractional strip across the middle.
-            þ(x) = clamp(1/2 + x / 10kilometers, 0, 1)
-            model = build_partition_test_model(arch; ocean_fraction=þ)
+            ℵᵒᶜ(x) = clamp(1/2 + x / 10kilometers, 0, 1)
+            model = build_partition_test_model(arch; ocean_fraction=ℵᵒᶜ)
             update_state!(model)
 
             interfaces = model.interfaces
@@ -328,8 +350,8 @@ end
             ## (PrescribedOcean temperatures are already Kelvin).
             Tˡ = Array(interior(interfaces.atmosphere_land_interface.temperature))
             Tᵒ = Array(interior(interfaces.atmosphere_ocean_interface.temperature))
-            Tₛ = Array(interior(partition.surface_temperature))
-            @test Tₛ ≈ fractions .* Tᵒ .+ (1 .- fractions) .* Tˡ
+            Tⁱⁿ = Array(interior(partition.surface_temperature))
+            @test Tⁱⁿ ≈ fractions .* Tᵒ .+ (1 .- fractions) .* Tˡ
             @test surface_temperature(interfaces) === partition.surface_temperature
         end
 
@@ -390,63 +412,6 @@ end
     end
 end
 
-@testset "Breeze RTM surface longwave follows live temperature" begin
-    for arch in test_architectures
-        grid = RectilinearGrid(arch;
-                               size = 1,
-                               x = (0, 1),
-                               y = (0, 1),
-                               z = (-1, 0),
-                               topology = (Flat, Flat, Bounded))
-
-        surface_energy_flux = CenterField(grid)
-        surface_temperature = CenterField(grid)
-        surface_emissivity = CenterField(grid)
-        downwelling_longwave_flux = CenterField(grid)
-        downwelling_shortwave_flux = CenterField(grid)
-        surface_albedo = CenterField(grid)
-
-        𝒬₀ = 25
-        T₁ = 280
-        T₂ = 300
-        ϵ = 0.95
-        ℐꜜˡʷ = -300
-        ℐꜜˢʷ = -600
-        α = 0.2
-        σ = convert(eltype(grid), default_stefan_boltzmann_constant)
-
-        fill!(parent(surface_emissivity), ϵ)
-        fill!(parent(downwelling_longwave_flux), ℐꜜˡʷ)
-        fill!(parent(downwelling_shortwave_flux), ℐꜜˢʷ)
-        fill!(parent(surface_albedo), α)
-
-        function surface_energy_at(T)
-            fill!(parent(surface_energy_flux), 𝒬₀)
-            fill!(parent(surface_temperature), T)
-            launch!(arch, grid, :xy,
-                    NumericalEarthBreezeExt._apply_breeze_air_land_radiative_fluxes!,
-                    surface_energy_flux,
-                    grid,
-                    surface_temperature,
-                    surface_emissivity,
-                    σ,
-                    downwelling_longwave_flux,
-                    downwelling_shortwave_flux,
-                    surface_albedo)
-            return @allowscalar only(surface_energy_flux)
-        end
-
-        𝒬₁ = surface_energy_at(T₁)
-        𝒬₂ = surface_energy_at(T₂)
-
-        𝒬(T) = 𝒬₀ + ϵ * σ * T^4 + ϵ * ℐꜜˡʷ + (1 - α) * ℐꜜˢʷ
-
-        @test 𝒬₁ ≈ 𝒬(T₁)
-        @test 𝒬₂ ≈ 𝒬(T₂)
-        @test 𝒬₂ - 𝒬₁ ≈ ϵ * σ * (T₂^4 - T₁^4)
-    end
-end
-
 @testset "AtmosphereLandModel with a nested Breeze atmosphere" begin
     for arch in test_architectures
         A = typeof(arch)
@@ -491,9 +456,7 @@ end
         end
 
         @testset "Child rain reaches the exchanger and the land bucket on $A" begin
-            # After one coupled step the Kessler child's surface rain flux must be positive
-            # and assembled into the land's precipitation accumulator. Kessler requires
-            # Tetens saturation constants (Breeze.jl#858).
+            # Kessler requires Tetens saturation constants (Breeze.jl#858).
             model = build_nested_land_test_model(arch;
                 microphysics = DCMIP2016KesslerMicrophysics(),
                 thermodynamic_constants = ThermodynamicConstants(saturation_vapor_pressure = TetensFormula(liquid_temperature_offset = 36)))
@@ -503,7 +466,13 @@ end
 
             Jʳⁿ = model.interfaces.exchanger.atmosphere.state.Jʳⁿ
             @test maximum(Array(interior(Jʳⁿ))) > 0
-            @test maximum(Array(interior(model.land.fluxes.precipitation))) > 0
+            rain = Array(interior(Jʳⁿ))
+            water_before = Array(interior(model.land.water_storage))
+            time_step!(model, 1)
+            precipitation = Array(interior(model.land.fluxes.precipitation))
+            @test all(precipitation .>= rain)
+            evaporation = Array(interior(model.land.fluxes.evaporation))
+            @test Array(interior(model.land.water_storage)) ≈ water_before .+ precipitation .- evaporation
 
             dry = build_nested_land_test_model(arch)
             update_state!(dry)

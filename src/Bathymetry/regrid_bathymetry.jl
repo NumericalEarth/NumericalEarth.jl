@@ -4,24 +4,19 @@
 # that, e.g., `minimum_depth = 0` and `minimum_depth = 0.0` key identically.
 function bathymetry_regridding_key(grid, metadata;
                                    height_above_water, minimum_depth,
-                                   interpolation_passes, major_basins)
+                                   interpolation_passes, major_basins, connections = ())
     parameters = (; height_above_water = isnothing(height_above_water) ? nothing : Float64(height_above_water),
                     minimum_depth = Float64(minimum_depth),
                     interpolation_passes = Int(interpolation_passes),
-                    major_basins = Float64(major_basins))
+                    major_basins = Float64(major_basins),
+                    connections = map(c -> (from = Float64.(c.from), to = Float64.(c.to), depth = Float64(c.depth)), connections))
     return FieldRegridding(grid, metadata, parameters)
 end
 
 # methods specific to bathymetric datasets live within dataset modules
 
 """
-    regrid_bathymetry(target_grid, metadata;
-                      height_above_water = nothing,
-                      minimum_depth = 0,
-                      major_basins = 1,
-                      interpolation_passes = 1,
-                      cache = true,
-                      overwrite_cache = false)
+$(SIGNATURES)
 
 Return bathymetry that corresponds to  `metadata` onto `target_grid`.
 
@@ -63,6 +58,11 @@ Keyword Arguments
                   the smallest basins are removed first. `major_basins = 1` retains only the largest basin.
                   If `Inf` then no basins are removed. Default: 1.
 
+- `connections`: Passages to keep open, each a `NamedTuple` `(; from, to, depth)` passed to
+                 [`connect_basins!`](@ref) before minor basins are removed, for example
+                 `(; from = (-6.8, 35.9), to = (-4.6, 36.0), depth = 280)` for the Strait of Gibraltar.
+                 Default: `()`.
+
 - `cache`: If `true` (default), caches the regridded bathymetry to disk and reuses it on subsequent
            calls with the same grid, parameters, and dataset file; a re-download of the dataset
            invalidates the entry. If `false`, the cache is disabled entirely: nothing is read
@@ -76,6 +76,7 @@ function regrid_bathymetry(target_grid, metadata;
                            minimum_depth = 0,
                            interpolation_passes = 1,
                            major_basins = 1,
+                           connections = (),
                            cache = true,
                            overwrite_cache = false)
 
@@ -84,7 +85,7 @@ function regrid_bathymetry(target_grid, metadata;
     if cache && !overwrite_cache
         config = bathymetry_regridding_key(target_grid, metadata;
                                            height_above_water, minimum_depth,
-                                           interpolation_passes, major_basins)
+                                           interpolation_passes, major_basins, connections)
         cached_data = load_field_cache(config)
         if !isnothing(cached_data)
             target_z = Field{Center, Center, Nothing}(target_grid)
@@ -100,13 +101,14 @@ function regrid_bathymetry(target_grid, metadata;
                                   height_above_water,
                                   minimum_depth,
                                   interpolation_passes,
-                                  major_basins)
+                                  major_basins,
+                                  connections)
 
     if cache
         # rebuild the key: `download` may have just fetched the dataset file it stamps
         config = bathymetry_regridding_key(target_grid, metadata;
                                            height_above_water, minimum_depth,
-                                           interpolation_passes, major_basins)
+                                           interpolation_passes, major_basins, connections)
         save_field_cache(config, Array(interior(target_z, :, :, 1)))
     end
 
@@ -118,7 +120,8 @@ function _regrid_bathymetry(target_grid, metadata;
                             height_above_water,
                             minimum_depth,
                             interpolation_passes,
-                            major_basins)
+                            major_basins,
+                            connections)
     if isinteger(interpolation_passes)
         interpolation_passes = convert(Int, interpolation_passes)
     end
@@ -132,11 +135,7 @@ function _regrid_bathymetry(target_grid, metadata;
     bathymetry_native_grid = native_grid(metadata, arch; halo = (10, 10, 1))
     FT = eltype(target_grid)
 
-    filepath = metadata_path(metadata)
-    dataset = Dataset(filepath, "r")
-
-    z_data = convert(Array{FT}, dataset[dataset_variable_name(metadata)][:, :])
-    close(dataset)
+    z_data = convert(Array{FT}, retrieve_bathymetry(metadata))
 
     if !isnothing(height_above_water)
         # Overwrite the height of cells above water.
@@ -157,6 +156,10 @@ function _regrid_bathymetry(target_grid, metadata;
         launch!(arch, target_grid, :xy, _enforce_minimum_depth!, target_z, minimum_depth)
     end
 
+    for connection in connections
+        connect_basins!(target_z, connection.from, connection.to; connection.depth)
+    end
+
     if major_basins < Inf
         remove_minor_basins!(target_z, major_basins)
     end
@@ -167,7 +170,7 @@ function _regrid_bathymetry(target_grid, metadata;
 end
 
 """
-    regrid_bathymetry(target_grid; dataset=ETOPO2022(), cache=true, kw...)
+$(SIGNATURES)
 
 Regrid bathymetry from `dataset` onto `target_grid`. Default: `dataset = ETOPO2022()`.
 """
@@ -177,7 +180,7 @@ function regrid_bathymetry(target_grid; dataset = ETOPO2022(), cache = true, kw.
 end
 
 """
-    regrid_topography(target_grid; dataset = ETOPO2022(), kw...)
+$(SIGNATURES)
 
 Land surface elevation (m, ≥ 0) regridded onto `target_grid` — the topographic
 counterpart of [`regrid_bathymetry`](@ref) for land applications. Returns the
@@ -225,9 +228,7 @@ function regrid_ocean_fraction(target_grid, metadata)
 
     FT = eltype(target_grid)
     native = native_grid(metadata, CPU())
-    dataset = Dataset(metadata_path(metadata), "r")
-    z_data = convert(Array{FT}, dataset[dataset_variable_name(metadata)][:, :])
-    close(dataset)
+    z_data = convert(Array{FT}, retrieve_bathymetry(metadata))
 
     cpu_grid = on_architecture(CPU(), target_grid)
     λface = λnodes(cpu_grid, Face())
@@ -273,6 +274,28 @@ function regrid_ocean_fraction(target_grid, metadata)
     return ocean_fraction
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Ice-shelf draft (m, ≤ 0), the height of the ice base, regridded from `dataset` onto `target_grid`.
+Zero where there is no ice; ice bases above sea level are clamped to zero.
+Accepts the same `interpolation_passes`, `cache` and `overwrite_cache` keywords as
+[`regrid_bathymetry`](@ref); no basins are removed.
+"""
+regrid_ice_draft(target_grid; dataset = RTopo2(), kw...) =
+    regrid_ice_draft(target_grid, Metadatum(:ice_draft; dataset); kw...)
+
+"""
+$(TYPEDSIGNATURES)
+
+Ice-shelf draft (m, ≤ 0) described by `metadata` regridded onto `target_grid`.
+"""
+function regrid_ice_draft(target_grid, metadata; interpolation_passes = 1, cache = true, overwrite_cache = false)
+    draft = regrid_bathymetry(target_grid, metadata; interpolation_passes, major_basins = Inf, cache, overwrite_cache)
+    parent(draft) .= min.(parent(draft), 0)
+    return draft
+end
+
 # Regridding bathymetry for distributed grids, we handle the whole process
 # on just one rank, and share the results with the other processors.
 function regrid_bathymetry(target_grid::DistributedGrid, metadata;
@@ -280,6 +303,7 @@ function regrid_bathymetry(target_grid::DistributedGrid, metadata;
                            minimum_depth = 0,
                            interpolation_passes = 1,
                            major_basins = 1,
+                           connections = (),
                            cache = true,
                            overwrite_cache = false)
 
@@ -293,7 +317,7 @@ function regrid_bathymetry(target_grid::DistributedGrid, metadata;
 
     config = cache ? bathymetry_regridding_key(global_grid, metadata;
                                                height_above_water, minimum_depth,
-                                               interpolation_passes, major_basins) : nothing
+                                               interpolation_passes, major_basins, connections) : nothing
 
     # Only rank 0 performs cache lookup and computation to avoid OOM.
     # Every rank must contribute the same element type to the shared reduction:
@@ -306,7 +330,7 @@ function regrid_bathymetry(target_grid::DistributedGrid, metadata;
         else
             bottom_field = _regrid_bathymetry(global_grid, metadata;
                                               height_above_water, minimum_depth,
-                                              interpolation_passes, major_basins)
+                                              interpolation_passes, major_basins, connections)
             bh = Array(bottom_field.data[1:Nx, 1:Ny, 1])
             if cache
                 save_field_cache(config, bh)

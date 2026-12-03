@@ -18,13 +18,24 @@ using Oceananigans.Units: Time, meters, second
 using Oceananigans.Utils: Utils, prettysummary, launch!
 using Thermodynamics.Parameters: AbstractThermodynamicsParameters
 
-using ...NumericalEarth: NumericalEarth
-using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!
+using ...NumericalEarth: NumericalEarth, SIGNATURES
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, molmass_dryair
 using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, ComponentExchanger, _compute_fractional_indices!
 
 # Can be extended by atmosphere models. `atmosphere_model` builds the model; `atmosphere_simulation`
 # wraps it in a `Simulation`.
 function atmosphere_model end
+
+"""
+    atmosphere_simulation(grid; kwargs...)
+
+Return a simulation of an atmosphere model on `grid`, ready to pass as the `atmosphere`
+component of an `AtmosphereOceanModel` / `EarthSystemModel`. Atmosphere models provide the
+methods: loading [Breeze](https://github.com/NumericalEarth/Breeze.jl) adds one that builds a
+Breeze `AtmosphereModel` (see `NumericalEarthBreezeExt`), and loading
+[SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) adds one on a
+`SpeedyWeather.SpectralGrid` (see `NumericalEarthSpeedyWeatherExt`).
+"""
 function atmosphere_simulation end
 
 """
