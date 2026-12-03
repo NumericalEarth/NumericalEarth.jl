@@ -3,7 +3,7 @@ include("runtests_setup.jl")
 using Glob
 using Oceananigans.OutputReaders: OnDisk, InMemory
 using Oceananigans.OutputWriters: Checkpointer
-using Oceananigans.TimeSteppers: reset!
+using Oceananigans.TimeSteppers: reset!, time_step!
 using NumericalEarth.EarthSystemModels: components, AbstractPrescribedComponent
 
 function make_coupled_model(grid)
@@ -113,21 +113,41 @@ end
         ui = Array(interior(model.sea_ice.model.velocities.u))
         vi = Array(interior(model.sea_ice.model.velocities.v))
 
-        # Checkpoint restore produces results within numerical precision of the iterative solvers.
-        # The split-explicit (ocean) and EVP (sea ice) solvers accumulate floating point
-        # differences during substepping, even with identical initial conditions.
-        @test T ≈ ref_T rtol=1e-13
-        @test S ≈ ref_S rtol=1e-13
-        @test h ≈ ref_h rtol=1e-13
-        @test u ≈ ref_u rtol=1e-10  # split-explicit solver precision
-        @test v ≈ ref_v rtol=1e-10  # split-explicit solver precision
-        @test ui ≈ ref_ui rtol=1e-10  # EVP solver precision
-        @test vi ≈ ref_vi rtol=1e-10  # EVP solver precision
+        # The restore reuses the checkpointed interface fluxes instead of re-solving them, so the restart is exact
+        @test T == ref_T
+        @test S == ref_S
+        @test h == ref_h
+        @test u == ref_u
+        @test v == ref_v
+        @test ui == ref_ui
+        @test vi == ref_vi
         @test model.clock.time == ref_time
         @test model.clock.iteration == ref_iteration
 
         # Cleanup
         rm.(glob("$(prefix)_iteration*.jld2"), force=true)
+    end
+end
+
+@testset "Restoring checkpoints without atmosphere interfaces" begin
+    for arch in test_architectures
+        grid = LatitudeLongitudeGrid(arch; size = (20, 20, 4), z = (-100, 0), latitude = (-80, 80),
+                                     longitude = (0, 360), halo = (6, 6, 6))
+
+        model = make_coupled_model(grid)
+        time_step!(model, 60)
+        state = deepcopy(Oceananigans.prognostic_state(model))
+        legacy_state = merge(state, (; interfaces = (; atmosphere_land_interface = state.interfaces.atmosphere_land_interface)))
+
+        restored = make_coupled_model(grid)
+        Oceananigans.restore_prognostic_state!(restored, legacy_state)
+
+        for name in (:atmosphere_ocean_interface, :atmosphere_sea_ice_interface)
+            expected = getproperty(model.interfaces, name).fluxes.sensible_heat
+            recomputed = getproperty(restored.interfaces, name).fluxes.sensible_heat
+            @test Array(interior(recomputed)) ≈ Array(interior(expected)) rtol=1e-8
+            @test any(!iszero, Array(interior(recomputed)))
+        end
     end
 end
 
