@@ -95,7 +95,7 @@ local_serial_grid(grid) = grid
 local_serial_grid(grid::DistributedGrid) = serial_copy(grid, child_architecture(grid))
 
 # Grid constructors take the fields in order, after the architecture
-grid_fields(grid) = Tuple(getfield(grid, name) for name in fieldnames(typeof(grid))[2:end])
+grid_fields(grid) = Tuple(getfield(grid, property) for property in fieldnames(typeof(grid))[2:end])
 
 function serial_copy(grid::LatitudeLongitudeGrid, arch)
     TX, TY, TZ = topology(grid)
