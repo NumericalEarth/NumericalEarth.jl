@@ -41,14 +41,13 @@ end
                                      topology = (Flat, Flat, Bounded))
 
         ocean = ocean_simulation(grid;
-                                 start_date = jra55_start_date,
+                                 start_date = synthetic_start_date,
                                  momentum_advection = nothing,
                                  tracer_advection = nothing,
                                  closure = nothing,
                                  bottom_drag_coefficient = 0)
 
-        dates = all_dates(RepeatYearJRA55(), :temperature)
-        atmosphere = JRA55PrescribedAtmosphere(arch; end_date=dates[2])
+        atmosphere = synthetic_prescribed_atmosphere(arch)
 
         @allowscalar begin
             h  = atmosphere.surface_layer_height
@@ -121,7 +120,7 @@ end
 
             closure = (VerticalScalarDiffusivity(κ=1e-3), VerticalScalarDiffusivity(κ=2e-3))
             diffusive_ocean = ocean_simulation(column_grid;
-                                               start_date = jra55_start_date,
+                                               start_date = synthetic_start_date,
                                                momentum_advection = nothing,
                                                tracer_advection = nothing,
                                                closure,
@@ -217,7 +216,7 @@ end
 
         # Test that fluxes work with and without land
         ocean_no_land = ocean_simulation(grid;
-                                         start_date = jra55_start_date,
+                                         start_date = synthetic_start_date,
                                          momentum_advection = nothing,
                                          tracer_advection = nothing,
                                          closure = nothing,
@@ -227,15 +226,14 @@ end
         model_no_land = OceanOnlyModel(ocean_no_land; atmosphere)
 
         ocean_with_land = ocean_simulation(grid;
-                                           start_date = jra55_start_date,
+                                           start_date = synthetic_start_date,
                                            momentum_advection = nothing,
                                            tracer_advection = nothing,
                                            closure = nothing,
                                            bottom_drag_coefficient = 0)
 
         set!(ocean_with_land.model, T = 15, S = 30)
-        land_dates = all_dates(RepeatYearJRA55(), :river_freshwater_flux)
-        land = JRA55PrescribedLand(arch; end_date=land_dates[2])
+        land = synthetic_prescribed_land(arch)
         model_with_land = OceanOnlyModel(ocean_with_land; atmosphere, land)
 
         # Verify land exchanger is wired up
@@ -266,15 +264,14 @@ end
                                        z = (-1, 0),
                                 topology = (Bounded, Bounded, Bounded))
 
-        ocean = ocean_simulation(grid; start_date = jra55_start_date,
+        ocean = ocean_simulation(grid; start_date = synthetic_start_date,
                                        momentum_advection = nothing,
                                          tracer_advection = nothing,
                                                  coriolis = nothing,
                                                   closure = nothing,
                                   bottom_drag_coefficient = 0.0)
 
-        dates = all_dates(RepeatYearJRA55(), :temperature)
-        atmosphere = JRA55PrescribedAtmosphere(arch; end_date=dates[2])
+        atmosphere = synthetic_prescribed_atmosphere(arch; dates = all_dates(SyntheticAtmosphere(), :temperature)[1:2])
 
         fill!(ocean.model.tracers.T, -2.0)
 
@@ -301,7 +298,7 @@ end
                              extent = (1, 1, 1),
                            topology = (Periodic, Periodic, Bounded))
 
-        ocean = ocean_simulation(grid; start_date = jra55_start_date,
+        ocean = ocean_simulation(grid; start_date = synthetic_start_date,
                                        momentum_advection = nothing,
                                          tracer_advection = nothing,
                                                  coriolis = nothing,
@@ -321,7 +318,7 @@ end
                                           rheology = nothing,
                                           solver = ExplicitSolver())
 
-        sea_ice = sea_ice_simulation(grid; start_date = jra55_start_date, dynamics, advection=Centered())
+        sea_ice = sea_ice_simulation(grid; start_date = synthetic_start_date, dynamics, advection=Centered())
 
         # Set a velocity for the ocean
         fill!(ocean.model.velocities.u, 0.1)
@@ -333,10 +330,16 @@ end
 
         τˣ = earth.interfaces.sea_ice_ocean_interface.fluxes.x_momentum
         τʸ = earth.interfaces.sea_ice_ocean_interface.fluxes.y_momentum
+        λˣ = earth.interfaces.sea_ice_ocean_interface.fluxes.x_momentum_coefficient
+        λʸ = earth.interfaces.sea_ice_ocean_interface.fluxes.y_momentum_coefficient
 
+        # The drag is split as Fₑ + λ uᵒ with λ = ρₑ Cᴰ |Δu|; the ice is at rest, so Fₑ vanishes and
+        # λ uᵒ carries the whole stress.
         @allowscalar begin
-            @test τˣ[1, 1, 1] == sqrt(0.1^2 + 0.2^2) * 0.1
-            @test τʸ[1, 1, 1] == sqrt(0.1^2 + 0.2^2) * 0.2
+            @test λˣ[1, 1, 1] == sqrt(0.1^2 + 0.2^2)
+            @test λʸ[1, 1, 1] == sqrt(0.1^2 + 0.2^2)
+            @test τˣ[1, 1, 1] + λˣ[1, 1, 1] * 0.1 == sqrt(0.1^2 + 0.2^2) * 0.1
+            @test τʸ[1, 1, 1] + λʸ[1, 1, 1] * 0.2 == sqrt(0.1^2 + 0.2^2) * 0.2
         end
     end
 end
@@ -425,80 +428,3 @@ end
     fc = FractionalHumidity(efficiency = 0.4)
     @test compute_interface_humidity(fc, Tₛ, mkΨₛ(0.1), Ψₐ, Ψᵢ, ℙₐ) ≈ 0.4 * qᵛ⁺
 end
-
-#=
-@testset "Fluxes regression" begin
-    for arch in test_architectures
-        @info "Testing fluxes regression..."
-
-        grid = LatitudeLongitudeGrid(arch;
-                                     size = (20, 20, 20),
-                                 latitude = (-60, 60),
-                                longitude = (0, 360),
-                                        z = (-5000, 0))
-
-        # Speed up compilation by removing all the unnecessary stuff
-        momentum_advection = nothing
-        tracer_advection   = nothing
-        tracers  = (:T, :S)
-        buoyancy = nothing
-        closure  = nothing
-        coriolis = nothing
-
-        ocean = ocean_simulation(grid; start_date = jra55_start_date,
-                                       momentum_advection, tracer_advection, closure, tracers, coriolis)
-
-        date = DateTimeProlepticGregorian(1993, 1, 1)
-        dataset = ECCO4Monthly()
-        T_metadata = Metadatum(:temperature; date, dataset)
-        S_metadata = Metadatum(:salinity; date, dataset)
-
-        set!(ocean.model; T=T_metadata, S=S_metadata)
-
-        end_date   = all_dates(RepeatYearJRA55(), :temperature)[10]
-        atmosphere = JRA55PrescribedAtmosphere(arch; end_date, backend = InMemory())
-        radiation  = Radiation(ocean_albedo=0.1, ocean_emissivity=1.0)
-        sea_ice    = nothing
-
-        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
-        times = 0:1hours:1days
-        Ntimes = length(times)
-
-        # average the fluxes over one day
-        Jᵀ = interior(ocean.model.tracers.T.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-        Jˢ = interior(ocean.model.tracers.S.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-        τˣ = interior(ocean.model.velocities.u.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-        τʸ = interior(ocean.model.velocities.v.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-
-        for time in times[2:end]
-            coupled_model.clock.time = time
-            update_state!(coupled_model)
-            Jᵀ .+= interior(ocean.model.tracers.T.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-            Jˢ .+= interior(ocean.model.tracers.S.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-            τˣ .+= interior(ocean.model.velocities.u.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-            τʸ .+= interior(ocean.model.velocities.v.boundary_conditions.top.condition, :, :, 1) ./ Ntimes
-        end
-
-        Jᵀ_mean = mean(Jᵀ)
-        Jˢ_mean = mean(Jˢ)
-        τˣ_mean = mean(τˣ)
-        τʸ_mean = mean(τʸ)
-
-        Jᵀ_std = std(Jᵀ)
-        Jˢ_std = std(Jˢ)
-        τˣ_std = std(τˣ)
-        τʸ_std = std(τʸ)
-
-        # Regression test
-        @test_broken Jᵀ_mean ≈ -3.526464713488678e-5
-        @test_broken Jˢ_mean ≈ 1.1470078542716042e-6
-        @test_broken τˣ_mean ≈ -1.0881334225579832e-5
-        @test_broken τʸ_mean ≈ 5.653281786086694e-6
-
-        @test_broken Jᵀ_std ≈ 7.477575901188957e-5
-        @test_broken Jˢ_std ≈ 3.7416720607945508e-6
-        @test_broken τˣ_std ≈ 0.00011349625113971719
-        @test_broken τʸ_std ≈ 7.627885224680635e-5
-    end
-end
-=#

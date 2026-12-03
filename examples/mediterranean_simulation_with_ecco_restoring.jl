@@ -143,7 +143,7 @@ ocean.stop_time = start_date + Day(200)
 ocean.output_writers[:surface_fields] = JLD2Writer(ocean.model, merge(model.velocities, model.tracers);
                                                    indices = (:, :, Nz),
                                                    schedule = TimeInterval(Day(1)),
-                                                   overwrite_existing = true,
+                                                   overwrite_files = true,
                                                    including = [:grid],
                                                    filename = "med_surface_field")
 

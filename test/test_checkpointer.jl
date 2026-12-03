@@ -3,7 +3,7 @@ include("runtests_setup.jl")
 using Glob
 using Oceananigans.OutputWriters: Checkpointer
 using Oceananigans.TimeSteppers: reset!
-using NumericalEarth.EarthSystemModels: components
+using NumericalEarth.EarthSystemModels: components, AbstractPrescribedComponent
 
 # An iteration-driven run on a calendar clock declares a date it will never reach.
 const coupled_stop_time = DateTime(9999, 12, 31)
@@ -11,23 +11,23 @@ const coupled_stop_time = DateTime(9999, 12, 31)
 function make_coupled_model(grid)
     @inline hi(λ, φ) = φ > 70 || φ < -70
 
-    ocean = ocean_simulation(grid; start_date=jra55_start_date, closure=nothing)
+    ocean = ocean_simulation(grid; start_date=synthetic_start_date, closure=nothing)
     set!(ocean.model, T=20, S=35, u=0.01, v=-0.005)
 
-    sea_ice = sea_ice_simulation(grid, ocean; start_date=jra55_start_date)
+    sea_ice = sea_ice_simulation(grid, ocean; start_date=synthetic_start_date)
     set!(sea_ice.model, h=hi, ℵ=hi)
 
     arch = architecture(grid)
-    atmosphere = JRA55PrescribedAtmosphere(arch)
-    land = JRA55PrescribedLand(arch)
-    radiation = JRA55PrescribedRadiation(arch)
+    atmosphere = synthetic_prescribed_atmosphere(arch)
+    land = synthetic_prescribed_land(arch)
+    radiation = synthetic_prescribed_radiation(arch)
 
     return OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation)
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
     Δt = simulation.Δt
-    expected_time = jra55_start_date + Second(expected_iteration * Δt)
+    expected_time = synthetic_start_date + Second(expected_iteration * Δt)
 
     @test simulation.model.clock.iteration == expected_iteration
     @test simulation.model.clock.time == expected_time
