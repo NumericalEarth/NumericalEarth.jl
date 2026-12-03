@@ -799,7 +799,7 @@ end
                                        longitude = (-1, 1), latitude = (-1, 1), z = (0, 8000),
                                        halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
-    nested = nested_atmosphere_model(parent, child_grid; relaxation_rate = 1/300, relaxation_width = 3,
+    nested = nested_atmosphere_model(parent, child_grid; initialize = false, relaxation_rate = 1/300, relaxation_width = 3,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
     child = nested.child
     @test !(child.forcing.ρw isa Oceananigans.Forcings.Relaxation)
@@ -840,7 +840,7 @@ end
 
     # The relaxation is explicit: no solver would integrate the decay of an implicit one.
     implicit = Oceananigans.TurbulenceClosures.VerticallyImplicitTimeDiscretization()
-    @test_throws ArgumentError nested_atmosphere_model(parent, child_grid; relaxation_rate = 1/300,
+    @test_throws ArgumentError nested_atmosphere_model(parent, child_grid; initialize = false, relaxation_rate = 1/300,
                                                        parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing),
                                                        relaxation_time_discretization = implicit)
 end
