@@ -163,3 +163,21 @@ end
         @test ocean.Δt == NumericalEarth.Oceans.estimate_maximum_Δt(underlying_grid)
     end
 end
+
+@testset "reset! an OceanOnlyModel whose sea ice has no clock" begin
+    for arch in test_architectures
+        grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1), y=(0, 1), z=(-1, 0))
+        ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing, closure=nothing)
+        coupled_model = OceanOnlyModel(ocean)
+        @test coupled_model.sea_ice isa FreezingLimitedOceanTemperature
+
+        time_step!(coupled_model, 60)
+        @test coupled_model.clock.time == 60
+
+        Oceananigans.TimeSteppers.reset!(coupled_model)
+        @test coupled_model.clock.time == 0
+        @test coupled_model.clock.iteration == 0
+        @test ocean.model.clock.time == 0
+        @test ocean.model.clock.iteration == 0
+    end
+end
