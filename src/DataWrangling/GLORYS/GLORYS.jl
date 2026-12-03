@@ -30,8 +30,6 @@ dataset_name(::GLORYSStatic) = "GLORYSStatic"
 dataset_name(::GLORYSDaily) = "GLORYSDaily"
 dataset_name(::GLORYSMonthly) = "GLORYSMonthly"
 
-# GLORYS's points lie on the 1/12° lattice through (−180°, −80°): 4320 longitudes from −180 to 179.917°E and 2041
-# latitudes from 80°S to 90°N (see `longitude_interfaces` below)
 Base.size(::GLORYSDataset, variable) = (4320, 2041, 50)
 
 DataWrangling.all_dates(::GLORYSStatic, var) = [nothing]
@@ -125,8 +123,6 @@ function DataWrangling.metadata_filename(dataset::GLORYSDataset, name, date, reg
     return string(prefix, ".nc")
 end
 
-# "_centred": inpainted data cached before the native cells were centred on GLORYS's points hold every value
-# half a cell east and half a cell south of its place, so they are not reused
 DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) =
     string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centred.jld2")
 
@@ -140,28 +136,26 @@ end
 
 DataWrangling.is_three_dimensional(metadata::GLORYSMetadata) = metadata.name ∉ GLORYS_surface_variables
 
-# Native cells centred on GLORYS's points, so that each value sits where GLORYS has it. With interfaces (−180, 180) and
-# (−80, 90), the centres were half a cell (1/24°) east and north of the points; a regional file is matched to the
-# native cells by its coordinates, so every value sat half a cell east and south of its place (the global file's
-# 2041 rows were averaged pairwise instead). The northernmost row is cut at the pole.
+# Cells centred on GLORYS's points, -180 + n/12 °E and -80 + n/12 °N; the northernmost row is cut at the pole.
 DataWrangling.longitude_interfaces(::GLORYSMetadata) = (-180 - 1/24, 180 - 1/24)
-DataWrangling.latitude_interfaces(::GLORYSMetadata) = vcat(range(-80 - 1/24, step = 1/12, length = 2041), 90)
+DataWrangling.latitude_interfaces(::GLORYSMetadata) = vcat(range(-80 - 1/24, step=1/12, length=2041), 90)
 
 function DataWrangling.z_interfaces(metadata::GLORYSMetadata)
     metadata.name ∈ GLORYS_surface_variables && return (-1.0, 0.0)
     paths = metadata_path(metadata)
     path = paths isa AbstractVector ? first(paths) : paths
     ds = Dataset(path)
-    depth = Float64.(ds["depth"][:])   # level depths, positive, from the top down
+    depth = Float64.(ds["depth"][:])
     close(ds)
 
-    # Interfaces such that every cell's centre (halfway between its interfaces) is at GLORYS's level depth: from the
-    # top down, each interface is the mirror of the one above about the level between them. Interfaces halfway
-    # between the levels put the centres up to 6.4 m off GLORYS's depths.
-    top = first(depth) < 1 ? 0.0 : (3 * depth[1] - depth[2]) / 2   # the surface, or half a spacing above a z-restricted file
-    zf = accumulate((f, d) -> 2d - f, depth; init = top)
-    issorted(vcat(top, zf); lt = ≤) || error("GLORYS's levels $depth give no increasing interfaces")
-    return -reverse(vcat(top, zf))
+    # Each interface is the mirror of the one above about the level between them,
+    # so that cell centres are at GLORYS's depths. `top` is the surface unless the file is restricted in depth.
+    top = first(depth) < 1 ? 0.0 : (3depth[1] - depth[2]) / 2
+    interfaces = accumulate((above, level) -> 2level - above, depth; init=top)
+    pushfirst!(interfaces, top)
+    all(>(0), diff(interfaces)) || error("GLORYS's depths $depth give non-increasing interfaces")
+
+    return -reverse(interfaces)
 end
 
 end # module GLORYS

@@ -78,9 +78,7 @@ end
 end
 
 @testset "GLORYS native cells are centred on the file's points" begin
-    # Each value must sit where GLORYS has it: every native cell centre at one of the file's longitudes, latitudes and
-    # depths, holding the file's value there. Interfaces (−180, 180) × (−80, 90) used to put every value half a cell
-    # (1/24°) east and south of its place, and the level centres up to 6.4 m off GLORYS's depths.
+    # Every native cell centre is at a point of the file and holds the file's value there
     region = BoundingBox(longitude=(200, 202), latitude=(35, 37))
     md = Metadatum(:temperature; dataset=GLORYSDaily(), region)
     download(md)
