@@ -10,8 +10,9 @@ Supertype for the `time_indexing` rules that map a model date onto a dataset's o
 """
 abstract type AbstractTimeAnchor end
 
-@inline Oceananigans.OutputReaders.interpolating_time_indices(anchor::AbstractTimeAnchor, times, t) =
-    find_time_index(times, lookup_date(anchor, t, times))
+@inline function Oceananigans.OutputReaders.interpolating_time_indices(anchor::AbstractTimeAnchor, times, t)
+    return find_time_index(times, lookup_date(anchor, t, times))
+end
 
 # An anchor folds a model date back into the record, so a chunked backend wraps the way `Cyclical` does.
 @inline Oceananigans.OutputReaders.time_index(backend::PartlyInMemory, ::AbstractTimeAnchor, Nt, m) = time_index(backend, Cyclical(), Nt, m)
