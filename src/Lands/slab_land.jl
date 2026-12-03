@@ -144,7 +144,7 @@ SlabLand{FT}(grid, clock, temperature, water_storage, saturation,
                  fluxes, diagnostics, prognostic, energy, hydrology)
 
 """
-$(TYPEDSIGNATURES)
+$(SIGNATURES)
 
 Construct a `SlabLand` with the chosen closures. The prognostic
 `temperature` and `water_storage` fields and the diagnostic
@@ -231,7 +231,19 @@ function Oceananigans.TimeSteppers.time_step!(land::SlabLand, Δt)
     time_step!(land.energy,    land, Δt, time)
 
     Oceananigans.TimeSteppers.update_state!(land)
+    return nothing
+end
 
+"""
+    update_state!(land::SlabLand)
+
+Refresh closure-owned diagnostics and fill the halos of the land state. Order is
+`hydrology → energy`: hydrology produces `saturation` (𝒮) before the energy closure
+assembles any heat-capacity diagnostic from the freshly updated water storage.
+"""
+function Oceananigans.TimeSteppers.update_state!(land::SlabLand)
+    update_diagnostics!(land.hydrology, land)
+    update_diagnostics!(land.energy,    land)
     fill_halo_regions!(land.temperature)
     fill_halo_regions!(land.water_storage)
     fill_halo_regions!(land.saturation)
@@ -240,20 +252,7 @@ function Oceananigans.TimeSteppers.time_step!(land::SlabLand, Δt)
 end
 
 """
-    update_state!(land::SlabLand)
-
-Refresh closure-owned diagnostics. Order is `hydrology → energy`: hydrology
-produces `saturation` (𝒮) before the energy closure assembles any
-heat-capacity diagnostic from the freshly updated water storage.
-"""
-function Oceananigans.TimeSteppers.update_state!(land::SlabLand)
-    update_diagnostics!(land.hydrology, land)
-    update_diagnostics!(land.energy,    land)
-    return nothing
-end
-
-"""
-    set!(land::SlabLand; T=nothing, M=nothing, extra_prognostics...)
+$(SIGNATURES)
 
 Set the slab's prognostic bulk temperature `T` and water storage `M` and refresh
 diagnostics in one call (so `saturation` is consistent with `M` afterward).

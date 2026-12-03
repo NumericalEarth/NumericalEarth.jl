@@ -2,16 +2,16 @@ module ASTERGED
 
 export ASTERGEDv3, ASTERGEDResolution, ASTERGEDHigh100m, ASTERGEDLow1km
 
+using NumericalEarth: SIGNATURES
 using Downloads: Downloads
-using Oceananigans: Center, CPU
+
+using Oceananigans: Oceananigans, Center, CPU
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, interior
 
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum,
-                       BoundingBox, metadata_path, native_grid, inpaint_mask!,
-                       NearestNeighborInpainting, bounding_box_suffix
-
-import Oceananigans
+using NumericalEarth.DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum,
+                                    BoundingBox, metadata_path, native_grid, inpaint_mask!,
+                                    NearestNeighborInpainting, bounding_box_suffix
 
 download_ASTERGED_cache::String = ""
 function __init__()
@@ -95,7 +95,7 @@ struct ASTERGEDv3 <: AbstractStaticDataset
 end
 
 """
-    ASTERGEDv3(resolution = ASTERGEDLow1km)
+$(SIGNATURES)
 
 Construct an [`ASTERGEDv3`](@ref) dataset. `resolution` is `ASTERGEDLow1km` (1 km,
 default) or `ASTERGEDHigh100m` (100 m); see [`ASTERGEDResolution`](@ref).

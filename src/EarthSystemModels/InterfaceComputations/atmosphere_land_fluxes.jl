@@ -14,7 +14,7 @@ atmosphere_land_interface(grid, atmosphere, ::Nothing; kw...) = nothing
 atmosphere_land_interface(grid, ::Nothing,  ::Nothing; kw...) = nothing
 
 """
-$(TYPEDSIGNATURES)
+$(SIGNATURES)
 
 Build the atmosphere–land interface. `state` specifies the interface-state formulation:
 a named tuple of `temperature` and `specific_humidity` models, or a `CanopyInterface`
@@ -62,7 +62,7 @@ function initialize_land_interface!(coupled_model, interface)
     state = interface.formulation.state
     leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(state))
     vegetation, time_interpolator = kernel_surface_field(leaf_area_index, arch, clock.time)
-    launch!(arch, grid, :xy, _initialize_land_interface!, interface.state,
+    launch!(arch, grid, interface_kernel_parameters(grid), _initialize_land_interface!, interface.state,
             exchanger.land.state.T, grid, clock, state, vegetation, time_interpolator)
     return nothing
 end
@@ -214,9 +214,7 @@ function compute_atmosphere_land_fluxes!(coupled_model, interface, formulation =
     grid = coupled_model.interfaces.exchanger.grid
     solve_inputs = atmosphere_land_solve_inputs(coupled_model, formulation, interface.state)
 
-    # Interior cells only: halo cells of the atmosphere exchanger state are uninitialized when the
-    # atmosphere grid is a regional cutout matching the exchange-grid interior exactly.
-    launch!(architecture(grid), grid, :xy, _compute_atmosphere_land_interface_state!,
+    launch!(architecture(grid), grid, interface_kernel_parameters(grid), _compute_atmosphere_land_interface_state!,
             interface.fluxes, interface.state, solve_inputs)
 
     return nothing
@@ -230,7 +228,7 @@ Advance prognostic interface state over `Δt`, and store the step-mean atmospher
 function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
     solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, interface.state)
-    launch!(architecture(grid), grid, :xy, _step_atmosphere_land_interface!,
+    launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
             interface.fluxes, interface.state, solve_inputs, convert(eltype(grid), Δt))
     return nothing
 end
@@ -447,13 +445,15 @@ land_surface_fluxes(canopy::CanopyState, interface, Tˡᵃ) =
 """
 $(TYPEDSIGNATURES)
 
-Surface temperature, albedo, and emissivity for outgoing radiation.
+Surface temperature, direct and diffuse albedos, and emissivity for outgoing radiation.
 """
-radiative_surface(interface::AtmosphereInterface, albedo, emissivity) =
-    radiative_surface(interface.state, albedo, emissivity)
-radiative_surface(state, albedo, emissivity) = (; state.temperature, albedo, emissivity)
-radiative_surface(canopy::CanopyState, albedo, emissivity) =
-    (; temperature=canopy.effective, albedo=canopy.effective_albedo, emissivity=1)
+radiative_surface(interface::AtmosphereInterface, direct_albedo, diffuse_albedo, emissivity) =
+    radiative_surface(interface.state, direct_albedo, diffuse_albedo, emissivity)
+radiative_surface(state, direct_albedo, diffuse_albedo, emissivity) =
+    (; state.temperature, direct_albedo, diffuse_albedo, emissivity)
+radiative_surface(canopy::CanopyState, direct_albedo, diffuse_albedo, emissivity) =
+    (; temperature=canopy.effective, direct_albedo=canopy.effective_albedo,
+       diffuse_albedo=canopy.effective_albedo, emissivity=1)
 
 #####
 ##### Which interfaces are prognostic
@@ -497,5 +497,8 @@ function set_interface_state!(interface::AtmosphereInterface; values...)
         throw(ArgumentError("the interface's prognostic state is $names; got $(Tuple(keys(values)))"))
     haskey(values, :T) && Oceananigans.set!(interface.state.temperature, values[:T])
     haskey(values, :q) && Oceananigans.set!(interface.state.specific_humidity, values[:q])
+    # The interface kernels run over the halo columns too (`interface_kernel_parameters`).
+    fill_halo_regions!(interface.state.temperature)
+    fill_halo_regions!(interface.state.specific_humidity)
     return nothing
 end
