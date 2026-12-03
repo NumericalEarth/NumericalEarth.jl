@@ -708,24 +708,29 @@ Base.show(io::IO, t::EnergyBalanceTemperature) = print(io, summary(t))
 # and the conductance sum Σg = −dF/dT, with the similarity scales frozen at the current
 # iterate.
 @inline function skin_energy_imbalance(T, t, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+    Λ = convert(eltype(Ψⁱⁿ), ground_conductance(t))
+    return conductive_skin_energy_imbalance(T, Λ, Ψˡᵃ.T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+end
+
+# The same for any skin that conducts to an interior temperature Tᵇ with conductance Λ (W m⁻² K⁻¹).
+@inline function conductive_skin_energy_imbalance(T, Λ, Tᵇ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     FT  = eltype(Ψⁱⁿ)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
     ℒ   = interface_latent_heat(ℂᵃᵗ, Ψₐ.T, Ψⁱⁿ)
     gᵃᵀ = aerodynamic_heat_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
     gᵃᵛ = aerodynamic_vapor_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
-    Λ   = convert(FT, ground_conductance(t))
     Tᵃᵗ = surface_atmosphere_temperature(Ψₐ, ℙₐ)
 
-    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
     net_radiation = - (1 - Ψᵣ.α) * Ψᵣ.ℐꜜˢʷ - Ψᵣ.ϵ * (Ψᵣ.ℐꜜˡʷ + Ψᵣ.σ * T^4)
-    𝒬ᵍʳⁿᵈ          = Λ * (T - Ψˡᵃ.T)
+    𝒬ᵍʳⁿᵈ          = Λ * (T - Tᵇ)
     𝒬ᵀ            = gᵃᵀ * (T - Tᵃᵗ)
     𝒬ᵛ            = ℒ * gᵃᵛ * (q - Ψₐ.q)
     F             = net_radiation - 𝒬ᵍʳⁿᵈ - 𝒬ᵀ - 𝒬ᵛ
 
     # dq/dT of the humidity the formulation actually diagnoses, by a one-sided difference.
     δT = sqrt(eps(FT)) * T
-    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T + δT, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) - q) / δT
+    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T + δT, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ) - q) / δT
     Σg = 4 * Ψᵣ.ϵ * Ψᵣ.σ * T^3 + Λ + gᵃᵀ + ℒ * gᵃᵛ * dq
     return F, Σg
 end
