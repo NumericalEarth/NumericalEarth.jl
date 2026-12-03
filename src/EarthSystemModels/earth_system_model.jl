@@ -77,6 +77,11 @@ end
 
 Oceananigans.TimeSteppers.reset!(model::ESM) = reset_clock!(model)
 
+# The advective CFL of a coupled model is the ocean's by default; models whose fastest
+# prognostic component is elsewhere (e.g. a nested atmosphere) specialize this.
+Oceananigans.Advection.cell_advection_timescale(model::ESM) =
+    Oceananigans.Advection.cell_advection_timescale(model.ocean.model)
+
 # Make sure to initialize the exchanger here
 function Oceananigans.initialize!(model::ESM)
     initialize!(model.interfaces.exchanger, model)
