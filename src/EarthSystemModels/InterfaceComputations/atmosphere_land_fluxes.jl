@@ -144,9 +144,6 @@ end
     return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ)
 end
 
-@inline step_interface_state!(Ts, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt) =
-    store_interface_diagnostics!(Ts, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
-
 # The node advances by its exact relaxation toward the equilibrium the skins were solved against.
 # The returned state carries the step-mean node of the fluxes.
 @inline function step_interface_state!(Ts, i, j, c::CanopyInterface{<:Number}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
@@ -224,6 +221,8 @@ end
 $(TYPEDSIGNATURES)
 
 Advance prognostic interface state over `Δt`, and store the step-mean atmosphere–land fluxes.
+The step starts from the similarity scales and transfer coefficients that
+`compute_atmosphere_land_fluxes!` diagnosed for the current state, rather than solving for them again.
 """
 function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
@@ -345,7 +344,7 @@ function land_canopy_water_capacity end
 
 @kernel function _compute_atmosphere_land_interface_state!(interface_fluxes, interface_state, solve_inputs)
     i, j = @index(Global, NTuple)
-    Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs, 0)
+    Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs)
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = store_interface_diagnostics!(interface_state, i, j, temperature_formulation(formulation.state),
                                        Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, 0)
@@ -354,29 +353,27 @@ end
 
 @kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs, Δt)
     i, j = @index(Global, NTuple)
-    Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs, Δt)
+    Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = local_atmosphere_land_state(i, j, solve_inputs)
+    Ψⁱⁿ = diagnosed_interface_state(i, j, solve_inputs, interface_fluxes, Ψˡᵃ)
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = step_interface_state!(interface_state, i, j, temperature_formulation(formulation.state),
                                 Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, Δt)
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
-# The similarity fixed point at one cell. `Δt` sets the canopy-air step mean.
-@inline function solve_atmosphere_land_interface(i, j, inputs, Δt)
+# The atmosphere, land and radiation states and the interface formulation at one cell.
+@inline function local_atmosphere_land_state(i, j, inputs)
     grid = inputs.grid
     time = Time(inputs.clock.time)
     interface_formulation = inputs.formulation
     ℙₐ = inputs.atmosphere_properties
 
-    ℂᵃᵗ = ℙₐ.thermodynamics_parameters
     Ψᵃᵗ = local_atmosphere_state(i, j, inputs.atmosphere_state, ℙₐ)
 
     # The land state at this cell, with the canopy's prescribed vegetation (leaf area index).
     vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
                                                   inputs.vegetation, inputs.time_interpolator)
     Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), vegetation_state)
-    # `typeof(Ψˡᵃ.T)`, not `eltype(grid)`, which is a traced type inside a Reactant kernel.
-    FT  = typeof(Ψˡᵃ.T)
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
@@ -384,15 +381,44 @@ end
                                                          inputs.radiation_state,
                                                          i, j, 1, grid, time)
 
+    return Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation
+end
+
+# The similarity fixed point at one cell. Prognostic interface state is held fixed.
+@inline function solve_atmosphere_land_interface(i, j, inputs)
+    grid = inputs.grid
+    time = Time(inputs.clock.time)
+    ℙₐ = inputs.atmosphere_properties
+    ℂᵃᵗ = ℙₐ.thermodynamics_parameters
+    Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation = local_atmosphere_land_state(i, j, inputs)
+    # `typeof(Ψˡᵃ.T)`, not `eltype(grid)`, which is a traced type inside a Reactant kernel.
+    FT  = typeof(Ψˡᵃ.T)
+
     u★  = convert(FT, 1e-4)
     qⁱⁿ = convert(FT, saturation_specific_humidity(ℂᵃᵗ, Ψˡᵃ.T, Ψᵃᵗ.p, interface_phase(specific_humidity_formulation(formulation.state))))
     Ψˢ = state2dindex(inputs.stored_state, i, j, grid, time)
     Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature_formulation(formulation.state), Ψˢ, Ψˡᵃ.T, qⁱⁿ)
     Ψⁱⁿ⁰ = AirLandInterfaceState(u★, u★, u★, zero(FT), zero(FT), convert(FT, Tⁱⁿ), convert(FT, qⁱⁿ))
 
-    Ψⁱⁿ = compute_interface_state(formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, radiation_state, ℙₐ, (;), convert(FT, Δt))
+    Ψⁱⁿ = compute_interface_state(formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, radiation_state, ℙₐ, (;), zero(FT))
 
     return Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation
+end
+
+# The converged interface state at one cell, as `compute_atmosphere_land_fluxes!` stored it: the
+# similarity fixed point holds prognostic interface state fixed, so it does not depend on the step.
+@inline function diagnosed_interface_state(i, j, inputs, interface_fluxes, Ψˡᵃ)
+    FT = typeof(Ψˡᵃ.T)
+    Ψˢ = state2dindex(inputs.stored_state, i, j, inputs.grid, Time(inputs.clock.time))
+
+    scales = @inbounds InterfaceFluxScales(convert(FT, interface_fluxes.friction_velocity[i, j, 1]),
+                                           convert(FT, interface_fluxes.temperature_scale[i, j, 1]),
+                                           convert(FT, interface_fluxes.water_vapor_scale[i, j, 1]),
+                                           convert(FT, interface_fluxes.temperature_transfer_coefficient[i, j, 1]),
+                                           convert(FT, interface_fluxes.water_vapor_transfer_coefficient[i, j, 1]))
+
+    return AirLandInterfaceState(scales, InterfaceVelocities(zero(FT), zero(FT)),
+                                 convert(FT, Ψˢ.temperature), convert(FT, Ψˢ.specific_humidity))
 end
 
 @inline function store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)

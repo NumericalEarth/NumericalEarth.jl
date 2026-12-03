@@ -72,7 +72,7 @@ end
 
 Atmosphere↔surface turbulent flux container, shared by the atmosphere–ocean, atmosphere–land and
 atmosphere–sea-ice interfaces: the five fluxes, and the three characteristic scales of the
-Monin–Obukhov solve.
+Monin–Obukhov solve with the transfer coefficients of the temperature and water vapor scales.
 """
 struct AtmosphereSurfaceFluxes{F}
     latent_heat       :: F
@@ -83,6 +83,8 @@ struct AtmosphereSurfaceFluxes{F}
     friction_velocity :: F
     temperature_scale :: F
     water_vapor_scale :: F
+    temperature_transfer_coefficient :: F # Ξθ, with θ★ = Ξθ Δθ
+    water_vapor_transfer_coefficient :: F # Ξq, with q★ = Ξq Δq
 end
 
 function AtmosphereSurfaceFluxes(grid)
@@ -91,10 +93,10 @@ function AtmosphereSurfaceFluxes(grid)
     return AtmosphereSurfaceFluxes(F(grid), F(grid), F(grid),
                                    F(grid; boundary_conditions = velocity_bcs),
                                    F(grid; boundary_conditions = velocity_bcs),
-                                   F(grid), F(grid), F(grid))
+                                   F(grid), F(grid), F(grid), F(grid), F(grid))
 end
 
-AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 8)...)
+AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 10)...)
 
 Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(Adapt.adapt(to, fluxes.latent_heat),
@@ -104,7 +106,9 @@ Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
                             Adapt.adapt(to, fluxes.y_momentum),
                             Adapt.adapt(to, fluxes.friction_velocity),
                             Adapt.adapt(to, fluxes.temperature_scale),
-                            Adapt.adapt(to, fluxes.water_vapor_scale))
+                            Adapt.adapt(to, fluxes.water_vapor_scale),
+                            Adapt.adapt(to, fluxes.temperature_transfer_coefficient),
+                            Adapt.adapt(to, fluxes.water_vapor_transfer_coefficient))
 
 Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(on_architecture(arch, fluxes.latent_heat),
@@ -114,7 +118,9 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.y_momentum),
                             on_architecture(arch, fluxes.friction_velocity),
                             on_architecture(arch, fluxes.temperature_scale),
-                            on_architecture(arch, fluxes.water_vapor_scale))
+                            on_architecture(arch, fluxes.water_vapor_scale),
+                            on_architecture(arch, fluxes.temperature_transfer_coefficient),
+                            on_architecture(arch, fluxes.water_vapor_transfer_coefficient))
 
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat :: C

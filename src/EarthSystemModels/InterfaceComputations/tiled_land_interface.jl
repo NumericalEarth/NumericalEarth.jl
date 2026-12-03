@@ -83,9 +83,10 @@ function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInte
     return nothing
 end
 
+# A diagnostic tile has no state to advance, and keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
 function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt)
-    step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
-    step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
+    has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
+    has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
     blend_tiles!(coupled_model, interface)
     return nothing
 end
@@ -142,6 +143,8 @@ end
         blended_fluxes.friction_velocity[i, j, 1] = f * vegetated_fluxes.friction_velocity[i, j, 1] + (1 - f) * bare_fluxes.friction_velocity[i, j, 1]
         blended_fluxes.temperature_scale[i, j, 1] = f * vegetated_fluxes.temperature_scale[i, j, 1] + (1 - f) * bare_fluxes.temperature_scale[i, j, 1]
         blended_fluxes.water_vapor_scale[i, j, 1] = f * vegetated_fluxes.water_vapor_scale[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_scale[i, j, 1]
+        blended_fluxes.temperature_transfer_coefficient[i, j, 1] = f * vegetated_fluxes.temperature_transfer_coefficient[i, j, 1] + (1 - f) * bare_fluxes.temperature_transfer_coefficient[i, j, 1]
+        blended_fluxes.water_vapor_transfer_coefficient[i, j, 1] = f * vegetated_fluxes.water_vapor_transfer_coefficient[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_transfer_coefficient[i, j, 1]
 
         # The bare tile is a single skin: its temperature is both its ground surface and
         # its skin, and its turbulent fluxes are all ground fluxes. Canopy quantities are
