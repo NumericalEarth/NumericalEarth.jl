@@ -25,7 +25,7 @@ export building_morphometry
 
 using Adapt: Adapt
 using Dates: Dates
-using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES, SIGNATURES
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
@@ -179,7 +179,7 @@ function (d::DownloadProgress)(total, now; filename="")
 end
 
 """
-$(SIGNATURES)
+$(TYPEDSIGNATURES)
 
 Create a downloader that uses a netrc file to authenticate with the given machine.
 Pass `verify_ssl = false` only for hosts serving an untrusted CA certificate, as
