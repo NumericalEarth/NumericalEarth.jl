@@ -184,7 +184,9 @@ end
 
 @testset "reset! rewinds prescribed forcing windows and the ocean Simulation" begin
     for arch in test_architectures
-        grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1e6), y=(0, 1e6), z=(-10, 0))
+        # Horizontal coordinates are read as longitude and latitude when interpolating the
+        # prescribed forcing, so the grid must lie within the synthetic datasets' domain.
+        grid = LatitudeLongitudeGrid(arch; size=(4, 4, 2), longitude=(0, 10), latitude=(0, 10), z=(-10, 0))
         free_surface = SplitExplicitFreeSurface(grid; substeps=10)
         ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing,
                                  closure=nothing, free_surface)
