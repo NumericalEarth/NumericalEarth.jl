@@ -39,12 +39,12 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     model = component_model(sea_ice)
     state = surface_state(model)
-    Sⁱ  = state.S
-    ℵ   = state.ℵ
-    hˢⁱ = state.hi
-    hc  = state.hc
-    uˢⁱ = state.u
-    vˢⁱ = state.v
+    Sˢⁱ  = state.S
+    ℵˢⁱ  = state.ℵ
+    hˢⁱ  = state.hi
+    hc   = state.hc
+    uˢⁱ  = state.u
+    vˢⁱ  = state.v
 
     phase_transitions = sea_ice_phase_transitions(sea_ice)
     liquidus = phase_transitions.liquidus
@@ -71,7 +71,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
-            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
+            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, momentum_stress,
             liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow)
 
     return nothing

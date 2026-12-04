@@ -50,8 +50,7 @@ end
 Allocate the flux/forcing accumulator `NamedTuple` for a `SlabLand`.
 The coupler writes into these every step; closures only read.
 """
-build_flux_accumulators(grid, energy, hydrology) =
-    build_closure_fields(flux_variables, initial_flux, grid, energy, hydrology)
+build_flux_accumulators(grid, energy, hydrology) = build_closure_fields(flux_variables, initial_flux, grid, energy, hydrology)
 
 """
     build_diagnostic_accumulators(grid, energy, hydrology)
@@ -62,8 +61,7 @@ other reads (hydrology publishes `water_storage_tendency`; energy reads it for
 the variable-heat-capacity correction). Closures that need no diagnostics
 declare an empty tuple via `diagnostic_variables(closure) = ()`.
 """
-build_diagnostic_accumulators(grid, energy, hydrology) =
-    build_closure_fields(diagnostic_variables, initial_diagnostic, grid, energy, hydrology)
+build_diagnostic_accumulators(grid, energy, hydrology) = build_closure_fields(diagnostic_variables, initial_diagnostic, grid, energy, hydrology)
 
 """
 $(TYPEDSIGNATURES)
@@ -88,8 +86,7 @@ container's own `temperature`/`water_storage` (e.g. an
 [`InterceptingHydrology`](@ref)'s `canopy_water_storage`), sized from each
 closure's `prognostic_variables`. Empty (`(;)`) when no closure declares any.
 """
-build_closure_prognostics(grid, energy, hydrology) =
-    build_closure_fields(prognostic_variables, initial_prognostic, grid, energy, hydrology)
+build_closure_prognostics(grid, energy, hydrology) = build_closure_fields(prognostic_variables, initial_prognostic, grid, energy, hydrology)
 
 #####
 ##### Top-level struct
@@ -111,7 +108,7 @@ roughness lengths are a property of the atmosphere-land flux closure
 - `temperature`           : prognostic bulk land temperature `T` (K).
 - `water_storage`         : prognostic land water mass per area `Mˡᵃ` (kg m⁻²).
 - `saturation`            : diagnostic surface saturation `𝒮 = Mˡᵃ/Mˡᵃ⁺ ∈ [0, 1]` (–).
-- `fluxes`                 : `NamedTuple` of flux/forcing `Field`s the coupler writes.
+- `fluxes`                : `NamedTuple` of flux/forcing `Field`s the coupler writes.
 - `diagnostics`           : `NamedTuple` of closure-owned diagnostic `Field`s.
 - `prognostic`            : `NamedTuple` of *extra* prognostic `Field`s a closure declares
                             beyond `temperature`/`water_storage` (e.g. a canopy water store);
@@ -161,13 +158,13 @@ function SlabLand(grid;
                   clock     = Clock(grid))
 
     surface_storage = materialize_surface_storage(surface_storage, grid)
-    temperature   = CenterField(grid)
-    water_storage = CenterField(grid)
-    saturation    = CenterField(grid)
-    fluxes        = build_flux_accumulators(grid, energy, hydrology)
-    diagnostics   = build_diagnostic_accumulators(grid, energy, hydrology)
-    prognostic    = build_closure_prognostics(grid, energy, hydrology)
-    FT            = eltype(grid)
+    temperature     = CenterField(grid)
+    water_storage   = CenterField(grid)
+    saturation      = CenterField(grid)
+    fluxes          = build_flux_accumulators(grid, energy, hydrology)
+    diagnostics     = build_diagnostic_accumulators(grid, energy, hydrology)
+    prognostic      = build_closure_prognostics(grid, energy, hydrology)
+    FT              = eltype(grid)
     return SlabLand{FT}(grid, clock, temperature, water_storage, saturation,
                         fluxes, diagnostics, prognostic, energy, hydrology, surface_storage)
 end
