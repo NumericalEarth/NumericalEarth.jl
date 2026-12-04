@@ -15,7 +15,7 @@ salinity, and friction velocity in the corresponding `interface` fields).
 column the three-equation system is solved with the ocean state averaged over
 the top `boundary_layer_thickness` meters of the wet column, using the
 liquidus evaluated at the depth of the ice base (the top face of that cell),
-see [`ice_ocean_interface_heat_flux`](@ref).
+see [`ice_ocean_interface_heat_flux`](@ref InterfaceComputations.ice_ocean_interface_heat_flux).
 
 Call this every time step, for example with
 `add_callback!(simulation, sim -> compute_ice_shelf_fluxes!(interface, sim), IterationInterval(1))`,

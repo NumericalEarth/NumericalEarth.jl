@@ -366,15 +366,15 @@ const DefaultMeltPhysics = NamedTuple{(:transfer_coefficients, :convective_limit
                                       Tuple{Nothing, Nothing, Nothing, Nothing}}
 
 # Without optional physics the shared interface solve applies.
-@inline ice_ocean_interface_fluxes(::DefaultMeltPhysics, i, j, flux_formulation, ocean_state, ice_state,
+@inline InterfaceComputations.ice_ocean_interface_fluxes(::DefaultMeltPhysics, i, j, flux_formulation, ocean_state, ice_state,
                                    liquidus, zᵈ, properties, ℰ, u★) =
     ice_ocean_interface_fluxes(nothing, i, j, flux_formulation, ocean_state, ice_state, liquidus, zᵈ, properties, ℰ, u★)
 
-@inline ice_ocean_interface_fluxes(::DefaultMeltPhysics, i, j, flux::ThreeEquationHeatFlux, ocean_state, ice_state,
+@inline InterfaceComputations.ice_ocean_interface_fluxes(::DefaultMeltPhysics, i, j, flux::ThreeEquationHeatFlux, ocean_state, ice_state,
                                    liquidus, zᵈ, properties, ℰ, u★) =
     ice_ocean_interface_fluxes(nothing, i, j, flux, ocean_state, ice_state, liquidus, zᵈ, properties, ℰ, u★)
 
-@inline function ice_ocean_interface_fluxes(physics::NamedTuple, i, j, flux::ThreeEquationHeatFlux, ocean_state, ice_state,
+@inline function InterfaceComputations.ice_ocean_interface_fluxes(physics::NamedTuple, i, j, flux::ThreeEquationHeatFlux, ocean_state, ice_state,
                                             liquidus, zᵈ, properties, ℰ, u★)
     ρᵒᶜ = properties.reference_density
     cᵒᶜ = properties.heat_capacity
