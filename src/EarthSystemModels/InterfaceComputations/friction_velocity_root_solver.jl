@@ -149,31 +149,6 @@ end
 end
 
 #####
-##### Transfer coefficients, momentum and scalars apart
-#####
-
-@inline function momentum_transfer_coefficient(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ψ   = fluxes.stability_functions.momentum
-    ℓu₀ = roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    Δhᵈ = Δh - fluxes.zero_plane_displacement
-    L   = bounded_obukhov_length(ψ, Δhᵈ, L)
-    return fluxes.von_karman_constant / similarity_profile(fluxes.similarity_form, ψ, Δhᵈ, ℓu₀, L)
-end
-
-@inline function scalar_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ψ   = fluxes.stability_functions
-    ℓ   = fluxes.roughness_lengths
-    ℓu₀ = roughness_length(ℓ.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓq₀ = roughness_length(ℓ.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓθ₀ = roughness_length(ℓ.temperature, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    Δhᵈ = Δh - fluxes.zero_plane_displacement
-    L   = bounded_obukhov_length(ψ.momentum, Δhᵈ, L)
-    ϰ   = fluxes.von_karman_constant
-    return ϰ / similarity_profile(fluxes.similarity_form, ψ.temperature, Δhᵈ, ℓθ₀, L),
-           ϰ / similarity_profile(fluxes.similarity_form, ψ.water_vapor, Δhᵈ, ℓq₀, L)
-end
-
-#####
 ##### Inner search: the stability of a stationary layer with friction velocity u★
 #####
 

@@ -344,26 +344,51 @@ function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
     return u★, θ★, q★, Ξθ, Ξq
 end
 
-# Transfer coefficients Ξ = ϰ / Π at Obukhov length `L`, with the roughness lengths evaluated at
-# `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
-@inline function similarity_transfer_coefficients(flux_formulation::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ψ = flux_formulation.stability_functions
-    ℓ = flux_formulation.roughness_lengths
-    ℓu₀ = roughness_length(ℓ.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
+# Roughness lengths at `u★` and `U`, with the surface temperature `Tⁱⁿ` setting the viscosity.
+@inline similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ) =
+    roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
+
+@inline function similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓ   = fluxes.roughness_lengths
     ℓq₀ = roughness_length(ℓ.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
     ℓθ₀ = roughness_length(ℓ.temperature, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
+    return ℓθ₀, ℓq₀
+end
 
-    # Tall roughness elements displace the similarity profiles upward by `d`.
-    Δhᵈ = Δh - flux_formulation.zero_plane_displacement
-    L   = bounded_obukhov_length(ψ.momentum, Δhᵈ, L)
+# The height of the similarity profiles above the zero-plane displacement, by which tall roughness elements
+# displace them upward, and the Obukhov length bounded at that height.
+@inline function displaced_obukhov_length(fluxes, Δh, L)
+    Δhᵈ = Δh - fluxes.zero_plane_displacement
+    return Δhᵈ, bounded_obukhov_length(fluxes.stability_functions.momentum, Δhᵈ, L)
+end
 
-    ϰ = flux_formulation.von_karman_constant
-    form = flux_formulation.similarity_form
-    Ξu = ϰ / similarity_profile(form, ψ.momentum, Δhᵈ, ℓu₀, L)
-    Ξθ = ϰ / similarity_profile(form, ψ.temperature, Δhᵈ, ℓθ₀, L)
-    Ξq = ϰ / similarity_profile(form, ψ.water_vapor, Δhᵈ, ℓq₀, L)
+# Transfer coefficient Ξ = ϰ / Π of the profile with stability function `ψ` and roughness length `ℓ₀`.
+@inline similarity_transfer_coefficient(fluxes, ψ, Δhᵈ, ℓ₀, L) =
+    fluxes.von_karman_constant / similarity_profile(fluxes.similarity_form, ψ, Δhᵈ, ℓ₀, L)
 
+# Transfer coefficients Ξ = ϰ / Π at Obukhov length `L`, with the roughness lengths evaluated at
+# `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
+@inline function similarity_transfer_coefficients(fluxes::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    ψ = fluxes.stability_functions
+    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
+    Ξu = similarity_transfer_coefficient(fluxes, ψ.momentum, Δhᵈ, ℓu₀, L)
+    Ξθ = similarity_transfer_coefficient(fluxes, ψ.temperature, Δhᵈ, ℓθ₀, L)
+    Ξq = similarity_transfer_coefficient(fluxes, ψ.water_vapor, Δhᵈ, ℓq₀, L)
     return Ξu, Ξθ, Ξq
+end
+
+# The momentum and the scalar transfer coefficients apart, for the friction-velocity root search.
+@inline function momentum_transfer_coefficient(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
+    return similarity_transfer_coefficient(fluxes, fluxes.stability_functions.momentum, Δhᵈ, ℓu₀, L)
+end
+
+@inline function scalar_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    _, Ξθ, Ξq = similarity_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    return Ξθ, Ξq
 end
 
 """
