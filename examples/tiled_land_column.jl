@@ -1,8 +1,8 @@
 # # A tiled land column: mosaic of vegetation and bare soil
 #
 # A [`TiledLandInterface`](@ref) treats a land cell as a mosaic of a vegetated fraction
-# `f` and bare-soil fraction `1 − f`, each running its own [`CanopyInterface`](@ref)
-# surface solve and area-weighted into one boundary condition. This example sweeps
+# `f` and bare-soil fraction `1 − f`: a [`CanopyInterface`](@ref) over the vegetation and a
+# soil skin over the bare soil, area-weighted into one boundary condition. This example sweeps
 # `f` under a diurnal forcing with a rain pulse, then decomposes one mosaic into
 # its vegetated and bare tile contributions.
 

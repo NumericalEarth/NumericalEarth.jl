@@ -3,10 +3,12 @@ include("runtests_setup.jl")
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     FrictionVelocityRootSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
+    BulkTemperature,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions
 
-# Skin temperature (K) of a bare soil tile and the imbalance of its energy budget (W m⁻²).
+# Skin temperature (K) of a bare soil tile, the imbalance of its energy budget (W m⁻²), and its friction velocity
+# (m s⁻¹) and sensible and latent heat fluxes (W m⁻²).
 function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
     conductivity, thickness = 0.625, 0.05
     soil = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT; wet_soil_resistance),
@@ -25,7 +27,21 @@ function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, w
     net_radiation = - (1 - α) * scalar(radiation.ℐꜜˢʷ) - ϵ * (scalar(radiation.ℐꜜˡʷ) + σ * T^4)
     ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
     turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
-    return T, net_radiation - ground_heat_flux - turbulent_heat_flux
+    fluxes = (scalar(skin.fluxes.friction_velocity), scalar(skin.fluxes.sensible_heat), scalar(skin.fluxes.latent_heat))
+    return T, net_radiation - ground_heat_flux - turbulent_heat_flux, fluxes
+end
+
+# Friction velocity (m s⁻¹) and sensible and latent heat fluxes (W m⁻²) of a bare soil column whose interface is
+# held at the land temperature. Calm air has several fixed points, so the reference is root-solved too, but held
+# at a temperature rather than closing an energy budget.
+function bulk_soil_fluxes(arch, FT; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
+    fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
+                                    momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
+                                    water_vapor_roughness_length = ℓˢ, solver_stop_criteria = FrictionVelocityRootSolver(FT))
+    state = (; temperature = BulkTemperature(), specific_humidity = bare_soil_humidity(FT; wet_soil_resistance))
+    model = coupled_land_model(arch, FT; atmosphere_land_fluxes = fluxes, atmosphere_land_interface_state = state, column...)
+    interface = model.interfaces.atmosphere_land_interface
+    return scalar(interface.fluxes.friction_velocity), scalar(interface.fluxes.sensible_heat), scalar(interface.fluxes.latent_heat)
 end
 
 # A single column of ocean beneath a steady atmosphere and steady downwelling radiation.
@@ -95,19 +111,24 @@ end
                        land_temperature = 315.0, water = 45.0))
 
     for arch in test_architectures, column in calm_columns, wet_soil_resistance in (nothing, ExponentialSoilResistance(Float64))
-        T, imbalance = bare_soil_skin(arch, Float64, FrictionVelocityRootSolver(Float64); wet_soil_resistance, column...)
-        Tᶠ, _ = bare_soil_skin(arch, Float64, nothing; wet_soil_resistance, column...)
+        T, imbalance, fluxes = bare_soil_skin(arch, Float64, FrictionVelocityRootSolver(Float64); wet_soil_resistance, column...)
         @test imbalance ≈ 0 atol=1e-2
-        @test T ≈ Tᶠ atol=1e-3
+
+        # The skin's fluxes are those of a surface held at its temperature, over wet soil whose humidity does not
+        # depend on the land temperature that the reference changes.
+        if column.water == 150
+            reference = bulk_soil_fluxes(arch, Float64; wet_soil_resistance, column..., land_temperature = T)
+            @test all(isapprox.(fluxes, reference; rtol = 1e-6))
+        end
     end
 
     for arch in test_architectures
         column = (; first(calm_columns)..., ℓ = 1f0)
-        T, imbalance = bare_soil_skin(arch, Float32, FrictionVelocityRootSolver(Float32); column...)
-        Tᶠ, _ = bare_soil_skin(arch, Float32, nothing; column...)
+        T, imbalance, fluxes = bare_soil_skin(arch, Float32, FrictionVelocityRootSolver(Float32); column...)
+        reference = bulk_soil_fluxes(arch, Float32; column..., land_temperature = T)
         @test T isa Float32
         @test imbalance ≈ 0 atol=5e-2
-        @test T ≈ Tᶠ atol=1e-2
+        @test all(isapprox.(fluxes, reference; rtol = 1e-2))
     end
 end
 

@@ -20,9 +20,10 @@ end
 """
     FixedIterations(iterations)
 
-Stop criteria running the interface fixed point for a fixed number of
-`iterations` — every GPU thread follows the same path, unlike the
-tolerance-based `ConvergenceStopCriteria`.
+Stop criteria running the interface fixed point, and each Newton iteration and root search, for at
+most `iterations`, rather than to the tolerance of `ConvergenceStopCriteria`. The fixed point then
+takes the same path on every GPU thread; the friction-velocity root search, which also solves
+massless land skins, still stops early where a trial reaches a limit of the search.
 """
 struct FixedIterations{I}
     iterations :: I
