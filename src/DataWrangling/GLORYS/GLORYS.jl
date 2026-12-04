@@ -132,7 +132,7 @@ function DataWrangling.retrieve_data(metadata::GLORYSMetadatum)
     if metadata.name ∈ (:sea_ice_thickness, :sea_ice_concentration)
         data = coalesce.(data, zero(eltype(metadata)))
     end
-    return is_three_dimensional(metadata) ? data : dropdims(data, dims=3)
+    return DataWrangling.is_three_dimensional(metadata) ? data : dropdims(data, dims=3)
 end
 
 const GLORYS_surface_variables = (:free_surface, :sea_ice_thickness, :sea_ice_concentration,
