@@ -1,47 +1,12 @@
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.OutputReaders: update_field_time_series!, FieldTimeSeries, cpu_interpolating_time_indices
+using Oceananigans.OutputReaders: Clamp, update_field_time_series!, FieldTimeSeries, cpu_interpolating_time_indices
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: launch!, prettysummary, prettytime
 using KernelAbstractions: @kernel, @index
 using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
 
-"""
-    PrescribedOcean(grid, times=[zero(grid)];
-                    density = 1025,
-                    heat_capacity = 4000,
-                    clock = Clock{FT}(time=0),
-                    temperature = default_prescribed_temperature(grid, times),
-                    salinity = default_prescribed_salinity(grid, times),
-                    velocities = default_prescribed_velocities(grid, times),
-                    free_surface = default_prescribed_free_surface(grid, times))
-
-A prescribed ocean component for `EarthSystemModel` with temperature, salinity, and velocities prescribed as
-`FieldTimeSeries`: surface fields on a single-level `grid`, and full-depth fields with a free surface on a `grid` that
-resolves the vertical, as the parent of [`nested_ocean_model`](@ref).
-
-The ocean state does not evolve in response to surface fluxes — it follows
-the prescribed data. Surface fluxes are still computed so the atmosphere
-feels the ocean.
-
-Arguments
-=========
-
-- `grid`: An Oceananigans grid for the ocean domain.
-- `times`: Time instances for the prescribed data. Default: `[zero(grid)]` (constant).
-
-Keyword Arguments
-=================
-
-- `density`: Seawater density in kg/m³. Default: 1025.
-- `heat_capacity`: Seawater specific heat capacity in J/(kg·K). Default: 4000.
-- `clock`: Clock for tracking ocean time. Default: `Clock{FT}(time=0)`.
-- `temperature`: `FieldTimeSeries` for the temperature.
-- `salinity`: `FieldTimeSeries` for the salinity.
-- `velocities`: `NamedTuple` of `FieldTimeSeries` for `(u, v)`.
-- `free_surface`: `FieldTimeSeries` for the sea surface height, or `nothing`. Default: a series on a volumetric `grid`.
-"""
 mutable struct PrescribedOcean{FT, G, C, T, S, U, E, TI, R, HC} <: AbstractPrescribedComponent
     grid :: G
     clock :: C
@@ -56,6 +21,21 @@ mutable struct PrescribedOcean{FT, G, C, T, S, U, E, TI, R, HC} <: AbstractPresc
     function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, TI, R, HC}
         return new{FT, G, C, T, S, U, E, TI, R, HC}(grid, clock, temperature, salinity, u, η, times, ρ, cp)
     end
+end
+
+# The native dates covering `dates`, plus the samples just outside them that centered averaging windows need
+function bracketing_dates(dataset, name, dates)
+    available = collect(all_dates(dataset, name))
+    native = expand_dates(dataset, name, dates)
+    start, stop = comparable_datetime(first(dates)), comparable_datetime(last(dates))
+    center(date) = window_center(Metadatum(name; dataset, date))
+
+    n₁ = findfirst(==(first(native)), available)
+    n₂ = findfirst(==(last(native)), available)
+    n₁ > 1 && center(available[n₁]) > start && (n₁ -= 1)
+    n₂ < length(available) && center(available[n₂]) < stop && (n₂ += 1)
+
+    return available[n₁:n₂]
 end
 
 # Surface fields on a single-level grid, volumetric ones on a grid that resolves the vertical
@@ -84,14 +64,49 @@ end
 default_prescribed_free_surface(grid, times) =
     size(grid, 3) > 1 ? FieldTimeSeries{Center, Center, Nothing}(grid, times) : nothing
 
+"""
+    PrescribedOcean(grid, times=[zero(grid)];
+                    density = 1025,
+                    heat_capacity = 4000,
+                    clock = Clock{FT}(time=0),
+                    temperature  = default_prescribed_temperature(grid, times),
+                    salinity     = default_prescribed_salinity(grid, times),
+                    velocities   = default_prescribed_velocities(grid, times),
+                    free_surface = default_prescribed_free_surface(grid, times))
+
+A prescribed ocean component for `EarthSystemModel` with temperature, salinity, and velocities prescribed as
+`FieldTimeSeries`: surface fields on a single-level `grid`, and full-depth fields with a free surface on a `grid` that
+resolves the vertical, as the parent of [`nested_ocean_model`](@ref).
+
+The ocean state does not evolve in response to surface fluxes — it follows
+the prescribed data. Surface fluxes are still computed so the atmosphere
+feels the ocean.
+
+Arguments
+=========
+
+- `grid`: An Oceananigans grid for the ocean domain.
+- `times`: Time instances for the prescribed data. Default: `[zero(grid)]` (constant).
+
+Keyword Arguments
+=================
+
+- `density`: Seawater density in kg/m³. Default: 1025.
+- `heat_capacity`: Seawater specific heat capacity in J/(kg·K). Default: 4000.
+- `clock`: Clock for tracking ocean time. Default: `Clock{FT}(time=0)`.
+- `temperature`: `FieldTimeSeries` for the temperature.
+- `salinity`: `FieldTimeSeries` for the salinity.
+- `velocities`: `NamedTuple` of `FieldTimeSeries` for `(u, v)`.
+- `free_surface`: `FieldTimeSeries` for the sea surface height, or `nothing`. Default: a series on a volumetric `grid`.
+"""
 function PrescribedOcean(grid, times=[zero(grid)];
                          FT = eltype(grid),
                          density = 1025,
                          heat_capacity = 4000,
                          clock = Clock{FT}(time=0),
-                         temperature = default_prescribed_temperature(grid, times),
-                         salinity = default_prescribed_salinity(grid, times),
-                         velocities = default_prescribed_velocities(grid, times),
+                         temperature  = default_prescribed_temperature(grid, times),
+                         salinity     = default_prescribed_salinity(grid, times),
+                         velocities   = default_prescribed_velocities(grid, times),
                          free_surface = default_prescribed_free_surface(grid, times))
 
     ocean = PrescribedOcean{FT}(grid,
@@ -107,6 +122,42 @@ function PrescribedOcean(grid, times=[zero(grid)];
     fill_prescribed_halo_regions!(ocean)
 
     return ocean
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return a volumetric [`PrescribedOcean`](@ref NumericalEarth.Oceans.PrescribedOcean) holding `dataset`'s temperature,
+salinity, velocities and sea surface height over `region` (a `BoundingBox`) at `dates`, on the dataset's native grid.
+"""
+function PrescribedOcean(region::BoundingBox, dates, dataset;
+                         architecture = CPU(),
+                         dir = default_download_directory(dataset),
+                         time_indices_in_memory = 2,
+                         time_indexing = Clamp(),
+                         kw...)
+
+    native_dates = bracketing_dates(dataset, :temperature, dates)
+    start_time = first(dates)
+
+    metadata(name) = Metadata(name; dataset, dates = native_dates, region, dir)
+    series(name) = FieldTimeSeries(metadata(name), architecture; time_indices_in_memory, time_indexing, start_time)
+
+    T = series(:temperature)
+    S = series(:salinity)
+    u = series(:u_velocity)
+    v = series(:v_velocity)
+    η = series(:free_surface)
+
+    FT = eltype(T.grid)
+
+    return PrescribedOcean(T.grid, T.times;
+                           clock = Clock{FT}(time = 0),
+                           temperature = T,
+                           salinity = S,
+                           velocities = (; u, v),
+                           free_surface = η,
+                           kw...)
 end
 
 Grids.grid(ocean::PrescribedOcean) = ocean.grid
