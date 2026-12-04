@@ -238,7 +238,6 @@ function visualize_nested_domain end
 ##### Source code
 #####
 
-# DataWrangling comes first: it depends on nothing else in NumericalEarth.
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
 include("Oceans/Oceans.jl")
