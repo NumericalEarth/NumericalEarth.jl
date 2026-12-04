@@ -14,6 +14,11 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchang
 
     arch = architecture(exchange_grid)
     atmosphere_architecture = atmosphere.model.spectral_grid.architecture
+    model = atmosphere.model
+    isnothing(model.sea_ice) && model.ocean isa SpeedyWeather.PrescribedOcean &&
+        model.surface_heat_flux isa SpeedyWeather.SurfaceHeatFlux{<:SpeedyWeather.PrescribedOceanHeatFlux} &&
+        model.surface_humidity_flux isa SpeedyWeather.SurfaceHumidityFlux{<:SpeedyWeather.PrescribedOceanHumidityFlux} ||
+        throw(ArgumentError("a coupled SpeedyWeather model needs sea_ice = nothing, a PrescribedOcean and prescribed ocean heat and humidity fluxes"))
     if (arch isa Oceananigans.CPU) != (atmosphere_architecture isa SpeedyWeather.CPU)
         error("The exchange grid is on $arch but the SpeedyWeather atmosphere is on \
               $atmosphere_architecture. The atmosphere and the exchange grid must run on the \

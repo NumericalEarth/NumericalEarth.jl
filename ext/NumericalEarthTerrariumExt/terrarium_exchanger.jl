@@ -15,30 +15,23 @@ using Oceananigans: Oceananigans, Field, Center, architecture
 using Oceananigans.Fields: ZeroField, interior
 using Oceananigans.Utils: launch!
 
-import NumericalEarth.EarthSystemModels: surface_state, update_surface_state!, update_net_fluxes!
-
 using NumericalEarth.EarthSystemModels: DegreesCelsius, convert_to_kelvin, convert_from_kelvin
-import NumericalEarth.EarthSystemModels.InterfaceComputations:
-    land_surface_energy_flux,
-    land_surface_shortwave_up,
-    land_surface_longwave_up
-
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 # The coupler writes these at `[i, j, 1]`, but `ground_heat_flux` is a z-windowed `Ground(Top())`
 # field whose absolute index is the top face. `interior` aliases the same memory with 1-based
 # indexing, so the returned views are 2D from the coupler's point of view.
 # TODO: Figure out how to handle the case where snow is present
-land_surface_energy_flux(land::TerrariumSimulation) = interior(land.model.state.ground_heat_flux)
+NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_energy_flux(land::TerrariumSimulation) = interior(land.model.state.ground_heat_flux)
 
 # Targets for the upwelling radiation `PrescribedRadiativeFluxes` declares as inputs.
-land_surface_shortwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_shortwave_up)
-land_surface_longwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_longwave_up)
+NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_shortwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_shortwave_up)
+NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_longwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_longwave_up)
 
 Oceananigans.Grids.grid(land::Terrarium.ModelIntegrator) = land.grid
 
-# The skin temperature `T` (K) and surface saturation `𝒮`, the land state the default
-# atmosphere-land interface formulations read.
-surface_state(land::Terrarium.ModelIntegrator; kw...) = (T = Field{Center, Center, Nothing}(Oceananigans.Grids.grid(land)),
-                                                         𝒮 = Field{Center, Center, Nothing}(Oceananigans.Grids.grid(land)))
+# The skin temperature `T` (K) and surface saturation `𝒮`, the land state the default atmosphere-land interface formulations read.
+NumericalEarth.EarthSystemModels.surface_state(land::Terrarium.ModelIntegrator; kw...) = (T = Field{Center, Center, Nothing}(Oceananigans.Grids.grid(land)),
+                                                                                          𝒮 = Field{Center, Center, Nothing}(Oceananigans.Grids.grid(land)))
 
 #####
 ##### Land -> exchange grid
@@ -55,7 +48,7 @@ surface_state(land::Terrarium.ModelIntegrator; kw...) = (T = Field{Center, Cente
     end
 end
 
-function update_surface_state!(state, land::Terrarium.ModelIntegrator)
+function NumericalEarth.EarthSystemModels.update_surface_state!(state, land::Terrarium.ModelIntegrator)
     grid = Oceananigans.Grids.grid(land)
     launch!(architecture(grid), grid, :xy,
             _terrarium_surface_to_exchange!,
@@ -105,7 +98,7 @@ end
     end
 end
 
-function update_net_fluxes!(coupled_model, land::Terrarium.ModelIntegrator)
+function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land::Terrarium.ModelIntegrator)
     atmosphere_land_interface = coupled_model.interfaces.atmosphere_land_interface
     isnothing(atmosphere_land_interface) && return nothing
 

@@ -113,7 +113,7 @@ end
 
 function NumericalEarth.EarthSystemModels.update_surface_state!(state, atmosphere::BreezeAtmosphere)
     u, v, w = atmosphere.velocities
-    T = atmosphere.temperature
+    T  = atmosphere.temperature
     qᵛ = specific_humidity(atmosphere)
 
     # Breeze's diagnosed vapor mass fraction, not the scheme-dependent moisture prognostic;
@@ -146,9 +146,7 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.net_fluxes(atmos
         "flux field, so its surface stress cannot come from the coupler. Build the atmosphere " *
         "without `bottom_drag_coefficient` (Breeze `BulkDrag`) when coupling to land or ocean."))
 
-    ρE = thermodynamic_density(atmosphere.formulation).boundary_conditions.bottom.condition.condition
-
-    # Moisture flux field
+    ρE   = thermodynamic_density(atmosphere.formulation).boundary_conditions.bottom.condition.condition
     ρqᵛᵉ = atmosphere.moisture_density.boundary_conditions.bottom.condition
 
     return (; ρu, ρv, ρE, ρqᵛᵉ)
@@ -161,9 +159,9 @@ end
 @kernel function _assemble_net_atmosphere_fluxes!(net, surface_fluxes, grid)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        net.ρu[i, j, 1] = ℑxᶠᵃᵃ(i, j, 1, grid, surface_fluxes.x_momentum)
-        net.ρv[i, j, 1] = ℑyᵃᶠᵃ(i, j, 1, grid, surface_fluxes.y_momentum)
-        net.ρE[i, j, 1] = surface_fluxes.sensible_heat[i, j, 1] # latent heat is handled by the moisture flux
+        net.ρu[i, j, 1]   = ℑxᶠᵃᵃ(i, j, 1, grid, surface_fluxes.x_momentum)
+        net.ρv[i, j, 1]   = ℑyᵃᶠᵃ(i, j, 1, grid, surface_fluxes.y_momentum)
+        net.ρE[i, j, 1]   = surface_fluxes.sensible_heat[i, j, 1] # latent heat is handled by the moisture flux
         net.ρqᵛᵉ[i, j, 1] = surface_fluxes.water_vapor[i, j, 1]
     end
 end
@@ -185,8 +183,7 @@ end
 ##### CFL wizard support
 #####
 
-Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphere}) =
-    cell_advection_timescale(model.atmosphere)
-
-Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphereSim}) =
-    cell_advection_timescale(component_model(model.atmosphere))
+Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphere})      = cell_advection_timescale(model.atmosphere)
+Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphereSim})   = cell_advection_timescale(component_model(model.atmosphere))
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphere})    = cell_diffusion_timescale(model.atmosphere)
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphereSim}) = cell_diffusion_timescale(component_model(model.atmosphere))

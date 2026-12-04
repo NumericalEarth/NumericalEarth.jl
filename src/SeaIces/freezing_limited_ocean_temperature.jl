@@ -15,7 +15,7 @@ struct FreezingLimitedOceanTemperature{L, F}
 end
 
 """
-    FreezingLimitedOceanTemperature(FT=Float64; liquidus=LinearLiquidus(FT))
+$(SIGNATURES)
 
 The minimal possible sea ice representation, clipping the temperature below to the freezing point.
 Not really a "model" per se, however, it is the most simple way to make sure that temperature
@@ -43,6 +43,7 @@ EarthSystemModels.sea_ice_thickness(::FreezingLimitedOceanTemperature) = ZeroFie
 EarthSystemModels.reference_density(::FreezingLimitedOceanTemperature) = 0
 EarthSystemModels.heat_capacity(::FreezingLimitedOceanTemperature) = 0
 Oceananigans.TimeSteppers.time_step!(::FreezingLimitedOceanTemperature, Δt) = nothing
+Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothing
 
 # FreezingLimitedOceanTemperature handles temperature limiting in compute_sea_ice_ocean_fluxes!
 EarthSystemModels.above_freezing_ocean_temperature!(ocean, grid, ::FreezingLimitedOceanTemperature) = nothing

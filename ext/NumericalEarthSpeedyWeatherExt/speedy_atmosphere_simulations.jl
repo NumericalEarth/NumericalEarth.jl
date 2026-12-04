@@ -1,4 +1,5 @@
 const SpeedySimulation = SpeedyWeather.Simulation
+const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
 
 Base.summary(::SpeedySimulation) = "SpeedyWeather.Simulation"
 
@@ -49,10 +50,7 @@ function initialize_atmospheric_state!(simulation::SpeedyWeather.Simulation)
 end
 
 """
-    atmosphere_simulation(spectral_grid::SpeedyWeather.SpectralGrid;
-                          output_interval=nothing,
-                          stop_time=nothing,
-                          time_stepping=SpeedyWeather.Leapfrog(spectral_grid))
+$(SIGNATURES)
 
 Return an atmosphere simulation using `SpeedyWeather.PrimitiveWetModel` on `spectral_grid`.
 Output is written when `output_interval` is provided. `time_stepping` controls
@@ -69,12 +67,12 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
                                                           stop_time=nothing,
                                                           time_stepping=SpeedyWeather.Leapfrog(spectral_grid))
     # Surface fluxes
-    humidity_flux_ocean = SpeedyWeather.PrescribedOceanHumidityFlux(spectral_grid)
-    humidity_flux_land = SpeedyWeather.SurfaceLandHumidityFlux(spectral_grid)
+    humidity_flux_ocean   = SpeedyWeather.PrescribedOceanHumidityFlux(spectral_grid)
+    humidity_flux_land    = SpeedyWeather.SurfaceLandHumidityFlux(spectral_grid)
     surface_humidity_flux = SpeedyWeather.SurfaceHumidityFlux(ocean=humidity_flux_ocean, land=humidity_flux_land)
 
-    ocean_heat_flux = SpeedyWeather.PrescribedOceanHeatFlux(spectral_grid)
-    land_heat_flux = SpeedyWeather.SurfaceLandHeatFlux(spectral_grid)
+    ocean_heat_flux   = SpeedyWeather.PrescribedOceanHeatFlux(spectral_grid)
+    land_heat_flux    = SpeedyWeather.SurfaceLandHeatFlux(spectral_grid)
     surface_heat_flux = SpeedyWeather.SurfaceHeatFlux(ocean=ocean_heat_flux, land=land_heat_flux)
 
     # The atmospheric model
@@ -84,7 +82,7 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
         surface_heat_flux,
         surface_humidity_flux,
         ocean = SpeedyWeather.PrescribedOcean(),
-        sea_ice = nothing # provided by ClimaSeaIce
+        sea_ice = nothing, # provided by the coupled model
     )
 
     output = !isnothing(output_interval)

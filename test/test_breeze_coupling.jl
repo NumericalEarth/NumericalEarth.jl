@@ -14,7 +14,7 @@ NumericalEarthBreezeExt = Base.get_extension(NumericalEarth, :NumericalEarthBree
 @test !isnothing(NumericalEarthBreezeExt)
 
 # Helper to build a fresh atmosphere + slab ocean model
-function build_test_model(arch)
+function build_test_model(arch; closure = nothing)
     grid = RectilinearGrid(arch,
                            size = (16, 16), halo = (5, 5),
                            x = (-10kilometers, 10kilometers),
@@ -23,7 +23,7 @@ function build_test_model(arch)
 
     θ₀ = 285
 
-    atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
+    atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀, closure)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=1)
 
     sst_grid = RectilinearGrid(arch,
@@ -157,6 +157,20 @@ end
             @test atmos.model isa Breeze.AtmosphereModel
         end
 
+        @testset "atmosphere_model forwards formulation on $A" begin
+            grid = RectilinearGrid(arch,
+                                   size = (8, 8), halo = (5, 5),
+                                   x = (-10kilometers, 10kilometers),
+                                   z = (0, 10kilometers),
+                                   topology = (Periodic, Flat, Bounded))
+
+            default = atmosphere_model(grid)
+            chosen = atmosphere_model(grid; formulation = Breeze.LiquidIcePotentialTemperatureFormulation())
+            @test chosen.formulation isa Breeze.LiquidIcePotentialTemperatureFormulation
+            @test typeof(chosen.formulation) == typeof(default.formulation)
+            @test_throws Exception atmosphere_model(grid; formulation = :NotAFormulation)
+        end
+
         @testset "Construction on $A" begin
             model = build_test_model(arch)
 
@@ -166,23 +180,33 @@ end
             @test model.architecture isa typeof(arch)
         end
 
+        @testset "Diffusion time scale forwards to the atmosphere on $A" begin
+            model = build_test_model(arch; closure = SmagorinskyLilly())
+            atmosphere = model.atmosphere.model
+            @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) ==
+                  Oceananigans.Diagnostics.cell_diffusion_timescale(atmosphere)
+
+            # The wizard calls `cell_diffusion_timescale(model)` once `diffusive_cfl` is finite
+            simulation = Simulation(model, Δt=10, stop_iteration=1)
+            conjure_time_step_wizard!(simulation; cfl=0.5, diffusive_cfl=0.5, max_Δt=10)
+            run!(simulation)
+            @test simulation.model.clock.iteration == 1
+        end
+
         @testset "Time stepping on $A" begin
-            # Broken on Breeze 0.7 (NumericalEarth/Breeze.jl#827): the coupled solver is unstable
-            # at Δt = 10 s. CPU throws a θ^γ DomainError, GPU integrates to NaN.
-            @test_broken begin
+            @test begin
                 model = build_test_model(arch)
                 SST_before = Array(interior(model.ocean.temperature))
-                run!(Simulation(model, Δt=10, stop_iteration=10))
+                run!(Simulation(model, Δt=1, stop_iteration=10))
                 SST_after = Array(interior(model.ocean.temperature))
-                model.clock.iteration == 10 && !any(isnan, SST_after) && SST_after ≉ SST_before
+                model.clock.iteration == 10 && !any(isnan, SST_after) && SST_after != SST_before
             end
         end
 
         @testset "SST responds to fluxes on $A" begin
-            # Broken on Breeze 0.7 (NumericalEarth/Breeze.jl#827): CPU throws, GPU yields NaN fluxes.
-            @test_broken begin
+            @test begin
                 model = build_test_model(arch)
-                run!(Simulation(model, Δt=10, stop_iteration=50))
+                run!(Simulation(model, Δt=1, stop_iteration=50))
                 fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
                 !any(isnan, fluxes.sensible_heat) && maximum(abs, fluxes.sensible_heat) > 0
             end
@@ -293,8 +317,8 @@ end
 
         @testset "Net atmosphere fluxes are partition-weighted on $A" begin
             ## West half land, east half ocean, with a fractional strip across the middle.
-            þ(x) = clamp(1/2 + x / 10kilometers, 0, 1)
-            model = build_partition_test_model(arch; ocean_fraction=þ)
+            ℵᵒᶜ(x) = clamp(1/2 + x / 10kilometers, 0, 1)
+            model = build_partition_test_model(arch; ocean_fraction=ℵᵒᶜ)
             update_state!(model)
 
             interfaces = model.interfaces
