@@ -7,7 +7,7 @@ export GEUSSolidIceDischarge
 export GEUSPrescribedLand
 
 using Dates: Dates, DateTime, Day, Month, Millisecond, firstdayofmonth, lastdayofmonth
-using DocStringExtensions: TYPEDSIGNATURES
+using NumericalEarth: TYPEDSIGNATURES
 using Downloads: Downloads
 using NCDatasets: Dataset
 using Oceananigans.Architectures: architecture
@@ -18,7 +18,6 @@ using Oceananigans.Units: days
 using Statistics: mean
 
 using ..DataWrangling: DataWrangling, write_atomically
-using ...Lands: PrescribedLand, build_river_routing
 
 download_GEUS_cache::String = ""
 
@@ -89,68 +88,6 @@ function monthly_gate_discharge(path)
     end
 
     return λ, φ, months, monthly_discharge
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Return a [`PrescribedLand`](@ref) that forces the ocean with the Greenland solid ice discharge of
-[`GEUSSolidIceDischarge`](@ref), as the `icebergs` freshwater component, for the `(start_date, end_date)`
-window `dates`. Each flux gate is a mouth routed onto the coastal ocean cells of `grid` like the
-GloFAS rivers (see [`build_river_routing`](@ref)).
-
-The discharge is monthly: the mean of the daily linear interpolation of the GEUS samples, and the
-1987–1996 mean of each calendar month before the record starts. It is stored as a mass flux per gate
-(kg s⁻¹, 1 Gt = 10¹² kg).
-
-Keyword Arguments
-=================
-- `maximum_search_radius`: search distance in `grid` cells for the ocean cell receiving a gate. Default: `5`.
-- `spread_radius`: radius in degrees over which each gate's discharge is divided equally. Default: `1.2`.
-- `maximum_spread_cells`: cap on that footprint, nearest first. Default: `8`.
-"""
-function GEUSPrescribedLand(grid;
-                            dates,
-                            dataset = GEUSSolidIceDischarge(),
-                            dir = download_GEUS_cache,
-                            time_indexing = Clamp(),
-                            maximum_search_radius = 5,
-                            spread_radius = 1.2,
-                            maximum_spread_cells = 8)
-
-    start_date, end_date = dates
-    λ, φ, months, monthly_discharge = monthly_gate_discharge(Downloads.download(dataset, dir))
-    end_date ≤ lastdayofmonth(last(months)) ||
-        throw(ArgumentError("$(summary(dataset)) ends on $(lastdayofmonth(last(months))), before $end_date."))
-
-    climatology = [mean(monthly_discharge[n, :] for n in eachindex(months)
-                        if Dates.month(months[n]) == calendar_month && Dates.year(months[n]) in GEUS_CLIMATOLOGY_YEARS)
-                   for calendar_month in 1:12]
-
-    # One month beyond the window at each end within the record, so the window is interpolated throughout
-    series_months = firstdayofmonth(start_date) - Month(1):Month(1):min(firstdayofmonth(end_date) + Month(1), last(months))
-    series_discharge = [month < first(months) ? climatology[Dates.month(month)] :
-                                                monthly_discharge[searchsortedfirst(months, month), :]
-                        for month in series_months]
-
-    # Mid-month times, in seconds from `start_date`
-    times = [Dates.value(Millisecond(month + (lastdayofmonth(month) + Day(1) - month) / 2 - start_date)) / 1000
-             for month in series_months]
-
-    Nλ = length(λ)
-    FT = eltype(grid)
-    gate_grid = RectilinearGrid(architecture(grid), FT; size = Nλ, x = (0, Nλ), topology = (Bounded, Flat, Flat))
-    discharge = FieldTimeSeries{Center, Center, Center}(gate_grid, times; time_indexing)
-
-    for n in eachindex(times)
-        set!(discharge[n], reshape(series_discharge[n] .* 1e12 ./ 365.25days, Nλ, 1, 1))
-    end
-
-    # The discharge is a mass flux per gate, so the routing weight is 1
-    routing = build_river_routing(grid, collect(1:Nλ), ones(Int, Nλ), λ, φ, ones(FT, Nλ);
-                                  maximum_search_radius, spread_radius, maximum_spread_cells)
-
-    return PrescribedLand((; icebergs = discharge); river_routing = (; icebergs = routing))
 end
 
 end # module GEUS

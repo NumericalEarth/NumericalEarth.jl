@@ -71,7 +71,7 @@ export
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth, stateindex, SIGNATURES, TYPEDSIGNATURES
+using ...NumericalEarth: NumericalEarth, SIGNATURES, TYPEDSIGNATURES
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
                            default_freshwater_density,

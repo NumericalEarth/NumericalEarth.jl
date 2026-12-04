@@ -25,7 +25,7 @@ export building_morphometry
 
 using Adapt: Adapt
 using Dates: Dates
-using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES, SIGNATURES
+using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
@@ -47,6 +47,7 @@ using Oceananigans.OutputReaders: OnDisk, AbstractInMemoryBackend, Cyclical,
 using Oceananigans.OutputReaders: Linear as LinearTimeIndexing
 using Oceananigans.Utils: launch!, prettytime, prettysummary
 using NCDatasets: NCDatasets, Dataset
+using NumericalEarth: TYPEDSIGNATURES, SIGNATURES
 using Printf: Printf, @sprintf
 using ZipFile: ZipFile
 using Scratch: @get_scratch!

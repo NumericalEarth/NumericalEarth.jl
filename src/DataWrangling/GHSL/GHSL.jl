@@ -2,6 +2,7 @@ module GHSL
 
 export GHSBuiltH, GHSBuiltS, GHSBuiltSResolution, GHSBuiltS10m, GHSBuiltS100m, GHSBuilt
 
+using NumericalEarth: TYPEDSIGNATURES
 using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
 
@@ -9,7 +10,7 @@ using Oceananigans: Oceananigans, Center, CPU
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: dimension_faces
 using Oceananigans.Grids: x_domain, y_domain, λnodes, φnodes
-
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox
 
 download_GHSL_cache::String = ""
 function __init__()
@@ -208,13 +209,10 @@ function Base.size(dataset::AbstractGHSLDataset, variable)
 end
 
 dataset_prefix(::GHSBuiltH) = "GHSBuiltH"
-dataset_prefix(dataset::GHSBuiltS) =
-    string("GHSBuiltS_", native_resolution(dataset), "m_", dataset.epoch)
-dataset_prefix(dataset::GHSBuilt) =
-    string("GHSBuilt_", native_resolution(dataset), "m_", dataset.surface.epoch, "_measured_moments")
+dataset_prefix(dataset::GHSBuiltS) = string("GHSBuiltS_", native_resolution(dataset), "m_", dataset.epoch)
+dataset_prefix(dataset::GHSBuilt) =  string("GHSBuilt_", native_resolution(dataset), "m_", dataset.surface.epoch, "_measured_moments")
 
-DataWrangling.metadata_filename(dataset::AbstractGHSLDataset, name, date, region) =
-    string(dataset_prefix(dataset), "_", bounding_box_suffix(region), ".nc")
+DataWrangling.metadata_filename(dataset::AbstractGHSLDataset, name, date, region) = string(dataset_prefix(dataset), "_", bounding_box_suffix(region), ".nc")
 
 function DataWrangling.validate_dataset_coverage(grid, metadata::GHSLMetadatum)
     region = metadata.region

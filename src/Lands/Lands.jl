@@ -68,6 +68,8 @@ using Oceananigans.Units: Time, days, kilometers
 using Oceananigans.Utils: launch!, prettysummary, prettytime
 using Base: ForwardOrdering
 
+using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
+
 using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,

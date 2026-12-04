@@ -15,6 +15,8 @@ using Oceananigans.Grids: Face, Center
 using Oceananigans.OutputReaders: OutputReaders
 using NCDatasets: NCDatasets
 
+using NumericalEarth: SIGNATURES
+
 using ..DataWrangling: DataWrangling, binary_data_grid, binary_data_size, default_mask_value,
                        dataset_variable_name, longitude_interfaces,
                        latitude_interfaces, netrc_downloader, NearestNeighborInpainting, metadata_path,

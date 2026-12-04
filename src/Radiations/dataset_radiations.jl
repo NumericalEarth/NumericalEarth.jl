@@ -2,7 +2,6 @@
 ##### Prescribed radiation built from the ERA5, JRA55, and ECCO datasets
 #####
 
-using DocStringExtensions: TYPEDSIGNATURES
 using Downloads: Downloads
 using Oceananigans.DistributedComputations: Distributed, child_architecture
 using Oceananigans.OutputReaders: Cyclical
