@@ -18,14 +18,14 @@ using Oceananigans.Grids: x_domain, y_domain, topology, λnode, φnode, Face, Ce
                           RectilinearGrid, LatitudeLongitudeGrid, OrthogonalSphericalShellGrid,
                           λnodes, φnodes
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: launch!, SIGNATURES, TYPEDSIGNATURES
 using NCDatasets: NCDatasets, Dataset
 using Printf: Printf
 
-using ...NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using ..DataWrangling: Metadatum, native_grid,
                        dataset_variable_name, validate_dataset_coverage,
                        FieldRegridding, load_field_cache, save_field_cache, retrieve_bathymetry
+
 using ..DataWrangling.ETOPO: ETOPO2022
 using ..DataWrangling.RTopo: RTopo2
 

@@ -3,20 +3,10 @@ module GloFAS
 # Datasets
 export GloFASReanalysis
 
-# Prescribed components
-export GloFASPrescribedLand
 
 using Dates: Dates, DateTime, Day
-using Downloads: Downloads
-using Oceananigans.DistributedComputations: @root
-using Oceananigans.OutputReaders: Cyclical, FieldTimeSeries
-using Oceananigans.Units: kilometers
 
-using NumericalEarth: SIGNATURES
-using ..DataWrangling: DataWrangling, DownloadProgress, Metadata, Metadatum,
-                       available_variables, download_with_retries, first_date, last_date,
-                       metadata_path, metadata_url
-using ...Lands: PrescribedLand, build_river_routing, river_mouth_indices, routable_grid
+using ..DataWrangling: DataWrangling, Metadata, Metadatum, available_variables
 
 download_GloFAS_cache::String = ""
 
@@ -83,7 +73,5 @@ function DataWrangling.metadata_filename(dataset::GloFASDataset, name, date, reg
 end
 
 include("glofas_reanalysis.jl")
-include("glofas_static_maps.jl")
-include("glofas_prescribed_land.jl")
 
 end # module GloFAS
