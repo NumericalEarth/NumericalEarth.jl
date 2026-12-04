@@ -161,6 +161,7 @@ export
     ERA5HourlyLand, ERA5MonthlyLand,
     CDSAPIClient, CopernicusClimateDataStoreClient,
     ORCAOne, ORCATwo, ORCAQuarter, ORCATwelfth,
+    TPXO10Atlas,
     ORCAGrid,
     OpenLandMapSoilDB,
     SoilGrids2,
@@ -177,6 +178,8 @@ export
     hydrostatic_pressure_from_surface,
     ocean_simulation,
     river_mouth_vertical_diffusivity,
+    earth_tidal_harmonics,
+    earth_tidal_constituents,
     sea_ice_simulation,
     default_sea_ice,
     initialize!,
@@ -294,7 +297,7 @@ include("NestedModels/NestedModels.jl")   # last: wraps a parent + a child (any 
 
 using .Grids
 using .DataWrangling
-using .DataWrangling: ETOPO, ECCO, GLORYS, EN4, WOA, JRA55
+using .DataWrangling: ETOPO, ECCO, GLORYS, EN4, WOA, JRA55, TPXO
 using .Bathymetry
 using .EarthSystemModels
 using .Atmospheres
@@ -307,6 +310,7 @@ using .EarthSystemModels: ComponentInterfaces, MomentumRoughnessLength, ScalarRo
 using .NestedModels
 using .NestedModels: NestedModel, NestedSimulation, nested_atmosphere_model, parent_boundary_conditions
 using .DataWrangling.ETOPO
+using .DataWrangling.TPXO
 using .DataWrangling.ECCO
 using .DataWrangling.GLORYS
 using .DataWrangling.EN4
