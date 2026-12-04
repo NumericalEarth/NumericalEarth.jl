@@ -2,6 +2,11 @@
 ##### Prescribed land and soil properties built from the JRA55, GloFAS, and OpenLandMap datasets
 #####
 
+using Downloads
+using NCDatasets: Dataset
+using Dates
+using Statistics: mean
+using Oceananigans
 using Oceananigans.DistributedComputations: child_architecture
 using Oceananigans.Fields: set!
 using Oceananigans.Grids: λnodes, φnodes
@@ -11,6 +16,7 @@ using ..DataWrangling: Metadata, Metadatum, BoundingBox, first_date, last_date,
                        default_download_directory, inpaint_mask!
 using ..DataWrangling.JRA55: RepeatYearJRA55, download_JRA55_cache
 using ..DataWrangling.GloFAS: GloFASReanalysis, download_GloFAS_cache
+using ..DataWrangling.GEUS: GEUS_CLIMATOLOGY_YEARS
 using ..DataWrangling.OpenLandMap: OpenLandMapSoilDB
 
 #####
@@ -220,9 +226,27 @@ function GEUSPrescribedLand(grid;
                             maximum_spread_cells = 8)
 
     start_date, end_date = dates
-    λ, φ, months, monthly_discharge = monthly_gate_discharge(Downloads.download(dataset, dir))
-    end_date ≤ lastdayofmonth(last(months)) ||
+    path = Downloads.download(dataset, dir)
+    λ, φ, sample_dates, discharge = Dataset(path) do ds
+        convert(Float64,  ds["mean_lon"][:]), 
+        convert(Float64,  ds["mean_lat"][:]), 
+        convert(DateTime, ds["time"][:]), 
+        convert(Float64,  ds["discharge"][:, :])
+    end
+
+    months = firstdayofmonth(first(sample_dates)):Month(1):firstdayofmonth(last(sample_dates))
+    months = filter(m -> m ≥ first(sample_dates) && lastdayofmonth(m) ≤ last(sample_dates), months)
+
+    monthly_discharge = zeros(length(months), length(λ))
+    for (m, month) in enumerate(months), day in month:Day(1):lastdayofmonth(month)
+        n = min(searchsortedlast(sample_dates, day), length(sample_dates) - 1)
+        w = (day - sample_dates[n]) / (sample_dates[n+1] - sample_dates[n])
+        monthly_discharge[m, :] .+= ((1 - w) .* discharge[n, :] .+ w .* discharge[n+1, :]) ./ Dates.daysinmonth(month)
+    end
+    
+    if end_date > lastdayofmonth(last(months)) 
         throw(ArgumentError("$(summary(dataset)) ends on $(lastdayofmonth(last(months))), before $end_date."))
+    end
 
     climatology = [mean(monthly_discharge[n, :] for n in eachindex(months)
                         if Dates.month(months[n]) == calendar_month && Dates.year(months[n]) in GEUS_CLIMATOLOGY_YEARS)
@@ -235,8 +259,7 @@ function GEUSPrescribedLand(grid;
                         for month in series_months]
 
     # Mid-month times, in seconds from `start_date`
-    times = [Dates.value(Millisecond(month + (lastdayofmonth(month) + Day(1) - month) / 2 - start_date)) / 1000
-             for month in series_months]
+    times = [Dates.value(Millisecond(month + (lastdayofmonth(month) + Day(1) - month) / 2 - start_date)) / 1000 for month in series_months]
 
     Nλ = length(λ)
     FT = eltype(grid)

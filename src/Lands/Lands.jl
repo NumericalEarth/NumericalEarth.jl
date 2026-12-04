@@ -4,6 +4,7 @@ export AbstractLand,
        PrescribedLand,
        JRA55PrescribedLand,
        GloFASPrescribedLand,
+       GEUSPrescribedLand,
        RiverRouting,
        build_river_routing,
        river_mouth_indices,
@@ -62,7 +63,7 @@ using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, Zero
 using Oceananigans.Grids: grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
                           znodes, λnode, φnode, λnodes, φnodes, hack_cosd, hack_sind
 using Oceananigans.Operators: Δxᶜᶜᶜ, Δyᶜᶜᶜ
-using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series
+using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series, Clamp
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!, clock_convert, kernel_time_type
 using Oceananigans.Units: Time, days, kilometers
 using Oceananigans.Utils: launch!, prettysummary, prettytime, SIGNATURES, TYPEDSIGNATURES

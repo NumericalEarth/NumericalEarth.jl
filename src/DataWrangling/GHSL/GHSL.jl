@@ -10,7 +10,8 @@ using Oceananigans: Oceananigans, Center, CPU
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: dimension_faces
 using Oceananigans.Grids: x_domain, y_domain, λnodes, φnodes
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, bounding_box_suffix, native_grid
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, bounding_box_suffix, native_grid,
+                       metadata_path
 
 download_GHSL_cache::String = ""
 function __init__()

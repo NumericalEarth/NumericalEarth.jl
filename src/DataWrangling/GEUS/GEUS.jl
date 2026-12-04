@@ -3,9 +3,6 @@ module GEUS
 # Datasets
 export GEUSSolidIceDischarge
 
-# Prescribed components
-export GEUSPrescribedLand
-
 using Dates: Dates, DateTime, Day, Month, Millisecond, firstdayofmonth, lastdayofmonth
 using Downloads: Downloads
 using NCDatasets: Dataset
@@ -63,31 +60,6 @@ function Downloads.download(dataset::GEUSSolidIceDischarge, dir = download_GEUS_
     file_url    = string(GEUS_DATAVERSE, "/api/access/datafile/", file_id)
 
     return write_atomically(staging_path -> Downloads.download(file_url, staging_path), path)
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Return the longitude, latitude, first days of the months, and the monthly mean discharge
-(Gt yr⁻¹, months × gates) in the `gate.nc` file at `path`. The irregularly sampled discharge
-is interpolated linearly to daily values, which are averaged over every complete month.
-"""
-function monthly_gate_discharge(path)
-    λ, φ, sample_dates, discharge = Dataset(path) do ds
-        Float64.(ds["mean_lon"][:]), Float64.(ds["mean_lat"][:]), DateTime.(ds["time"][:]), Float64.(ds["discharge"][:, :])
-    end
-
-    months = firstdayofmonth(first(sample_dates)):Month(1):firstdayofmonth(last(sample_dates))
-    months = filter(m -> m ≥ first(sample_dates) && lastdayofmonth(m) ≤ last(sample_dates), months)
-
-    monthly_discharge = zeros(length(months), length(λ))
-    for (m, month) in enumerate(months), day in month:Day(1):lastdayofmonth(month)
-        n = min(searchsortedlast(sample_dates, day), length(sample_dates) - 1)
-        w = (day - sample_dates[n]) / (sample_dates[n+1] - sample_dates[n])
-        monthly_discharge[m, :] .+= ((1 - w) .* discharge[n, :] .+ w .* discharge[n+1, :]) ./ Dates.daysinmonth(month)
-    end
-
-    return λ, φ, months, monthly_discharge
 end
 
 end # module GEUS
