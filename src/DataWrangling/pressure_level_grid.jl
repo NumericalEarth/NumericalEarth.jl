@@ -12,7 +12,8 @@ using Oceananigans.Grids: AbstractVerticalCoordinate, AbstractUnderlyingGrid, Ce
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, conformal_conic_fractional_indices
 using Oceananigans.OutputReaders: FieldTimeSeries, TimeSeriesInterpolation
 
-using NumericalEarth: SIGNATURES
+
+
 
 """
     PressureLevelVerticalDiscretization

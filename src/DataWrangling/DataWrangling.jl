@@ -46,8 +46,8 @@ using Oceananigans.OutputReaders: OnDisk, AbstractInMemoryBackend, Cyclical,
                                   GPUAdaptedFieldTimeSeries, TimeInterpolator
 using Oceananigans.OutputReaders: Linear as LinearTimeIndexing
 using Oceananigans.Utils: launch!, prettytime, prettysummary
+using Oceananigans.Utils: TYPEDSIGNATURES, SIGNATURES
 using NCDatasets: NCDatasets, Dataset
-using NumericalEarth: TYPEDSIGNATURES, SIGNATURES
 using Printf: Printf, @sprintf
 using ZipFile: ZipFile
 using Scratch: @get_scratch!

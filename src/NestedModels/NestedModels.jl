@@ -28,9 +28,8 @@ using Oceananigans.Forcings: Relaxation
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, FieldBoundaryConditions
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Units: Time
+using Oceananigans.Units: Time, SIGNATURES, TYPEDSIGNATURES
 
-using ...NumericalEarth: SIGNATURES
 using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent,
                            BoundaryPrescribedComponent, boundary_strips
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger

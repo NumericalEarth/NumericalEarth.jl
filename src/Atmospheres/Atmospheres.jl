@@ -16,11 +16,10 @@ using Oceananigans.Grids: grid_name, topology, Bounded, Flat, LatitudeLongitudeG
 using Oceananigans.OutputReaders: FieldTimeSeries, update_field_time_series!, extract_field_time_series
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time, meters, second
-using Oceananigans.Utils: Utils, prettysummary, launch!
+using Oceananigans.Utils: Utils, prettysummary, launch!, SIGNATURES
 using Thermodynamics.Parameters: AbstractThermodynamicsParameters
 
 using ..DataWrangling: DataWrangling
-using ...NumericalEarth: NumericalEarth, SIGNATURES
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, molmass_dryair
 using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, ComponentExchanger, _compute_fractional_indices!
 

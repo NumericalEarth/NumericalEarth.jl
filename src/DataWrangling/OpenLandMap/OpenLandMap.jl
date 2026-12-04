@@ -6,8 +6,8 @@ using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
 using Oceananigans: Center
 using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: SIGNATURES
 
-using NumericalEarth: TYPEDSIGNATURES
 using NumericalEarth.DataWrangling: DataWrangling,
     AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
     WeightPercent, GramPerCubicCentimeter,

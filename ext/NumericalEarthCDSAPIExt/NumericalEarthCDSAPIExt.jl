@@ -1,11 +1,11 @@
 module NumericalEarthCDSAPIExt
 
 using CDSAPI: CDSAPI
-using NumericalEarth: TYPEDSIGNATURES
 using Downloads: Downloads
 
 using Dates: Dates
 using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using NumericalEarth: NumericalEarth
 using NumericalEarth.DataWrangling: CDSAPIClient, BoundingBox, metadata_path, retrieve_with_retries,

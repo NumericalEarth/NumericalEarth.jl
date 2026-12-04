@@ -4,7 +4,6 @@ export ESAWorldCover, WorldCoverVersion, WorldCoverV100, WorldCoverV200
 
 using Downloads: Downloads
 
-using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using Oceananigans: Oceananigans, Center, location
 using Oceananigans.Architectures: architecture, child_architecture
 using Oceananigans.DistributedComputations: @root
@@ -17,7 +16,9 @@ using ..DataWrangling: DataWrangling,
                        BoundingBox, 
                        Dataset, 
                        majority_class!, 
-                       class_fractions
+                       class_fractions,
+                       SIGNATURES,
+                       TYPEDSIGNATURES
 
 import Oceananigans
 

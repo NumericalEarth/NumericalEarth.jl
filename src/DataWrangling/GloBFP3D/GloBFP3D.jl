@@ -4,13 +4,13 @@ export GlobalBuildingFootprints3D
 
 using Downloads: Downloads
 
-using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using Oceananigans: Oceananigans, Center, CPU, Face
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum
 

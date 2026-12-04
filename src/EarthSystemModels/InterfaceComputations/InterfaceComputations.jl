@@ -9,6 +9,7 @@ using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: KernelParameters, worksize
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
     ComponentInterfaces,
@@ -71,7 +72,7 @@ export
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth, SIGNATURES, TYPEDSIGNATURES
+using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
                            default_freshwater_density,
