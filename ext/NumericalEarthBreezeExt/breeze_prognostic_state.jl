@@ -14,7 +14,7 @@
 
 using Oceananigans.Fields: Field, compute!, location
 using Oceananigans.AbstractOperations: KernelFunctionOperation
-using Oceananigans.Operators: getvalue
+using NumericalEarth: stateindex
 using Breeze: ThermodynamicConstants, dry_air_gas_constant, vapor_gas_constant
 using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatureState, with_temperature
 
@@ -41,12 +41,12 @@ using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatur
     return with_temperature(𝒰, convert(FT, T), constants).potential_temperature
 end
 
-# `KernelFunctionOperation` form of the same map. `getvalue` indexes a `Field` or `AbstractOperation` and
+# `KernelFunctionOperation` form of the same map. `stateindex` indexes a `Field` or `AbstractOperation` and
 # passes a number through, which an absent species needs: `full_snapshot(::Nothing, t)` yields a bare `0`.
 @inline liquid_ice_potential_temperature(i, j, k, grid, T, qᵛ, qˡ, qⁱ, p, pˢᵗ, constants) =
-    liquid_ice_potential_temperature(getvalue(T, i, j, k, grid), getvalue(qᵛ, i, j, k, grid),
-                                     getvalue(qˡ, i, j, k, grid), getvalue(qⁱ, i, j, k, grid),
-                                     getvalue(p, i, j, k, grid), pˢᵗ, constants)
+    liquid_ice_potential_temperature(stateindex(T, i, j, k), stateindex(qᵛ, i, j, k),
+                                     stateindex(qˡ, i, j, k), stateindex(qⁱ, i, j, k),
+                                     stateindex(p, i, j, k), pˢᵗ, constants)
 
 @inline total_water_specific_humidity(qᵛ, qˡ, qⁱ) = qᵛ + qˡ + qⁱ
 
