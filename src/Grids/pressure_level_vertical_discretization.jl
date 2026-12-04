@@ -17,29 +17,22 @@ using NumericalEarth: SIGNATURES
 """
     PressureLevelVerticalDiscretization
 
-A vertical discretization for pressure-level reanalysis data on a
-`LatitudeLongitudeGrid`. Per-cell heights are `geopotential[i, j, k] /
-gravitational_acceleration`; `znode(i, j, k, grid)` returns that directly.
+A vertical discretization for pressure-level reanalysis data on a `LatitudeLongitudeGrid`. Per-cell heights are 
+`geopotential[i, j, k] / gravitational_acceleration`; `znode(i, j, k, grid)` returns that directly.
 
 Two `znodes` paths:
 
-- `znodes(grid, ℓ...)` returns the **column-mean** z profile as a 1-D
-  `Vector{Float64}` of length `Nz` — the representative axis that plot
-  recipes, `Lz`, and length consumers expect when only the grid is in hand.
-- `znodes(field)` returns the column-mean `Vector{Float64}` when the
-  field has no horizontal extent (`Flat` topology or `Nothing` horizontal
-  locations, e.g. after `mean(...; dims=(1, 2))`); otherwise it returns
-  a 3-D `Field` of per-cell heights at the field's own location.
+- `znodes(grid, ℓ...)` returns the **column-mean** z profile as a 1-D `Vector{Float64}` of length `Nz`; the representative axis
+  that plot recipes, `Lz`, and length consumers expect when only the grid is in hand.
+- `znodes(field)` returns the column-mean `Vector{Float64}` when the field has no horizontal extent (`Flat` topology or `Nothing`
+  horizontal locations, e.g. after `mean(...; dims=(1, 2))`); otherwise it returns a 3-D `Field` of per-cell heights at the field's
+  own location.
 
-`geopotential` (units m²/s²) is always a 3-D `Field`. Passing a `Field` to the
-constructor gives a static z-coordinate. Passing a `TimeSeriesInterpolation`
-over a `FieldTimeSeries` gives a time-evolving one driven by an attached
-`Clock`: the constructor materializes it into a `Field` that
-[`materialize_geopotential!`](@ref) refreshes from
-`update_state!(::PrescribedAtmosphere)`.
+`geopotential` (units m²/s²) is always a 3-D `Field`. Passing a `Field` to the constructor gives a static z-coordinate.
+Passing a `TimeSeriesInterpolation` over a `FieldTimeSeries` gives a time-evolving one driven by an attached `Clock`:
+the constructor materializes it into a `Field` that [`materialize_geopotential!`](@ref) refreshes from `update_state!(::PrescribedAtmosphere)`.
 
-The `LatitudeLongitudeGrid` constructor needs a value for `Lz`; we compute it
-as `extrema(geopotential) / g` inside `generate_coordinate`.
+The `LatitudeLongitudeGrid` constructor needs a value for `Lz`; we compute it as `extrema(geopotential) / g` inside `generate_coordinate`.
 """
 struct PressureLevelVerticalDiscretization{G, Geo, S} <: AbstractVerticalCoordinate
     gravitational_acceleration :: G
@@ -50,17 +43,15 @@ end
 """
 $(SIGNATURES)
 
-Build a discretization backed by per-column `geopotential` (m²/s²). `znode`
-divides by `gravitational_acceleration` at read time.
+Build a discretization backed by per-column `geopotential` (m²/s²). `znode` divides by `gravitational_acceleration` at read time.
 
-`surface_geopotential` (a 2-D `Field`, m²/s²), when provided, is retained on the
-discretization and exposed through [`surface_elevation`](@ref). Levels below the
-surface keep their own (extrapolated) heights, so a target between the ground and the
-first above-ground level interpolates across the surface.
+`surface_geopotential` (a 2-D `Field`, m²/s²), when provided, is retained on the discretization and exposed through [`surface_elevation`](@ref).
+Levels below the surface keep their own (extrapolated) heights, so a target between the ground and the first above-ground level interpolates
+across the surface.
 """
 function PressureLevelVerticalDiscretization(geopotential;
-                                              gravitational_acceleration,
-                                              surface_geopotential = nothing)
+                                             gravitational_acceleration,
+                                             surface_geopotential = nothing)
     return PressureLevelVerticalDiscretization(gravitational_acceleration,
                                                field(geopotential),
                                                surface_geopotential)
@@ -80,21 +71,19 @@ function Oceananigans.Grids.generate_coordinate(FT, topo, sz, halo,
 
     g = coord.gravitational_acceleration
     Φi = geopotential_data_for_extrema(coord.geopotential)
-    z_lo, z_hi = FT.(extrema(Φi) ./ g)
-    Lz = z_hi - z_lo
+    z⁻, z⁺ = FT.(extrema(Φi) ./ g)
+    Lz = z⁺ - z⁻
 
-    arch_discretization = PressureLevelVerticalDiscretization(g,
-                                                              on_architecture(arch, coord.geopotential),
-                                                              on_architecture(arch, coord.surface_geopotential))
-    return Lz, arch_discretization
+    return Lz, PressureLevelVerticalDiscretization(g,
+                                                   on_architecture(arch, coord.geopotential),
+                                                   on_architecture(arch, coord.surface_geopotential))
 end
 
 """
     TimeSeriesInterpolatedField
 
-A `Field` whose operand is a `TimeSeriesInterpolation`: plain data holding the
-value at the time it was last `compute!`d, with the source series still
-reachable through the field's `operand`.
+A `Field` whose operand is a `TimeSeriesInterpolation`: plain data holding the value at the time it was last `compute!`d, with
+the source series still reachable through the field's `operand`.
 """
 const TimeSeriesInterpolatedField = Field{<:Any, <:Any, <:Any, <:TimeSeriesInterpolation}
 
@@ -102,10 +91,7 @@ field(Φ::Field) = Φ
 field(Φ::TimeSeriesInterpolation) = Field(Φ)
 
 geopotential_data_for_extrema(Φ::Field) = interior(Φ)
-# Use `interior(fts)` — not `parent(fts)` — so halo zeros don't dominate the
-# extrema / column mean. For a TSI this reads every time slice, so `Lz` spans the
-# heights reached at any time in the window — the extent a child must be able to
-# bracket over the whole run. One-time setup, not a hot path.
+# Use `interior(fts)` — not `parent(fts)` — so halo zeros don't dominate the extrema / column mean.
 geopotential_data_for_extrema(Φ::TimeSeriesInterpolation) = interior(Φ.time_series)
 # A materialized snapshot holds one time; read the source series behind it instead.
 geopotential_data_for_extrema(Φ::TimeSeriesInterpolatedField) = geopotential_data_for_extrema(Φ.operand)
@@ -120,28 +106,18 @@ Oceananigans.Architectures.on_architecture(arch, z::PressureLevelVerticalDiscret
                                         on_architecture(arch, z.geopotential),
                                         on_architecture(arch, z.surface_geopotential))
 
-function Base.show(io::IO, z::PressureLevelVerticalDiscretization)
-    print(io, "PressureLevelVerticalDiscretization with $(size(z.geopotential, 3)) levels, ",
-              "g = ", z.gravitational_acceleration, " m/s²")
-end
+Base.show(io::IO, z::PressureLevelVerticalDiscretization) = 
+    print(io, "PressureLevelVerticalDiscretization with $(size(z.geopotential, 3)) levels, ", "g = ", z.gravitational_acceleration, " m/s²")
 
-"""
-    PressureLevelGrid
 
-Type alias for any underlying grid whose vertical coordinate is a
-[`PressureLevelVerticalDiscretization`](@ref).
-"""
-const PressureLevelGrid =
-    AbstractUnderlyingGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
+const PressureLevelGrid =  AbstractUnderlyingGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
 
 """
     materialize_geopotential!(grid)
 
-Recompute the geopotential snapshot that a [`PressureLevelGrid`](@ref) with a
-time-varying vertical reads, at the current time of the `Clock` its
-`TimeSeriesInterpolation` is bound to. `znode` returns Φ at the time of the last
-refresh, not at the instant of access; `update_state!(::PrescribedAtmosphere)`
-refreshes.
+Recompute the geopotential snapshot that a [`PressureLevelGrid`](@ref) with a time-varying vertical reads, at the current time of the `Clock` its
+`TimeSeriesInterpolation` is bound to. `znode` returns Φ at the time of the last refresh, not at the instant of access;
+`update_state!(::PrescribedAtmosphere)` refreshes.
 
 A no-op for any other grid, and for a static-`Field` geopotential.
 """
@@ -152,15 +128,10 @@ function materialize_geopotential!(grid::PressureLevelGrid)
     return nothing
 end
 
-# Override the LLG show, which reads `grid.z.cᵃᵃᶠ` and crashes on PLVD.
-# We print the horizontal axes and report the z coordinate via the
-# `PressureLevelVerticalDiscretization` `show` defined above. Targeting the
-# LLG{...PLVD} concrete combination is strictly more specific than either
-# `show(::IO, ::LatitudeLongitudeGrid, withsummary=true)` or
-# `show(::IO, ::PressureLevelGrid)`, so dispatch is unambiguous.
-const _LLG_PLG = LatitudeLongitudeGrid{<:Any, <:Any, <:Any, <:Any,
-                                       <:PressureLevelVerticalDiscretization}
+# Override the LLG show for PVD 
+const _LLG_PLG = LatitudeLongitudeGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
 
+# TODO: generalize the show method in Oceananigans
 function Base.show(io::IO, grid::_LLG_PLG, withsummary::Bool=true)
     TX, TY, _ = topology(grid)
     if withsummary
@@ -178,25 +149,16 @@ end
 #####
 
 # znode falls through to rnode in Oceananigans; only rnode needs overriding.
-@inline Oceananigans.Grids.rnode(i, j, k, grid::PressureLevelGrid, ℓx, ℓy, ℓz) =
-    @inbounds grid.z.geopotential[i, j, k] / grid.z.gravitational_acceleration
+@inline Oceananigans.Grids.rnode(i, j, k, grid::PressureLevelGrid, ℓx, ℓy, ℓz) = @inbounds grid.z.geopotential[i, j, k] / grid.z.gravitational_acceleration
 
-# `rnodes(grid, ...)` returns the column-mean z profile as a 1-D
-# `Vector{Float64}` of length `Nz`. This matches what plot recipes, `Lz`,
-# and length consumers expect when only the grid is in hand. Per-cell access
-# via a `Field` is exposed through `znodes(::Field)` below.
-@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Center;          kwargs...) = mean_height_profile(grid)
-@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Face;            kwargs...) = mean_height_profile(grid)
-@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓx, ℓy, ℓz;          kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Center;               kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓz::Face;                 kwargs...) = mean_height_profile(grid)
+@inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ℓx, ℓy, ℓz;               kwargs...) = mean_height_profile(grid)
 @inline Oceananigans.Grids.rnodes(grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz; kwargs...) = mean_height_profile(grid)
 
+# Materialize the (small) geopotential to host, then reduce every dim (may be also time!) except the vertical (3)
 function mean_height_profile(grid::PressureLevelGrid)
     g = grid.z.gravitational_acceleration
-    # `mean` of `interior(Φ)` (a device `SubArray`) routes through `Statistics._mean`,
-    # which scalar-indexes (`first`) — disallowed on the GPU, for `dims = :` and
-    # `dims = (1, 2)` alike. Materialize the (small) geopotential to host, then reduce
-    # every dim except the vertical (3): the horizontals always, plus time for a 4-D
-    # `TimeSeriesInterpolation` parent. One-time setup/equality path, not a hot loop.
     Φi = Array(geopotential_data_for_extrema(grid.z.geopotential))
     reduce_dims = Tuple(d for d in 1:ndims(Φi) if d != 3)
     return dropdims(mean(Φi; dims = reduce_dims); dims = reduce_dims) ./ g
@@ -205,11 +167,9 @@ end
 """
     surface_elevation(grid)
 
-Return the surface elevation (m) of the orography underlying `grid` as a two-dimensional
-`(Center, Center, Nothing)` field on the source's native horizontal grid — for a
-[`PressureLevelGrid`](@ref), the surface geopotential divided by the
-gravitational acceleration. Return `nothing` when the surface elevation is unknown
-(non-pressure-level grids, or a discretization built without `surface_geopotential`).
+Return the surface elevation (m) of the orography underlying `grid` as a two-dimensional `(Center, Center, Nothing)` field on the
+source's native horizontal grid — for a [`PressureLevelGrid`](@ref), the surface geopotential divided by the gravitational acceleration.
+Return `nothing` when the surface elevation is unknown (non-pressure-level grids, or a discretization built without `surface_geopotential`).
 """
 surface_elevation(grid) = nothing
 
@@ -229,21 +189,12 @@ end
 #   `rnodes(grid, ℓz)` 1-arg form.
 # - Otherwise, build a 3-D per-cell `Field` via a `KernelFunctionOperation`
 #   over `rnode`.
-@inline znode_op(i, j, k, grid) =
-    @inbounds grid.z.geopotential[i, j, k] / grid.z.gravitational_acceleration
+@inline znode_operation(i, j, k, grid) = @inbounds grid.z.geopotential[i, j, k] / grid.z.gravitational_acceleration
 
-# Grid sits at different type-parameter positions in `Field` and
-# `FieldTimeSeries`, so we list both concrete types and dispatch each through
-# the same `znodes_for_plg` helper. `Field` is more specific than the
-# Oceananigans `znodes(::Field)` default; `FieldTimeSeries` is more specific
-# than `znodes(::AbstractField)`. Both wins on dispatch.
-const PressureLevelField =
-    Field{<:Any, <:Any, <:Any, <:Any, <:PressureLevelGrid}
+const PressureLevelField = Field{<:Any, <:Any, <:Any, <:Any, <:PressureLevelGrid}
+const PressureLevelFieldTimeSeries = FieldTimeSeries{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:PressureLevelGrid}
 
-const PressureLevelFieldTimeSeries =
-    FieldTimeSeries{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:PressureLevelGrid}
-
-Oceananigans.Grids.znodes(f::PressureLevelField; kwargs...)            = znodes_for_plg(f; kwargs...)
+Oceananigans.Grids.znodes(f::PressureLevelField; kwargs...)             = znodes_for_plg(f; kwargs...)
 Oceananigans.Grids.znodes(fts::PressureLevelFieldTimeSeries; kwargs...) = znodes_for_plg(fts; kwargs...)
 
 function znodes_for_plg(f; kwargs...)
@@ -257,7 +208,7 @@ function znodes_for_plg(f; kwargs...)
     end
 
     LX, LY, LZ = map(typeof, locs)
-    op = KernelFunctionOperation{LX, LY, LZ}(znode_op, grid)
+    op = KernelFunctionOperation{LX, LY, LZ}(znode_operation, grid)
     return compute!(Field(op))
 end
 
@@ -274,8 +225,7 @@ struct ColumnView{G}
     j    :: Int
 end
 
-@inline Base.getindex(c::ColumnView, k::Int) =
-    rnode(c.i, c.j, k, c.grid, Center(), Center(), Center())
+@inline Base.getindex(c::ColumnView, k::Int) = rnode(c.i, c.j, k, c.grid, Center(), Center(), Center())
 
 @inline function Oceananigans.Fields._fractional_indices((x, y, z)::NTuple{3, Any},
                                                          grid::PressureLevelGrid, ℓx, ℓy, ℓz)
