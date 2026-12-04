@@ -1,18 +1,12 @@
 module GEUS
 
+# TODO: GEUS does not follow the Metadata conventions, fix it.
+
 # Datasets
 export GEUSSolidIceDischarge
 
-using Dates: Dates, DateTime, Day, Month, Millisecond, firstdayofmonth, lastdayofmonth
 using Downloads: Downloads
-using NCDatasets: Dataset
-using Oceananigans.Architectures: architecture
-using Oceananigans.Fields: Center, set!
-using Oceananigans.Grids: Bounded, Flat, RectilinearGrid
-using Oceananigans.OutputReaders: Clamp, FieldTimeSeries
-using Oceananigans.Units: days
 using Oceananigans.Utils: TYPEDSIGNATURES
-using Statistics: mean
 
 using ..DataWrangling: DataWrangling, write_atomically
 

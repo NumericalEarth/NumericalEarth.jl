@@ -6,7 +6,7 @@ export EN4Monthly
 using Dates: Dates, DateTime, Month
 using Downloads: Downloads
 using Oceananigans.DistributedComputations: @root
-using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: SIGNATURES
 
 using ..DataWrangling: DataWrangling, Metadata, Metadatum, DownloadProgress, Kelvin,
                        first_date, metadata_path, metadata_url, download_with_retries, unzip

@@ -15,7 +15,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids
 using Oceananigans.Simulations: Simulation
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Units: minutes
-using Oceananigans.Utils: launch!, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: launch!, SIGNATURES
 using KernelAbstractions: @kernel, @index
 
 using ..EarthSystemModels: EarthSystemModels, default_stop_time

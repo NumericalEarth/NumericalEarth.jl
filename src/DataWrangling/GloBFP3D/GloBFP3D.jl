@@ -10,7 +10,7 @@ using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
-using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: SIGNATURES
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, native_region_grid, BoundingBox, bounding_box_suffix
 

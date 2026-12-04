@@ -5,7 +5,7 @@ using Downloads: Downloads
 
 using Dates: Dates
 using Oceananigans.DistributedComputations: @root
-using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 
 using NumericalEarth: NumericalEarth
 using NumericalEarth.DataWrangling: CDSAPIClient, BoundingBox, metadata_path, retrieve_with_retries,

@@ -4,15 +4,14 @@
 
 using Downloads: Downloads
 using NCDatasets: Dataset
-using Dates: Dates, Datetime, Millisecond, Month, firstdayofmonth, lastdayofmonth, month
+using Dates: Dates, DateTime, Day, Millisecond, Month, firstdayofmonth, lastdayofmonth, month
 using Statistics: mean
 using Oceananigans.DistributedComputations: child_architecture
 using Oceananigans.Fields: set!
 using Oceananigans.Grids: λnodes, φnodes, RectilinearGrid
 using Oceananigans.OutputReaders: Cyclical, FieldTimeSeries
 
-using ..DataWrangling: Metadata, Metadatum, BoundingBox, first_date, last_date,
-                       default_download_directory, inpaint_mask!
+using ..DataWrangling: Metadata, Metadatum, BoundingBox, first_date, last_date, default_download_directory, inpaint_mask!
 using ..DataWrangling.JRA55: RepeatYearJRA55, download_JRA55_cache
 using ..DataWrangling.GloFAS: GloFASReanalysis, download_GloFAS_cache
 using ..DataWrangling.GEUS: GEUS_CLIMATOLOGY_YEARS
@@ -92,14 +91,10 @@ end
                          maximum_spread_cells = 8,
                          other_kw...)
 
-Return a [`PrescribedLand`](@ref) that forces the ocean with GloFAS river
-discharge routed onto the coastline of `grid` (the target ocean grid).
-
-GloFAS provides river discharge (m³ s⁻¹) already accumulated downstream to river
-mouths by the LISFLOOD channel-routing model, driven by ERA5 runoff. The mouths
-are located from the dataset's land/ocean boundary and mapped to the active ocean
-cells of `grid` surrounding each mouth; the discharge is then deposited as a
-freshwater mass flux that conserves volume (see [`build_river_routing`](@ref)).
+Return a [`PrescribedLand`](@ref) that forces the ocean with GloFAS river discharge routed onto the coastline of `grid` (the target ocean grid).
+GloFAS provides river discharge (m³ s⁻¹) already accumulated downstream to river mouths by the LISFLOOD channel-routing model, driven by ERA5 runoff. 
+The mouths are located from the dataset's land/ocean boundary and mapped to the active ocean cells of `grid` surrounding each mouth; the discharge is
+then deposited as a freshwater mass flux that conserves volume (see [`build_river_routing`](@ref)).
 
 Keyword Arguments
 =================
@@ -227,10 +222,10 @@ function GEUSPrescribedLand(grid;
     start_date, end_date = dates
     path = Downloads.download(dataset, dir)
     λ, φ, sample_dates, discharge = Dataset(path) do ds
-        convert(Float64,  ds["mean_lon"][:]), 
-        convert(Float64,  ds["mean_lat"][:]), 
-        convert(DateTime, ds["time"][:]), 
-        convert(Float64,  ds["discharge"][:, :])
+        convert.(Float64,  ds["mean_lon"][:]), 
+        convert.(Float64,  ds["mean_lat"][:]), 
+        convert.(DateTime, ds["time"][:]), 
+        convert.(Float64,  ds["discharge"][:, :])
     end
 
     months = firstdayofmonth(first(sample_dates)):Month(1):firstdayofmonth(last(sample_dates))

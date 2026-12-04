@@ -8,6 +8,7 @@ using Oceananigans: Oceananigans, Center, location
 using Oceananigans.Architectures: architecture, child_architecture
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, regrid!
+using Oceananigans.Utils: SIGNATURES
 
 using ..DataWrangling: DataWrangling, 
                        AbstractStaticDataset, 
@@ -16,9 +17,7 @@ using ..DataWrangling: DataWrangling,
                        BoundingBox, 
                        Dataset, 
                        majority_class!, 
-                       class_fractions,
-                       SIGNATURES,
-                       TYPEDSIGNATURES
+                       class_fractions
 
 import Oceananigans
 

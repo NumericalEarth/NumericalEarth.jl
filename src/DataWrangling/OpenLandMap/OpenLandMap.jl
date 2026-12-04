@@ -6,7 +6,7 @@ using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
 using Oceananigans: Center
 using Oceananigans.DistributedComputations: @root
-using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
                        WeightPercent, GramPerCubicCentimeter,
