@@ -73,6 +73,7 @@ docs/plans/*
 .claude
 test/Manifest.toml
 test/reactant/Manifest.toml
+test/reactant/profiles
 
 # Throwaway scratch scripts
 scratch/
