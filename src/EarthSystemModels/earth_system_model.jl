@@ -31,7 +31,7 @@ function validate_time_axes(components, clock)
         model = component isa Simulation ? component.model : component
 
         for fts in extract_field_time_series(model)
-            eltype(fts.times) === clock_time_type || throw(ArgumentError(
+            same_time_type(eltype(fts.times), clock_time_type) || throw(ArgumentError(
                 "$(summary(component)) has a $(eltype(fts.times)) time axis but the clock keeps time as $clock_time_type"))
         end
     end
