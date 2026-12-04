@@ -303,6 +303,8 @@ function atmosphere_ocean_interface(grid,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
 
+    validate_interface_solver(ao_flux_formulation, formulation.state)
+
     return AtmosphereInterface(ao_fluxes, TemperatureHumidityState(grid), formulation)
 end
 
@@ -327,6 +329,8 @@ function atmosphere_sea_ice_interface(grid,
     formulation = InterfaceFormulation(ai_flux_formulation,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
+
+    validate_interface_solver(ai_flux_formulation, formulation.state)
 
     snow_thermo = sea_ice.model.snow_thermodynamics
     interface_temperature = if isnothing(snow_thermo)
@@ -582,11 +586,11 @@ default_al_interface_state(land) = (temperature = BulkTemperature(),
 # `AtmosphereLandModel`.
 default_atmosphere_land_fluxes(::Nothing, FT; kw...) = nothing
 
-function default_atmosphere_land_fluxes(land, FT; solver_stop_criteria = nothing)
+function default_atmosphere_land_fluxes(land, FT; solver = DefaultInterfaceSolver(FT))
     return SimilarityTheoryFluxes(FT;
                                    stability_functions          = atmosphere_land_stability_functions(FT),
                                    momentum_roughness_length    = convert(FT, 0.1),
                                    temperature_roughness_length = convert(FT, 0.01),
                                    water_vapor_roughness_length = convert(FT, 0.01),
-                                   solver_stop_criteria)
+                                   solver)
 end

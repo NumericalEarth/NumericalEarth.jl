@@ -63,7 +63,7 @@ end
         atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
         land = SlabLand(grid)
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
-        fluxes = SimilarityTheoryFluxes(; stability_functions, solver_stop_criteria=FixedIterations(8))
+        fluxes = SimilarityTheoryFluxes(; stability_functions, solver=NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(FixedIterations(8)))
         model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes=fluxes, atmosphere_land_interface_state=(; temperature, specific_humidity=BulkHumidity()))
         interface = model.interfaces.atmosphere_land_interface
         set!(land; T=290)
@@ -103,7 +103,7 @@ end
                                            momentum_roughness_length    = 0.1,
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
-                                           solver_stop_criteria         = IC.FixedIterations(8))
+                                           solver                       = IC.DefaultInterfaceSolver(IC.FixedIterations(8)))
         interface = atmosphere_land_interface(grid, atmos, land; fluxes)
         return AtmosphereLandModel(atmos, land; clock = Clock(grid), atmosphere_land_interface = interface)
     end

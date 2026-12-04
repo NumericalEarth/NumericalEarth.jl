@@ -37,6 +37,7 @@ end
 
 function build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
     validate_flux_formulation(fluxes, grid)
+    validate_interface_solver(fluxes, state)
     al_fluxes = AtmosphereSurfaceFluxes(grid)
     formulation = InterfaceFormulation(fluxes, state, velocity_difference)
     return AtmosphereInterface(al_fluxes, build_interface_state(temperature_formulation(state), grid), formulation)

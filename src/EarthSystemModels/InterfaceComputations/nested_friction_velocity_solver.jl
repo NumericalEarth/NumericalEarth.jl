@@ -20,51 +20,11 @@
 ##### so that nothing is captured or allocated.
 #####
 
-struct FrictionVelocityRootSolver{S}
-    stop_criteria :: S
-end
+const NestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:NestedFrictionVelocitySolver}
 
-"""
-$(TYPEDSIGNATURES)
-
-Return a solver for the interface state that searches for the friction velocity `u★` at which the stability of
-the surface layer is the stability that the interface fluxes imply, with every search stopped by
-`ConvergenceStopCriteria(tolerance, maxiter)`. `FrictionVelocityRootSolver(stop_criteria)` wraps other stop
-criteria. Select it by passing it as the `solver_stop_criteria` of `SimilarityTheoryFluxes`.
-
-At each `u★`, an interface with a sea-ice `SkinTemperature` or with a massless `EnergyBalanceTemperature` over
-land has the temperature that closes its surface energy budget, and an interface with a `BulkTemperature` has
-that temperature. Interfaces with any other state, such as a prognostic skin or a `CanopyInterface`, are solved
-by fixed-point iteration, with the same stop criteria.
-
-A massless `EnergyBalanceTemperature` over land is solved by this search whatever the stop criteria of its
-`SimilarityTheoryFluxes`, because the fixed point does not close its energy budget in calm air.
-
-Example
-========
-
-```jldoctest
-using NumericalEarth
-using NumericalEarth.EarthSystemModels.InterfaceComputations: FrictionVelocityRootSolver
-
-fluxes = SimilarityTheoryFluxes(solver_stop_criteria = FrictionVelocityRootSolver(maxiter=50))
-fluxes.solver_stop_criteria
-
-# output
-FrictionVelocityRootSolver(ConvergenceStopCriteria{Float64})
-```
-"""
-FrictionVelocityRootSolver(FT::DataType = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100) =
-    FrictionVelocityRootSolver(ConvergenceStopCriteria(convert(FT, tolerance), maxiter))
-
-Base.summary(s::FrictionVelocityRootSolver) = string("FrictionVelocityRootSolver(", summary(s.stop_criteria), ")")
-Base.show(io::IO, s::FrictionVelocityRootSolver) = print(io, summary(s))
-
-@inline bracketing(xᵃ, xᵇ, iteration, s::FrictionVelocityRootSolver) = bracketing(xᵃ, xᵇ, iteration, s.stop_criteria)
-@inline iterating(Ψⁿ, Ψ⁻, iteration, s::FrictionVelocityRootSolver) = iterating(Ψⁿ, Ψ⁻, iteration, s.stop_criteria)
-@inline converges_to_tolerance(s::FrictionVelocityRootSolver) = converges_to_tolerance(s.stop_criteria)
-
-const RootSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:FrictionVelocityRootSolver}
+# Similarity fluxes whose solver solves a massless land skin by the root search.
+const LandNestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any,
+                                                    <:Union{NestedFrictionVelocitySolver, DefaultInterfaceSolver}}
 
 #####
 ##### The range of stability parameters
@@ -190,7 +150,7 @@ end
 # smoothly. Also returns Z, the bulk speed, and dm/dξ.
 @inline function stability_at_friction_velocity(u★, ξ⁰, slope, Tʳ, r)
     fluxes = r.ℙⁱⁿ.turbulent_fluxes
-    stop_criteria = fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(fluxes)
     m = MomentumMismatch(u★, Tʳ, r.ΔU, r.Δhᵈ, fluxes, r.Ψₐ.h_bℓ, r.Ψₐ.z, r.ℙₐ.thermodynamics_parameters)
 
     ξ⁰ = clamp(ξ⁰, r.ξᵐⁱⁿ, r.ξᵐᵃˣ)
@@ -258,7 +218,7 @@ end
 # quadratic in the previous step, is within the tolerance.
 @inline function energy_balance_temperature(t, Tᵐᵃˣ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     FT = eltype(Ψⁱⁿ)
-    stop_criteria = ℙⁱⁿ.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes)
     T  = min(Ψⁱⁿ.temperature, Tᵐᵃˣ)
     Tᵃ, Tᵇ = convert(FT, -Inf), convert(FT, Inf) # F(Tᵃ) > 0 > F(Tᵇ)
     ΔT = convert(FT, 25)
@@ -355,7 +315,7 @@ end
 end
 
 # The interface state with temperature formulation `t`, searched over friction velocities from 10⁻⁸ to 10² m s⁻¹.
-@inline function friction_velocity_root_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+@inline function nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
     FT     = eltype(Ψⁱⁿ)
     ℂᵃᵗ    = ℙₐ.thermodynamics_parameters
     fluxes = ℙⁱⁿ.turbulent_fluxes
@@ -373,7 +333,7 @@ end
     u★⁰ = convert(FT, max(Ξu⁰ * U⁰, convert(FT, 1e-3)))
 
     _, _, _, state = bracketed_root(residual, log(u★⁰), state, ImpliedFrictionVelocityStep(residual),
-                                    convert(FT, log(1e-8)), convert(FT, log(1e2)), 4, fluxes.solver_stop_criteria, false)
+                                    convert(FT, log(1e-8)), convert(FT, log(1e2)), 4, solver_stop_criteria(fluxes), false)
     return state[1]
 end
 
@@ -381,18 +341,33 @@ end
 ##### Interfaces solved by the root search
 #####
 
-# A massless land skin is diagnosed by the root search whatever the stop criteria of its similarity fluxes, which
-# stop every search. Other flux formulations keep the fixed point, as does a skin with a heat capacity, which is
-# prognostic and held fixed.
-@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:SimilarityTheoryFluxes},
+# A massless land skin is diagnosed by the root search unless its solver is the `FixedPointSolver`. A skin with a
+# heat capacity is prognostic and held fixed by the fixed point.
+@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:LandNestedSolvedFluxes},
                              Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
-    friction_velocity_root_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
+    nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
 
-@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:RootSolvedFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt = 0) =
-    root_solved_interface_state(temperature_formulation(ℙⁱⁿ.state), ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt)
+# Other interfaces with an explicit root solver: `validate_interface_solver` admits only these states.
+@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt = 0) =
+    nested_solved_interface_state(temperature_formulation(ℙⁱⁿ.state), ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt)
 
-@inline root_solved_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt) =
-    fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt)
+@inline nested_solved_interface_state(t::Union{BulkTemperature, SeaIceSkinTemperature}, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt) =
+    nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
-@inline root_solved_interface_state(t::Union{BulkTemperature, SeaIceSkinTemperature}, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt) =
-    friction_velocity_root_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+#####
+##### Which interfaces each solver supports, checked when an interface is built
+#####
+
+validate_interface_solver(fluxes, state) = nothing
+validate_interface_solver(fluxes::NestedSolvedFluxes, state) = validate_nested_solver_temperature(temperature_formulation(state))
+
+validate_nested_solver_temperature(::Union{BulkTemperature, SeaIceSkinTemperature, EnergyBalanceTemperature{Nothing}}) = nothing
+
+validate_nested_solver_temperature(t) =
+    throw(ArgumentError(string("NestedFrictionVelocitySolver solves interfaces with a BulkTemperature, a sea-ice ",
+                               "SkinTemperature, or a massless EnergyBalanceTemperature over land, not ", summary(t),
+                               ". Use FixedPointSolver or DefaultInterfaceSolver for this interface.")))
+
+validate_interface_solver(fluxes::CoefficientBasedFluxes{<:Any, <:NestedFrictionVelocitySolver}, state) =
+    throw(ArgumentError("NestedFrictionVelocitySolver requires SimilarityTheoryFluxes; " *
+                        "CoefficientBasedFluxes are solved by the FixedPointSolver."))

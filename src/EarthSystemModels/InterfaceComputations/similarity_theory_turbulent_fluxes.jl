@@ -14,7 +14,7 @@ struct SimilarityTheoryFluxes{FT, UF, R, D, B, S, SV}
     roughness_lengths :: R           # parameterization for turbulent fluxes
     zero_plane_displacement :: D     # displacement of the similarity profile
     similarity_form :: B             # similarity profile relating atmosphere to interface state
-    solver_stop_criteria :: S        # stop criteria for compute_interface_state
+    solver :: S                      # solver for the interface state, with its stop criteria
 end
 
 Adapt.@adapt_structure SimilarityTheoryFluxes
@@ -120,7 +120,7 @@ function Base.show(io::IO, fluxes::SimilarityTheoryFluxes)
           "├── roughness_lengths: ",          summary(fluxes.roughness_lengths), '\n',
           "├── zero_plane_displacement: ",    prettysummary(fluxes.zero_plane_displacement), '\n',
           "├── similarity_form: ",            summary(fluxes.similarity_form), '\n',
-          "└── solver_stop_criteria: ",       summary(fluxes.solver_stop_criteria))
+          "└── solver: ",                     summary(fluxes.solver))
 end
 
 """
@@ -152,8 +152,10 @@ Keyword Arguments
                              of per-cell displacements. Default: 0 (undisplaced).
 - `similarity_form`: The type of similarity profile used to relate the atmospheric state to the
                              interface fluxes / characteristic scales.
-- `solver_tolerance`: The tolerance for convergence. Default: 1e-8.
-- `solver_maxiter`: The maximum number of iterations. Default: 100.
+- `solver`: The solver for the interface state, which carries its stop criteria: a `FixedPointSolver`,
+            a `NestedFrictionVelocitySolver`, or a `DefaultInterfaceSolver`, which solves a massless
+            land skin by the root search and every other interface by the fixed point.
+            Default: `DefaultInterfaceSolver(FT; tolerance = 1e-8, maxiter = 100)`.
 """
 function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                 von_karman_constant = 0.4,
@@ -165,20 +167,13 @@ function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                 water_vapor_roughness_length = ScalarRoughnessLength(FT),
                                 zero_plane_displacement = 0,
                                 similarity_form = LogarithmicSimilarityProfile(),
-                                solver_stop_criteria = nothing,
-                                solver_tolerance = 1e-8,
-                                solver_maxiter = 100)
+                                solver = DefaultInterfaceSolver(FT))
 
     roughness_lengths = SimilarityScales(convert_if_number(FT, momentum_roughness_length),
                                          convert_if_number(FT, temperature_roughness_length),
                                          convert_if_number(FT, water_vapor_roughness_length))
 
     zero_plane_displacement = convert_if_number(FT, zero_plane_displacement)
-
-    if isnothing(solver_stop_criteria)
-        solver_tolerance = convert(FT, solver_tolerance)
-        solver_stop_criteria = ConvergenceStopCriteria(solver_tolerance, solver_maxiter)
-    end
 
     if isnothing(stability_functions)
         returns_zero = Returns(zero(FT))
@@ -192,7 +187,7 @@ function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                   roughness_lengths,
                                   zero_plane_displacement,
                                   similarity_form,
-                                  solver_stop_criteria)
+                                  solver)
 end
 
 #####
@@ -256,7 +251,7 @@ end
                                   roughness_lengths,
                                   state2dindex(fluxes.zero_plane_displacement, i, j),
                                   fluxes.similarity_form,
-                                  fluxes.solver_stop_criteria)
+                                  fluxes.solver)
 end
 
 # A zero-plane displacement at or above the surface layer height leaves no room

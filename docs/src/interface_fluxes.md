@@ -210,11 +210,11 @@ use `LargeYeagerTransferCoefficients`. This computes all three transfer coeffici
 stability corrections (L&Y eqs. 6c-6d, 10a-10c):
 
 ```@example interface_fluxes
-using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients
+using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients, FixedPointSolver
 
 ly = LargeYeagerTransferCoefficients()
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = ly,
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 ```
 
 ### Similarity theory for neutral boundary layers
@@ -415,7 +415,7 @@ interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=coef
 coefficient_model = OceanOnlyModel(ocean; atmosphere, interfaces)
 
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=ly_fluxes)
 ly_model = OceanOnlyModel(ocean; atmosphere, interfaces)
 ```

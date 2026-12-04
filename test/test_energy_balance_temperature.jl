@@ -56,10 +56,10 @@ end
 # Skin temperature, friction velocity, and sensible and latent heat fluxes of a land column.
 function column_fluxes(arch, temperature; ℓ = 0.1, ℓˢ = ℓ / 10, efficiency = 0.5,
                        humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency),
-                       subgrid_velocities = ConvectiveGustiness{Float64}(), solver_stop_criteria = nothing, kw...)
+                       subgrid_velocities = ConvectiveGustiness{Float64}(), solver = NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(Float64), kw...)
     fluxes = SimilarityTheoryFluxes(Float64; stability_functions = atmosphere_land_stability_functions(Float64),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
-                                    water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver_stop_criteria)
+                                    water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver)
     model = coupled_land_model(arch; atmosphere_land_fluxes = fluxes,
                                atmosphere_land_interface_state = (; temperature, specific_humidity = humidity), kw...)
     interface = model.interfaces.atmosphere_land_interface
@@ -115,7 +115,7 @@ end
 @testset "Massless skin with FixedIterations" begin
     for arch in test_architectures, wind in (1.0, 3.0)
         T, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind)
-        Tⁿ, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind, solver_stop_criteria = FixedIterations(8))
+        Tⁿ, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind, solver = NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(FixedIterations(8)))
         @test Tⁿ ≈ T atol=0.5
     end
 end

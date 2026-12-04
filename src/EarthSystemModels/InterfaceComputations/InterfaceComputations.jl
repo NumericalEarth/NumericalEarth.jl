@@ -201,7 +201,7 @@ include("canopy_air_space.jl")
 include("compute_interface_state.jl")
 include("similarity_theory_turbulent_fluxes.jl")
 include("coefficient_based_turbulent_fluxes.jl")
-include("friction_velocity_root_solver.jl")
+include("nested_friction_velocity_solver.jl")
 
 # State exchanger and interfaces
 include("state_exchanger.jl")

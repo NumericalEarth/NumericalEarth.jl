@@ -114,7 +114,7 @@ end
     initial_interface_state = AirSeaInterfaceState(u★, u★, u★, local_interior_state.u, local_interior_state.v, Tᵒᶜ, Sᵒᶜ, qⁱⁿ)
 
     # Don't use convergence criteria in an inactive cell
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
     needs_to_converge = converges_to_tolerance(stop_criteria)
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 

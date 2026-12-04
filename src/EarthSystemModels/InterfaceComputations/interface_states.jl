@@ -737,7 +737,7 @@ end
 
 # Inside the fixed point, a massless skin takes one Newton step on F(Tⁱⁿ) = 0 per iterate, so the
 # skin and the scales converge jointly. With `SimilarityTheoryFluxes` it is solved by
-# `friction_velocity_root_interface_state` instead.
+# `nested_friction_velocity_interface_state` instead.
 @inline function compute_interface_temperature(t::EnergyBalanceTemperature{Nothing},
                                                interface_state,
                                                atmosphere_state,
@@ -766,7 +766,7 @@ end
                                       interior_properties) = interface_state.temperature
 
 # The interface state over land: the fixed point, which holds prognostic interface state fixed.
-# `friction_velocity_root_solver.jl` solves a massless skin under similarity fluxes by a root search.
+# `nested_friction_velocity_solver.jl` solves a massless skin under similarity fluxes by a root search.
 @inline land_interface_state(temperature_formulation, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
     compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;), zero(eltype(Ψⁱⁿ)))
 

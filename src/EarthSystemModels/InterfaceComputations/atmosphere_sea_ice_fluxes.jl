@@ -116,7 +116,7 @@ end
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
     ice_free = ℵˢⁱ == 0
 
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
     needs_to_converge = converges_to_tolerance(stop_criteria)
 
     if (needs_to_converge && not_water) || ice_free

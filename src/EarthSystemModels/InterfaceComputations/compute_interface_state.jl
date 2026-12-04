@@ -41,6 +41,81 @@ end
 @inline converges_to_tolerance(stop_criteria) = stop_criteria isa ConvergenceStopCriteria
 
 #####
+##### Solvers for the interface state
+#####
+
+"""
+    FixedPointSolver(stop_criteria)
+    FixedPointSolver(FT = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100)
+
+Solve for the interface state by fixed-point iteration of the interface fluxes, stopped by
+`stop_criteria` (`ConvergenceStopCriteria(tolerance, maxiter)` by default, or e.g. `FixedIterations(8)`).
+Pass as the `solver` of `SimilarityTheoryFluxes` or `CoefficientBasedFluxes`.
+"""
+struct FixedPointSolver{S}
+    stop_criteria :: S
+end
+
+"""
+    NestedFrictionVelocitySolver(stop_criteria)
+    NestedFrictionVelocitySolver(FT = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100)
+
+Solve for the interface state by nested searches, each stopped by `stop_criteria`. The outer unknown is
+`log u★`, found by a bracketed search for the friction velocity at which the stability of the surface layer is
+the stability that the interface fluxes imply. For each trial `u★`, the stability `Z(u★)` is found by a bracketed
+search on the momentum relation, and the skin temperature by Newton iteration. In contrast, the
+`FixedPointSolver` updates all characteristic scales and the interface state together in one loop.
+Pass as the `solver` of `SimilarityTheoryFluxes`.
+
+At each `u★`, an interface with a sea-ice `SkinTemperature` or with a massless `EnergyBalanceTemperature`
+over land has the temperature that closes its surface energy budget, and an interface with a
+`BulkTemperature` has that temperature. Building an interface with any other state, such as a prognostic
+skin or a `CanopyInterface`, with this solver throws an `ArgumentError`.
+
+Example
+========
+
+```jldoctest
+using NumericalEarth
+using NumericalEarth.EarthSystemModels.InterfaceComputations: NestedFrictionVelocitySolver
+
+fluxes = SimilarityTheoryFluxes(solver = NestedFrictionVelocitySolver(maxiter=50))
+fluxes.solver
+
+# output
+NestedFrictionVelocitySolver(ConvergenceStopCriteria{Float64})
+```
+"""
+struct NestedFrictionVelocitySolver{S}
+    stop_criteria :: S
+end
+
+"""
+    DefaultInterfaceSolver(stop_criteria)
+    DefaultInterfaceSolver(FT = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100)
+
+Solve each interface with the solver that suits its state, stopped by `stop_criteria`: a massless
+`EnergyBalanceTemperature` over land with the `NestedFrictionVelocitySolver`, because the fixed point
+does not close its energy budget in calm air, and every other interface with the `FixedPointSolver`.
+"""
+struct DefaultInterfaceSolver{S}
+    stop_criteria :: S
+end
+
+for Solver in (:FixedPointSolver, :NestedFrictionVelocitySolver, :DefaultInterfaceSolver)
+    @eval begin
+        $Solver(FT::DataType = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100) =
+            $Solver(ConvergenceStopCriteria(convert(FT, tolerance), maxiter))
+
+        Base.summary(s::$Solver) = string($(string(Solver)), "(", summary(s.stop_criteria), ")")
+        Base.show(io::IO, s::$Solver) = print(io, summary(s))
+    end
+end
+
+# The stop criteria of the solver of a turbulent flux formulation.
+@inline solver_stop_criteria(fluxes) = fluxes.solver.stop_criteria
+
+#####
 ##### The solver
 #####
 
@@ -62,7 +137,7 @@ end
     Ψₐ = atmosphere_state
     Ψᵢ = interior_state
     Ψⁱⁿⁿ = Ψⁱⁿ⁻ = initial_interface_state
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
     iteration = 0
 
     while iterating(Ψⁱⁿⁿ, Ψⁱⁿ⁻, iteration, stop_criteria)

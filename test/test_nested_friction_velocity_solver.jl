@@ -2,20 +2,20 @@ include("runtests_setup.jl")
 
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
-    FrictionVelocityRootSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
-    BulkTemperature,
+    NestedFrictionVelocitySolver, FixedPointSolver, DefaultInterfaceSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
+    BulkTemperature, SoilSkinTemperature,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions
 
 # Skin temperature (K) of a bare soil tile, the imbalance of its energy budget (W m⁻²), and its friction velocity
 # (m s⁻¹) and sensible and latent heat fluxes (W m⁻²).
-function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
+function bare_soil_skin(arch, FT, solver; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
     conductivity, thickness = 0.625, 0.05
     soil = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT; wet_soil_resistance),
                            ground_heat_flux = SoilConductiveFlux(FT(conductivity), FT(thickness)))
     fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
-                                    water_vapor_roughness_length = ℓˢ, solver_stop_criteria)
+                                    water_vapor_roughness_length = ℓˢ, solver)
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes), column...)
     skin = model.interfaces.atmosphere_land_interface.bare
     radiation = model.interfaces.exchanger.radiation.state
@@ -37,7 +37,7 @@ end
 function bulk_soil_fluxes(arch, FT; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
     fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
-                                    water_vapor_roughness_length = ℓˢ, solver_stop_criteria = FrictionVelocityRootSolver(FT))
+                                    water_vapor_roughness_length = ℓˢ, solver = NestedFrictionVelocitySolver(FT))
     state = (; temperature = BulkTemperature(), specific_humidity = bare_soil_humidity(FT; wet_soil_resistance))
     model = coupled_land_model(arch, FT; atmosphere_land_fluxes = fluxes, atmosphere_land_interface_state = state, column...)
     interface = model.interfaces.atmosphere_land_interface
@@ -62,7 +62,7 @@ function ocean_column_components(arch, FT; air_temperature, air_specific_humidit
 end
 
 # Skin temperature (K) of bare sea ice and the imbalance of its energy budget (W m⁻²).
-function sea_ice_skin(arch, FT; ℓ, thickness, salinity = 33, conductivity = 2, shortwave, longwave, column...)
+function sea_ice_skin(arch, FT; solver = NestedFrictionVelocitySolver(FT), ℓ, thickness, salinity = 33, conductivity = 2, shortwave, longwave, column...)
     grid, atmosphere, radiation, ocean = ocean_column_components(arch, FT; shortwave, longwave, column...)
     set!(ocean.model, T = -1.8, S = salinity)
     sea_ice = sea_ice_simulation(grid, ocean; dynamics = nothing, snow_thermodynamics = nothing, conductivity)
@@ -70,7 +70,7 @@ function sea_ice_skin(arch, FT; ℓ, thickness, salinity = 33, conductivity = 2,
     fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_sea_ice_stability_functions(FT),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
                                     water_vapor_roughness_length = ℓ / 10,
-                                    solver_stop_criteria = FrictionVelocityRootSolver(FT))
+                                    solver)
     interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice; radiation, atmosphere_sea_ice_fluxes = fluxes)
     model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
     skin = model.interfaces.atmosphere_sea_ice_interface
@@ -87,17 +87,17 @@ function sea_ice_skin(arch, FT; ℓ, thickness, salinity = 33, conductivity = 2,
 end
 
 # Friction velocity (m s⁻¹) and sensible and latent heat fluxes (W m⁻²) over an ocean at 20 ᵒC.
-function ocean_fluxes(arch, FT, solver_stop_criteria; column...)
+function ocean_fluxes(arch, FT, solver; column...)
     grid, atmosphere, radiation, ocean = ocean_column_components(arch, FT; column...)
     set!(ocean.model, T = 20, S = 35)
-    fluxes = SimilarityTheoryFluxes(FT; solver_stop_criteria)
+    fluxes = SimilarityTheoryFluxes(FT; solver)
     interfaces = ComponentInterfaces(atmosphere, ocean; radiation, atmosphere_ocean_fluxes = fluxes)
     model = OceanOnlyModel(ocean; atmosphere, radiation, interfaces)
     fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
     return scalar(fluxes.friction_velocity), scalar(fluxes.sensible_heat), scalar(fluxes.latent_heat)
 end
 
-@testset "FrictionVelocityRootSolver closes the energy balance of a massless land skin in calm air" begin
+@testset "NestedFrictionVelocitySolver closes the energy balance of a massless land skin in calm air" begin
     # Rough surfaces under light wind: sunny over cool wet soil, hot and dry over drier soil, and at night. Then
     # still, sunny air over a surface whose roughness lengths depend on u★.
     calm_columns = ((; ℓ = 1.0, wind = 0.3,  shortwave = 1000.0, air_temperature = 305.0, air_specific_humidity = 0.002,
@@ -111,7 +111,7 @@ end
                        land_temperature = 315.0, water = 45.0))
 
     for arch in test_architectures, column in calm_columns, wet_soil_resistance in (nothing, ExponentialSoilResistance(Float64))
-        T, imbalance, fluxes = bare_soil_skin(arch, Float64, FrictionVelocityRootSolver(Float64); wet_soil_resistance, column...)
+        T, imbalance, fluxes = bare_soil_skin(arch, Float64, NestedFrictionVelocitySolver(Float64); wet_soil_resistance, column...)
         @test imbalance ≈ 0 atol=1e-2
 
         # The skin's fluxes are those of a surface held at its temperature, over wet soil whose humidity does not
@@ -124,7 +124,7 @@ end
 
     for arch in test_architectures
         column = (; first(calm_columns)..., ℓ = 1f0)
-        T, imbalance, fluxes = bare_soil_skin(arch, Float32, FrictionVelocityRootSolver(Float32); column...)
+        T, imbalance, fluxes = bare_soil_skin(arch, Float32, NestedFrictionVelocitySolver(Float32); column...)
         reference = bulk_soil_fluxes(arch, Float32; column..., land_temperature = T)
         @test T isa Float32
         @test imbalance ≈ 0 atol=5e-2
@@ -132,7 +132,7 @@ end
     end
 end
 
-@testset "FrictionVelocityRootSolver closes the energy balance of a sea-ice skin in still air" begin
+@testset "NestedFrictionVelocitySolver closes the energy balance of a sea-ice skin in still air" begin
     # Still air under a cloudy night sky: the skin is warmer than the air and loses heat by free convection.
     for arch in test_architectures, (FT, tolerance) in ((Float64, 1e-2), (Float32, 5e-2))
         T, imbalance = sea_ice_skin(arch, FT; ℓ = 1e-2, thickness = 2, wind = 0, air_temperature = 263,
@@ -143,12 +143,60 @@ end
     end
 end
 
-@testset "FrictionVelocityRootSolver agrees with the fixed point over the ocean" begin
+@testset "NestedFrictionVelocitySolver agrees with the fixed point over the ocean" begin
     column = (; wind = 5, air_temperature = 290, air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
     for arch in test_architectures, (FT, tolerance) in ((Float64, 1e-6), (Float32, 1e-4))
-        root_fluxes = ocean_fluxes(arch, FT, FrictionVelocityRootSolver(FT); column...)
-        fixed_point_fluxes = ocean_fluxes(arch, FT, nothing; column...)
+        root_fluxes = ocean_fluxes(arch, FT, NestedFrictionVelocitySolver(FT); column...)
+        fixed_point_fluxes = ocean_fluxes(arch, FT, FixedPointSolver(FT); column...)
         @test first(root_fluxes) isa FT
         @test all(isapprox.(root_fluxes, fixed_point_fluxes; rtol = tolerance))
+    end
+end
+
+@testset "Interface solver selection" begin
+    calm = (; ℓ = 1.0, wind = 0.3, shortwave = 1000.0, air_temperature = 305.0, air_specific_humidity = 0.002,
+              land_temperature = 295.0, water = 150.0)
+
+    for arch in test_architectures
+        # The default solver solves a massless land skin by the nested search...
+        T₀, _, fluxes₀ = bare_soil_skin(arch, Float64, DefaultInterfaceSolver(Float64); calm...)
+        Tʳ, _, fluxesʳ = bare_soil_skin(arch, Float64, NestedFrictionVelocitySolver(Float64); calm...)
+        @test T₀ === Tʳ
+        @test fluxes₀ === fluxesʳ
+
+        # ...and the FixedPointSolver forces the fixed point, which does not close the budget in calm air.
+        Tᶠ, _, fluxesᶠ = bare_soil_skin(arch, Float64, FixedPointSolver(Float64); calm...)
+        @test fluxesᶠ !== fluxesʳ
+        @test Tᶠ != Tʳ
+    end
+
+    # The nested solver over sea ice reproduces, bit for bit, the skin temperature (ᵒC) that the same search found
+    # when it was selected through the stop criteria of the fluxes.
+    for arch in test_architectures
+        T, imbalance = sea_ice_skin(arch, Float64; ℓ = 1e-2, thickness = 2, wind = 0, air_temperature = 263,
+                                    air_specific_humidity = 0.0015, shortwave = 0, longwave = 300)
+        Tᶠ, _ = sea_ice_skin(arch, Float64; solver = FixedPointSolver(Float64), ℓ = 1e-2, thickness = 2, wind = 0,
+                             air_temperature = 263, air_specific_humidity = 0.0015, shortwave = 0, longwave = 300)
+        @test T == -7.533190710304893 + convert(Float64, 273.15)
+        @test Tᶠ != T
+    end
+
+    # Surfaces the nested search does not solve are rejected when the interface is built.
+    for arch in test_architectures
+        root = SimilarityTheoryFluxes(Float64; stability_functions = atmosphere_land_stability_functions(Float64),
+                                      solver = NestedFrictionVelocitySolver(Float64))
+        prognostic = (; temperature = SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5),
+                        specific_humidity = bare_soil_humidity(Float64))
+        column = Base.structdiff(calm, NamedTuple{(:ℓ,)})
+        canopy = CanopyInterface(Float64; soil_humidity = bare_soil_humidity(Float64))
+        @test_throws "NestedFrictionVelocitySolver solves" coupled_land_model(arch; atmosphere_land_fluxes = root,
+                                                                              atmosphere_land_interface_state = prognostic,
+                                                                              column...)
+        @test_throws "NestedFrictionVelocitySolver solves" tiled_land_model(arch, Float64; vegetated = canopy, cover_fraction = 0.6,
+                                                                            interface_kw = (; vegetated_fluxes = root), column...)
+        coefficient_fluxes = CoefficientBasedFluxes(solver = NestedFrictionVelocitySolver(Float64))
+        grid, atmosphere, radiation, ocean = ocean_column_components(arch, Float64; wind = 1, air_temperature = 290,
+                                                                     air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
+        @test_throws "requires SimilarityTheoryFluxes" ComponentInterfaces(atmosphere, ocean; radiation, atmosphere_ocean_fluxes = coefficient_fluxes)
     end
 end
