@@ -26,7 +26,7 @@ using OceanBioME
 
         @info "Testing timestepping on $arch"
 
-        pCO₂ = FieldTimeSeries((nothing, nothing, nothing), grid, 0:10800:3.15252f7, time_indexing = Oceananigans.OutputReaders.Cyclical())
+        pCO₂ = FieldTimeSeries((nothing, nothing, nothing), grid, 0:10800:3.15252e7, time_indexing = Oceananigans.OutputReaders.Cyclical())
         pCO₂ .= on_architecture(arch, reshape(250 .+ 200 .* [1:2920;] ./ 2920, 1, 1, 1, 2920))
 
         river_alkalinity = Field{Center, Center, Nothing}(grid)
