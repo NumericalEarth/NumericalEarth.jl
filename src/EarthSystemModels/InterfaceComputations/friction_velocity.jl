@@ -47,5 +47,4 @@ For `MomentumBasedFrictionVelocity`, computes ``u_* = \\sqrt{|\\boldsymbol{\\tau
 the total sea ice-ocean stress `τₛ` evaluated at level `k` with the sea ice `fields` (velocities).
 """
 @inline get_friction_velocity(u★::Number, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = u★
-@inline get_friction_velocity(::MomentumBasedFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) =
-    sqrt(τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) / ρᵒᶜ)
+@inline get_friction_velocity(::MomentumBasedFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = sqrt(τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) / ρᵒᶜ)
