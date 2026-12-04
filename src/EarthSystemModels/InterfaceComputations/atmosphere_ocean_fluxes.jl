@@ -24,8 +24,8 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
     atmosphere_data = atmosphere_ocean_data(coupled_model)
 
     interface_fluxes = coupled_model.interfaces.atmosphere_ocean_interface.fluxes
-    interface_temperature = coupled_model.interfaces.atmosphere_ocean_interface.temperature
-    interface_specific_humidity = coupled_model.interfaces.atmosphere_ocean_interface.specific_humidity
+    interface_temperature = coupled_model.interfaces.atmosphere_ocean_interface.state.temperature
+    interface_specific_humidity = coupled_model.interfaces.atmosphere_ocean_interface.state.specific_humidity
     interface_formulation = coupled_model.interfaces.atmosphere_ocean_interface.formulation
     ocean_properties = coupled_model.interfaces.ocean_properties
     atmosphere_properties = atmosphere_ocean_properties(coupled_model)
@@ -114,8 +114,8 @@ end
     initial_interface_state = AirSeaInterfaceState(u★, u★, u★, local_interior_state.u, local_interior_state.v, Tᵒᶜ, Sᵒᶜ, qⁱⁿ)
 
     # Don't use convergence criteria in an inactive cell
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
-    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
+    needs_to_converge = converges_to_tolerance(stop_criteria)
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
     if needs_to_converge && not_water

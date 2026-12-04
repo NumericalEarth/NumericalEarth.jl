@@ -183,7 +183,7 @@ function coupled_slab_land_model(grid, atmosphere, radiation; energy, hydrology,
                                  exchanger_correction = nothing)
     slab_land = SlabLand(grid; energy, hydrology)
     fluxes = NumericalEarth.EarthSystemModels.InterfaceComputations.default_atmosphere_land_fluxes(
-                 slab_land, eltype(grid); solver_stop_criteria = FixedIterations(8))
+                 slab_land, eltype(grid); solver = NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(FixedIterations(8)))
     return AtmosphereLandModel(atmosphere, slab_land; radiation,
                                atmosphere_land_fluxes = fluxes,
                                atmosphere_land_interface_state = (temperature = BulkTemperature(),

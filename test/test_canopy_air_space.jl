@@ -33,14 +33,14 @@ power_law_soil_humidity(FT) = DryLayerHumidity(FT;
 function canopy_arguments(FT; air_temperature = 300, air_specific_humidity = 0.008, wind = 3, albedo = 0, emissivity = 0,
                           flux_scales = (0.26, 1e-3, -1e-3, 0, 0), temperature = 300, saturation = 0.3,
                           vapor_diffusivity = 2.4e-5, canopy_water_storage = 0, canopy_water_capacity = 0,
-                          land_temperature = 298, leaf_area_index = 3)
+                          land_temperature = 298, leaf_area_index = 3, shortwave = 600)
     Ψⁱⁿ = AirLandInterfaceState(InterfaceFluxScales(FT.(flux_scales)...), InterfaceVelocities(FT(0), FT(0)),
                                FT(temperature), FT(0.012))
     Ψₐ = (z = FT(10), u = FT(wind), v = FT(0), T = FT(air_temperature), p = FT(101325), q = FT(air_specific_humidity), h_bℓ = FT(600))
     Ψˡᵃ = (T = FT(land_temperature), 𝒮 = FT(saturation), effective_vapor_diffusivity = FT(vapor_diffusivity),
            canopy_water_storage = FT(canopy_water_storage), canopy_water_capacity = FT(canopy_water_capacity),
-           surface_storage = nothing, thermal_exchange_depth = FT(0.05), leaf_area_index = FT(leaf_area_index))
-    Ψᵣ = AirLandRadiationState(FT(5.670374e-8), FT(albedo), FT(emissivity), FT(-600), FT(-350))
+           last_Δt = FT(Inf), thermal_exchange_depth = FT(0.05), leaf_area_index = FT(leaf_area_index))
+    Ψᵣ = AirLandRadiationState(FT(5.670374e-8), FT(albedo), FT(emissivity), FT(-shortwave), FT(-350))
     ℙₐ = (thermodynamics_parameters = AtmosphereThermodynamicsParameters(FT), gravitational_acceleration = FT(9.81))
     return Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ
 end
@@ -57,9 +57,9 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
 
     for arch in test_architectures
         model = canopy_model(arch)
-        Ts = model.interfaces.atmosphere_land_interface.temperature
+        Ts = model.interfaces.atmosphere_land_interface.state
         fluxes = model.interfaces.atmosphere_land_interface.fluxes
-        Tᵃᶜᵃⁿ, Tˡᵉᵃᶠ, Tᵍʳⁿᵈ, Tʳᵃᵈ, 𝒬ᵍʳⁿᵈ = scalar.((Ts.interface, Ts.canopy, Ts.ground, Ts.effective, Ts.ground_heat_flux))
+        Tᵃᶜᵃⁿ, Tˡᵉᵃᶠ, Tᵍʳⁿᵈ, Tʳᵃᵈ, 𝒬ᵍʳⁿᵈ = scalar.((Ts.temperature, Ts.canopy, Ts.ground, Ts.effective, Ts.ground_heat_flux))
         𝒬ᵀ, 𝒬ᵛ = scalar(fluxes.sensible_heat), scalar(fluxes.latent_heat)
         𝒬ᵛˡᵉᵃᶠ, 𝒬ᵛᵍʳⁿᵈ = scalar(Ts.canopy_latent_heat), scalar(Ts.ground_latent_heat)
 
@@ -71,13 +71,13 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
         @test scalar(Ts.canopy_sensible_heat) + scalar(Ts.ground_sensible_heat) ≈ 𝒬ᵀ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ + 𝒬ᵛᵍʳⁿᵈ ≈ 𝒬ᵛ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ > 𝒬ᵛᵍʳⁿᵈ
-        @test Tˡᵉᵃᶠ > scalar(canopy_model(arch; shortwave = 0.0).interfaces.atmosphere_land_interface.temperature.canopy)
+        @test Tˡᵉᵃᶠ > scalar(canopy_model(arch; shortwave = 0.0).interfaces.atmosphere_land_interface.state.canopy)
 
         skin = SoilSkinTemperature(1.5, 0.05)
         model = coupled_land_model(arch; air_temperature = 290.0, air_specific_humidity = 0.006, wind = 5.0,
                                    land_temperature = 300.0, water = 90.0, radiation = nothing,
                                    atmosphere_land_interface_state = (temperature = skin, specific_humidity = BulkHumidity()))
-        @test scalar(model.interfaces.atmosphere_land_interface.temperature) < 300.0
+        @test scalar(model.interfaces.atmosphere_land_interface.state.temperature) < 300.0
     end
 
     for FT in (Float32, Float64)
@@ -86,7 +86,8 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
                         canopy_ground_surface(FT; undercanopy_transfer_velocity = AreaIndexUndercanopyVelocity(FT)),
                         canopy_ground_surface(FT; undercanopy_transfer_velocity = FrictionVelocityUndercanopyVelocity(FT)),
                         canopy_ground_surface(FT; ground_surface_resistance = nothing),
-                        canopy_ground_surface(FT; ground_surface_resistance = nothing, wet_soil_resistance = ExponentialSoilResistance(FT)))
+                        canopy_ground_surface(FT; ground_surface_resistance = nothing,
+                                              soil_humidity = bare_soil_humidity(FT; wet_soil_resistance = ExponentialSoilResistance(FT))))
             @inferred canopy_air_space_solve(surface, args..., FT(0))
         end
     end
@@ -151,7 +152,7 @@ end
 
         function leaf_temperature(surface)
             model = coupled_land_model(arch; grid, atmosphere_land_interface_state = surface)
-            return Array(interior(model.interfaces.atmosphere_land_interface.temperature.canopy))
+            return Array(interior(model.interfaces.atmosphere_land_interface.state.canopy))
         end
         Tˡᵉᵃᶠ = leaf_temperature(canopy_ground_surface(Float64; leaf_albedo))
         @test Tˡᵉᵃᶠ[2, 1, 1] < Tˡᵉᵃᶠ[1, 1, 1]
@@ -178,7 +179,7 @@ end
 
         function ground_state(surface)
             model = coupled_land_model(arch; grid, atmosphere_land_interface_state = surface, land_temperature = 298.0)
-            Ts = model.interfaces.atmosphere_land_interface.temperature
+            Ts = model.interfaces.atmosphere_land_interface.state
             return (Tᵍʳⁿᵈ = Array(interior(Ts.ground))[:, 1, 1], 𝒬ᵛᵍʳⁿᵈ = Array(interior(Ts.ground_latent_heat))[:, 1, 1])
         end
 
@@ -230,10 +231,12 @@ end
 @testset "Ground-surface resistances (bulk cover, Sellers fit)" begin
     for FT in (Float32, Float64)
         r = ExponentialSoilResistance(FT)
-        @test soil_surface_resistance(r, FT(1)) ≈ exp(FT(8.206) - FT(4.255))   # Sellers et al. (1992), Eq. (19)
-        @test soil_surface_resistance(r, FT(2)) == soil_surface_resistance(r, FT(1))
-        @test soil_surface_resistance(r, FT(0.4)) > soil_surface_resistance(r, FT(0.7))
-        @test soil_surface_resistance(nothing, FT(0.5)) == 0
+        soil = bare_soil_humidity(FT)   # dry-layer onset saturation 0.5
+        @test soil_surface_resistance(r, soil, FT(1)) ≈ exp(FT(8.206) - FT(4.255))   # Sellers et al. (1992), Eq. (19)
+        @test soil_surface_resistance(r, soil, FT(2)) == soil_surface_resistance(r, soil, FT(1))
+        @test soil_surface_resistance(r, soil, FT(0.5)) > soil_surface_resistance(r, soil, FT(0.7))
+        @test soil_surface_resistance(r, soil, FT(0.2)) == soil_surface_resistance(r, soil, FT(0.5))
+        @test soil_surface_resistance(nothing, soil, FT(0.5)) == 0
 
         r = GroundSurfaceResistance(FT)
         # Sakaguchi & Zeng (2009), Eq. (13), at unit litter area index
@@ -245,12 +248,34 @@ end
     end
 
     unresisted = bare(ground_surface_resistance = nothing)
-    exponential    = bare(ground_surface_resistance = nothing, wet_soil_resistance = ExponentialSoilResistance(Float64))
+    exponential    = bare(ground_surface_resistance = nothing,
+                          soil_humidity = bare_soil_humidity(Float64; wet_soil_resistance = ExponentialSoilResistance(Float64)))
     covered    = bare()
     𝒬ᵛᵍʳⁿᵈ(surface, 𝒮) = canopy_solve(surface; ground_vapor_state(𝒮)...).𝒬ᵛᵍʳⁿᵈ
 
     @test 𝒬ᵛᵍʳⁿᵈ(covered, 0.9) < 𝒬ᵛᵍʳⁿᵈ(exponential, 0.9) < 𝒬ᵛᵍʳⁿᵈ(unresisted, 0.9)
     @test issorted([𝒬ᵛᵍʳⁿᵈ(covered, 𝒮) for 𝒮 in 0.50:-0.03:0.14], rev = true)
+end
+
+@testset "Soil resistance under the canopy: drier soil evaporates less, dew is unresisted" begin
+    resisted(; kw...) = canopy_ground_surface(Float64; ground_surface_resistance = nothing,
+                                              soil_humidity = bare_soil_humidity(Float64; wet_soil_resistance = ExponentialSoilResistance(Float64)),
+                                              kw...)
+    unresisted(; kw...) = canopy_ground_surface(Float64; ground_surface_resistance = nothing, kw...)
+
+    # Bare ground at saturations 0.9 to 0.1, across the dry-layer onset at 0.5.
+    evaporation = [canopy_solve(resisted(leaf_area_index = 0.0); ground_vapor_state(𝒮)...).𝒬ᵛᵍʳⁿᵈ for 𝒮 in 0.9:-0.1:0.1]
+    @test all(evaporation .> 0)
+    @test issorted(evaporation, rev = true)
+
+    # A clear night under nearly saturated air: vapor condenses on the cold ground under the leaves.
+    ℂ = AtmosphereThermodynamicsParameters(Float64)
+    night = (; shortwave = 0, air_temperature = 285, temperature = 285, land_temperature = 282, wind = 2, saturation = 0.5,
+               air_specific_humidity = 0.97 * saturation_specific_humidity(ℂ, 285.0, 101325.0, AtmosphericThermodynamics.Liquid()),
+               flux_scales = (0.15, 1e-3, -1e-3, 1/6, 1/6))
+    dew = canopy_solve(resisted(); night...).𝒬ᵛᵍʳⁿᵈ
+    @test dew < 0
+    @test dew ≈ canopy_solve(unresisted(); night...).𝒬ᵛᵍʳⁿᵈ
 end
 
 @testset "Undercanopy transfer velocity closures" begin
@@ -305,8 +330,8 @@ end
             time_step!(model, 60.0)
             σ  = model.radiation.stefan_boltzmann_constant
             radiation = model.radiation.interface_fluxes.land
-            Ts = model.interfaces.atmosphere_land_interface.temperature
-            ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts)^4, α) : (σ * scalar(Ts.effective)^4, scalar(Ts.effective_albedo))
+            Ts = model.interfaces.atmosphere_land_interface.state
+            ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts.temperature)^4, α) : (σ * scalar(Ts.effective)^4, scalar(Ts.effective_albedo))
             @test scalar(radiation.upwelling_longwave) ≈ ϵσT⁴ rtol = 1e-6
             @test scalar(radiation.downwelling_shortwave) ≈ -(1 - αₛ) * ℐꜜˢʷ rtol = 1e-6
         end

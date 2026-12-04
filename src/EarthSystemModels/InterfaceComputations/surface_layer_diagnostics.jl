@@ -5,7 +5,7 @@ using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ
 using ..EarthSystemModels: DegreesKelvin
 
 # Per-cell scales re-derived from what the flux solve stored: the characteristic scales,
-# the Monin--Obukhov length, and the resolved roughness lengths.
+# the Monin--Obukhov length as bounded at the surface-layer height, and the resolved roughness lengths.
 @inline function local_similarity_scales(i, j, interface_state)
     ℱ = local_flux_formulation(interface_state.flux_formulation, i, j)
     ℂᵃᵗ = interface_state.thermodynamics_parameters
@@ -19,13 +19,13 @@ using ..EarthSystemModels: DegreesKelvin
     end
 
     b★ = buoyancy_scale(θ★, q★, ℂᵃᵗ, Tⁱⁿ, qⁱⁿ, interface_state.gravitational_acceleration)
-    L★ = monin_obukhov_length(u★, b★, ℱ.von_karman_constant)
+    Δh = state2dindex(interface_state.surface_layer_height, i, j)
+    _, L★ = displaced_obukhov_length(ℱ, Δh, monin_obukhov_length(u★, b★, ℱ.von_karman_constant))
 
     # The admissible roughness formulations do not read the bulk velocity.
     U = zero(u★)
-    ℓu₀ = roughness_length(ℱ.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓθ₀ = roughness_length(ℱ.roughness_lengths.temperature, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓq₀ = roughness_length(ℱ.roughness_lengths.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
+    ℓu₀ = similarity_momentum_roughness(ℱ, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(ℱ, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
 
     return (; formulation = ℱ, L★, Tⁱⁿ, qⁱⁿ, u★, θ★, q★, ℓu₀, ℓθ₀, ℓq₀)
 end
@@ -198,8 +198,8 @@ function surface_layer_diagnostics(model, interface = model.interfaces.atmospher
     FT = eltype(grid)
 
     interface_state = (fluxes = interface.fluxes,
-                       temperature = interface_node_temperature(interface.temperature),
-                       specific_humidity = interface.specific_humidity,
+                       temperature = interface.state.temperature,
+                       specific_humidity = interface.state.specific_humidity,
                        atmosphere_specific_humidity = interfaces.exchanger.atmosphere.state.q,
                        atmosphere_velocities = (u = interfaces.exchanger.atmosphere.state.u,
                                                 v = interfaces.exchanger.atmosphere.state.v),

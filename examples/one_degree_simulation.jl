@@ -193,7 +193,7 @@ atmosphere_ocean_interface_specific_humidity   = ImpureSaturationSpecificHumidit
 atmosphere_sea_ice_interface_specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice(); saturation_enhancement)
 
 atmosphere_ocean_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
-                                                 solver_stop_criteria = FixedIterations(5))
+                                                 solver = FixedPointSolver(FixedIterations(5)))
 
 atmosphere_sea_ice_fluxes = SimilarityTheoryFluxes(stability_functions = atmosphere_sea_ice_stability_functions(),
                                                    similarity_form = COARELogarithmicSimilarityProfile(),
