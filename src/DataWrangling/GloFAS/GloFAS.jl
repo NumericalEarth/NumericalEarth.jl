@@ -41,6 +41,7 @@ const GloFASMetadatum = Metadatum{<:GloFASDataset}
 # GloFAS v4 global coverage: -180 to 180 longitude, -60 to 90 latitude at 0.05° resolution.
 DataWrangling.longitude_interfaces(::GloFASMetadata) = (-180, 180)
 DataWrangling.latitude_interfaces(::GloFASMetadata)  = (-60, 90)
+Base.size(::GloFASDataset, variable) = (7200, 3000, 1)
 
 # GloFAS is a spatially 2-D surface dataset.
 DataWrangling.z_interfaces(::GloFASMetadata) = (0, 1)

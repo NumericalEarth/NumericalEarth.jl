@@ -234,23 +234,21 @@ end
     return FractionalIndices(ii, jj, kk)
 end
 
-# More specific than both the `PressureLevelGrid` method above and Oceananigans' own
-# `ConformalConicGrid` method: the conic horizontal with the per-column vertical.
 const ConformalConicPressureLevelGrid = ConformalConicGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
 
 @inline function Oceananigans.Fields._fractional_indices(
-        (λ, φ, z)::NTuple{3, Any}, grid::ConformalConicPressureLevelGrid,
-        ℓx::Union{Center, Face}, ℓy::Union{Center, Face}, ℓz::Union{Center, Face}
+        (λ, φ, z)::NTuple{3, Any}, 
+        grid::ConformalConicPressureLevelGrid,
+        ℓx::Union{Center, Face}, 
+        ℓy::Union{Center, Face}, 
+        ℓz::Union{Center, Face}
     )
     ii, jj = conformal_conic_fractional_indices(λ, φ, grid, ℓx, ℓy)
     kk = column_fractional_z_index(z, ii, jj, grid)
     return FractionalIndices(ii, jj, kk)
 end
 
-# Column-region source (Flat-Flat-Bounded): there's only one (i,j)=(1,1), so
-# bisect that single column directly. Mirrors the 3-D form's column logic.
-@inline function Oceananigans.Fields._fractional_indices((z,)::NTuple{1, Any},
-                                                         grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz)
+@inline function Oceananigans.Fields._fractional_indices((z,)::NTuple{1, Any}, grid::PressureLevelGrid, ::Nothing, ::Nothing, ℓz)
     kk = column_fractional_z_index(z, 1, 1, grid)
     return FractionalIndices(nothing, nothing, kk)
 end

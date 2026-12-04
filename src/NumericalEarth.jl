@@ -39,6 +39,7 @@ export
     EarthSystemModel,
     OceanOnlyModel,
     OceanSeaIceModel,
+    TotalWaterNormalization,
     AtmosphereOceanModel,
     AtmosphereLandModel,
     NestedModel,
@@ -85,6 +86,8 @@ export
     JRA55PrescribedLand,
     GloFASPrescribedLand,
     GloFASReanalysis,
+    GEUSPrescribedLand,
+    GEUSSolidIceDischarge,
     ERA5PrescribedAtmosphere,
     ERA5PrescribedRadiation,
     FreezingLimitedOceanTemperature,
@@ -156,9 +159,11 @@ export
     ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5YearlySingleLevel,
     ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,
     ERA5HourlyLand, ERA5MonthlyLand,
+    CDSAPIClient, CopernicusClimateDataStoreClient,
     ORCAOne, ORCATwo, ORCAQuarter, ORCATwelfth,
     ORCAGrid,
     OpenLandMapSoilDB,
+    SoilGrids2,
     GlobalBuildingFootprints3D, building_morphometry,
     GHSBuiltH, GHSBuiltS, GHSBuiltS10m, GHSBuiltS100m, GHSBuilt,
     first_date, last_date, all_dates,
@@ -187,11 +192,24 @@ export
     visualize_nested_domain
 
 using DataDeps: DataDeps
-using Oceananigans: Oceananigans, initialize!
+using DocStringExtensions: DocStringExtensions
+using Oceananigans: Oceananigans, initialize!, location
 using Oceananigans.Architectures: CPU
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom
 
-import Oceananigans: location
+# These show default values with DocStringExtensions v0.10 and plain signatures with v0.9.
+# TODO: import from Oceananigans.Utils once CliMA/Oceananigans.jl#6490 is released.
+const SIGNATURES = if hasmethod(DocStringExtensions.MethodSignatures, Tuple{}, (:defaults,))
+    DocStringExtensions.MethodSignatures(; defaults = true)
+else
+    DocStringExtensions.SIGNATURES
+end
+
+const TYPEDSIGNATURES = if hasmethod(DocStringExtensions.TypedMethodSignatures, Tuple{}, (:defaults,))
+    DocStringExtensions.TypedMethodSignatures(; defaults = true)
+else
+    DocStringExtensions.TYPEDSIGNATURES
+end
 
 """
     natural_earth_lines(name; scale = 50)
@@ -270,6 +288,7 @@ using .DataWrangling.ORCA
 using .DataWrangling.WOA
 using .DataWrangling.JRA55
 using .DataWrangling.GloFAS
+using .DataWrangling.GEUS
 using .DataWrangling.ERA5
 using .DataWrangling.SoilGrids
 using .DataWrangling.ASTERGED

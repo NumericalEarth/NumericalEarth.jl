@@ -3,20 +3,13 @@ module GloBFP3D
 export GlobalBuildingFootprints3D
 
 using Downloads: Downloads
-using Oceananigans: Center, CPU, Face
+
+using Oceananigans: Oceananigans, Center, CPU, Face
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
-using Oceananigans.DistributedComputations: @root
-
-
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path,
-                       BoundingBox, bounding_box_suffix, latitude_summary, native_region_grid
-
-using DocStringExtensions: TYPEDSIGNATURES
-
-import Oceananigans
 
 download_GloBFP3D_cache::String = ""
 function __init__()
@@ -64,8 +57,7 @@ function GlobalBuildingFootprints3D(; resolution = 3)
     return GlobalBuildingFootprints3D(resolution)
 end
 
-Base.summary(dataset::GlobalBuildingFootprints3D) =
-    string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
+Base.summary(dataset::GlobalBuildingFootprints3D) = string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
 Base.show(io::IO, dataset::GlobalBuildingFootprints3D) = print(io, summary(dataset))
 
 const GlobalBuildingFootprints3DMetadatum = Metadatum{<:GlobalBuildingFootprints3D}
@@ -93,12 +85,11 @@ globfp3d_native_resolution(dataset::GlobalBuildingFootprints3D) = dataset.resolu
 # The same degree step in longitude and latitude, so the raster is a sub-window of the global
 # lattice `Field(::Metadatum)` assumes; a latitude-dependent Δλ would misalign that read. Cells
 # are therefore ~`resolution` m N–S and shorter E–W.
-globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) =
-    rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
+globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) = rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
 
 # Nominal global size; only the windowed portion is ever materialized.
 function Base.size(dataset::GlobalBuildingFootprints3D, variable)
-    Δ = globfp3d_native_cell_size(dataset)
+    Δ  = globfp3d_native_cell_size(dataset)
     Nx = round(Int, 360 / Δ)
     Ny = round(Int, 180 / Δ)
     return (Nx, Ny, 1)
@@ -294,7 +285,7 @@ function morphometry_latitude_bands(target_grid, region, Δ, maximum_raster_cell
 end
 
 """
-$(TYPEDSIGNATURES)
+$(SIGNATURES)
 
 Per-cell building morphometry on `target_grid` (a `LatitudeLongitudeGrid`, coarser than the
 `dataset` rasterization resolution), aggregated from the fine 3D-GloBFP building-height raster

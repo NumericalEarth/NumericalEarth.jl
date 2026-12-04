@@ -212,9 +212,7 @@ const ECCOMetadatum   = Metadatum{<:ECCODataset}
 DataWrangling.higher_bound(::ECCOMetadata, ::Val{:sea_level_pressure}) = 1f10
 
 """
-    ECCOMetadatum(name;
-                  date = first_date(ECCO4Monthly(), name),
-                  dir = download_ECCO_cache)
+$(SIGNATURES)
 
 An alias to construct a [`Metadatum`](@ref) of `ECCO4Monthly()`.
 """
