@@ -227,8 +227,7 @@ end
 
 @inline Base.getindex(c::ColumnView, k::Int) = rnode(c.i, c.j, k, c.grid, Center(), Center(), Center())
 
-@inline function Oceananigans.Fields._fractional_indices((x, y, z)::NTuple{3, Any},
-                                                         grid::PressureLevelGrid, ℓx, ℓy, ℓz)
+@inline function Oceananigans.Fields._fractional_indices((x, y, z)::NTuple{3, Any}, grid::PressureLevelGrid, ℓx, ℓy, ℓz)
     ii = fractional_x_index(x, (ℓx, ℓy, ℓz), grid)
     jj = fractional_y_index(y, (ℓx, ℓy, ℓz), grid)
     kk = column_fractional_z_index(z, ii, jj, grid)
