@@ -20,13 +20,10 @@ using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
-using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus
+using ClimaSeaIce.SeaIceThermodynamics: SeaIceThermodynamics, LinearLiquidus, melting_temperature
 
-import ClimaSeaIce.SeaIceThermodynamics: melting_temperature
-
-using ..EarthSystemModels.InterfaceComputations: ThreeEquationHeatFlux, compute_interface_heat_flux, ice_ocean_interface_fluxes,
-                                                   ice_base_height
-import ..EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ThreeEquationHeatFlux, compute_interface_heat_flux,
+                                                   ice_ocean_interface_fluxes, ice_base_height
 using ..Oceans: bottom_drag_bc, free_surface_grid,
                 u_immersed_drag_coefficient, v_immersed_drag_coefficient,
                 u_immersed_bottom_drag, v_immersed_bottom_drag,

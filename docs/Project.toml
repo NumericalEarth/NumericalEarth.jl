@@ -36,11 +36,11 @@ WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 
 [sources]
 NumericalEarth = {path = ".."}
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "main"} # TODO: remove once Terrarium 0.1.11 is released with Oceananigans 0.117 compat
+Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
 
 [compat]
 ArchGDAL = "0.10"
-Breeze = "0.15"
+Breeze = "0.15.4"
 CUDA = "6"
 CairoMakie = "0.15"
 ConservativeRegridding = "0.2"
@@ -48,7 +48,7 @@ Documenter = "1"
 DocumenterCitations = "1.3"
 Enzyme = "0.13.166"
 Literate = "2.2"
-Oceananigans = "0.117.2"
+Oceananigans = "0.117.2, 0.118, 0.119"
 Reactant = "0.2.278"
 SpeedyWeather = "0.23, 0.24"
 Terrarium = "0.1.10"
