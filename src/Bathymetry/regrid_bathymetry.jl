@@ -167,9 +167,6 @@ function native_bottom_height(metadata::Metadatum{<:AbstractStaticBathymetry}, a
     z_data = convert(Array{FT}, retrieve_bathymetry(metadata))
 
     if !isnothing(height_above_water)
-        # Overwrite the height of cells above water.
-        # This has an impact on reconstruction. Greater height_above_water reduces total
-        # wet area by biasing coastal regions to land during bathymetry regridding.
         land = z_data .> 0
         z_data[land] .= height_above_water
     end
