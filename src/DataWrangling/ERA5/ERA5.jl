@@ -12,12 +12,11 @@ export standard_atmosphere_z_interfaces, mean_geopotential_z_interfaces
 export ERA5PrescribedAtmosphere, ERA5PrescribedRadiation
 
 using Dates: Dates, DateTime, Month, Hour
-using DocStringExtensions: TYPEDSIGNATURES
 using Downloads: Downloads
 using Oceananigans: Oceananigans, location
 using Oceananigans.Architectures: CPU
 using Oceananigans.BoundaryConditions: fill_halo_regions!, FieldBoundaryConditions
-using Oceananigans.DistributedComputations: Distributed, child_architecture
+using Oceananigans.DistributedComputations: Distributed, child_architecture, @root
 using Oceananigans.Fields: Field, Center, set!
 using Oceananigans.OutputReaders: Cyclical, Linear, Clamp, FieldTimeSeries, TimeSeriesInterpolation, FlavorOfFTS, time_indices
 using Oceananigans.TimeSteppers: Clock
@@ -25,12 +24,17 @@ using NCDatasets: NCDatasets
 using Printf: Printf, @sprintf
 using Statistics: Statistics, mean
 
+using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using ..DataWrangling: DataWrangling, Metadata, Metadatum, MetadataSet, BoundingBox, InverseGravity, prescribed_radiation,
                        MetersPerHour, JoulesPerSquareMeterPerHour, metadata_path,
                        native_grid, dataset_variable_name, available_variables, retrieve_data,
-                       first_date, last_date, native_times, set_metadata_field!, DatasetBackend,
-                       instantiate, DatewiseFilename, window_span, validate_time_coverage, unzip
+                       first_date, last_date, native_times, set_metadata_field!, DatasetBackend, PrefetchingBackend,
+                       instantiate, DatewiseFilename, window_span, validate_time_coverage, unzip,
+                       Column, Nearest, default_download_directory, metadata_filename,
+                       default_cds_client, cds_retrieve, retrieve_with_retries,
+                       group_by_calendar_month, is_zip, NearestNeighborInpainting
 using ...Grids: PressureLevelVerticalDiscretization, PressureLevelGrid
+using ...EarthSystemModels: default_clock
 
 download_ERA5_cache::String = ""
 
@@ -131,17 +135,6 @@ function DataWrangling.metadata_filename(dataset::ERA5Dataset, name, date, regio
     return string(prefix, ".nc")
 end
 
-
-
-
-#####
-##### Pure Julia CDS client (replaces Python era5cli)
-#####
-
-# CDS client is loaded via NumericalEarthCDSClientExt extension when HTTP/JSON3 are available
-# The extension exports: download_era5, read_cds_credentials
-# Users need to: using HTTP, JSON3  (or just using HTTP if JSON3 is already loaded)
-
 #####
 ##### Single-level and pressure-level specifics
 #####
@@ -151,6 +144,7 @@ include("ERA5_land.jl")
 include("ERA5_field_time_series.jl")  # Yearly file reading (like JRA55)
 include("ERA5_pressure_levels.jl")
 include("ERA5_batched_downloads.jl")
+include("ERA5_downloads.jl")
 include("ERA5_prescribed_radiation.jl")
 include("ERA5_prescribed_atmosphere.jl")
 
