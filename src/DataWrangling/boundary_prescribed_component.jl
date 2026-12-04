@@ -3,11 +3,9 @@ using ..EarthSystemModels: EarthSystemModels, BoundaryPrescribedComponent, relax
 """
 $(TYPEDSIGNATURES)
 
-Return a [`BoundaryPrescribedComponent`](@ref NumericalEarth.EarthSystemModels.BoundaryPrescribedComponent)
-whose strips are `Component`s holding `dataset` at `dates` along the lateral boundaries of `grid`.
-Each strip spans its whole side and reaches `width` cells of `grid` inward, matching a lateral boundary
-relaxation zone of `width` cells; every strip is padded by `padding` degrees, a number or a
-`(longitude, latitude)` pair. Keyword arguments `kw` go to each strip's
+Return a [`BoundaryPrescribedComponent`](@ref NumericalEarth.EarthSystemModels.BoundaryPrescribedComponent) whose strips are `Component`s of `dataset` 
+at `dates` along the lateral boundaries of `grid`. Each strip reaches `width` cells of `grid` inward, matching a lateral boundary relaxation zone 
+of `width` cells; every strip is padded by `padding` degrees, a number or a `(longitude, latitude)` pair. Keyword arguments `kw` go to each strip's
 `Component(region, dates, dataset; kw...)`, for example `Component = PrescribedAtmosphere`.
 """
 function EarthSystemModels.BoundaryPrescribedComponent(Component, grid::AbstractGrid, dates, dataset;
@@ -16,7 +14,7 @@ function EarthSystemModels.BoundaryPrescribedComponent(Component, grid::Abstract
                                                        sides = (:west, :east, :south, :north),
                                                        kw...)
     regions = boundary_strip_regions(grid, width, padding)
-    strips = map(region -> Component(region, dates, dataset; architecture = architecture(grid), kw...), regions[sides])
+    strips  = map(region -> Component(region, dates, dataset; architecture = architecture(grid), kw...), regions[sides])
 
     return BoundaryPrescribedComponent(; strips...)
 end
