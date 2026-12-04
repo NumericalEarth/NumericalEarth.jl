@@ -48,6 +48,7 @@ end
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::TT) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::FT, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
+EarthSystemModels.same_time_type(::Type{FT}, ::Type{<:Reactant.ConcreteRNumber{TT}}) where {FT,TT} = FT == TT
 
 # Reactant's `tick!` advances the time, the iteration and the last Δt of a device clock as device numbers, so
 # `Clock{TT}(time = 0)`, which leaves the iteration a host `Int`, cannot be ticked inside a compiled step. The kernel

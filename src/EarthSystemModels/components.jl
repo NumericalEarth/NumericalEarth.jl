@@ -147,6 +147,7 @@ function adopt_clock(simulation::Simulation, clock)
 end
 
 same_time_type(::TT, ::ST) where {TT, ST} = ST === TT
+same_time_type(::Type{TT}, ::Type{ST}) where {TT, ST} = ST === TT
 
 """
 $(TYPEDSIGNATURES)
