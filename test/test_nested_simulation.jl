@@ -837,6 +837,12 @@ end
     @test ρθ_forcing isa MultipleForcings
     @test length(ρθ_forcing.forcings) == 2                       # boundary relaxation + the caller's θ forcing
     @test all(f -> f isa SpecificForcing, ρθ_forcing.forcings)   # both ρᵈ-weighted at kernel time
+
+    # The relaxation is explicit: no solver would integrate the decay of an implicit one.
+    implicit = Oceananigans.TurbulenceClosures.VerticallyImplicitTimeDiscretization()
+    @test_throws ArgumentError nested_atmosphere_model(parent, child_grid; relaxation_rate = 1/300,
+                                                       parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing),
+                                                       relaxation_time_discretization = implicit)
 end
 
 # On a Lambert-conformal child the relaxation zone follows the panel's walls (constant projected x or y),
