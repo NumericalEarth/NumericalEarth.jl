@@ -6,12 +6,11 @@ using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
 using Oceananigans: Center
 using Oceananigans.DistributedComputations: @root
-using Oceananigans.Utils: SIGNATURES
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
-using NumericalEarth.DataWrangling: DataWrangling,
-    AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
-    WeightPercent, GramPerCubicCentimeter,
-    metadata_path, dataset_variable_name, bounding_box_suffix
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
+                       WeightPercent, GramPerCubicCentimeter,
+                       metadata_path, dataset_variable_name, bounding_box_suffix
 
 import Oceananigans
 

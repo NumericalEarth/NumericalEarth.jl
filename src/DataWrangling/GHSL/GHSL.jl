@@ -2,7 +2,7 @@ module GHSL
 
 export GHSBuiltH, GHSBuiltS, GHSBuiltSResolution, GHSBuiltS10m, GHSBuiltS100m, GHSBuilt
 
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
 
