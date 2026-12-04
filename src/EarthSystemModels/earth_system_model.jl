@@ -102,11 +102,8 @@ function remove_default_stop_callbacks!(component)
     return nothing
 end
 
-reference_density(unsupported) =
-    throw(ArgumentError("Cannot extract reference density from $(typeof(unsupported))"))
-
-heat_capacity(unsupported) =
-    throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
+reference_density(unsupported) = throw(ArgumentError("Cannot extract reference density from $(typeof(unsupported))"))
+heat_capacity(unsupported)     = throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
 
 # Hook called after `interfaces` is constructed and the exchange grid is known.
 # Concrete radiation types (e.g. `PrescribedRadiation`) overload this to
