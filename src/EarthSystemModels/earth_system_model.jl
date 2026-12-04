@@ -59,7 +59,13 @@ Oceananigans.Utils.prettytime(model::ESM) = prettytime(model.clock.time)
 
 Oceananigans.Simulations.reset_clock!(::Nothing) = nothing
 Oceananigans.TimeSteppers.update_state!(::Nothing) = nothing
-Oceananigans.Simulations.reset_clock!(component::Simulation) = reset_clock!(component.model)
+# A rewound component `Simulation` must re-initialize (write t = 0 output, re-arm schedules)
+# on its next `time_step!`, since the coupled `run!` only re-initializes the outer simulation.
+function Oceananigans.Simulations.reset_clock!(component::Simulation)
+    reset_clock!(component.model)
+    component.initialized = false
+    return nothing
+end
 Oceananigans.Simulations.reset_clock!(component) = reset!(getproperty(component, :clock))
 
 function Oceananigans.Simulations.reset_clock!(model::ESM)
@@ -69,8 +75,10 @@ function Oceananigans.Simulations.reset_clock!(model::ESM)
         reset_clock!(component)
     end
 
-    # Keep prescribed atmospheric forcing synchronized during component resets.
+    # Refill the prescribed forcing windows at the rewound time; stepping does this only
+    # after the first step's fluxes are computed.
     update_state!(model.atmosphere)
+    update_state!(model.radiation)
 
     return nothing
 end
