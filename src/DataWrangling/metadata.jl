@@ -8,9 +8,9 @@ struct BoundingBox{X, Y, Z}
     z :: Z
 end
 
-latitude_summary(::Nothing) = "latitude=nothing"
+latitude_summary(::Nothing)  = "latitude=nothing"
 longitude_summary(::Nothing) = "longitude=nothing"
-latitude_summary(lat) = string("latitude=(", prettysummary(lat[1]), ", ", prettysummary(lat[2]), ")")
+latitude_summary(lat)  = string("latitude=(", prettysummary(lat[1]), ", ", prettysummary(lat[2]), ")")
 longitude_summary(lon) = string("longitude=(", prettysummary(lon[1]), ", ", prettysummary(lon[2]), ")")
 Base.summary(bbox::BoundingBox) = string("BoundingBox(",
                                          longitude_summary(bbox.longitude), ", ",
@@ -19,27 +19,24 @@ Base.summary(bbox::BoundingBox) = string("BoundingBox(",
 """
 $(SIGNATURES)
 
-Create a bounding box with `latitude`, `longitude`, and `z` bounds on the sphere.
-A non-`nothing` `z = (z_bottom, z_top)` restricts both the download (for backends
-that support it, e.g. CopernicusMarine/GLORYS) and the vertical extent of the
+Create a bounding box with `latitude`, `longitude`, and `z` bounds on the sphere. A non-`nothing` `z = (z_bottom, z_top)`
+restricts  both the download (for backends that support it, e.g. CopernicusMarine/GLORYS) and the vertical extent of the
 native grid built by [`native_grid`](@ref).
 """
-BoundingBox(; longitude=nothing, latitude=nothing, z=nothing) =
-    BoundingBox(longitude, latitude, z)
+BoundingBox(; longitude=nothing, latitude=nothing, z=nothing) = BoundingBox(longitude, latitude, z)
+
+axis_padding(padding::Number) = (padding, padding)
+axis_padding(padding::Tuple{Any, Any}) = padding
 
 """
 $(SIGNATURES)
 
-Create a `BoundingBox` spanning the horizontal extent of `grid`, widened on every
-side by `padding` (degrees), a number or a `(longitude, latitude)` pair. For a
-distributed grid the box spans the *global* domain, identically on every rank.
+Create a `BoundingBox` spanning the horizontal extent of `grid`, widened on every side by `padding` (degrees), a number or
+a `(longitude, latitude)` pair. For a distributed grid the box spans the *global* domain, identically on every rank.
 """
 function BoundingBox(grid::AbstractGrid; padding = 0)
-    # Domain endpoints, not node extrema: distributed grids window their node arrays
-    # differently. Rank-local domains reduce to the global extent (`all_reduce` is the
-    # identity on serial architectures).
     δλ, δφ = axis_padding(padding)
-    arch = architecture(grid)
+    arch   = architecture(grid)
     λ₁, λ₂ = x_domain(grid)
     φ₁, φ₂ = y_domain(grid)
     return BoundingBox(longitude = (all_reduce(min, λ₁, arch) - δλ, all_reduce(max, λ₂, arch) + δλ),
@@ -52,11 +49,16 @@ $(TYPEDSIGNATURES)
 Return the `BoundingBox` of the cell corners `i × j` of `grid`. A patch whose edge circles a pole spans every
 longitude and reaches that pole; a patch across the antimeridian is labeled in [0, 360).
 """
-function BoundingBox(grid::OrthogonalSphericalShellGrid; padding = 0,
-                     i = 1:size(grid, 1)+1, j = 1:size(grid, 2)+1)
+function BoundingBox(grid::OrthogonalSphericalShellGrid; 
+                     padding = 0,
+                     i = 1:size(grid, 1)+1, 
+                     j = 1:size(grid, 2)+1)
+    
     δλ, δφ = axis_padding(padding)
-    λ = on_architecture(CPU(), grid.λᶠᶠᵃ)[i, j]
-    φ = on_architecture(CPU(), grid.φᶠᶠᵃ)[i, j]
+    λ = λnodes(grid, Face(), Face(), Center())
+    φ = φnodes(grid, Face(), Face(), Center())
+    λ = on_architecture(CPU(), λ)[i, j]
+    φ = on_architecture(CPU(), φ)[i, j]
     φ₁, φ₂ = extrema(φ)
 
     edge(a) = vcat(a[:, 1], a[end, 2:end], a[end-1:-1:1, end], a[1, end-1:-1:1])
@@ -77,17 +79,12 @@ function BoundingBox(grid::OrthogonalSphericalShellGrid; padding = 0,
     return BoundingBox(; longitude, latitude = (φ₁ - δφ, φ₂ + δφ))
 end
 
-axis_padding(padding::Number) = (padding, padding)
-axis_padding(padding::Tuple{Any, Any}) = padding
-
 """
     bounding_box_intersects(bounds, bbox::BoundingBox)
 
-Whether `bounds`, anything with `west`, `south`, `east`, and `north` fields, overlaps `bbox`.
-Used to select the files of a tiled dataset that cover a region.
-
-Both boxes must label longitudes in the same convention, with `west < east`; a box folded across
-the antimeridian is not supported.
+Whether `bounds`, anything with `west`, `south`, `east`, and `north` fields, overlaps `bbox`. Used to select the files of a
+tiled dataset that cover a region. Both boxes must label longitudes in the same convention, with `west < east`; a box folded
+across the antimeridian is not supported.
 """
 function bounding_box_intersects(bounds, bbox::BoundingBox)
     λ₁, λ₂ = bbox.longitude
@@ -98,10 +95,9 @@ end
 """
     bounding_box_suffix(region)
 
-Filename suffix identifying the window a regionally-downloaded dataset was cached for:
-`"global"` for `nothing`, and `"lon_<west>_<east>_lat_<south>_<north>"` for a `BoundingBox`,
-so windows of one dataset never collide on disk. Datasets whose products follow a different
-filename convention define their own suffix instead.
+Filename suffix identifying the window a regionally-downloaded dataset was cached for: `"global"` for `nothing`, and 
+`"lon_<west>_<east>_lat_<south>_<north>"` for a `BoundingBox`, so windows of one dataset never collide on disk.
+Datasets whose products follow a different filename convention define their own suffix instead.
 """
 bounding_box_suffix(::Nothing) = "global"
 
@@ -112,7 +108,7 @@ function bounding_box_suffix(region::BoundingBox)
 end
 
 bounds_string(::Nothing) = "nothing"
-bounds_string(bounds) = string(bounds[1], "_", bounds[2])
+bounds_string(bounds)    = string(bounds[1], "_", bounds[2])
 
 #####
 ##### Column region and interpolation types
@@ -124,18 +120,15 @@ struct Nearest end
 """
     Column(longitude, latitude; z=nothing, interpolation=Linear())
 
-Create a column region at a single horizontal point `(longitude, latitude)`.
-When used as a `Metadata` region, `native_grid` returns a single-column
-`RectilinearGrid` and `location` reduces horizontal dimensions to `Nothing`.
+Create a column region at a single horizontal point `(longitude, latitude)`. When used as a `Metadata` region, `native_grid`
+returns a single-column `RectilinearGrid` and `location` reduces horizontal dimensions to `Nothing`.
 
 Keyword Arguments
 =================
 
-- `z`: depth range tuple `(z_bottom, z_top)` that restricts both the download
-  (used by CopernicusMarine/GLORYS) and the vertical extent of the native grid.
-  Default: `nothing` (full depth).
-- `interpolation`: method for extracting data from the surrounding grid
-  cells. `Linear()` (default) bilinearly interpolates to the exact point;
+- `z`: depth range tuple `(z_bottom, z_top)` that restricts both the download (used by CopernicusMarine/GLORYS) and the vertical
+  extent of the native grid. Default: `nothing` (full depth).
+- `interpolation`: method for extracting data from the surrounding grid cells. `Linear()` (default) bilinearly interpolates to the exact point;
   `Nearest()` selects the closest grid cell.
 """
 struct Column{X, Y, Z, I}
@@ -145,8 +138,7 @@ struct Column{X, Y, Z, I}
     interpolation :: I
 end
 
-Column(longitude, latitude; z=nothing, interpolation=Linear()) =
-    Column(longitude, latitude, z, interpolation)
+Column(longitude, latitude; z=nothing, interpolation=Linear()) = Column(longitude, latitude, z, interpolation)
 
 Base.summary(col::Column) = string("Column(longitude=", prettysummary(col.longitude),
                                    ", latitude=", prettysummary(col.latitude), ")")
@@ -182,7 +174,7 @@ z_interfaces(md::Metadata) = z_interfaces(md.dataset)
 longitude_name(::Metadata) = "longitude"
 latitude_name(::Metadata)  = "latitude"
 longitude_interfaces(md::Metadata) = longitude_interfaces(md.dataset)
-latitude_interfaces(md::Metadata) = latitude_interfaces(md.dataset)
+latitude_interfaces(md::Metadata)  = latitude_interfaces(md.dataset)
 
 """
 $(SIGNATURES)
@@ -191,34 +183,28 @@ Metadata holding a specific dataset information.
 
 Argument
 ========
-- `variable_name`: a symbol representing the name of the variable (for example, `:temperature`,
-                   `:salinity`, `:u_velocity`, etc)
+- `variable_name`: a symbol representing the name of the variable (for example, `:temperature`, `:salinity`, `:u_velocity`, etc)
 
 Keyword Arguments
 =================
 
 - `dataset`: Supported datasets are returned by [`supported_datasets`](@ref).
 
-- `dates`: The dates of the dataset (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`).
-           Note that `dates` can either be a range or a vector of dates, representing a time-series,
-           or a `(start_date, end_date)` tuple, which expands to the dataset's native dates in that
-           window (the cadence is the dataset's own). For a single date, use [`Metadatum`](@ref).
+- `dates`: The dates of the dataset (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`). Note that `dates` can either be a range
+           or a vector of dates, representing a time-series, or a `(start_date, end_date)` tuple, which expands to the dataset's native
+           dates in that window (the cadence is the dataset's own). For a single date, use [`Metadatum`](@ref).
 
-- `start_date`: If `dates = nothing`, we can prescribe the first date of metadata as a date
-                (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`). If outside the
-                date range of the dataset, the first allowable date is chosen. Default: nothing.
+- `start_date`: If `dates = nothing`, we can prescribe the first date of metadata as a date (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`).
+                If outside the date range of the dataset, the first allowable date is chosen. Default: nothing.
 
-- `end_date`: If `dates = nothing`, we can prescribe the last date of metadata as a date
-              (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`). If outside the
-                date range of the dataset, the last allowable date is chosen. Default: nothing.
+- `end_date`: If `dates = nothing`, we can prescribe the last date of metadata as a date (`Dates.AbstractDateTime` or `CFTime.AbstractCFDateTime`).
+              If outside the date range of the dataset, the last allowable date is chosen. Default: nothing.
 
-- `region`: Specifies the spatial region of the dataset. Can be a [`BoundingBox`](@ref)
-            for a rectangular region, a [`Column`](@ref) for a single horizontal location,
-            or `nothing` for the full domain.
+- `region`: Specifies the spatial region of the dataset. Can be a [`BoundingBox`](@ref) for a rectangular region, a [`Column`](@ref) for a
+            single horizontal location, or `nothing` for the full domain.
 
-- `filename`: The filename(s) for the dataset. If `nothing`, the filename is computed from
-              the dataset type. Can be a `String` (single file for all dates) or a
-              `DatewiseFilename` (one file per date).
+- `filename`: The filename(s) for the dataset. If `nothing`, the filename is computed from the dataset type. Can be a `String` (single file for all dates)
+              or a `DatewiseFilename` (one file per date).
 
 - `dir`: The directory where the dataset is stored.
 """
