@@ -20,6 +20,7 @@ end
 abstract type GLORYSDataset end
 
 DataWrangling.default_download_directory(::GLORYSDataset) = download_GLORYS_cache
+DataWrangling.default_horizontal_padding(::GLORYSDataset) = 1/6  # two native (1/12°) cells
 
 # This contains "static" variables -- eg the grid
 struct GLORYSStatic <: GLORYSDataset end
@@ -40,6 +41,9 @@ DataWrangling.all_dates(::GLORYSMonthly, var) = range(DateTime("1993-01-01"), st
 # than its center: its monthly means for July 2010 carry 2010-07-01.
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily})   = (metadatum.dates, metadatum.dates + Day(1))
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSMonthly}) = DataWrangling.calendar_month_window(metadatum)
+
+# The seafloor GLORYS was run over: its static sea floor depth, `deptho`
+DataWrangling.matching_bathymetry(::GLORYSDataset; region = nothing, dir = download_GLORYS_cache) = Metadatum(:depth; dataset = GLORYSStatic(), region, dir)
 
 copernicusmarine_dataset_id(::GLORYSStatic)  = "cmems_mod_glo_phy_my_0.083deg_static"
 copernicusmarine_dataset_id(::GLORYSDaily)   = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
@@ -71,9 +75,9 @@ GLORYS_dataset_variable_names = Dict(
 )
 
 start_date_str(date) = string(date)
-end_date_str(date) = string(date)
+end_date_str(date)   = string(date)
 start_date_str(dates::AbstractVector) = first(dates) |> string
-end_date_str(dates::AbstractVector) = last(dates) |> string
+end_date_str(dates::AbstractVector)   = last(dates) |> string
 
 DataWrangling.dataset_variable_name(metadata::GLORYSMetadata) = GLORYS_dataset_variable_names[metadata.name]
 
@@ -121,11 +125,15 @@ function DataWrangling.metadata_filename(dataset::GLORYSDataset, name, date, reg
     return string(prefix, ".nc")
 end
 
-DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) =
-    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centred.jld2")
+DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) = 
+    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centered.jld2")
 
-const GLORYS_surface_variables = (:free_surface, :sea_ice_thickness, :sea_ice_concentration,
-                                   :sea_ice_u_velocity, :sea_ice_v_velocity)
+const GLORYS_surface_variables = (:free_surface, 
+                                  :depth, 
+                                  :sea_ice_thickness, 
+                                  :sea_ice_concentration,
+                                  :sea_ice_u_velocity, 
+                                  :sea_ice_v_velocity)
 
 function DataWrangling.dataset_location(::GLORYSDataset, name)
     name ∈ GLORYS_surface_variables && return (Center, Center, Nothing)
@@ -136,7 +144,7 @@ DataWrangling.is_three_dimensional(metadata::GLORYSMetadata) = metadata.name ∉
 
 # Cells centred on GLORYS's points, -180 + n/12 °E and -80 + n/12 °N; the northernmost row is cut at the pole.
 DataWrangling.longitude_interfaces(::GLORYSMetadata) = (-180 - 1/24, 180 - 1/24)
-DataWrangling.latitude_interfaces(::GLORYSMetadata) = vcat(range(-80 - 1/24, step=1/12, length=2041), 90)
+DataWrangling.latitude_interfaces(::GLORYSMetadata)  = vcat(range(-80 - 1/24, step=1/12, length=2041), 90)
 
 function DataWrangling.z_interfaces(metadata::GLORYSMetadata)
     metadata.name ∈ GLORYS_surface_variables && return (-1.0, 0.0)

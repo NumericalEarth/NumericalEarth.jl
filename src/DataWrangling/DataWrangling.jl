@@ -463,7 +463,6 @@ function default_inpainting(metadata)
     end
 end
 
-
 # Datasets
 include("ETOPO/ETOPO.jl")
 include("ECCO/ECCO.jl")
