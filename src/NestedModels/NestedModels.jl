@@ -25,19 +25,16 @@ function total_density end
 function reconstruct_parent_state end
 
 using Oceananigans
+using Oceananigans.Architectures: CPU, architecture, on_architecture
+using Oceananigans.Fields: location
 using Oceananigans.Forcings: Relaxation
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, FieldBoundaryConditions
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Units: Time
-using DocStringExtensions: TYPEDSIGNATURES
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
-using Oceananigans.Architectures: CPU, architecture, on_architecture
-using Oceananigans.Fields: location
-
-using ...NumericalEarth: SIGNATURES
-using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent,
-                           BoundaryPrescribedComponent, boundary_strips
+using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger
 using ..Oceans: Oceans
 

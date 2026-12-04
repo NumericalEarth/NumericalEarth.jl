@@ -1,6 +1,6 @@
 module GloBFP3D
 
-export GlobalBuildingFootprints3D, building_morphometry
+export GlobalBuildingFootprints3D
 
 using Downloads: Downloads
 
@@ -10,11 +10,9 @@ using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
+using Oceananigans.Utils: SIGNATURES
 
-using NumericalEarth: NumericalEarth, SIGNATURES
-using NumericalEarth.DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path,
-                                    BoundingBox, bounding_box_suffix, latitude_summary, native_region_grid
-using NumericalEarth.Lands: Lands, building_morphometry
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, native_region_grid, BoundingBox, bounding_box_suffix
 
 download_GloBFP3D_cache::String = ""
 function __init__()
@@ -62,8 +60,7 @@ function GlobalBuildingFootprints3D(; resolution = 3)
     return GlobalBuildingFootprints3D(resolution)
 end
 
-Base.summary(dataset::GlobalBuildingFootprints3D) =
-    string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
+Base.summary(dataset::GlobalBuildingFootprints3D) = string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
 Base.show(io::IO, dataset::GlobalBuildingFootprints3D) = print(io, summary(dataset))
 
 const GlobalBuildingFootprints3DMetadatum = Metadatum{<:GlobalBuildingFootprints3D}
@@ -91,12 +88,11 @@ globfp3d_native_resolution(dataset::GlobalBuildingFootprints3D) = dataset.resolu
 # The same degree step in longitude and latitude, so the raster is a sub-window of the global
 # lattice `Field(::Metadatum)` assumes; a latitude-dependent Δλ would misalign that read. Cells
 # are therefore ~`resolution` m N–S and shorter E–W.
-globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) =
-    rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
+globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) = rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
 
 # Nominal global size; only the windowed portion is ever materialized.
 function Base.size(dataset::GlobalBuildingFootprints3D, variable)
-    Δ = globfp3d_native_cell_size(dataset)
+    Δ  = globfp3d_native_cell_size(dataset)
     Nx = round(Int, 360 / Δ)
     Ny = round(Int, 180 / Δ)
     return (Nx, Ny, 1)
@@ -314,7 +310,7 @@ deleted once reduced (the downloaded footprint tiles stay cached).
 The default `dataset` is `GlobalBuildingFootprints3D()`.
 Downloading and rasterizing the footprints requires `using ArchGDAL`.
 """
-function Lands.building_morphometry(target_grid::LatitudeLongitudeGrid, dataset::GlobalBuildingFootprints3D = GlobalBuildingFootprints3D();
+function DataWrangling.building_morphometry(target_grid::LatitudeLongitudeGrid, dataset::GlobalBuildingFootprints3D = GlobalBuildingFootprints3D();
                                     region = BoundingBox(target_grid), maximum_raster_cells = 400_000_000)
     metadatum = Metadatum(:building_height; dataset, region)
     DataWrangling.validate_dataset_coverage(nothing, metadatum)
