@@ -81,7 +81,6 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
 
     return fts
 end
-end
 
 # TODO: Move all this implementation to Oceananigans' DistributedComputations module
 """
