@@ -253,7 +253,7 @@ function surface_grid(setup)
 end
 
 """
-    set!(ocean, v, x; path = :variable)
+$(SIGNATURES)
 
 Set the `v` variable in the `ocean` model to the value of `x`.
 the path corresponds to the path inside the class where to locate the

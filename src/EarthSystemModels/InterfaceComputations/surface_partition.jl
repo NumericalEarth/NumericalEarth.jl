@@ -8,13 +8,11 @@ using ..EarthSystemModels: sea_ice_concentration, DegreesCelsius, convert_to_kel
 """
     SurfacePartition{F, T, J}
 
-Fractional partition of each exchange-grid cell among the surface types the atmosphere
-couples to. `ocean_fraction` (þ) is the fraction of the cell covered by ocean, so the
-land fraction is `1 - þ`, and the sea ice concentration ℵ further splits the ocean
-fraction into an open-ocean part `þ (1 - ℵ)` and an ice-covered part `þ ℵ`.
-`surface_temperature` is the partition-weighted skin temperature (K) and `fluxes` the
-partition-weighted turbulent fluxes: the single surface the atmosphere and radiation see.
-Both are `nothing` for an atmosphere that does not feel the surface.
+Fractional partition of each exchange-grid cell among the surface types the atmosphere couples to. 
+`ocean_fraction` (ℵᵒᶜ) is the fraction of the cell covered by ocean, so the land fraction is `1 - ℵᵒᶜ`, and the sea ice concentration
+ℵˢⁱ further splits the ocean fraction into an open-ocean part `ℵᵒᶜ (1 - ℵˢⁱ)` and an ice-covered part `ℵᵒᶜ ℵˢⁱ`. `surface_temperature`
+is the partition-weighted skin temperature (K) and `fluxes` the partition-weighted turbulent fluxes: the single surface the atmosphere
+and radiation see. Both are `nothing` for an atmosphere that does not feel the surface.
 """
 struct SurfacePartition{F, T, J}
     ocean_fraction :: F
@@ -22,9 +20,7 @@ struct SurfacePartition{F, T, J}
     fluxes :: J
 end
 
-Base.summary(partition::SurfacePartition) =
-    string("SurfacePartition(ocean_fraction = ", summary(partition.ocean_fraction), ")")
-
+Base.summary(partition::SurfacePartition) = string("SurfacePartition(ocean_fraction = ", summary(partition.ocean_fraction), ")")
 Base.show(io::IO, partition::SurfacePartition) = print(io, summary(partition))
 
 """
@@ -62,20 +58,19 @@ function SurfacePartition(grid, atmosphere, ocean_fraction, ao_interface, atmosp
         return SurfacePartition(nothing, nothing, nothing)
     end
 
-    þ = Field{Center, Center, Nothing}(grid)
-    set!(þ, ocean_fraction)
-    fill_halo_regions!(þ)
+    ℵᵒᶜ = Field{Center, Center, Nothing}(grid)
+    set!(ℵᵒᶜ, ocean_fraction)
+    fill_halo_regions!(ℵᵒᶜ)
+    Tⁱⁿ = feels_surface ? Field{Center, Center, Nothing}(grid) : nothing
 
-    return SurfacePartition(þ, Tⁱⁿ, fluxes)
+    return SurfacePartition(ℵᵒᶜ, Tⁱⁿ, fluxes)
 end
 
 #####
 ##### Partition-weighted surface (skin) temperature
 #####
 
-update_surface_temperature!(coupled_model) =
-    update_surface_temperature!(coupled_model.interfaces.surface_partition, coupled_model)
-
+update_surface_temperature!(coupled_model) = update_surface_temperature!(coupled_model.interfaces.surface_partition, coupled_model)
 update_surface_temperature!(::SurfacePartition{<:Any, Nothing}, coupled_model) = nothing
 
 function update_surface_temperature!(partition::SurfacePartition, coupled_model)
@@ -83,7 +78,7 @@ function update_surface_temperature!(partition::SurfacePartition, coupled_model)
     grid = interfaces.exchanger.grid
     arch = architecture(grid)
 
-    ℵ = sea_ice_concentration(coupled_model.sea_ice)
+    ℵˢⁱ = sea_ice_concentration(coupled_model.sea_ice)
     ai_interface = interfaces.atmosphere_sea_ice_interface
     Tᵃⁱ = isnothing(ai_interface) ? ZeroField(eltype(grid)) : ai_interface.temperature
     sea_ice_properties = interfaces.sea_ice_properties
@@ -94,7 +89,7 @@ function update_surface_temperature!(partition::SurfacePartition, coupled_model)
     launch!(arch, grid, :xy, _update_surface_temperature!,
             partition.surface_temperature,
             partition.ocean_fraction,
-            ℵ,
+            ℵˢⁱ,
             interfaces.atmosphere_ocean_interface.temperature,
             Tᵃⁱ,
             Tᵃˡ,
@@ -104,15 +99,15 @@ function update_surface_temperature!(partition::SurfacePartition, coupled_model)
     return nothing
 end
 
-@kernel function _update_surface_temperature!(Tⁱⁿ, þ, ℵ, Tᵃᵒ, Tᵃⁱ, Tᵃˡ, ocean_units, sea_ice_units)
+@kernel function _update_surface_temperature!(Tⁱⁿ, ℵᵒᶜ, ℵˢⁱ, Tᵃᵒ, Tᵃⁱ, Tᵃˡ, ocean_units, sea_ice_units)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        þᵢ = þ[i, j, 1]
-        ℵᵢ = ℵ[i, j, 1]
+        ℵᵒᶜᵢ = ℵᵒᶜ[i, j, 1]
+        ℵˢⁱᵢ = ℵˢⁱ[i, j, 1]
         Tᵒ = convert_to_kelvin(ocean_units, Tᵃᵒ[i, j, 1])
         Tⁱ = convert_to_kelvin(sea_ice_units, Tᵃⁱ[i, j, 1])
         Tˡ = Tᵃˡ[i, j, 1]
-        Tⁱⁿ[i, j, 1] = (1 - þᵢ) * Tˡ + þᵢ * ((1 - ℵᵢ) * Tᵒ + ℵᵢ * Tⁱ)
+        Tⁱⁿ[i, j, 1] = (1 - ℵᵒᶜᵢ) * Tˡ + ℵᵒᶜᵢ * ((1 - ℵˢⁱᵢ) * Tᵒ + ℵˢⁱᵢ * Tⁱ)
     end
 end
 
@@ -120,9 +115,7 @@ end
 ##### Partition-weighted turbulent fluxes
 #####
 
-update_surface_fluxes!(coupled_model) =
-    update_surface_fluxes!(coupled_model.interfaces.surface_partition, coupled_model)
-
+update_surface_fluxes!(coupled_model) = update_surface_fluxes!(coupled_model.interfaces.surface_partition, coupled_model)
 update_surface_fluxes!(::SurfacePartition{<:Any, <:Any, Nothing}, coupled_model) = nothing
 
 function update_surface_fluxes!(partition::SurfacePartition, coupled_model)
@@ -140,12 +133,12 @@ function update_surface_fluxes!(partition::SurfacePartition, coupled_model)
     return nothing
 end
 
-@kernel function _update_surface_fluxes!(fluxes, ao_fluxes, ai_fluxes, al_fluxes, þ, ℵ)
+@kernel function _update_surface_fluxes!(fluxes, ao_fluxes, ai_fluxes, al_fluxes, ℵᵒᶜ, ℵˢⁱ)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        open_ocean = þ[i, j, 1] * (1 - ℵ[i, j, 1])
-        ice_covered = þ[i, j, 1] * ℵ[i, j, 1]
-        land = 1 - þ[i, j, 1]
+        open_ocean  = ℵᵒᶜ[i, j, 1] * (1 - ℵˢⁱ[i, j, 1])
+        ice_covered = ℵᵒᶜ[i, j, 1] * ℵˢⁱ[i, j, 1]
+        land        = 1 - ℵᵒᶜ[i, j, 1]
 
         fluxes.sensible_heat[i, j, 1] = open_ocean * ao_fluxes.sensible_heat[i, j, 1] + ice_covered * ai_fluxes.sensible_heat[i, j, 1] + land * al_fluxes.sensible_heat[i, j, 1]
         fluxes.water_vapor[i, j, 1]   = open_ocean * ao_fluxes.water_vapor[i, j, 1]   + ice_covered * ai_fluxes.water_vapor[i, j, 1]   + land * al_fluxes.water_vapor[i, j, 1]

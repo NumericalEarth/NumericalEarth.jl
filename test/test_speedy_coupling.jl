@@ -13,7 +13,6 @@ ocean = NumericalEarth.Oceans.ocean_simulation(oceananigans_grid; momentum_advec
 Oceananigans.set!(ocean.model, T=Metadatum(:temperature; dataset=SyntheticOcean()), S=Metadatum(:salinity; dataset=SyntheticOcean()))
 
 atmos = NumericalEarth.atmosphere_simulation(spectral_grid)
-
 earth_model = EarthSystemModel(; atmosphere=atmos, sea_ice=default_sea_ice(), ocean)
 
 Qca = atmos.variables.parameterizations.ocean.sensible_heat_flux.data

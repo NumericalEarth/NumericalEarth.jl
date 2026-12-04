@@ -39,12 +39,12 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     model = component_model(sea_ice)
     state = surface_state(model)
-    Sⁱ = state.S
-    ℵ = state.ℵ
-    hˢⁱ = state.hi
-    hc = state.hc
-    uˢⁱ = state.u
-    vˢⁱ = state.v
+    Sˢⁱ  = state.S
+    ℵˢⁱ  = state.ℵ
+    hˢⁱ  = state.hi
+    hc   = state.hc
+    uˢⁱ  = state.u
+    vˢⁱ  = state.v
 
     phase_transitions = sea_ice_phase_transitions(sea_ice)
     liquidus = phase_transitions.liquidus
@@ -57,22 +57,21 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     # Get interface data
     fluxes = interface.fluxes
     flux_formulation = interface.flux_formulation
-    Tˢⁱ = interface.temperature
-    Sˢⁱ = interface.salinity
+    Tⁱⁿ = interface.temperature
+    Sⁱⁿ = interface.salinity
 
     # Mass the ice/snow exchanged with the ocean during the previous sea-ice step
-    mass_fluxes = sea_ice_mass_fluxes(sea_ice)
+    mass_fluxes     = sea_ice_mass_fluxes(sea_ice)
+    momentum_stress = sea_ice_ocean_stress(sea_ice)
 
-    τₛ = sea_ice_ocean_stress(sea_ice)
-
-    if !isnothing(τₛ)
+    if !isnothing(momentum_stress)
         launch!(arch, grid, interface_kernel_parameters(grid), _compute_sea_ice_ocean_stress!,
-                fluxes, grid, clock, hˢⁱ, ℵ, uˢⁱ, vˢⁱ, τₛ)
+                fluxes, grid, clock, hˢⁱ, ℵ, uˢⁱ, vˢⁱ, momentum_stress)
     end
 
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
-            flux_formulation, fluxes, Tˢⁱ, Sˢⁱ, grid, clock,
-            hˢⁱ, hc, ℵ, Sⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
+            flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
+            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, momentum_stress,
             liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow)
 
     return nothing
@@ -97,8 +96,8 @@ end
     uˢⁱ = sea_ice_u_velocity
     vˢⁱ = sea_ice_v_velocity
     hˢⁱ = ice_thickness
-    ℵ = ice_concentration
-    sea_ice_fields = (; u = uˢⁱ, v = vˢⁱ, h = hˢⁱ, ℵ = ℵ)
+    ℵˢⁱ = ice_concentration
+    sea_ice_fields = (; u = uˢⁱ, v = vˢⁱ, h = hˢⁱ, ℵ = ℵˢⁱ)
     τₛ = sea_ice_ocean_stress
 
     # The drag ρₑ Cᴰ |Δu| (uᵒ - uⁱ) split into the implicit coefficient λ = ρₑ Cᴰ |Δu| and the explicit remainder Fₑ = -λ uⁱ.
@@ -194,7 +193,7 @@ end
         Sᴺ  = Sᵒᶜ[i, j, Nz]
         Sˢⁱ = ice_salinity[i, j, 1]
         hˢⁱ = ice_thickness[i, j, 1]
-        ℵᵢ  = ice_concentration[i, j, 1]
+        ℵˢⁱ = ice_concentration[i, j, 1]
         hc  = ice_consolidation_thickness[i, j, 1]
     end
 
@@ -203,7 +202,7 @@ end
 
     # Package states
     ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
-    ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵᵢ, T = Tˢⁱ)
+    ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
     # Compute friction velocity
     u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, τˣ, τʸ, ρᵒᶜ)
@@ -211,10 +210,10 @@ end
     # =============================================
     # Part 3: Interface heat flux (formulation-specific)
     # =============================================
-    # Returns interfacial heat flux and interface T, S
-    𝒬ⁱᵒ, Tb, Sb = compute_interface_heat_flux(flux_formulation,
-                                              ocean_surface_state, ice_state,
-                                              liquidus, ocean_properties, ℰ, u★)
+    # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
+    𝒬ⁱᵒ, Tb, Sb, q = compute_interface_heat_flux(flux_formulation,
+                                                 ocean_surface_state, ice_state,
+                                                 liquidus, ocean_properties, ℰ, u★)
 
     # Store interface values and heat flux
     @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
@@ -223,14 +222,16 @@ end
     # =============================================
     # Part 4: Freshwater and salt fluxes
     # =============================================
-    # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step.
-    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ); the Sᴺ-weighted dilution from the
-    # freshwater volume Jʷ is applied live in the ocean salinity boundary condition.
+    # Jʷ is the total ice+snow mass lost to the ocean (top + bottom + any flooding). 
+    # Jˢ the salinity flux carried by the ice-share of the total meltwater Jʷ (the snow does not carry salinity), 
+    # while Jᴴ the heat content associated with Jʷ, where the bottom (ice-ocean) share of Jʷ has a 
+    # temperature equal to the ice-ocean interface temperature and the remaining share is at 0 degrees Celsius
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Jʷ[i, j, 1] = - (Eᵢ + Eₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
-        Jᴴ[i, j, 1] = - Tb * Eᵢ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0
+        Eᵢᵒ = - q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
+        Jᴴ[i, j, 1] = - Tb * Eᵢᵒ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0
     end
 end
