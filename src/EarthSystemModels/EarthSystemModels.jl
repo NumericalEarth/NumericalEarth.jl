@@ -36,6 +36,8 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
     CoefficientBasedFluxes,
     FreezingLimitedOceanTemperature,
     SkinTemperature,

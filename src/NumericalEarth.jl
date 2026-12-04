@@ -97,6 +97,8 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
     CoefficientBasedFluxes,
     SimilarityScales,
     MomentumRoughnessLength,

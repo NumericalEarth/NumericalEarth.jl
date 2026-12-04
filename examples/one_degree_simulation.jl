@@ -178,7 +178,7 @@ radiation = JRA55PrescribedRadiation(arch; ocean_surface, sea_ice_surface)
 # ice--ocean stress.
 
 using NumericalEarth.EarthSystemModels: AtmosphericThermodynamics
-using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients, FixedPointSolver,
+using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients,
                                                               COARELogarithmicSimilarityProfile,
                                                               ConvectiveGustiness,
                                                               ImpureSaturationSpecificHumidity,
