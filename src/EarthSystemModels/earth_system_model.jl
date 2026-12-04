@@ -538,7 +538,15 @@ function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)
     restore_prognostic_state!(esm.land, state.land)
     restore_prognostic_state!(esm.sea_ice, state.sea_ice)
-    update_state!(esm)
+
+    # Re-solving the restored atmosphere fluxes would only converge to the solver tolerance, so reuse them
+    interpolate_states!(esm)
+    # Backwards-compatible: older checkpoints may not have the atmosphere interfaces
+    if !hasproperty(state.interfaces, :atmosphere_sea_ice_interface)
+        compute_atmosphere_fluxes!(esm)
+    end
+    assemble_net_fluxes!(esm)
+
     return esm
 end
 
