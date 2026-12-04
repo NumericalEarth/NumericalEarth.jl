@@ -1329,7 +1329,7 @@ end
     # The relaxation adds no tendency in the west strip, while the south strip reaches the seam corner.
     snapshot = parent_atmosphere((-2, 2), (34.6, 38.6), times[1:1])
     prognostic = ext.child_prognostic_state(snapshot, nested.exchanger)
-    ext.initialize_nested_child!(nested, nothing, first(times), ""; balancer = false, prognostic)
+    ext.initialize_nested_child!(nested; balancer = false, prognostic)
     set!(nested.child, θ = 300)
 
     Gρθ = nested.child.timestepper.Gⁿ.ρθ
