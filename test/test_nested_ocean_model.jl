@@ -9,8 +9,8 @@ using NumericalEarth.Oceans: fill_prescribed_halo_regions!, forcing_barotropic_p
 using Oceananigans.Grids: TwoSided, halo_size, topology
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature,
                                         ocean_temperature, prognostic_model
-using Oceananigans.BoundaryConditions: fill_halo_regions!, getbc, GravityWaveRadiation, NormalFlow, ObliqueRadiation,
-                                       SurfaceWaveRadiation, TracerReservoir, Value
+using Oceananigans.BoundaryConditions: fill_halo_regions!, getbc, GravityWaveRadiation, NormalFlow, NormalRadiation,
+                                       ObliqueRadiation, SurfaceWaveRadiation, TracerReservoir, Value
 using Oceananigans.Grids: MutableVerticalDiscretization, inactive_cell
 using Oceananigans.ImmersedBoundaries: bottom_height_field, has_active_cells_map
 using Oceananigans.Operators: Azᶜᶜᶜ, Δzᶠᶜᶜ, rotation_angle
@@ -301,6 +301,26 @@ end
         scheme = getproperty(child.tracers[name].boundary_conditions, side).classification.scheme
         @test scheme.inflow_length_scale == tracer_scheme[side].inflow_length_scale
     end
+end
+
+@testset "nested_ocean_model: tracers radiate with NormalRadiation on $(arch)" for arch in test_architectures
+    T₀, S₀ = 15.0, 35.0
+    tracer_scheme = NormalRadiation(inflow_timescale = 1days, outflow_timescale = 360days)
+    model = nested_ocean_model(nesting_test_parent(arch; u = 0, T = T₀, S = S₀), nesting_test_child_grid(arch); tracer_scheme)
+
+    for side in lateral_sides, name in (:T, :S)
+        @test getproperty(model.child.tracers[name].boundary_conditions, side).classification.scheme isa NormalRadiation
+    end
+
+    set!(model, T = T₀, S = S₀, u = 0, v = 0)
+    update_state!(model)
+
+    for n in 1:20
+        time_step!(model, 60.0)
+    end
+
+    @test maximum(abs, Array(interior(model.child.tracers.T)) .- T₀) < 1e-10
+    @test maximum(abs, Array(interior(model.child.tracers.S)) .- S₀) < 1e-10
 end
 
 @testset "nested_ocean_model: a quiescent parent leaves the child unchanged on $(arch)" for arch in test_architectures
