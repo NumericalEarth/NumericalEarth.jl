@@ -29,8 +29,7 @@ struct MomentumBasedFrictionVelocity end
 @inline τˣ²(i, j, k, grid, τₛ, clock, fields) = x_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
 @inline τʸ²(i, j, k, grid, τₛ, clock, fields) = y_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
 
-@inline τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) =
-    sqrt(ℑxᶜᵃᵃ(i, j, k, grid, τˣ², τₛ, clock, fields) + ℑyᵃᶜᵃ(i, j, k, grid, τʸ², τₛ, clock, fields))
+@inline τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) = sqrt(ℑxᶜᵃᵃ(i, j, k, grid, τˣ², τₛ, clock, fields) + ℑyᵃᶜᵃ(i, j, k, grid, τʸ², τₛ, clock, fields))
 
 Base.summary(::MomentumBasedFrictionVelocity) = "MomentumBasedFrictionVelocity"
 
