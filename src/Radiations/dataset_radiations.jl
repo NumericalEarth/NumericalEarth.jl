@@ -11,8 +11,6 @@ using ..DataWrangling.ERA5: ERA5HourlySingleLevel
 using ..DataWrangling.JRA55: RepeatYearJRA55
 using ..DataWrangling.ECCO: ECCO4Monthly
 
-                    default_water_emissivity
-
 """
 $(TYPEDSIGNATURES)
 
@@ -87,8 +85,6 @@ JRA55 downwelling radiation. Remaining keyword arguments go to [`prescribed_radi
 JRA55PrescribedRadiation(architecture = CPU(); dataset = RepeatYearJRA55(),
                          time_indices_in_memory = 10, kw...) =
     prescribed_radiation(dataset, architecture; time_indices_in_memory, kw...)
-
-                     default_water_emissivity
 
 """
     ECCOPrescribedRadiation([architecture = CPU()];

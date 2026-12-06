@@ -12,7 +12,7 @@ using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
 using Oceananigans.Utils: SIGNATURES
 
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, native_region_grid, BoundingBox, bounding_box_suffix
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path, native_region_grid, BoundingBox, bounding_box_suffix, latitude_summary
 
 download_GloBFP3D_cache::String = ""
 function __init__()

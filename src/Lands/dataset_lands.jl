@@ -14,7 +14,7 @@ using Oceananigans.OutputReaders: Cyclical, FieldTimeSeries
 using ..DataWrangling: Metadata, Metadatum, BoundingBox, first_date, last_date, default_download_directory, inpaint_mask!
 using ..DataWrangling.JRA55: RepeatYearJRA55, download_JRA55_cache
 using ..DataWrangling.GloFAS: GloFASReanalysis, GloFASStaticMaps, download_GloFAS_cache
-using ..DataWrangling.GEUS: GEUS_CLIMATOLOGY_YEARS
+using ..DataWrangling.GEUS: GEUSSolidIceDischarge, GEUS_CLIMATOLOGY_YEARS, download_GEUS_cache
 using ..DataWrangling.OpenLandMap: OpenLandMapSoilDB
 
 #####
