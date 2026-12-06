@@ -16,7 +16,6 @@ using Oceananigans.Fields: ZeroField, interior
 using Oceananigans.Utils: launch!
 
 using NumericalEarth.EarthSystemModels: DegreesCelsius, convert_to_kelvin, convert_from_kelvin
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 # The coupler writes these at `[i, j, 1]`, but `ground_heat_flux` is a z-windowed `Ground(Top())`
 # field whose absolute index is the top face. `interior` aliases the same memory with 1-based
 # indexing, so the returned views are 2D from the coupler's point of view.

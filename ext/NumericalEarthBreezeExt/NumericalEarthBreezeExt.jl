@@ -10,7 +10,6 @@ using Oceananigans.BoundaryConditions: FluxBoundaryCondition, FieldBoundaryCondi
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!, SIGNATURES, TYPEDSIGNATURES
 using NumericalEarth: NumericalEarth
-using NumericalEarth.EarthSystemModels: sea_ice_concentration
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 
 include("coupled_radiation.jl")
