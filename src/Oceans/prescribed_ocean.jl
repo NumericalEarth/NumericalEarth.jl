@@ -1,10 +1,11 @@
-using Oceananigans.Architectures: architecture
+using Oceananigans.Architectures: CPU, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.OutputReaders: Clamp, update_field_time_series!, FieldTimeSeries, cpu_interpolating_time_indices
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: launch!, prettysummary, prettytime
 using KernelAbstractions: @kernel, @index
+using NumericalEarth.DataWrangling: BoundingBox, Metadata, bracketing_dates, default_download_directory
 using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
 
 mutable struct PrescribedOcean{FT, G, C, T, S, U, E, TI, R, HC} <: AbstractPrescribedComponent
@@ -21,21 +22,6 @@ mutable struct PrescribedOcean{FT, G, C, T, S, U, E, TI, R, HC} <: AbstractPresc
     function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, TI, R, HC}
         return new{FT, G, C, T, S, U, E, TI, R, HC}(grid, clock, temperature, salinity, u, η, times, ρ, cp)
     end
-end
-
-# The native dates covering `dates`, plus the samples just outside them that centered averaging windows need
-function bracketing_dates(dataset, name, dates)
-    available = collect(all_dates(dataset, name))
-    native = expand_dates(dataset, name, dates)
-    start, stop = comparable_datetime(first(dates)), comparable_datetime(last(dates))
-    center(date) = window_center(Metadatum(name; dataset, date))
-
-    n₁ = findfirst(==(first(native)), available)
-    n₂ = findfirst(==(last(native)), available)
-    n₁ > 1 && center(available[n₁]) > start && (n₁ -= 1)
-    n₂ < length(available) && center(available[n₂]) < stop && (n₂ += 1)
-
-    return available[n₁:n₂]
 end
 
 # Surface fields on a single-level grid, volumetric ones on a grid that resolves the vertical

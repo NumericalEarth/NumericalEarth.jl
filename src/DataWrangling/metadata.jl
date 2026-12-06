@@ -266,6 +266,21 @@ expand_dates(dataset, variable_name, dates) = dates
 expand_dates(dataset, variable_name, dates::Tuple{<:AnyDateTime, <:AnyDateTime}) =
     compute_native_date_range(all_dates(dataset, variable_name), first(dates), last(dates))
 
+# The native dates covering `dates`, plus the samples just outside them that centered averaging windows need
+function bracketing_dates(dataset, name, dates)
+    available = collect(all_dates(dataset, name))
+    native = expand_dates(dataset, name, dates)
+    start, stop = comparable_datetime(first(dates)), comparable_datetime(last(dates))
+    center(date) = window_center(Metadatum(name; dataset, date))
+
+    n₁ = findfirst(==(first(native)), available)
+    n₂ = findfirst(==(last(native)), available)
+    n₁ > 1 && center(available[n₁]) > start && (n₁ -= 1)
+    n₂ < length(available) && center(available[n₂]) < stop && (n₂ += 1)
+
+    return available[n₁:n₂]
+end
+
 function Base.size(metadata::Metadata)
     Nx, Ny, Nz = size(metadata.dataset, metadata.name)
 

@@ -1,4 +1,4 @@
-using Oceananigans.Grids: AbstractGrid
+using Oceananigans.Grids: AbstractGrid, OrthogonalSphericalShellGrid
 using ..DataWrangling: BoundingBox, default_horizontal_padding, axis_padding
 
 #####
@@ -78,7 +78,7 @@ at `dates` along the lateral boundaries of `grid`. Each strip reaches `width` ce
 of `width` cells; every strip is padded by `padding` degrees, a number or a `(longitude, latitude)` pair. Keyword arguments `kw` go to each strip's
 `Component(region, dates, dataset; kw...)`, for example `Component = PrescribedAtmosphere`.
 """
-function EarthSystemModels.BoundaryPrescribedComponent(Component, grid::AbstractGrid, dates, dataset;
+function BoundaryPrescribedComponent(Component, grid::AbstractGrid, dates, dataset;
                                                        width,
                                                        padding = default_horizontal_padding(dataset),
                                                        sides = (:west, :east, :south, :north),
