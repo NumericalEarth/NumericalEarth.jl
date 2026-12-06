@@ -7,6 +7,8 @@ using OceanBioME.Models.GasExchangeModel: GarciaGordonOxygenSaturation, CarbonDi
 
 using NumericalEarth: NumericalEarth
 using NumericalEarth.EarthSystemModels: sea_ice_concentration
+using NumericalEarth.EarthSystemModels.InterfaceComputations: biogeochemical_interface
+using NumericalEarth.Oceans: biogeochemistry_surface_exchanged_tracers
 
 NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(::Oxygen) = (:O₂, )
 NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(::AbstractInorganicCarbon{1}) = (:DIC, )
@@ -74,7 +76,7 @@ function NumericalEarth.Oceans.update_net_ocean_biogeochemical_fluxes!(coupled_m
 
     exchangers = gas_transfer_parametrisations(biogeochemistry, coupled_model.interfaces.properties)
 
-    ℵ = sea_ice_concentration(coupled_model.sea_ice)
+    ℵˢⁱ = sea_ice_concentration(coupled_model.sea_ice)
 
     required_ocean_tracers = (:T, :S,
                               if_phosphate_available(ocean.model.tracers)...,

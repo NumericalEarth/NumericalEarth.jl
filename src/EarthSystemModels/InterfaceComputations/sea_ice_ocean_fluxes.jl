@@ -66,7 +66,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     if !isnothing(momentum_stress)
         launch!(arch, grid, interface_kernel_parameters(grid), _compute_sea_ice_ocean_stress!,
-                fluxes, grid, clock, hˢⁱ, ℵ, uˢⁱ, vˢⁱ, momentum_stress)
+                fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, momentum_stress)
     end
 
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
