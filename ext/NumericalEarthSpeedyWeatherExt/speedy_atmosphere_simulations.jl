@@ -1,6 +1,5 @@
 const SpeedySimulation = SpeedyWeather.Simulation
-const SpeedyEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation}
-const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}, <:SpeedySimulation}
+const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
 
 Base.summary(::SpeedySimulation) = "SpeedyWeather.Simulation"
 
@@ -53,14 +52,12 @@ end
 """
 $(SIGNATURES)
 
-Return an atmosphere simulation using `SpeedyWeather.PrimitiveWetModel` on `spectral_grid`.
-Output is written when `output_interval` is provided. `time_stepping` controls
-SpeedyWeather's internal timestep (e.g. via its `Δt_at_T32` field); the resulting
-`Δt` must be an integer divisor of the coupled `EarthSystemModel` timestep.
+Return an atmosphere simulation using `SpeedyWeather.PrimitiveWetModel` on `spectral_grid`. Output is written when
+`output_interval` is provided. `time_stepping` controls SpeedyWeather's internal timestep (e.g. via its `Δt_at_T32` field);
+the resulting `Δt` must be an integer divisor of the coupled `EarthSystemModel` timestep.
 
-`stop_time` should match the `stop_time` later passed to the coupled
-`Oceananigans.Simulation`. It only synchronizes SpeedyWeather's internal clock
-(used for, e.g., `progress.txt` reporting); the actual run length is controlled
+`stop_time` should match the `stop_time` later passed to the coupled `Oceananigans.Simulation`. It only synchronizes
+SpeedyWeather's internal clock (used for, e.g., `progress.txt` reporting); the actual run length is controlled
 by the coupled `Simulation`, not by SpeedyWeather's clock.
 """
 function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyWeather.SpectralGrid;
@@ -68,12 +65,12 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
                                                           stop_time=nothing,
                                                           time_stepping=SpeedyWeather.Leapfrog(spectral_grid))
     # Surface fluxes
-    humidity_flux_ocean = SpeedyWeather.PrescribedOceanHumidityFlux(spectral_grid)
-    humidity_flux_land = SpeedyWeather.SurfaceLandHumidityFlux(spectral_grid)
+    humidity_flux_ocean   = SpeedyWeather.PrescribedOceanHumidityFlux(spectral_grid)
+    humidity_flux_land    = SpeedyWeather.PrescribedLandHumidityFlux(spectral_grid)
     surface_humidity_flux = SpeedyWeather.SurfaceHumidityFlux(ocean=humidity_flux_ocean, land=humidity_flux_land)
 
-    ocean_heat_flux = SpeedyWeather.PrescribedOceanHeatFlux(spectral_grid)
-    land_heat_flux = SpeedyWeather.SurfaceLandHeatFlux(spectral_grid)
+    ocean_heat_flux   = SpeedyWeather.PrescribedOceanHeatFlux(spectral_grid)
+    land_heat_flux    = SpeedyWeather.PrescribedLandHeatFlux(spectral_grid)
     surface_heat_flux = SpeedyWeather.SurfaceHeatFlux(ocean=ocean_heat_flux, land=land_heat_flux)
 
     # The atmospheric model
@@ -83,7 +80,7 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
         surface_heat_flux,
         surface_humidity_flux,
         ocean = SpeedyWeather.PrescribedOcean(),
-        sea_ice = nothing # provided by ClimaSeaIce
+        sea_ice = nothing, # provided by the coupled model.
     )
 
     output = !isnothing(output_interval)
@@ -104,5 +101,4 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
     return atmosphere
 end
 
-Oceananigans.Simulations.reset_clock!(atmos::SpeedyWeather.Simulation) =
-    SpeedyWeather.initialize!(atmos.variables.prognostic.clock)
+Oceananigans.Simulations.reset_clock!(atmos::SpeedyWeather.Simulation) = SpeedyWeather.initialize!(atmos.variables.prognostic.clock)

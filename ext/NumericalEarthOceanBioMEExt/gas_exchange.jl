@@ -5,6 +5,8 @@ using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry, FF
 using OceanBioME.Models.GasExchangeModel: GarciaGordonOxygenSaturation, CarbonDioxideAirConcentration,
                                           MolPerKgPerAtmToMMolPerCubicMPerMicroAtm, ATM
 
+using NumericalEarth: NumericalEarth
+using NumericalEarth.EarthSystemModels: sea_ice_concentration
 using NumericalEarth.EarthSystemModels.InterfaceComputations: biogeochemical_interface
 using NumericalEarth.Oceans: biogeochemistry_surface_exchanged_tracers
 
@@ -74,7 +76,7 @@ function NumericalEarth.Oceans.update_net_ocean_biogeochemical_fluxes!(coupled_m
 
     exchangers = gas_transfer_parametrisations(biogeochemistry, coupled_model.interfaces.properties)
 
-    ℵˢⁱ = coupled_model.sea_ice.model.ice_concentration
+    ℵˢⁱ = sea_ice_concentration(coupled_model.sea_ice)
 
     required_ocean_tracers = (:T, :S,
                               if_phosphate_available(ocean.model.tracers)...,

@@ -102,11 +102,8 @@ function remove_default_stop_callbacks!(component)
     return nothing
 end
 
-reference_density(unsupported) =
-    throw(ArgumentError("Cannot extract reference density from $(typeof(unsupported))"))
-
-heat_capacity(unsupported) =
-    throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
+reference_density(unsupported) = throw(ArgumentError("Cannot extract reference density from $(typeof(unsupported))"))
+heat_capacity(unsupported)     = throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
 
 # Hook called after `interfaces` is constructed and the exchange grid is known.
 # Concrete radiation types (e.g. `PrescribedRadiation`) overload this to
@@ -502,7 +499,7 @@ function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
     Tᵒᶜ = ocean_temperature(ocean)
     Sᵒᶜ = ocean_salinity(ocean)
     ℵˢⁱ = sea_ice_concentration(sea_ice)
-    liquidus = sea_ice.model.phase_transitions.liquidus
+    liquidus = sea_ice_phase_transitions(sea_ice).liquidus
 
     arch = architecture(grid)
     launch!(arch, grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ℵˢⁱ, liquidus)
