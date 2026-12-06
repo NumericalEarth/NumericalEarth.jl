@@ -266,16 +266,7 @@ JRA55PrescribedAtmosphere(arch::Distributed; kw...) =
     JRA55PrescribedAtmosphere(child_architecture(arch); kw...)
 
 """
-    JRA55PrescribedAtmosphere([architecture = CPU()];
-                              dataset = RepeatYearJRA55(),
-                              start_date = first_date(dataset, :temperature),
-                              end_date = last_date(dataset, :temperature),
-                              dir = download_JRA55_cache,
-                              time_indices_in_memory = 10,
-                              time_indexing = Cyclical(),
-                              surface_layer_height = 10,  # meters
-                              region = nothing,
-                              other_kw...)
+$(SIGNATURES)
 
 Return a [`PrescribedAtmosphere`](@ref) representing JRA55 reanalysis data. Each atmospheric field is constructed via
 `FieldTimeSeries(::JRA55Metadata)`, which uses a `DatasetBackend` parameterized by JRA55 metadata so that the JRA55-specific
@@ -283,7 +274,7 @@ Return a [`PrescribedAtmosphere`](@ref) representing JRA55 reanalysis data. Each
 The `region` keyword restricts the atmosphere to a sub-domain of the global JRA55 grid.
 
 Note: downwelling shortwave / longwave radiation is now part of the
-top-level `radiation` component. Use [`JRA55PrescribedRadiation`](@ref) to
+top-level `radiation` component. Use [`JRA55PrescribedRadiation`](@ref NumericalEarth.Radiations.JRA55PrescribedRadiation) to
 load JRA55 SW/LW into a `PrescribedRadiation`.
 """
 function JRA55PrescribedAtmosphere(architecture = CPU();
@@ -333,15 +324,7 @@ end
 #####
 
 """
-    ECCOPrescribedAtmosphere([architecture = CPU()];
-                              dataset = ECCO4Monthly(),
-                              start_date = first_date(dataset, :air_temperature),
-                              end_date = last_date(dataset, :air_temperature),
-                              dir = default_download_directory(dataset),
-                              time_indices_in_memory = 10,
-                              time_indexing = Cyclical(),
-                              surface_layer_height = 2,  # meters
-                              other_kw...)
+$(SIGNATURES)
 
 Return a [`PrescribedAtmosphere`](@ref) representing ECCO state estimate data.
 The atmospheric data will be held in `FieldTimeSeries` objects containing
@@ -351,7 +334,7 @@ The atmospheric data will be held in `FieldTimeSeries` objects containing
 - freshwater flux: rain
 
 Note: downwelling shortwave / longwave radiation is now part of the
-top-level `radiation` component. Use [`ECCOPrescribedRadiation`](@ref) to
+top-level `radiation` component. Use [`ECCOPrescribedRadiation`](@ref NumericalEarth.Radiations.ECCOPrescribedRadiation) to
 load ECCO SW/LW into a `PrescribedRadiation`.
 """
 function ECCOPrescribedAtmosphere(architecture = CPU();
