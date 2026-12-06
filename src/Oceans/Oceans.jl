@@ -30,18 +30,22 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!
+using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
-using ...NumericalEarth: SIGNATURES
 using ..EarthSystemModels: EarthSystemModels,
                            ocean_surface_velocities,
                            DegreesKelvin,
                            default_stop_time,
                            heat_capacity
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger, state2dindex, interface_kernel_parameters,
-                                                 validate_exchange_grid, vector_component_boundary_conditions
+
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
+                                                 ComponentExchanger,
+                                                 state2dindex,
+                                                 interface_kernel_parameters,
+                                                 validate_exchange_grid,
+                                                 vector_component_boundary_conditions
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
 default_planet_rotation_rate = Oceananigans.defaults.planet_rotation_rate

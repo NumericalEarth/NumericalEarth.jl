@@ -1,5 +1,4 @@
-using NumericalEarth: TYPEDSIGNATURES
-using Oceananigans.Utils: prettysummary
+using Oceananigans.Utils: prettysummary, TYPEDSIGNATURES
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
 #####
