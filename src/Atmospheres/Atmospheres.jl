@@ -20,7 +20,7 @@ using Oceananigans.Utils: Utils, prettysummary, launch!, SIGNATURES
 using Thermodynamics.Parameters: AbstractThermodynamicsParameters
 
 using ..DataWrangling: DataWrangling
-using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, molmass_dryair
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, molmass_dryair, default_clock
 using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, ComponentExchanger, _compute_fractional_indices!
 
 # Can be extended by atmosphere models. `atmosphere_model` builds the model; `atmosphere_simulation`

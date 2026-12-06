@@ -12,7 +12,7 @@ using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
 using Oceananigans.Utils: SIGNATURES
 
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, native_region_grid, BoundingBox, bounding_box_suffix
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path, native_region_grid, BoundingBox, bounding_box_suffix, latitude_summary
 
 download_GloBFP3D_cache::String = ""
 function __init__()
@@ -31,7 +31,7 @@ end
 estimated height, distributed globally as per-tile shapefiles in EPSG:4326.
 
 The heights are rasterized onto a fine grid of `resolution` meters, giving a single variable
-`:building_height` (m, `0` where unbuilt). [`building_morphometry`](@ref) reduces that raster
+`:building_height` (m, `0` where unbuilt). [`building_morphometry`](@ref DataWrangling.building_morphometry) reduces that raster
 onto a coarser target grid.
 
 Being a global vector product, it is read in regional windows only: build the `Metadatum` with
@@ -149,7 +149,7 @@ target_index_map(faces, coordinates) = Int[searchsortedlast(faces, c) for c in c
 
 Reduce the fine building-height raster `height` (m), on the regular grid of cell-center
 `longitudes`/`latitudes` (degrees), onto `target_grid`. Returns the arrays that
-[`building_morphometry`](@ref) wraps in `Field`s; empty target cells are `0`.
+[`building_morphometry`](@ref DataWrangling.building_morphometry) wraps in `Field`s; empty target cells are `0`.
 
 Fine cells are binned by the target cell faces, so a stretched `target_grid` works too.
 """

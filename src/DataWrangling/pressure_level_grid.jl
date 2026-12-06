@@ -107,10 +107,13 @@ Oceananigans.Architectures.on_architecture(arch, z::PressureLevelVerticalDiscret
                                         on_architecture(arch, z.geopotential),
                                         on_architecture(arch, z.surface_geopotential))
 
-Base.show(io::IO, z::PressureLevelVerticalDiscretization) = 
-    print(io, "PressureLevelVerticalDiscretization with $(size(z.geopotential, 3)) levels, ", "g = ", z.gravitational_acceleration, " m/s²")
+Base.show(io::IO, z::PressureLevelVerticalDiscretization) =  print(io, "PressureLevelVerticalDiscretization with $(size(z.geopotential, 3)) levels, ", "g = ", z.gravitational_acceleration, " m/s²")
 
+"""
+    PressureLevelGrid
 
+Type alias for any underlying grid whose vertical coordinate is a [`PressureLevelVerticalDiscretization`](@ref).
+"""
 const PressureLevelGrid =  AbstractUnderlyingGrid{<:Any, <:Any, <:Any, <:Any, <:PressureLevelVerticalDiscretization}
 
 """

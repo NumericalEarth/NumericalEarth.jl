@@ -11,8 +11,6 @@ using ..DataWrangling.ERA5: ERA5HourlySingleLevel
 using ..DataWrangling.JRA55: RepeatYearJRA55
 using ..DataWrangling.ECCO: ECCO4Monthly
 
-                    default_water_emissivity
-
 """
 $(TYPEDSIGNATURES)
 
@@ -63,8 +61,7 @@ ERA5PrescribedRadiation(arch::Distributed; kw...) =
     ERA5PrescribedRadiation(child_architecture(arch); kw...)
 
 """
-    ERA5PrescribedRadiation([architecture = CPU()]; dataset = ERA5HourlySingleLevel(),
-                            time_indices_in_memory = 24, other_kw...)
+$(SIGNATURES)
 
 ERA5 downwelling radiation, suitable for regional hindcast forcing. ERA5 stores these as energy
 accumulated over the previous hour (J m⁻²); the load-time `conversion_units` divides by the accumulation
@@ -79,8 +76,7 @@ JRA55PrescribedRadiation(arch::Distributed; kw...) =
     JRA55PrescribedRadiation(child_architecture(arch); kw...)
 
 """
-    JRA55PrescribedRadiation([architecture = CPU()]; dataset = RepeatYearJRA55(),
-                             time_indices_in_memory = 10, other_kw...)
+$(SIGNATURES)
 
 JRA55 downwelling radiation. Remaining keyword arguments go to [`prescribed_radiation`](@ref).
 """
@@ -88,20 +84,8 @@ JRA55PrescribedRadiation(architecture = CPU(); dataset = RepeatYearJRA55(),
                          time_indices_in_memory = 10, kw...) =
     prescribed_radiation(dataset, architecture; time_indices_in_memory, kw...)
 
-                     default_water_emissivity
-
 """
-    ECCOPrescribedRadiation([architecture = CPU()];
-                            dataset = ECCO4Monthly(),
-                            start_date = first_date(dataset, :downwelling_shortwave),
-                            end_date = last_date(dataset, :downwelling_shortwave),
-                            dir = default_download_directory(dataset),
-                            time_indices_in_memory = 10,
-                            time_indexing = Cyclical(),
-                            ocean_surface = SurfaceRadiationProperties(0.05, default_water_emissivity),
-                            sea_ice_surface = SurfaceRadiationProperties(0.7, 1.0),
-                            stefan_boltzmann_constant = default_stefan_boltzmann_constant,
-                            other_kw...)
+$(SIGNATURES)
 
 Return a [`PrescribedRadiation`](@ref) backed by ECCO downwelling shortwave
 and longwave fields.

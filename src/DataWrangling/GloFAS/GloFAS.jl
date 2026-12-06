@@ -3,10 +3,12 @@ module GloFAS
 # Datasets
 export GloFASReanalysis
 
-
 using Dates: Dates, DateTime, Day
+using Downloads: Downloads
+using Oceananigans.DistributedComputations: @root
 
-using ..DataWrangling: DataWrangling, Metadata, Metadatum, available_variables
+using ..DataWrangling: DataWrangling, DownloadProgress, Metadata, Metadatum, available_variables,
+                       download_with_retries, metadata_path, metadata_url
 
 download_GloFAS_cache::String = ""
 
@@ -73,5 +75,6 @@ function DataWrangling.metadata_filename(dataset::GloFASDataset, name, date, reg
 end
 
 include("glofas_reanalysis.jl")
+include("glofas_static_maps.jl")
 
 end # module GloFAS
