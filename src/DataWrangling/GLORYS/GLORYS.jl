@@ -38,13 +38,11 @@ DataWrangling.all_dates(::GLORYSMonthly, var) = range(DateTime("1993-01-01"), st
 
 # `P1D-m` is a one-day mean, and Copernicus Marine stamps the start of an averaging period rather
 # than its center: its monthly means for July 2010 carry 2010-07-01.
-DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily}) =
-    (metadatum.dates, metadatum.dates + Day(1))
-
+DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily})   = (metadatum.dates, metadatum.dates + Day(1))
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSMonthly}) = DataWrangling.calendar_month_window(metadatum)
 
-copernicusmarine_dataset_id(::GLORYSStatic) = "cmems_mod_glo_phy_my_0.083deg_static"
-copernicusmarine_dataset_id(::GLORYSDaily) = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
+copernicusmarine_dataset_id(::GLORYSStatic)  = "cmems_mod_glo_phy_my_0.083deg_static"
+copernicusmarine_dataset_id(::GLORYSDaily)   = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
 copernicusmarine_dataset_id(::GLORYSMonthly) = "cmems_mod_glo_phy_my_0.083deg_P1M-m"
 
 struct CMEMSHourlyAnalysis <: GLORYSDataset end
