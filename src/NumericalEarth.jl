@@ -155,7 +155,7 @@ export
     MCD15A2H, MCD12Q1, MODISLAIClimatology, build_lai_climatology!,
     GLORYSDaily, GLORYSMonthly, GLORYSStatic,
     AVISODaily, AVISOMonthly, AVISOMetadatum,
-    TOPAZDaily, TOPAZMonthly, ECOSMOMonthly,
+    TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly,
     RepeatYearJRA55, MultiYearJRA55,
     ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5YearlySingleLevel,
     ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,

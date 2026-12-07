@@ -5,7 +5,7 @@ using Downloads: Downloads
 using Oceananigans.DistributedComputations: @root
 
 using NumericalEarth: NumericalEarth
-using NumericalEarth.DataWrangling: BoundingBox, Column, Linear, Nearest, dataset_variable_name
+using NumericalEarth.DataWrangling: BoundingBox, Column, Linear, Nearest, dataset_variable_name, start_date_str, end_date_str
 using NumericalEarth.DataWrangling.GLORYS: GLORYS, GLORYSMetadata, GLORYSMetadatum
 using NumericalEarth.DataWrangling.AVISO: AVISO, AVISOMetadata, AVISOMetadatum
 using NumericalEarth.DataWrangling.TOPAZ: TOPAZ, ArcticReanalysisMetadata, ArcticReanalysisMetadatum
@@ -54,8 +54,8 @@ function Downloads.download(meta::CopernicusMetadatum;
     datetime_kw = if meta.dataset isa GLORYS.GLORYSStatic
         NamedTuple()
     else
-        start_datetime = GLORYS.start_date_str(meta.dates)
-        end_datetime = GLORYS.end_date_str(meta.dates)
+        start_datetime = start_date_str(meta.dates)
+        end_datetime = end_date_str(meta.dates)
         (; start_datetime, end_datetime)
     end
 

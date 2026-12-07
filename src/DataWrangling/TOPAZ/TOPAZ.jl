@@ -1,6 +1,6 @@
 module TOPAZ
 
-export TOPAZDaily, TOPAZMonthly, ECOSMOMonthly
+export TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly
 
 using Dates: DateTime, Day, Month
 using DocStringExtensions: TYPEDEF
@@ -8,8 +8,8 @@ using NCDatasets: Dataset
 
 using Oceananigans.Fields: Center
 
-using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, metadata_path
-using NumericalEarth.DataWrangling.GLORYS: start_date_str, end_date_str, region_suffix, colon2dash
+using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, metadata_path,
+                                    start_date_str, end_date_str, region_suffix, colon2dash
 
 download_TOPAZ_cache::String = ""
 function __init__()
@@ -28,51 +28,51 @@ Daily means of the TOPAZ4b Arctic Ocean physics reanalysis (Copernicus Marine pr
 `ARCTIC_MULTIYEAR_PHY_002_003`), regridded by Copernicus Marine to a 1/8° latitude-longitude
 grid north of 50°N, with eastward and northward velocities on 40 depth levels down to 4000 m.
 """
-struct TOPAZDaily <: ArcticReanalysisDataset end
+struct TOPAZ4bDaily <: ArcticReanalysisDataset end
 
 """
 $(TYPEDEF)
 
-Monthly means of the TOPAZ4b Arctic Ocean physics reanalysis; see [`TOPAZDaily`](@ref).
+Monthly means of the TOPAZ4b Arctic Ocean physics reanalysis; see [`TOPAZ4bDaily`](@ref).
 """
-struct TOPAZMonthly <: ArcticReanalysisDataset end
+struct TOPAZ4bMonthly <: ArcticReanalysisDataset end
 
 """
 $(TYPEDEF)
 
-Monthly means of the ECOSMO Arctic Ocean biogeochemistry reanalysis (Copernicus Marine product
+Monthly means of the TOPAZ-ECOSMO Arctic Ocean biogeochemistry reanalysis (Copernicus Marine product
 `ARCTIC_MULTIYEAR_BGC_002_005`), regridded by Copernicus Marine to a 1/4° latitude-longitude
 grid north of 43.5°N on 40 depth levels down to 4000 m.
 """
-struct ECOSMOMonthly <: ArcticReanalysisDataset end
+struct TOPAZECOSMOMonthly <: ArcticReanalysisDataset end
 
-const TOPAZDataset = Union{TOPAZDaily, TOPAZMonthly}
+const TOPAZ4bDataset = Union{TOPAZ4bDaily, TOPAZ4bMonthly}
 
-dataset_name(::TOPAZDaily) = "TOPAZDaily"
-dataset_name(::TOPAZMonthly) = "TOPAZMonthly"
-dataset_name(::ECOSMOMonthly) = "ECOSMOMonthly"
+dataset_name(::TOPAZ4bDaily) = "TOPAZ4bDaily"
+dataset_name(::TOPAZ4bMonthly) = "TOPAZ4bMonthly"
+dataset_name(::TOPAZECOSMOMonthly) = "TOPAZECOSMOMonthly"
 
-copernicusmarine_dataset_id(::TOPAZDaily) = "cmems_mod_arc_phy_my_topaz4_P1D-m"
-copernicusmarine_dataset_id(::TOPAZMonthly) = "cmems_mod_arc_phy_my_topaz4_P1M"
-copernicusmarine_dataset_id(::ECOSMOMonthly) = "cmems_mod_arc_bgc_my_ecosmo_P1M"
+copernicusmarine_dataset_id(::TOPAZ4bDaily) = "cmems_mod_arc_phy_my_topaz4_P1D-m"
+copernicusmarine_dataset_id(::TOPAZ4bMonthly) = "cmems_mod_arc_phy_my_topaz4_P1M"
+copernicusmarine_dataset_id(::TOPAZECOSMOMonthly) = "cmems_mod_arc_bgc_my_ecosmo_P1M"
 
-native_horizontal_resolution(::TOPAZDataset) = 1 / 8
-native_horizontal_resolution(::ECOSMOMonthly) = 1 / 4
+native_horizontal_resolution(::TOPAZ4bDataset) = 1 / 8
+native_horizontal_resolution(::TOPAZECOSMOMonthly) = 1 / 4
 
-southernmost_latitude(::TOPAZDataset) = 50
-southernmost_latitude(::ECOSMOMonthly) = 43.5
+southernmost_latitude(::TOPAZ4bDataset) = 50
+southernmost_latitude(::TOPAZECOSMOMonthly) = 43.5
 
-Base.size(::TOPAZDataset, variable) = (2880, 321, 40)
-Base.size(::ECOSMOMonthly, variable) = (1440, 187, 40)
+Base.size(::TOPAZ4bDataset, variable) = (2880, 321, 40)
+Base.size(::TOPAZECOSMOMonthly, variable) = (1440, 187, 40)
 
-DataWrangling.all_dates(::TOPAZDaily, variable) = range(DateTime("1991-01-01"), stop=DateTime("2026-08-31"), step=Day(1))
-DataWrangling.all_dates(::TOPAZMonthly, variable) = range(DateTime("1991-01-01"), stop=DateTime("2026-08-01"), step=Month(1))
-DataWrangling.all_dates(::ECOSMOMonthly, variable) = range(DateTime("2007-01-01"), stop=DateTime("2022-12-01"), step=Month(1))
+DataWrangling.all_dates(::TOPAZ4bDaily, variable) = range(DateTime("1991-01-01"), stop=DateTime("2026-08-31"), step=Day(1))
+DataWrangling.all_dates(::TOPAZ4bMonthly, variable) = range(DateTime("1991-01-01"), stop=DateTime("2026-08-01"), step=Month(1))
+DataWrangling.all_dates(::TOPAZECOSMOMonthly, variable) = range(DateTime("2007-01-01"), stop=DateTime("2022-12-01"), step=Month(1))
 
 # Copernicus Marine stamps the start of an averaging period
-DataWrangling.averaging_window(metadatum::Metadatum{<:TOPAZDaily}) = (metadatum.dates, metadatum.dates + Day(1))
-DataWrangling.averaging_window(metadatum::Metadatum{<:TOPAZMonthly}) = DataWrangling.calendar_month_window(metadatum)
-DataWrangling.averaging_window(metadatum::Metadatum{<:ECOSMOMonthly}) = DataWrangling.calendar_month_window(metadatum)
+DataWrangling.averaging_window(metadatum::Metadatum{<:TOPAZ4bDaily}) = (metadatum.dates, metadatum.dates + Day(1))
+DataWrangling.averaging_window(metadatum::Metadatum{<:TOPAZ4bMonthly}) = DataWrangling.calendar_month_window(metadatum)
+DataWrangling.averaging_window(metadatum::Metadatum{<:TOPAZECOSMOMonthly}) = DataWrangling.calendar_month_window(metadatum)
 
 const ArcticReanalysisMetadata{D} = Metadata{<:ArcticReanalysisDataset, D}
 const ArcticReanalysisMetadatum = Metadatum{<:ArcticReanalysisDataset}
@@ -104,8 +104,8 @@ ECOSMO_dataset_variable_names = Dict(
     :zooplankton_carbon => "zooc",
 )
 
-dataset_variable_names(::TOPAZDataset) = TOPAZ_dataset_variable_names
-dataset_variable_names(::ECOSMOMonthly) = ECOSMO_dataset_variable_names
+dataset_variable_names(::TOPAZ4bDataset) = TOPAZ_dataset_variable_names
+dataset_variable_names(::TOPAZECOSMOMonthly) = ECOSMO_dataset_variable_names
 
 DataWrangling.available_variables(dataset::ArcticReanalysisDataset) = dataset_variable_names(dataset)
 DataWrangling.dataset_variable_name(metadata::ArcticReanalysisMetadata) = dataset_variable_names(metadata.dataset)[metadata.name]
@@ -153,16 +153,19 @@ function DataWrangling.z_interfaces(metadata::ArcticReanalysisMetadata)
     depth = Dataset(path) do ds
         Float64.(ds["depth"][:])
     end
+    interfaces = depth_interfaces(depth)
+    all(>(0), diff(interfaces)) || error("$(dataset_name(metadata.dataset))'s depths $depth give non-increasing interfaces")
+    return -reverse(interfaces)
+end
 
-    # The shallowest level is at the surface, so interfaces sit halfway between levels rather than
-    # mirroring about them; the top is the surface unless the file is restricted in depth.
+# The levels start at the surface and are unevenly spaced, so no interfaces can centre every cell
+# on its level; they sit halfway between levels instead. The top is the surface unless the file is restricted in depth.
+function depth_interfaces(depth)
+    length(depth) == 1 && return [0.0, max(2first(depth), 1.0)]
     midpoints = (depth[1:end-1] .+ depth[2:end]) ./ 2
     top = max(0.0, (3depth[1] - depth[2]) / 2)
     bottom = (3depth[end] - depth[end-1]) / 2
-    interfaces = vcat(top, midpoints, bottom)
-    all(>(0), diff(interfaces)) || error("$(dataset_name(metadata.dataset))'s depths $depth give non-increasing interfaces")
-
-    return -reverse(interfaces)
+    return vcat(top, midpoints, bottom)
 end
 
 end # module TOPAZ
