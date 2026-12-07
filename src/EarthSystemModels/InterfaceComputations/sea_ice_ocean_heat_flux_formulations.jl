@@ -224,7 +224,7 @@ Returns `(Q, Tb, Sb, q)` where:
   `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tb, Sb` are the interface temperature and salinity
 - `q` is the three-equation balance's own ocean-driven melt rate (positive for melting),
-  self-consistent with `Tb`/`Sb`
+  self-consistent with `Tb`/`Sb`, weighted by `ℵˢⁱ` like `Q` so that both are per unit cell area
 
 `Q` excludes the conductive flux through the ice. The conductive flux enters the interface
 balance that determines `Tb` and `Sb`, but the sea-ice model accounts for it separately, so
@@ -257,7 +257,7 @@ leaking top-surface melt into the ocean's heat/salt budget.
     # Turbulent ocean flux only: the sea-ice model accounts for conduction through the ice
     Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - T★) * ℵˢⁱ
 
-    return Qᵢₒ, T★, S★, q
+    return Qᵢₒ, T★, S★, q * ℵˢⁱ
 end
 
 # Helper to get conductive flux parameters (κ, Tˢⁱ) - dispatches on flux type
