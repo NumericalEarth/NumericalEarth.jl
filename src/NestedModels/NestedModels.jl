@@ -31,10 +31,9 @@ using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, FieldBoundar
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Units: Time
 using DocStringExtensions: TYPEDSIGNATURES
+using Oceananigans.Utils: SIGNATURES
 
-using ...NumericalEarth: SIGNATURES
-using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent,
-                           BoundaryPrescribedComponent, boundary_strips
+using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger
 
 include("nested_model.jl")
