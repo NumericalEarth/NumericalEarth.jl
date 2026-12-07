@@ -1,0 +1,155 @@
+using NumericalEarth
+using Oceananigans
+using Oceananigans.Units
+using Oceananigans.Grids
+using Oceananigans.OrthogonalSphericalShellGrids
+using CFTime
+using Dates
+using Printf
+
+using Oceananigans.Utils: launch!
+using NumericalEarth.DataWrangling: NearestNeighborInpainting
+using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
+using Oceananigans.Grids: architecture
+using KernelAbstractions: @kernel, @index
+
+
+arch = CPU()
+
+Nx = 256 # longitudinal direction -> 250 points is about 1.5ᵒ resolution
+Ny = 128 # meridional direction -> same thing, 48 points is about 1.5ᵒ resolution
+
+Nz = 10
+depth = 1000meters
+
+z = ExponentialDiscretization(Nz, -depth, 0; scale=0.3*depth, mutable=true)
+
+grid = TripolarGrid(arch, Float64; size=(Nx, Ny, Nz), z)
+sea_ice_grid = TripolarGrid(arch, Float64; size=(Nx, Ny, 1), z = (-10, 0))
+
+# ## Adding a bathymetry to the grid
+bottom_height = regrid_bathymetry(grid; minimum_depth=15, major_basins=1)
+
+grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height); active_cells_map=true)
+sea_ice_grid = ImmersedBoundaryGrid(sea_ice_grid, GridFittedBottom(bottom_height))
+
+#####
+##### Ocean model
+#####
+
+momentum_advection = WENOVectorInvariant(order=3)
+tracer_advection   = Centered()
+
+free_surface = SplitExplicitFreeSurface(grid; substeps=30)
+
+using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity,
+                                       DiffusiveFormulation
+
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity
+
+eddy_closure = IsopycnalSkewSymmetricDiffusivity(κ_skew=1e3, κ_symmetric=1e3, skew_flux_formulation=DiffusiveFormulation())
+vertical_mixing = NumericalEarth.Oceans.default_ocean_closure()
+
+closure = (eddy_closure, vertical_mixing)
+
+ocean = ocean_simulation(grid;
+                         momentum_advection,
+                         tracer_advection,
+                         closure,
+                         free_surface)
+
+#####
+##### Sea-ice model
+#####
+
+# Define the model!
+# TODO: Fix the melting temperature to -1.96 degrees Celsius
+# Verify that the minimum temperature is -1.96 degrees Celsius
+sea_ice = sea_ice_simulation(sea_ice_grid; dynamics=nothing, advection=nothing)
+
+#####
+##### Initialize Ocean and Sea ice models
+#####
+
+ecco_state = MetadataSet(:temperature, :salinity,
+                         :sea_ice_thickness, :sea_ice_concentration;
+                         dataset=ECCO4Monthly(), date=DateTime(1992, 1, 1), dir="./")
+
+atmosphere = JRA55PrescribedAtmosphere(arch)
+radiation  = JRA55PrescribedRadiation(arch;
+                                      ocean_surface = SurfaceRadiationProperties(LatitudeDependentAlbedo(), 0.97),
+                                      sea_ice_surface = SurfaceRadiationProperties(0.6, 1.0))
+
+set!(ocean.model, ecco_state)
+set!(sea_ice.model.ice_thickness,     ecco_state[:sea_ice_thickness],     inpainting=NearestNeighborInpainting(1))
+set!(sea_ice.model.ice_concentration, ecco_state[:sea_ice_concentration], inpainting=NearestNeighborInpainting(1))
+
+earth_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+earth = Simulation(earth_model; Δt=30minutes, stop_iteration=10, stop_time=30days)
+
+u, v, _ = ocean.model.velocities
+T = ocean.model.tracers.T
+S = ocean.model.tracers.S
+s = sqrt(u^2 + v^2)
+
+h = sea_ice.model.ice_thickness
+ℵ = sea_ice.model.ice_concentration
+η = ocean.model.free_surface.displacement
+
+earth.output_writers[:surface_tracers] = JLD2Writer(ocean.model, (; T, S, s),
+                                                    schedule = TimeInterval(12hours),
+                                                    indices = (:, :, grid.Nz),
+                                                    overwrite_files = true,
+                                                    including = [:grid],
+                                                    filename = "surface_fields.jld2")
+
+
+earth.output_writers[:sea_ice_variables] = JLD2Writer(sea_ice.model, (; h, ℵ),
+                                                      schedule = TimeInterval(12hours),
+                                                      overwrite_files = true,
+                                                      filename = "sea_ice_fields.jld2")
+
+
+earth.output_writers[:free_surface] = JLD2Writer(ocean.model, (; η),
+                                                 schedule = TimeInterval(12hours),
+                                                 overwrite_files = true,
+                                                 filename = "free_surface.jld2")
+
+Q  = earth.model.interfaces.net_fluxes.ocean_surface.T
+τˣ = earth.model.interfaces.net_fluxes.ocean_surface.u
+τʸ = earth.model.interfaces.net_fluxes.ocean_surface.v
+PE = earth.model.interfaces.net_fluxes.ocean_surface.S
+
+earth.output_writers[:fluxes] = JLD2Writer(ocean.model, (; Q, τˣ, τʸ, PE),
+                                                 schedule = TimeInterval(12hours),
+                                                 overwrite_files = true,
+                                                 including = [:grid],
+                                                 filename = "surface_fluxes.jld2")
+
+# Also, we add a callback to print a message about how the simulation is going
+
+wall_time = [time_ns()]
+
+function progress(earth)
+    clock   = earth.model.clock
+
+    maxu = maximum(abs, u)
+    maxv = maximum(abs, v)
+    maxT = maximum(T)
+    minS = minimum(S)
+
+    @info @sprintf("Iteration: %d, time: %s, wall_time: %s, max(|u|, |v|): %.2e %.2e max(T): %.2e, min(S): %.2e\n",
+                   clock.iteration, prettytime(clock.time), prettytime(1e-9 * (time_ns() - wall_time[1])), maxu, maxv, maxT, minS)
+
+    wall_time[1] = time_ns()
+end
+
+add_callback!(earth, progress, IterationInterval(10))
+
+
+run!(earth)
+
+# ## Visualizing the results
+#
+# We can visualize the results using CairoMakie. We record a video of surface variables and fluxes.
+# To load the data we can use Oceananigans' `FieldTimeSeries` object.
