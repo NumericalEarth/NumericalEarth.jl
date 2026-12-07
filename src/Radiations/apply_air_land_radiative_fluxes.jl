@@ -66,12 +66,12 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
     return nothing
 end
 
-@inline radiating_surface(surface, i, j, Ψᵣ) =
-    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j),
-     radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j))
+@inline radiating_surface(surface, i, j, grid, Ψᵣ) =
+    (getvalue(surface.temperature, i, j, 1, grid), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j, grid),
+     radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j, grid))
 
-@inline radiative_surface_value(::Nothing, value, i, j) = value
-@inline radiative_surface_value(field, value, i, j) = stateindex(field, i, j, 1)
+@inline radiative_surface_value(::Nothing, value, i, j, grid) = value
+@inline radiative_surface_value(field, value, i, j, grid) = getvalue(field, i, j, 1, grid)
 
 @kernel function _apply_air_land_radiative_fluxes!(land_energy_flux,
                                                   interface_radiation_flux,
@@ -88,7 +88,7 @@ end
     time = Time(clock.time)
 
     rs = air_land_interface_radiation_state(rk, radiation_state, i, j, kᴺ, grid, time)
-    Tⁱⁿ, α, ϵ = radiating_surface(land_surface_temperature, i, j, rs)
+    Tⁱⁿ, α, ϵ = radiating_surface(land_surface_temperature, i, j, grid, rs)
 
     ℐꜛˡʷ = emitted_longwave_radiation(Tⁱⁿ, rs.σ, ϵ)
     ℐₐˡʷ = absorbed_longwave_radiation(ϵ, rs.ℐꜜˡʷ)

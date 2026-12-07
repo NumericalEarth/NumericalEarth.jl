@@ -95,7 +95,7 @@ end
     time = Time(clock.time)
 
     ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
-    Ψₐ  = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+    Ψₐ  = local_atmosphere_state(i, j, grid, atmosphere_state, atmosphere_properties)
 
     local_interior_state = assemble_interior_state(i, j, kᴺ, grid, interior_state, ocean_properties, temperature_formulation(interface_formulation.state))
     Tᵒᶜ = local_interior_state.T

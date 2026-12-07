@@ -46,7 +46,7 @@ function ForceRestoreEnergy(FT::Type = Oceananigans.defaults.FloatType;
                             deep_time_scale = 12 * 3600)
     dry_heat_capacity    = normalize_property(FT, dry_heat_capacity)
     liquid_heat_capacity = normalize_property(FT, liquid_heat_capacity)
-    deep_temperature     = deep_temperature isa Number ? convert(FT, deep_temperature) : deep_temperature
+    deep_temperature     = space_time_function(convert_if_number(FT, deep_temperature))
     deep_time_scale      = convert(FT, deep_time_scale)
     return ForceRestoreEnergy(dry_heat_capacity, liquid_heat_capacity,
                               deep_temperature, deep_time_scale)
@@ -73,10 +73,10 @@ Adapt.adapt_structure(to, energy::ForceRestoreEnergy) =
         Mᵢⱼ = prognostic.M[i, j, 1]
         Jᴱs = fluxes.surface_energy_flux[i, j, 1]
     end
-    cᵈʳʸ = stateindex(energy.dry_heat_capacity, i, j, 1)
-    cˡ   = stateindex(energy.liquid_heat_capacity, i, j, 1)
+    cᵈʳʸ = getvalue(energy.dry_heat_capacity, i, j, 1, grid)
+    cˡ   = getvalue(energy.liquid_heat_capacity, i, j, 1, grid)
     cˡᵃ  = cᵈʳʸ + cˡ * max(Mᵢⱼ, 0)
-    Tᵈ   = stateindex(energy.deep_temperature, i, j, 1, grid, time, (Center, Center, Center))
+    Tᵈ   = getvalue(energy.deep_temperature, i, j, 1, grid, Time(time))
     return -Jᴱs / cˡᵃ + (Tᵈ - Tᵢⱼ) / energy.deep_time_scale
 end
 

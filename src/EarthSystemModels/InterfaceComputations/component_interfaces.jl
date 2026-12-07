@@ -248,17 +248,17 @@ function radiative_surface(interfaces::ComponentInterfaces, direct_albedo, diffu
 end
 
 @inline function area_mean(i, j, k, grid, ocean_fraction, land_value, ocean_value)
-    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
-    return (1 - ℵᵒᶜ) * state2dindex(land_value, i, j) + ℵᵒᶜ * state2dindex(ocean_value, i, j)
+    ℵᵒᶜ = getvalue(ocean_fraction, i, j, 1, grid)
+    return (1 - ℵᵒᶜ) * getvalue(land_value, i, j, 1, grid) + ℵᵒᶜ * getvalue(ocean_value, i, j, 1, grid)
 end
 
 @inline function radiative_temperature(i, j, k, grid, ocean_fraction, land_temperature, land_emissivity,
                                        ocean_temperature, ocean_units, ocean_emissivity)
-    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
-    Tˡᵃ = state2dindex(land_temperature, i, j)
-    ϵˡᵃ = state2dindex(land_emissivity, i, j)
-    Tᵒᶜ = convert_to_kelvin(ocean_units, state2dindex(ocean_temperature, i, j))
-    ϵᵒᶜ = state2dindex(ocean_emissivity, i, j)
+    ℵᵒᶜ = getvalue(ocean_fraction, i, j, 1, grid)
+    Tˡᵃ = getvalue(land_temperature, i, j, 1, grid)
+    ϵˡᵃ = getvalue(land_emissivity, i, j, 1, grid)
+    Tᵒᶜ = convert_to_kelvin(ocean_units, getvalue(ocean_temperature, i, j, 1, grid))
+    ϵᵒᶜ = getvalue(ocean_emissivity, i, j, 1, grid)
     ϵ = (1 - ℵᵒᶜ) * ϵˡᵃ + ℵᵒᶜ * ϵᵒᶜ
     return sqrt(sqrt(((1 - ℵᵒᶜ) * ϵˡᵃ * Tˡᵃ^4 + ℵᵒᶜ * ϵᵒᶜ * Tᵒᶜ^4) / ϵ))
 end

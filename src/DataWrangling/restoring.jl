@@ -7,6 +7,7 @@ using Oceananigans.Grids: node
 using Oceananigans.Operators: Δzᶜᶜᶜ
 using Oceananigans.OutputReaders: Cyclical
 using Oceananigans.Units: Time
+using Oceananigans.Utils: getvalue
 using NCDatasets
 
 # Variable names for restorable data
@@ -99,7 +100,7 @@ Adapt.adapt_structure(to, p::DatasetRestoring) =
     end
 
     ψ = @inbounds fields[i, j, k, p.variable_name]
-    μ = stateindex(p.mask, i, j, k, grid, clock.time, loc)
+    μ = getvalue(p.mask, i, j, k, grid, clock, loc)
     r = p.rate
 
     return r * μ * (ψ_dataset - ψ)
@@ -202,7 +203,7 @@ function DatasetRestoring(metadata::Metadata,
                           prefetch)
 
     arch = architecture(fts)
-    mask = on_architecture(arch, mask)
+    mask = space_time_function(on_architecture(arch, mask), location(fts)...)
 
     # If we pass the grid we do not need to interpolate
     # so we can save parameter space by setting the native grid to nothing
@@ -391,7 +392,7 @@ end
     return mask_value
 end
 
-@inline function stateindex(mask::LinearlyTaperedPolarMask, i, j, k, grid, time, loc)
+@inline function Utils.getvalue(mask::LinearlyTaperedPolarMask, i, j, k, grid, clock, loc)
     LX, LY, LZ = loc
     λ, φ, z = node(i, j, k, grid, LX(), LY(), LZ())
     return mask(φ, z)

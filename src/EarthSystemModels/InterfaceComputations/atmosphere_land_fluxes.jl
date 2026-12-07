@@ -80,10 +80,10 @@ end
 @kernel function _initialize_land_interface!(temperature, bulk_temperature, storage, grid, clock, state,
                                              vegetation, time_interpolator)
     i, j = @index(Global, NTuple)
-    formulation = local_interface_formulation(state, i, j)
+    formulation = local_interface_formulation(state, i, j, grid)
     vegetation_state = interface_vegetation_state(i, j, grid, formulation, vegetation, time_interpolator)
-    T = state2dindex(bulk_temperature, i, j, grid, Time(clock.time))
-    local_storage = state2dindex(storage, i, j, grid, Time(clock.time))
+    T = getvalue(bulk_temperature, i, j, 1, grid, clock)
+    local_storage = getvalue(storage, i, j, 1, grid, clock)
     T, _ = initial_interface_values(temperature_formulation(formulation), local_storage, T, zero(T), zero(T))
     initialize_interface_temperature!(temperature, i, j, T, formulation, vegetation_state)
 end
@@ -348,16 +348,16 @@ function land_canopy_water_capacity end
     time = Time(clock.time)
 
     ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
-    Ψᵃᵗ = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+    Ψᵃᵗ = local_atmosphere_state(i, j, grid, atmosphere_state, atmosphere_properties)
 
     # The land state at this cell, with the canopy's prescribed vegetation (leaf area index).
     vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
                                                   vegetation, time_interpolator)
-    Ψˡᵃ = merge(state2dindex(land_state, i, j, grid, time), vegetation_state)
+    Ψˡᵃ = merge(map(ψ -> getvalue(ψ, i, j, 1, grid, time), land_state), vegetation_state)
     # `typeof(Ψˡᵃ.T)`, not `eltype(grid)`, which is a traced type inside a Reactant kernel.
     FT  = typeof(Ψˡᵃ.T)
 
-    formulation = local_interface_formulation(interface_formulation, i, j)
+    formulation = local_interface_formulation(interface_formulation, i, j, grid)
 
     radiation_state = air_land_interface_radiation_state(radiation_kernel_props,
                                                          radiation_exchanger_state,

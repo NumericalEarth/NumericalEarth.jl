@@ -119,7 +119,7 @@ end
                                            cover_fraction, cover_fraction_time_interpolator, grid, time,
                                            radiation_properties, radiation_state)
     i, j = @index(Global, NTuple)
-    f = clamp(stateindex(cover_fraction, i, j, 1, cover_fraction_time_interpolator), 0, 1)
+    f = clamp(getvalue(cover_fraction, i, j, 1, grid, cover_fraction_time_interpolator), 0, 1)
     bare_radiation = air_land_interface_radiation_state(radiation_properties, radiation_state,
                                                        i, j, size(grid, 3), grid, time)
 

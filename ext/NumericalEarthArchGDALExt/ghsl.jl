@@ -122,8 +122,8 @@ end
                 west_width = clipped_linear_mean(west_south - pixel_west, west_north - pixel_west, pixel_size)
                 area = (north_overlap - south_overlap) * (east_width - west_width)
                 fraction = built_surface_to_fraction(surface[column, row], pixel_size^2)
-                building_height = mask_building_height(stateindex(height, cld(column + height_offset[1], refinement),
-                                                                 cld(row + height_offset[2], refinement), 1))
+                building_height = mask_building_height(getvalue(height, cld(column + height_offset[1], refinement),
+                                                               cld(row + height_offset[2], refinement), 1, grid))
                 built = ifelse(isfinite(fraction), area * fraction, 0)
                 # A built pixel without a positive height counts as built but carries no height.
                 measured = ifelse(building_height > 0, built, 0)

@@ -25,7 +25,7 @@ export building_morphometry
 
 using Adapt: Adapt
 using Dates: Dates
-using DocStringExtensions: TYPEDEF
+using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
@@ -42,11 +42,11 @@ using Oceananigans.Grids: AbstractGrid, Center, Flat, Bounded,
 using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, regrid!, set!
 using Oceananigans.Grids: node, _node
 using Oceananigans.OutputReaders: OnDisk, AbstractInMemoryBackend, Cyclical,
-                                  FieldTimeSeries, FlavorOfFTS, time_indices,
-                                  GPUAdaptedFieldTimeSeries, TimeInterpolator
+                                  FieldTimeSeries, FlavorOfFTS, time_indices
 using Oceananigans.OutputReaders: Linear as LinearTimeIndexing
 using Oceananigans.Utils: launch!, prettytime, prettysummary
-using Oceananigans.Utils: TYPEDSIGNATURES, SIGNATURES
+using Oceananigans.Utils: Utils, TYPEDSIGNATURES, SIGNATURES
+using Oceananigans.Units: Time
 using NCDatasets: NCDatasets, Dataset
 using Printf: Printf, @sprintf
 using ZipFile: ZipFile
@@ -365,7 +365,7 @@ function retrieve_bathymetry(metadata)
 end
 
 # Fundamentals
-include("stateindex.jl")
+include("space_time_function.jl")
 include("pressure_level_grid.jl")
 include("building_morphometry.jl")
 include("metadata.jl")

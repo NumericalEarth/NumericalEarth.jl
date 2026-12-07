@@ -95,7 +95,7 @@ function WaterCoupledEnergy(FT::Type = Oceananigans.defaults.FloatType;
     end
     Λ = isnothing(deep_conductance) ? nothing : normalize_property(FT, deep_conductance)
     τ = isnothing(deep_time_scale)  ? nothing : convert(FT, deep_time_scale)
-    Td = deep_temperature isa Number ? convert(FT, deep_temperature) : deep_temperature
+    Td = space_time_function(convert_if_number(FT, deep_temperature))
     return WaterCoupledEnergy(normalize_property(FT, dry_heat_capacity),
                               convert(FT, liquid_heat_capacity),
                               convert(FT, reference_temperature),
@@ -133,7 +133,7 @@ Adapt.adapt_structure(to, energy::WaterCoupledEnergy) =
     if Λ === nothing
         return cˡᵃ / convert(FT, τ)
     else
-        return stateindex(Λ, i, j, 1)
+        return getvalue(Λ, i, j, 1, grid)
     end
 end
 
@@ -163,10 +163,10 @@ end
 
     cˡ   = energy.liquid_heat_capacity
     Tᵣ   = energy.reference_temperature
-    cᵈʳʸ = stateindex(energy.dry_heat_capacity, i, j, 1)
+    cᵈʳʸ = getvalue(energy.dry_heat_capacity, i, j, 1, grid)
     cˡᵃ  = cᵈʳʸ + cˡ * max(Mᵢⱼ, 0)
 
-    Tᵈ = stateindex(energy.deep_temperature, i, j, 1, grid, time, (Center, Center, Center))
+    Tᵈ = getvalue(energy.deep_temperature, i, j, 1, grid, Time(time))
     Λᵈ = deep_conductance_value(energy, cˡᵃ, i, j, grid, time)
 
     # Internal energy of slab liquid; the boundary fluxes upwind to it. A flux

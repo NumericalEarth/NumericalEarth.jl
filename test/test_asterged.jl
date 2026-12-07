@@ -10,7 +10,7 @@ using NumericalEarth.DataWrangling: longitude_interfaces, latitude_interfaces,
     dataset_variable_name, validate_dataset_coverage, metadata_filename,
     is_three_dimensional, default_inpainting, native_grid, default_horizontal_padding,
     NearestNeighborInpainting, supported_datasets, retrieve_data
-using NumericalEarth.DataWrangling: stateindex
+using Oceananigans.Utils: getvalue
 
 using Oceananigans.Grids: λnodes, φnodes
 using Oceananigans.Fields: location
@@ -292,11 +292,11 @@ end
         @test values[3, 3] ≈ 0.95 atol = 1e-4
         @test values[2, 2] ≈ 0.95 atol = 1e-4   # inpainted from uniform neighbors
 
-        # The reduced field is `stateindex`-able at any k, as the interface flux
+        # The reduced field is `getvalue`-able at any k, as the interface flux
         # kernels do at k = Nz.
         properties = SurfaceRadiationProperties(albedo = 0.3, emissivity = field)
         if arch isa CPU
-            ϵ = stateindex(properties.emissivity, 3, 3, 7, field.grid, nothing, (Center, Center, Center))
+            ϵ = getvalue(properties.emissivity, 3, 3, 7, field.grid)
             @test ϵ ≈ 0.95 atol = 1e-4
         end
     end

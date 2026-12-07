@@ -1,7 +1,7 @@
 include("runtests_setup.jl")
 
 using Oceananigans.Units: Time
-using NumericalEarth.DataWrangling: stateindex
+using Oceananigans.Utils: getvalue
 using NumericalEarth.Radiations: SeaIceAlbedo
 
 @testset "SeaIceAlbedo" begin
@@ -41,10 +41,9 @@ using NumericalEarth.Radiations: SeaIceAlbedo
 
             α = SeaIceAlbedo(hi, hs, Ts)
             time = Time(0.0)
-            loc = (Center, Center, Center)
 
             @allowscalar begin
-                val = stateindex(α, 1, 1, 1, grid, time, loc)
+                val = getvalue(α, 1, 1, 1, grid, time)
                 # With Ts = -20, fT = clamp((-20 - 0 + 1)/1, 0, 1) = 0
                 # αi = 0.54 - 0 = 0.54, no thin-ice effect (fh=1), no snow (fs=0)
                 @test val ≈ 0.54
@@ -58,10 +57,9 @@ using NumericalEarth.Radiations: SeaIceAlbedo
 
             α = SeaIceAlbedo(hi, hs, Ts)
             time = Time(0.0)
-            loc = (Center, Center, Center)
 
             @allowscalar begin
-                val = stateindex(α, 1, 1, 1, grid, time, loc)
+                val = getvalue(α, 1, 1, 1, grid, time)
                 # fs = clamp(0.1/0.02, 0, 1) = 1 → full snow albedo
                 @test val ≈ 0.83
             end
@@ -74,10 +72,9 @@ using NumericalEarth.Radiations: SeaIceAlbedo
 
             α = SeaIceAlbedo(hi, hs, Ts)
             time = Time(0.0)
-            loc = (Center, Center, Center)
 
             @allowscalar begin
-                val = stateindex(α, 1, 1, 1, grid, time, loc)
+                val = getvalue(α, 1, 1, 1, grid, time)
                 # fT = clamp((0 - 0 + 1)/1, 0, 1) = 1
                 # αi = 0.54 - 0.075 = 0.465
                 @test val ≈ 0.54 - 0.075
@@ -91,10 +88,9 @@ using NumericalEarth.Radiations: SeaIceAlbedo
 
             α = SeaIceAlbedo(hi, hs, Ts)
             time = Time(0.0)
-            loc = (Center, Center, Center)
 
             @allowscalar begin
-                val = stateindex(α, 1, 1, 1, grid, time, loc)
+                val = getvalue(α, 1, 1, 1, grid, time)
                 # fh = clamp(0/0.5, 0, 1) = 0 → pure ocean albedo
                 @test val ≈ 0.06
             end
@@ -107,10 +103,9 @@ using NumericalEarth.Radiations: SeaIceAlbedo
 
             α = SeaIceAlbedo(hi, hs, Ts)
             time = Time(0.0)
-            loc = (Center, Center, Center)
 
             @allowscalar begin
-                val = stateindex(α, 1, 1, 1, grid, time, loc)
+                val = getvalue(α, 1, 1, 1, grid, time)
                 # fs = clamp(0.01/0.02, 0, 1) = 0.5
                 # αi = 0.54, αs = 0.83
                 @test val ≈ 0.5 * 0.83 + 0.5 * 0.54

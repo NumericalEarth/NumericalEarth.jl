@@ -25,13 +25,13 @@ Adapt.@adapt_structure InterfaceFormulation
 @inline temperature_formulation(state::NamedTuple) = state.temperature
 @inline specific_humidity_formulation(state::NamedTuple) = state.specific_humidity
 
-@inline local_interface_formulation(state::NamedTuple, i, j) =
-    map(formulation -> local_interface_formulation(formulation, i, j), state)
+@inline local_interface_formulation(state::NamedTuple, i, j, grid) =
+    map(formulation -> local_interface_formulation(formulation, i, j, grid), state)
 
 # Collapse Field-valued roughness lengths, displacement, and surface optics to the values at cell `(i, j)`.
-@inline local_interface_formulation(formulation::InterfaceFormulation, i, j) =
-    InterfaceFormulation(local_flux_formulation(formulation.turbulent_fluxes, i, j),
-                         local_interface_formulation(formulation.state, i, j),
+@inline local_interface_formulation(formulation::InterfaceFormulation, i, j, grid) =
+    InterfaceFormulation(local_flux_formulation(formulation.turbulent_fluxes, i, j, grid),
+                         local_interface_formulation(formulation.state, i, j, grid),
                          formulation.velocity_difference)
 
 #####

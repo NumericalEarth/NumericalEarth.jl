@@ -1,6 +1,12 @@
 struct SurfaceRadiationProperties{A, E}
     albedo :: A
     emissivity :: E
+
+    function SurfaceRadiationProperties(albedo, emissivity)
+        albedo = space_time_function(albedo)
+        emissivity = space_time_function(emissivity)
+        return new{typeof(albedo), typeof(emissivity)}(albedo, emissivity)
+    end
 end
 
 """
@@ -10,9 +16,9 @@ Bundle the radiative properties of a single surface (ocean, sea ice, snow, land)
 that participate in radiative flux computation: shortwave reflectivity (`albedo`)
 and longwave emissivity (`emissivity`).
 
-`albedo` may be a `Number`, a `LatitudeDependentAlbedo`, a `TabulatedAlbedo`, or
-any other object for which `stateindex` is defined. `emissivity` may be a `Number`
-or any other `stateindex`-able object.
+`albedo` may be a `Number`, a `LatitudeDependentAlbedo`, a `TabulatedAlbedo`, a function
+of `(λ, φ, z, t)`, or any other object for which `Oceananigans.Utils.getvalue` is defined.
+`emissivity` may be any of these except the albedo types.
 """
 SurfaceRadiationProperties(; albedo, emissivity = default_water_emissivity) =
     SurfaceRadiationProperties(albedo, emissivity)

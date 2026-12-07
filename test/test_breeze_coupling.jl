@@ -486,13 +486,13 @@ end
 ##### Surface-layer reference height: per-column and GPU-safe (issue #379)
 #####
 
-@testset "state2dindex accessor" begin
-    IC = NumericalEarth.EarthSystemModels.InterfaceComputations
-    @test IC.state2dindex(3.0, 1, 1) === 3.0            # scalar broadcasts to every column
-    @test IC.state2dindex(600, 5, 2) === 600            # Int (boundary-layer-height fallback)
-    f = CenterField(RectilinearGrid(CPU(), size = (3, 3, 1), extent = (1, 1, 1)))
+@testset "getvalue surface accessor" begin
+    grid = RectilinearGrid(CPU(), size = (3, 3, 1), extent = (1, 1, 1))
+    @test Oceananigans.Utils.getvalue(3.0, 1, 1, 1, grid) === 3.0   # scalar broadcasts to every column
+    @test Oceananigans.Utils.getvalue(600, 5, 2, 1, grid) === 600   # Int (boundary-layer-height fallback)
+    f = CenterField(grid)
     set!(f, (x, y, z) -> 10x + y)
-    @test IC.state2dindex(f, 2, 3) == f[2, 3, 1]        # field read at column (i, j)
+    @test Oceananigans.Utils.getvalue(f, 2, 3, 1, grid) == f[2, 3, 1]   # field read at column (i, j)
 end
 
 @testset "surface_layer_height on a stretched vertical grid (issue #379)" begin

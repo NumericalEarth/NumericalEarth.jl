@@ -41,15 +41,15 @@ end
 # `saturation` (diagnostic, recomputed in `update_diagnostics!`).
 flux_variables(::BucketHydrology) = (:precipitation, :evaporation)
 
-@inline function bucket_capacity(maximum_water_storage, i, j, k=1)
-    M_max = stateindex(maximum_water_storage, i, j, k)
+@inline function bucket_capacity(maximum_water_storage, i, j, grid)
+    M_max = getvalue(maximum_water_storage, i, j, 1, grid)
     return max(M_max, 0)
 end
 
-@kernel function _bucket_hydrology_step!(M, P, E, Δt, maximum_water_storage)
+@kernel function _bucket_hydrology_step!(M, P, E, Δt, maximum_water_storage, grid)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        M_max = bucket_capacity(maximum_water_storage, i, j, 1)
+        M_max = bucket_capacity(maximum_water_storage, i, j, grid)
         # Saturation cap: water above M_max is shed.
         M[i, j, 1] = clamp(M[i, j, 1] + (P[i, j, 1] - E[i, j, 1]) * Δt, 0, M_max)
     end
@@ -60,7 +60,7 @@ function time_step!(b::BucketHydrology, land, Δt)
     launch!(arch, land.grid, :xy, _bucket_hydrology_step!,
             land.water_storage,
             land.fluxes.precipitation, land.fluxes.evaporation,
-            Δt, b.maximum_water_storage)
+            Δt, b.maximum_water_storage, land.grid)
     return nothing
 end
 
@@ -68,10 +68,10 @@ end
 # saturation symbol). The interface humidity models (`BulkHumidity`,
 # `FractionalHumidity`, …) derive their own availability from it; `BulkHumidity`'s
 # wet/dry test (`𝒮 > 0`) is the binary special case.
-@kernel function _bucket_hydrology_saturation!(saturation, M, maximum_water_storage)
+@kernel function _bucket_hydrology_saturation!(saturation, M, maximum_water_storage, grid)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        M_max = bucket_capacity(maximum_water_storage, i, j, 1)
+        M_max = bucket_capacity(maximum_water_storage, i, j, grid)
         𝒮 = ifelse(M_max > 0, clamp(M[i, j, 1] / M_max, 0, 1), zero(eltype(M)))
         saturation[i, j, 1] = 𝒮
     end
@@ -81,7 +81,7 @@ function update_diagnostics!(b::BucketHydrology, land)
     arch = architecture(land.grid)
     launch!(arch, land.grid, :xy, _bucket_hydrology_saturation!,
             land.saturation, land.water_storage,
-            b.maximum_water_storage)
+            b.maximum_water_storage, land.grid)
     return nothing
 end
 

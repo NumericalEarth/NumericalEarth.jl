@@ -18,8 +18,8 @@ end
     σ = rk.σ
     @inbounds ℐꜜˢʷ = exchanger_state.ℐꜜˢʷ[i, j, 1]
     @inbounds ℐꜜˡʷ = exchanger_state.ℐꜜˡʷ[i, j, 1]
-    α = stateindex(s.albedo,     i, j, k, grid, time, (Center, Center, Center), ℐꜜˢʷ)
-    ϵ = stateindex(s.emissivity, i, j, k, grid, time, (Center, Center, Center))
+    α = getvalue(s.albedo,     i, j, k, grid, time, ℐꜜˢʷ)
+    ϵ = getvalue(s.emissivity, i, j, k, grid, time)
     return (; σ, α, ϵ, ℐꜜˢʷ, ℐꜜˡʷ)
 end
 
@@ -48,8 +48,8 @@ end
     σ = convert(FT, rk.σ)
     @inbounds ℐꜜˢʷ = convert(FT, exchanger_state.ℐꜜˢʷ[i, j, 1])
     @inbounds ℐꜜˡʷ = convert(FT, exchanger_state.ℐꜜˡʷ[i, j, 1])
-    α = convert(FT, stateindex(s.albedo,     i, j, k, grid, time, (Center, Center, Center), ℐꜜˢʷ))
-    ϵ = convert(FT, stateindex(s.emissivity, i, j, k, grid, time, (Center, Center, Center)))
+    α = convert(FT, getvalue(s.albedo,     i, j, k, grid, time, ℐꜜˢʷ))
+    ϵ = convert(FT, getvalue(s.emissivity, i, j, k, grid, time))
     return AirLandRadiationState(σ, α, ϵ, ℐꜜˢʷ, ℐꜜˡʷ)
 end
 

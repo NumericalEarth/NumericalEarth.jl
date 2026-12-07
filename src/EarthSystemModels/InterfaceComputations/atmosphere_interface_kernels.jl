@@ -8,7 +8,7 @@ $(TYPEDSIGNATURES)
 Atmospheric state at cell `(i, j)`: the surface-layer velocities, temperature, pressure and specific
 humidity, with the elevation `z` at which they are taken and the boundary-layer height `h_bℓ`.
 """
-@inline function local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+@inline function local_atmosphere_state(i, j, grid, atmosphere_state, atmosphere_properties)
     @inbounds begin
         uᵃᵗ = atmosphere_state.u[i, j, 1]
         vᵃᵗ = atmosphere_state.v[i, j, 1]
@@ -17,13 +17,13 @@ humidity, with the elevation `z` at which they are taken and the boundary-layer 
         qᵃᵗ = atmosphere_state.q[i, j, 1]
     end
 
-    return (z = state2dindex(atmosphere_properties.surface_layer_height, i, j),
+    return (z = getvalue(atmosphere_properties.surface_layer_height, i, j, 1, grid),
             u = uᵃᵗ,
             v = vᵃᵗ,
             T = Tᵃᵗ,
             p = pᵃᵗ,
             q = qᵃᵗ,
-            h_bℓ = state2dindex(atmosphere_state.h_bℓ, i, j))
+            h_bℓ = getvalue(atmosphere_state.h_bℓ, i, j, 1, grid))
 end
 
 """
