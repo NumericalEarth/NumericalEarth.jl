@@ -6,8 +6,8 @@ using ..EarthSystemModels: DegreesKelvin
 
 # Per-cell scales re-derived from what the flux solve stored: the characteristic scales,
 # the Monin--Obukhov length, and the resolved roughness lengths.
-@inline function local_similarity_scales(i, j, interface_state)
-    ℱ = local_flux_formulation(interface_state.flux_formulation, i, j)
+@inline function local_similarity_scales(i, j, grid, interface_state)
+    ℱ = local_flux_formulation(interface_state.flux_formulation, i, j, grid)
     ℂᵃᵗ = interface_state.thermodynamics_parameters
 
     @inbounds begin
@@ -49,7 +49,7 @@ end
 # The velocity relative to the interface: the profile speed along `- ρτ / |ρτ|`, the unit
 # vector of the velocity difference the flux solve saw.
 @inline function similarity_theory_velocity_difference(i, j, grid, ::Val{true}, interface_state, z)
-    scales = local_similarity_scales(i, j, interface_state)
+    scales = local_similarity_scales(i, j, grid, interface_state)
     ℱ = scales.formulation
     Πu = displaced_similarity_profile(ℱ, ℱ.stability_functions.momentum, z, scales.ℓu₀, scales.L★)
     U = similarity_theory_state(zero(scales.u★), scales.u★, ℱ.von_karman_constant, Πu)
@@ -64,10 +64,10 @@ end
 
 # The atmosphere velocity difference scaled by the profile, `Π(z - d) / Π(Δh - d)`.
 @inline function similarity_theory_velocity_difference(i, j, grid, ::Val{false}, interface_state, z)
-    scales = local_similarity_scales(i, j, interface_state)
+    scales = local_similarity_scales(i, j, grid, interface_state)
     ℱ = scales.formulation
     ψu = ℱ.stability_functions.momentum
-    Δh = state2dindex(interface_state.surface_layer_height, i, j)
+    Δh = getvalue(interface_state.surface_layer_height, i, j, 1, grid)
     Πu = displaced_similarity_profile(ℱ, ψu, z, scales.ℓu₀, scales.L★)
     Πh = displaced_similarity_profile(ℱ, ψu, Δh, scales.ℓu₀, scales.L★)
 
@@ -94,7 +94,7 @@ end
 end
 
 @inline function similarity_theory_temperature(i, j, k, grid, interface_state, z)
-    scales = local_similarity_scales(i, j, interface_state)
+    scales = local_similarity_scales(i, j, grid, interface_state)
     ℱ = scales.formulation
     Πθ = displaced_similarity_profile(ℱ, ℱ.stability_functions.temperature, z, scales.ℓθ₀, scales.L★)
     θ = similarity_theory_state(scales.Tⁱⁿ, scales.θ★, ℱ.von_karman_constant, Πθ)
@@ -106,7 +106,7 @@ end
 end
 
 @inline function similarity_theory_specific_humidity(i, j, k, grid, interface_state, z)
-    scales = local_similarity_scales(i, j, interface_state)
+    scales = local_similarity_scales(i, j, grid, interface_state)
     ℱ = scales.formulation
     Πq = displaced_similarity_profile(ℱ, ℱ.stability_functions.water_vapor, z, scales.ℓq₀, scales.L★)
     return similarity_theory_state(scales.qⁱⁿ, scales.q★, ℱ.von_karman_constant, Πq)
@@ -232,7 +232,7 @@ function surface_layer_diagnostics(model, interface::TiledLandInterface; kw...)
 end
 
 @inline function tiled_surface_layer_profile(i, j, k, grid, vegetated, bare, cover_fraction, clock)
-    f = clamp(state2dindex(cover_fraction, i, j, grid, Time(clock.time)), 0, 1)
+    f = clamp(getvalue(cover_fraction, i, j, 1, grid, clock), 0, 1)
     @inbounds vegetated_value = vegetated[i, j, k]
     @inbounds bare_value = bare[i, j, k]
     # A zero-area tile's profile can be NaN (e.g. below its roughness length), and 0 * NaN = NaN

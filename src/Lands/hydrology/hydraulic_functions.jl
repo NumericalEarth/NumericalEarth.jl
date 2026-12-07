@@ -61,8 +61,8 @@ $(TYPEDSIGNATURES)
 
 @inline function pressure_head(i, j, grid, r::VanGenuchtenRetention, 𝒮)
     FT = typeof(𝒮)
-    αᵃᵉ  = convert(FT, stateindex(r.inverse_air_entry_head, i, j, 1))
-    𝓃  = convert(FT, stateindex(r.pore_size_uniformity, i, j, 1))
+    αᵃᵉ  = convert(FT, getvalue(r.inverse_air_entry_head, i, j, 1, grid))
+    𝓃  = convert(FT, getvalue(r.pore_size_uniformity, i, j, 1, grid))
     𝓂  = van_genuchten_m(𝓃)
     𝒮c = clamp(𝒮, 0, 1)
 
@@ -75,8 +75,8 @@ end
 # Effective saturation at the `suction_head` (m), for the interface's plant-stress endpoints.
 @inline function effective_saturation(i, j, k, grid, r::VanGenuchtenRetention, suction_head)
     FT = typeof(suction_head)
-    αᵃᵉ = convert(FT, stateindex(r.inverse_air_entry_head, i, j, 1))
-    𝓃   = convert(FT, stateindex(r.pore_size_uniformity, i, j, 1))
+    αᵃᵉ = convert(FT, getvalue(r.inverse_air_entry_head, i, j, 1, grid))
+    𝓃   = convert(FT, getvalue(r.pore_size_uniformity, i, j, 1, grid))
     return van_genuchten_saturation(αᵃᵉ * suction_head, 𝓃)
 end
 
@@ -138,9 +138,9 @@ Darcy hydraulic conductivity (m s⁻¹) of closure `c` at saturation `𝒮` and 
 """
 @inline function hydraulic_conductivity(i, j, grid, c::VanGenuchtenConductivity, 𝒮, T)
     FT = typeof(𝒮)
-    K₀ = convert(FT, stateindex(c.matching_point_conductivity, i, j, 1))
-    𝓃  = convert(FT, stateindex(c.pore_size_uniformity, i, j, 1))
-    ηᴷ = convert(FT, stateindex(c.pore_connectivity_exponent, i, j, 1))
+    K₀ = convert(FT, getvalue(c.matching_point_conductivity, i, j, 1, grid))
+    𝓃  = convert(FT, getvalue(c.pore_size_uniformity, i, j, 1, grid))
+    ηᴷ = convert(FT, getvalue(c.pore_connectivity_exponent, i, j, 1, grid))
     𝓂  = van_genuchten_m(𝓃)
     𝒮c = clamp(𝒮, 0, 1)
 

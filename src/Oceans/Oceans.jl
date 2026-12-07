@@ -16,7 +16,7 @@ using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Coriolis: HydrostaticSphericalCoriolis
 using Oceananigans.Fields: Field, CenterField, compute!, set!, interior
 using Oceananigans.Forcings: Forcings, MultipleForcings, DiscreteForcing
-using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znodes, RectilinearGrid
+using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znode, znodes, RectilinearGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, ImmersedBoundaryCondition, MutableGridOfSomeKind
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
@@ -30,7 +30,7 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: with_tracers, launch!, getvalue, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
@@ -41,9 +41,10 @@ using ..EarthSystemModels: EarthSystemModels,
                            default_stop_time,
                            heat_capacity
 
+using ..DataWrangling: space_time_function
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, 
                                                  ComponentExchanger, 
-                                                 state2dindex, 
+                                                 convert_if_number,
                                                  interface_kernel_parameters,
                                                  vector_component_boundary_conditions
 

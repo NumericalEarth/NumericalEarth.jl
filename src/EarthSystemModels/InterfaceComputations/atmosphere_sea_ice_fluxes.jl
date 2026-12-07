@@ -97,7 +97,7 @@ end
     end
 
     ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
-    Ψₐ  = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+    Ψₐ  = local_atmosphere_state(i, j, grid, atmosphere_state, atmosphere_properties)
 
     local_interior_state = (u=uˢⁱ, v=vˢⁱ, T=Tᵒᶜ, S=Sᵒᶜ, hi=hˢⁱ, hs=hˢⁿ, hc=hc)
 

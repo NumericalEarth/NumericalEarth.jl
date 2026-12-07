@@ -269,7 +269,7 @@ DataWrangling.longitude_name(::ASTERGEDMetadatum) = "lon"
 DataWrangling.latitude_name(::ASTERGEDMetadatum)  = "lat"
 
 # Emissivity is a surface property: a reduced (`Nothing` z-location) field can be
-# indexed at any k, as the interface flux kernels do via `stateindex` at k = Nz.
+# indexed at any k, as the interface flux kernels do via `getvalue` at k = Nz.
 Oceananigans.Fields.location(::ASTERGEDMetadatum) = (Center, Center, Nothing)
 
 #####

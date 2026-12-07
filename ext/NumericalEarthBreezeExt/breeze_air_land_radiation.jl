@@ -6,7 +6,7 @@ using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Fields: ConstantField, Field
 using Oceananigans.Grids: Center
 using NumericalEarth.EarthSystemModels.InterfaceComputations: radiative_surface
-using NumericalEarth.DataWrangling: stateindex
+using Oceananigans.Utils: getvalue
 using NumericalEarth.Radiations: SurfaceRadiationProperties, default_stefan_boltzmann_constant
 
 const BreezeRTM = Breeze.RadiativeTransferModel
@@ -46,12 +46,12 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchang
 end
 
 # Downwelling fluxes are negative in both Breeze and the interface state.
-@kernel function _interpolate_breeze_radiation_state!(state, ℐꜜˢʷ, ℐꜜˡʷ, albedo)
+@kernel function _interpolate_breeze_radiation_state!(state, ℐꜜˢʷ, ℐꜜˡʷ, albedo, grid)
     i, j = @index(Global, NTuple)
     @inbounds begin
         state.ℐꜜˢʷ[i, j, 1] = ℐꜜˢʷ[i, j, 1]
         state.ℐꜜˡʷ[i, j, 1] = ℐꜜˡʷ[i, j, 1]
-        state.surface_properties.land.albedo[i, j, 1] = stateindex(albedo, i, j, 1)
+        state.surface_properties.land.albedo[i, j, 1] = getvalue(albedo, i, j, 1, grid)
     end
 end
 
@@ -63,7 +63,8 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
             state,
             rtm.downwelling_shortwave_flux,
             rtm.downwelling_longwave_flux,
-            state.configured_albedo)
+            state.configured_albedo,
+            exchange_grid)
 
     return nothing
 end

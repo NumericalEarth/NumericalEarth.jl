@@ -5,8 +5,8 @@
 @kernel function _compute_urban_aerodynamic_roughness!(ℓᵐ, d, closure, plan_area_index, mean_building_height, grid)
     i, j = @index(Global, NTuple)
     FT = eltype(grid)
-    λᵖ = convert(FT, stateindex(plan_area_index, i, j, 1))
-    h  = convert(FT, stateindex(mean_building_height, i, j, 1))
+    λᵖ = convert(FT, getvalue(plan_area_index, i, j, 1, grid))
+    h  = convert(FT, getvalue(mean_building_height, i, j, 1, grid))
     φ  = φnode(i, j, 1, grid, Center(), Center(), Center())
     cell = (plan_area_index = λᵖ, mean_building_height = h, latitude = φ)
     ℓᵐᵢⱼ, dᵢⱼ = aerodynamic_parameters(closure, cell)
@@ -106,11 +106,11 @@ end
                                                                 frontal_area, grid)
     i, j = @index(Global, NTuple)
     FT = eltype(grid)
-    λᵖ   = convert(FT, stateindex(plan_area_index, i, j, 1))
-    h    = convert(FT, stateindex(mean_building_height, i, j, 1))
-    σʰ   = convert(FT, stateindex(building_height_deviation, i, j, 1))
-    hᵐᵃˣ = convert(FT, stateindex(maximum_building_height, i, j, 1))
-    λᶠ   = convert(FT, stateindex(frontal_area, i, j, 1))
+    λᵖ   = convert(FT, getvalue(plan_area_index, i, j, 1, grid))
+    h    = convert(FT, getvalue(mean_building_height, i, j, 1, grid))
+    σʰ   = convert(FT, getvalue(building_height_deviation, i, j, 1, grid))
+    hᵐᵃˣ = convert(FT, getvalue(maximum_building_height, i, j, 1, grid))
+    λᶠ   = convert(FT, getvalue(frontal_area, i, j, 1, grid))
     ℓᵐᵢⱼ, dᵢⱼ = aerodynamic_parameters(closure, λᵖ, h, σʰ, hᵐᵃˣ, λᶠ)
     @inbounds ℓᵐ[i, j, 1] = ℓᵐᵢⱼ
     @inbounds d[i, j, 1] = dᵢⱼ
@@ -192,14 +192,14 @@ end
             # sin φ₂ - sin φ₁ = 2 cos((φ₁ + φ₂) / 2) sin((φ₂ - φ₁) / 2), which does not cancel for thin Float32 cells
             area = convert(eltype(grid), 2 * grid.radius^2 * deg2rad(overlap_east - overlap_west) *
                                          hack_cosd((overlap_south + overlap_north) / 2) * hack_sind((overlap_north - overlap_south) / 2))
-            fraction = stateindex(properties.plan_area_index, column, row, 1)
-            height = stateindex(properties.mean_building_height, column, row, 1)
-            deviation = stateindex(properties.building_height_deviation, column, row, 1)
-            tallest = stateindex(properties.maximum_building_height, column, row, 1)
-            frontal = stateindex(properties.frontal_area_index, column, row, 1)
+            fraction = getvalue(properties.plan_area_index, column, row, 1, source_grid)
+            height = getvalue(properties.mean_building_height, column, row, 1, source_grid)
+            deviation = getvalue(properties.building_height_deviation, column, row, 1, source_grid)
+            tallest = getvalue(properties.maximum_building_height, column, row, 1, source_grid)
+            frontal = getvalue(properties.frontal_area_index, column, row, 1, source_grid)
             frontal = ifelse((fraction == 0) & isnan(frontal), 0, frontal)
             built = area * fraction
-            measured_fraction = stateindex(properties.measured_plan_area_index, column, row, 1)
+            measured_fraction = getvalue(properties.measured_plan_area_index, column, row, 1, source_grid)
             measured = ifelse(isfinite(height), area * measured_fraction, 0)
             # A cell's tallest building counts only in neighborhoods containing the cell's center.
             column_center = (longitude_faces[column] + longitude_faces[column + 1]) / 2

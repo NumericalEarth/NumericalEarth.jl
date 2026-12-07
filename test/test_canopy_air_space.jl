@@ -14,7 +14,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     AreaIndexUndercanopyVelocity, FrictionVelocityUndercanopyVelocity, undercanopy_transfer_velocity,
     ExponentialSoilResistance, GroundSurfaceResistance, soil_surface_resistance, ground_surface_resistance,
     kernel_surface_field, canopy_transmittance
-using NumericalEarth.DataWrangling: stateindex
+using Oceananigans.Utils: getvalue
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 
 canopy_ground_surface(FT; leaf_area_index = 4.0, soil_humidity = bare_soil_humidity(FT), kw...) =
@@ -327,5 +327,5 @@ end
     # Two snapshots resident; sampling between the third and fourth has to load them first.
     lai = FieldTimeSeries(path, "lai"; backend = InMemory(2), architecture = CPU())
     vegetation, interpolator = kernel_surface_field(lai, CPU(), 2.5)
-    @test stateindex(vegetation, 1, 1, 1, interpolator) ≈ 3.5
+    @test getvalue(vegetation, 1, 1, 1, lai.grid, interpolator) ≈ 3.5
 end

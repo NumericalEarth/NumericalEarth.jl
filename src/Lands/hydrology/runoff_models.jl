@@ -92,7 +92,7 @@ prognostic_variables(c::InfiltrationCapacityRunoff) =
 @inline function surface_liquid_water_flux_and_runoff(i, j, grid, c::InfiltrationCapacityRunoff,
                                                       Pˡ, M, θˡ, 𝒮, Π, K)
     FT   = typeof(Pˡ)
-    Jcap = convert(FT, stateindex(c.infiltration_capacity, i, j, 1))
+    Jcap = convert(FT, getvalue(c.infiltration_capacity, i, j, 1, grid))
     # Available downward flux is -Pˡ. Cap its downward magnitude at Jcap.
     Jˡs  = max(-Pˡ, -Jcap)
     Rsfc = Jˡs - (-Pˡ)   # ≥ 0
@@ -131,7 +131,7 @@ end
     @inbounds Mᵖᵒⁿᵈⁿ = Mᵖᵒⁿᵈ[i, j, 1]
     τᵖᵒⁿᵈ = convert(FT, c.drainage_time_scale)
 
-    Iᶜᵃᵖ = min(convert(FT, stateindex(c.infiltration_capacity, i, j, 1)), max(M⁺ - M, 0) / Δt)
+    Iᶜᵃᵖ = min(convert(FT, getvalue(c.infiltration_capacity, i, j, 1, grid)), max(M⁺ - M, 0) / Δt)
     Iᵈʳʸ = min(Pˡ, Iᶜᵃᵖ)
     I    = ifelse(Mᵖᵒⁿᵈⁿ > 0, Iᶜᵃᵖ, Iᵈʳʸ)
     Jᵖᵒⁿᵈ = Pˡ - I

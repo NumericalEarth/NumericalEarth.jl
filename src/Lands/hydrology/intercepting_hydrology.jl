@@ -41,8 +41,8 @@ function InterceptingHydrology(FT::Type = Oceananigans.defaults.FloatType;
                                clumping = 1,
                                cover_fraction = 1)
     return InterceptingHydrology(soil,
-                                 convert_if_number(FT, leaf_area_index),
-                                 convert_if_number(FT, cover_fraction),
+                                 space_time_function(convert_if_number(FT, leaf_area_index)),
+                                 space_time_function(convert_if_number(FT, cover_fraction)),
                                  convert(FT, capacity_per_leaf_area),
                                  convert(FT, extinction),
                                  convert(FT, clumping))
@@ -113,7 +113,7 @@ end
 
 @kernel function _cache_cover_fraction!(previous_cover_fraction, cover_fraction, grid, time)
     i, j = @index(Global, NTuple)
-    f = stateindex(cover_fraction, i, j, 1, grid, Time(time), (Center, Center, Center))
+    f = getvalue(cover_fraction, i, j, 1, grid, Time(time))
     @inbounds previous_cover_fraction[i, j, 1] = clamp(f, 0, 1)
 end
 
@@ -127,8 +127,8 @@ end
         fⁿ    = previous_cover_fraction[i, j, 1]
     end
     FT    = typeof(Mᶜⁿᵖʸⁿ)
-    λˡᵉᵃᶠ   = convert(FT, stateindex(h.leaf_area_index, i, j, 1, grid, Time(time), (Center, Center, Center)))
-    fⁿ⁺¹  = clamp(convert(FT, stateindex(h.cover_fraction, i, j, 1, grid, Time(time), (Center, Center, Center))), 0, 1)
+    λˡᵉᵃᶠ   = convert(FT, getvalue(h.leaf_area_index, i, j, 1, grid, Time(time)))
+    fⁿ⁺¹  = clamp(convert(FT, getvalue(h.cover_fraction, i, j, 1, grid, Time(time))), 0, 1)
     Mᶜⁿᵖʸ⁺ = h.capacity_per_leaf_area * λˡᵉᵃᶠ
     fⁱⁿᵗ  = 1 - canopy_transmittance(h.extinction, h.clumping, λˡᵉᵃᶠ)
 
@@ -164,7 +164,7 @@ canopy_water_capacity(h::InterceptingHydrology, land) =
     KernelFunctionOperation{Center, Center, Nothing}(canopy_water_capacity, land.grid, h, land.clock)
 
 @inline canopy_water_capacity(i, j, k, grid, h, clock) =
-    h.capacity_per_leaf_area * stateindex(h.leaf_area_index, i, j, 1, grid, Time(clock.time), (Center, Center, Center))
+    h.capacity_per_leaf_area * getvalue(h.leaf_area_index, i, j, 1, grid, clock)
 
 Base.summary(h::InterceptingHydrology) =
     string("InterceptingHydrology(soil=", summary(h.soil),

@@ -140,36 +140,36 @@ prognostic_variables(h::VariablySaturatedHydrology) = prognostic_variables(h.run
 
 @inline function augmented_liquid_fraction(i, j, grid, h, M)
     FT  = typeof(M)
-    hˡᵃ = convert(FT, stateindex(h.slab_depth, i, j, 1))
+    hˡᵃ = convert(FT, getvalue(h.slab_depth, i, j, 1, grid))
     return M / (convert(FT, h.liquid_density) * hˡᵃ)
 end
 
 @inline function liquid_fraction(i, j, grid, h, M)
     ϑˡ = augmented_liquid_fraction(i, j, grid, h, M)
-    ν  = stateindex(h.porosity, i, j, 1)
+    ν  = getvalue(h.porosity, i, j, 1, grid)
     return min(ϑˡ, convert(typeof(ϑˡ), ν))
 end
 
 @inline function liquid_saturation(i, j, grid, h, θˡ)
     FT  = typeof(θˡ)
-    ν   = convert(FT, stateindex(h.porosity, i, j, 1))
-    θʳ  = convert(FT, stateindex(h.residual_liquid_fraction, i, j, 1))
+    ν   = convert(FT, getvalue(h.porosity, i, j, 1, grid))
+    θʳ  = convert(FT, getvalue(h.residual_liquid_fraction, i, j, 1, grid))
     Δ   = ν - θʳ
     return clamp((θˡ - θʳ) / Δ, 0, 1)
 end
 
 @inline function saturated_water_storage(i, j, grid, h, M)
     FT  = typeof(M)
-    ν   = convert(FT, stateindex(h.porosity, i, j, 1))
-    hˡᵃ = convert(FT, stateindex(h.slab_depth, i, j, 1))
+    ν   = convert(FT, getvalue(h.porosity, i, j, 1, grid))
+    hˡᵃ = convert(FT, getvalue(h.slab_depth, i, j, 1, grid))
     return convert(FT, h.liquid_density) * ν * hˡᵃ
 end
 
 @inline function diagnostic_pressure_head(i, j, grid, h, M, θˡ, 𝒮)
     FT  = typeof(M)
     ρˡ  = convert(FT, h.liquid_density)
-    hˡᵃ = convert(FT, stateindex(h.slab_depth, i, j, 1))
-    hˢˢ = convert(FT, stateindex(h.storage_height, i, j, 1))
+    hˡᵃ = convert(FT, getvalue(h.slab_depth, i, j, 1, grid))
+    hˢˢ = convert(FT, getvalue(h.storage_height, i, j, 1, grid))
     Mˡᵃ⁺ = saturated_water_storage(i, j, grid, h, M)
     # Unsaturated branch: Π = Π_m(𝒮). Saturated branch: Π = (M − M⁺) hˢˢ/(ρˡ hˡᵃ).
     return ifelse(M < Mˡᵃ⁺,
@@ -213,7 +213,7 @@ saturation(h::VariablySaturatedHydrology, land) = land.saturation
         Mij = M[i, j, 1]
         Jvij = Jv[i, j, 1]
         Plij = Pl[i, j, 1]
-        Πᵈ   = stateindex(deep_pressure_head, i, j, 1, grid, Time(time), (Center, Center, Center))
+        Πᵈ   = getvalue(deep_pressure_head, i, j, 1, grid, Time(time))
         Tij  = T[i, j, 1]
     end
 

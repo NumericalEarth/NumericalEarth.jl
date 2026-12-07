@@ -144,8 +144,8 @@ end
 
 @inline function surface_vapor_diffusivity(i, j, k, grid, saturation, porosity, residual, vapor)
     FT = eltype(grid)
-    ν = convert(FT, stateindex(porosity, i, j, 1))
-    θʳ = convert(FT, stateindex(residual, i, j, 1))
+    ν = convert(FT, getvalue(porosity, i, j, 1, grid))
+    θʳ = convert(FT, getvalue(residual, i, j, 1, grid))
     θˡ = θʳ + saturation[i, j, 1] * (ν - θʳ)
     return effective_vapor_diffusivity(vapor, ν, θˡ)
 end

@@ -199,7 +199,7 @@ end
         # T_new = 280 + (−(−10)/2 + (260 − 280)/1)·1 = 280 + 5 − 20 = 265.
         @test isapprox(CUDA.@allowscalar(land.temperature[1, 1, 1]), 265; atol=1e-12)
 
-        # Time-dependent prescribed deep temperature (stateindex path).
+        # Time-dependent prescribed deep temperature (space-time function path).
         deep_by_time = (λ, φ, z, t) -> t > 0 ? 265 : 260
         energy_time = ForceRestoreEnergy(eltype(grid);
                                         dry_heat_capacity = 2,

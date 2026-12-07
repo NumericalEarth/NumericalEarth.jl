@@ -121,8 +121,8 @@ absorption coefficients of the two colors. The first color is red and is absorbe
 `first_decay_scale` of the surface; the second is blue-green and its absorption coefficient ``κ₂``
 follows the water's `chlorophyll` through [`absorption_coefficient`](@ref).
 
-`chlorophyll` is anything `stateindex` resolves: a number for globally uniform optics, a surface
-`Field` or array for a fixed spatial pattern, a function of `(λ, φ, z, t)`, or a `FieldTimeSeries`,
+`chlorophyll` is anything `Oceananigans.Utils.getvalue` resolves: a number for globally uniform optics, a surface
+`Field` or array for a fixed spatial pattern, a function of `(λ, φ, z, t)`, evaluated at the top cell center, or a `FieldTimeSeries`,
 which is interpolated in time and so carries a seasonal cycle. `Cyclical` time indexing turns a
 twelve-month climatology, such as
 [`SeaWiFSMonthly`](@ref NumericalEarth.DataWrangling.SeaWiFS.SeaWiFSMonthly), into optics
@@ -153,7 +153,7 @@ function TwoColorRadiation(grid;
                            chlorophyll = equivalent_chlorophyll(chlorophyll_optics, 1 / 23))
     FT = eltype(grid)
     surface_flux = Field{Center, Center, Nothing}(grid)
-    chlorophyll = chlorophyll isa Number ? convert(FT, chlorophyll) : chlorophyll
+    chlorophyll = surface_chlorophyll(convert_if_number(FT, chlorophyll), grid)
 
     second_absorption_coefficient = chlorophyll isa Number ?
         absorption_coefficient(chlorophyll_optics, chlorophyll) :
@@ -165,6 +165,13 @@ function TwoColorRadiation(grid;
                              chlorophyll_optics,
                              chlorophyll,
                              surface_flux)
+end
+
+surface_chlorophyll(chlorophyll, grid) = chlorophyll
+
+function surface_chlorophyll(chlorophyll::Function, grid)
+    zᴺ = znode(1, 1, size(grid, 3), grid, Center(), Center(), Center())
+    return space_time_function((λ, φ, z, t) -> chlorophyll(λ, φ, zᴺ, t))
 end
 
 function Base.show(io::IO, R::TwoColorRadiation)
@@ -197,7 +204,7 @@ end
 
 @kernel function _compute_absorption_coefficient!(κ₂, grid, chlorophyll, optics, time)
     i, j = @index(Global, NTuple)
-    C = state2dindex(chlorophyll, i, j, grid, time)
+    C = getvalue(chlorophyll, i, j, 1, grid, time)
     @inbounds κ₂[i, j, 1] = absorption_coefficient(optics, C)
 end
 
@@ -216,8 +223,8 @@ end
 ##### The penetrating shortwave as the turbulence closures see it
 #####
 
-@inline function two_color_parameters(i, j, R::TwoColorRadiation)
-    κ₂ = state2dindex(R.second_absorption_coefficient, i, j)
+@inline function two_color_parameters(i, j, grid, R::TwoColorRadiation)
+    κ₂ = getvalue(R.second_absorption_coefficient, i, j, 1, grid)
     return R.first_color_fraction, R.first_absorption_coefficient, κ₂
 end
 
@@ -225,17 +232,17 @@ end
 @inline Forcings.surface_radiative_flux(i, j, grid, R::TwoColorRadiation) = - @inbounds R.surface_flux[i, j, 1]
 
 @inline function Forcings.transmitted_fraction(i, j, grid, R::TwoColorRadiation, d)
-    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, R)
+    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, grid, R)
     return ϵ₁ * exp(-κ₁ * d) + (1 - ϵ₁) * exp(-κ₂ * d)
 end
 
 @inline function Forcings.transmitted_fraction_derivative(i, j, grid, R::TwoColorRadiation, d)
-    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, R)
+    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, grid, R)
     return - ϵ₁ * κ₁ * exp(-κ₁ * d) - (1 - ϵ₁) * κ₂ * exp(-κ₂ * d)
 end
 
 @inline function Forcings.transmitted_thickness(i, j, grid, R::TwoColorRadiation, h)
-    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, R)
+    ϵ₁, κ₁, κ₂ = two_color_parameters(i, j, grid, R)
     return - ϵ₁ * expm1(-κ₁ * h) / κ₁ - (1 - ϵ₁) * expm1(-κ₂ * h) / κ₂
 end
 

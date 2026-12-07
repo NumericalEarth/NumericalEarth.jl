@@ -240,20 +240,20 @@ end
 # Localize the flux closure to cell (i, j) before the index-free MOST iteration:
 # `Field`-valued roughness lengths and displacement collapse to the cell's values,
 # `Number`s and formulations pass through.
-@inline local_flux_formulation(flux_formulation, i, j) = flux_formulation
+@inline local_flux_formulation(flux_formulation, i, j, grid) = flux_formulation
 
-@inline function local_flux_formulation(fluxes::SimilarityTheoryFluxes, i, j)
+@inline function local_flux_formulation(fluxes::SimilarityTheoryFluxes, i, j, grid)
     ℓ = fluxes.roughness_lengths
-    roughness_lengths = SimilarityScales(state2dindex(ℓ.momentum, i, j),
-                                         state2dindex(ℓ.temperature, i, j),
-                                         state2dindex(ℓ.water_vapor, i, j))
+    roughness_lengths = SimilarityScales(getvalue(ℓ.momentum, i, j, 1, grid),
+                                         getvalue(ℓ.temperature, i, j, 1, grid),
+                                         getvalue(ℓ.water_vapor, i, j, 1, grid))
 
     return SimilarityTheoryFluxes(fluxes.von_karman_constant,
                                   fluxes.turbulent_prandtl_number,
                                   fluxes.subgrid_velocities,
                                   fluxes.stability_functions,
                                   roughness_lengths,
-                                  state2dindex(fluxes.zero_plane_displacement, i, j),
+                                  getvalue(fluxes.zero_plane_displacement, i, j, 1, grid),
                                   fluxes.similarity_form,
                                   fluxes.solver_stop_criteria)
 end

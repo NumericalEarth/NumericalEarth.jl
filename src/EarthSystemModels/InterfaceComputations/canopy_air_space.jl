@@ -288,7 +288,7 @@ set!(leaf_albedo, (λ, φ) -> ifelse(λ < 11, 0.12, 0.35))
 
 surface = CanopyInterface(Float64; soil_humidity, leaf_albedo)
 
-local_interface_formulation(surface, 2, 1).leaf_albedo
+local_interface_formulation(surface, 2, 1, grid).leaf_albedo
 
 # output
 0.35
@@ -349,24 +349,24 @@ end
 #####
 
 # Collapse `Field`-valued slots to cell (i, j) before the index-free canopy solve;
-# `state2dindex` returns a `Number` slot unchanged.
-@inline local_interface_formulation(formulation, i, j) = formulation
+# `getvalue` returns a `Number` slot unchanged.
+@inline local_interface_formulation(formulation, i, j, grid) = formulation
 
-@inline local_interface_formulation(F::SoilConductiveFlux, i, j) =
-    SoilConductiveFlux(state2dindex(F.conductivity, i, j), state2dindex(F.thickness, i, j))
+@inline local_interface_formulation(F::SoilConductiveFlux, i, j, grid) =
+    SoilConductiveFlux(getvalue(F.conductivity, i, j, 1, grid), getvalue(F.thickness, i, j, 1, grid))
 
-@inline local_interface_formulation(r::GroundSurfaceResistance, i, j) =
-    GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j))
+@inline local_interface_formulation(r::GroundSurfaceResistance, i, j, grid) =
+    GroundSurfaceResistance(getvalue(r.transfer_coefficient, i, j, 1, grid))
 
-@inline local_interface_formulation(c::CanopyInterface, i, j) =
-    CanopyInterface(c.soil_humidity, c.canopy_humidity, local_interface_formulation(c.ground_heat_flux, i, j),
-                        state2dindex(c.leaf_albedo, i, j),
-                        state2dindex(c.ground_albedo, i, j),
-                        state2dindex(c.maximum_canopy_emissivity, i, j),
-                        state2dindex(c.ground_emissivity, i, j),
+@inline local_interface_formulation(c::CanopyInterface, i, j, grid) =
+    CanopyInterface(c.soil_humidity, c.canopy_humidity, local_interface_formulation(c.ground_heat_flux, i, j, grid),
+                        getvalue(c.leaf_albedo, i, j, 1, grid),
+                        getvalue(c.ground_albedo, i, j, 1, grid),
+                        getvalue(c.maximum_canopy_emissivity, i, j, 1, grid),
+                        getvalue(c.ground_emissivity, i, j, 1, grid),
                         c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
                         c.undercanopy_transfer_velocity, c.wet_soil_resistance,
-                        local_interface_formulation(c.ground_surface_resistance, i, j),
+                        local_interface_formulation(c.ground_surface_resistance, i, j, grid),
                         c.inner_iterations)
 
 Base.summary(::CanopyInterface) = "CanopyInterface"

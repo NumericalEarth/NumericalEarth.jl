@@ -65,7 +65,7 @@ land_state_accessors(q::CanopyConductanceHumidity) = land_state_accessors(q.mois
 # conductance and shades the absorbed PAR.
 @inline canopy_leaf_area_index(q::CanopyConductanceHumidity) = q.leaf_area_index
 @inline interface_vegetation_state(i, j, grid, ::CanopyConductanceHumidity, vegetation, time_interpolator) =
-    (leaf_area_index = convert(eltype(grid), stateindex(vegetation, i, j, 1, time_interpolator)),)
+    (leaf_area_index = convert(eltype(grid), getvalue(vegetation, i, j, 1, grid, time_interpolator)),)
 
 # Bulk canopy (stomatal) mass conductance `gᶜⁿᵖʸ = λˡᵉᵃᶠ · gₛ · Mᵈ` (kg m⁻² s⁻¹) and the leaf
 # saturation humidity `qᵛ⁺(Tˡᵉᵃᶠ)`; `qᵃ` is the humidity of the air the leaf exchanges with.

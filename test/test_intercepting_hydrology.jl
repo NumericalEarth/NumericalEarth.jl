@@ -189,15 +189,16 @@ end
     end
 end
 
-@testset "Field- and FieldTimeSeries-valued λˡᵉᵃᶠ cap the store at c λˡᵉᵃᶠ" begin
+@testset "Field-, FieldTimeSeries- and function-valued λˡᵉᵃᶠ cap the store at c λˡᵉᵃᶠ" begin
     for arch in test_architectures
         grid = column_grid(arch)
         lai_field = set!(CenterField(grid), 2.0)
         lai_series = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0, 100.0])
         set!(lai_series[1], 1.0)
         set!(lai_series[2], 3.0)
+        lai_function = (λ, φ, z, t) -> 1 + t / 50
         # The FieldTimeSeries λˡᵉᵃᶠ is interpolated to λˡᵉᵃᶠ(t = 50) = 2 and runs on CPU only
-        for (lai, Δt) in ((lai_field, 600.0), (lai_series, 50.0))
+        for (lai, Δt) in ((lai_field, 600.0), (lai_series, 50.0), (lai_function, 50.0))
             lai isa FieldTimeSeries && !(arch isa CPU) && continue
             land = intercepting_land(grid; leaf_area_index = lai, capacity_per_leaf_area = 0.1)
             set!(land; T = 295, M = 300, canopy_water_storage = 1.0)

@@ -66,10 +66,10 @@ using Oceananigans.Operators: Δxᶜᶜᶜ, Δyᶜᶜᶜ
 using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series, Clamp
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!, clock_convert, kernel_time_type
 using Oceananigans.Units: Time, days, kilometers
-using Oceananigans.Utils: launch!, prettysummary, prettytime, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: launch!, prettysummary, prettytime, getvalue, SIGNATURES, TYPEDSIGNATURES
 using Base: ForwardOrdering
 
-using ..DataWrangling: DataWrangling, stateindex, building_morphometry
+using ..DataWrangling: DataWrangling, space_time_function, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  CanopyInterface, EnergyBalanceTemperature,
