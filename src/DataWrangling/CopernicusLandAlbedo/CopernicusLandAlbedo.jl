@@ -3,18 +3,19 @@ module CopernicusLandAlbedo
 export CopernicusAlbedo, CopernicusAlbedoClimatology, build_monthly_climatology!
 
 using Dates: Dates, DateTime, Day, Month, year, month, daysinmonth
-using NumericalEarth: SIGNATURES, TYPEDSIGNATURES
 using Downloads: Downloads
 using NCDatasets: NCDataset, defVar, nomissing
 
 using Oceananigans: Oceananigans, Center
 using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
-using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, BoundingBox,
-                                    metadata_path, default_download_directory,
-                                    native_convention_longitude, native_cell_range, write_atomically, unzip,
-                                    group_by_calendar_month, is_zip,
-                                    default_cds_client, cds_retrieve, retrieve_with_retries
+using ..DataWrangling: DataWrangling, Metadata, Metadatum, BoundingBox,
+                       metadata_path, default_download_directory,
+                       native_convention_longitude, native_cell_range, write_atomically, unzip,
+                       group_by_calendar_month, is_zip,
+                       default_cds_client, cds_retrieve, retrieve_with_retries
+                       
 
 download_CopernicusLandAlbedo_cache::String = ""
 function __init__()

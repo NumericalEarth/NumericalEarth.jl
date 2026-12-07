@@ -30,7 +30,7 @@ dataset_name(::GLORYSStatic) = "GLORYSStatic"
 dataset_name(::GLORYSDaily) = "GLORYSDaily"
 dataset_name(::GLORYSMonthly) = "GLORYSMonthly"
 
-Base.size(::GLORYSDataset, variable) = (4320, 2040, 50)
+Base.size(::GLORYSDataset, variable) = (4320, 2041, 50)
 
 DataWrangling.all_dates(::GLORYSStatic, var) = [nothing]
 DataWrangling.all_dates(::GLORYSDaily, var) = range(DateTime("1993-01-01"), stop=DateTime("2021-06-30"), step=Day(1))
@@ -38,13 +38,11 @@ DataWrangling.all_dates(::GLORYSMonthly, var) = range(DateTime("1993-01-01"), st
 
 # `P1D-m` is a one-day mean, and Copernicus Marine stamps the start of an averaging period rather
 # than its center: its monthly means for July 2010 carry 2010-07-01.
-DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily}) =
-    (metadatum.dates, metadatum.dates + Day(1))
-
+DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily})   = (metadatum.dates, metadatum.dates + Day(1))
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSMonthly}) = DataWrangling.calendar_month_window(metadatum)
 
-copernicusmarine_dataset_id(::GLORYSStatic) = "cmems_mod_glo_phy_my_0.083deg_static"
-copernicusmarine_dataset_id(::GLORYSDaily) = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
+copernicusmarine_dataset_id(::GLORYSStatic)  = "cmems_mod_glo_phy_my_0.083deg_static"
+copernicusmarine_dataset_id(::GLORYSDaily)   = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
 copernicusmarine_dataset_id(::GLORYSMonthly) = "cmems_mod_glo_phy_my_0.083deg_P1M-m"
 
 struct CMEMSHourlyAnalysis <: GLORYSDataset end
@@ -53,7 +51,7 @@ copernicusmarine_dataset_id(::CMEMSHourlyAnalysis) = "cmems_mod_glo_phy_anfc_0.0
 const GLORYSMetadata{D} = Metadata{<:GLORYSDataset, D}
 const GLORYSMetadatum = Metadatum{<:GLORYSDataset}
 
-Base.size(::GLORYSMetadatum) = (4320, 2040, 50, 1)
+Base.size(::GLORYSMetadatum) = (4320, 2041, 50, 1)
 
 DataWrangling.reversed_vertical_axis(::GLORYSDataset) = true
 
@@ -124,7 +122,7 @@ function DataWrangling.metadata_filename(dataset::GLORYSDataset, name, date, reg
 end
 
 DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) =
-    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted.jld2")
+    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centred.jld2")
 
 const GLORYS_surface_variables = (:free_surface, :sea_ice_thickness, :sea_ice_concentration,
                                    :sea_ice_u_velocity, :sea_ice_v_velocity)
@@ -136,21 +134,26 @@ end
 
 DataWrangling.is_three_dimensional(metadata::GLORYSMetadata) = metadata.name ∉ GLORYS_surface_variables
 
-DataWrangling.longitude_interfaces(::GLORYSMetadata) = (-180, 180)
-DataWrangling.latitude_interfaces(::GLORYSMetadata) = (-80, 90)
+# Cells centred on GLORYS's points, -180 + n/12 °E and -80 + n/12 °N; the northernmost row is cut at the pole.
+DataWrangling.longitude_interfaces(::GLORYSMetadata) = (-180 - 1/24, 180 - 1/24)
+DataWrangling.latitude_interfaces(::GLORYSMetadata) = vcat(range(-80 - 1/24, step=1/12, length=2041), 90)
 
 function DataWrangling.z_interfaces(metadata::GLORYSMetadata)
     metadata.name ∈ GLORYS_surface_variables && return (-1.0, 0.0)
     paths = metadata_path(metadata)
     path = paths isa AbstractVector ? first(paths) : paths
     ds = Dataset(path)
-    zc = - reverse(ds["depth"][:])
+    depth = Float64.(ds["depth"][:])
     close(ds)
-    dz = zc[2] - zc[1]
-    zf = (zc[1:end-1] .+ zc[2:end]) / 2
-    push!(zf, 0)
-    pushfirst!(zf, zf[1] - dz)
-    return zf
+
+    # Each interface is the mirror of the one above about the level between them,
+    # so that cell centres are at GLORYS's depths. `top` is the surface unless the file is restricted in depth.
+    top = first(depth) < 1 ? 0.0 : (3depth[1] - depth[2]) / 2
+    interfaces = accumulate((above, level) -> 2level - above, depth; init=top)
+    pushfirst!(interfaces, top)
+    all(>(0), diff(interfaces)) || error("GLORYS's depths $depth give non-increasing interfaces")
+
+    return -reverse(interfaces)
 end
 
 end # module GLORYS
