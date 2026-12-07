@@ -9,6 +9,7 @@ export validate_dataset_coverage, metadata_filename
 export BoundingBox, Column, Linear, Nearest
 export WOAClimatology, WOAAnnual, WOAMonthly
 export AVISOMetadata, AVISODaily, AVISOMonthly, AVISOMetadatum
+export TOPAZDaily, TOPAZMonthly, ECOSMOMonthly
 export metadata_time_step, metadata_epoch
 export supported_datasets
 export LinearlyTaperedPolarMask
@@ -469,6 +470,7 @@ include("ETOPO/ETOPO.jl")
 include("ECCO/ECCO.jl")
 include("GLORYS/GLORYS.jl")
 include("AVISO/AVISO.jl")
+include("TOPAZ/TOPAZ.jl")
 include("ERA5/ERA5.jl")
 include("SeaWiFS/SeaWiFS.jl")
 include("EN4/EN4.jl")
@@ -495,6 +497,7 @@ using .ETOPO
 using .ECCO
 using .GLORYS
 using .AVISO
+using .TOPAZ
 using .ERA5
 using .SeaWiFS
 using .EN4
