@@ -37,6 +37,7 @@ using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 
 using NumericalEarth.Bathymetry: regrid_bathymetry, ORCAGrid
 using NumericalEarth.DataWrangling.SeaWiFS: SeaWiFSMonthly
+using Oceananigans.OutputReaders: Cyclical
 using NumericalEarth.DataWrangling: Metadatum, Metadata, DatasetRestoring,
                                     SurfaceFluxRestoring,
                                     EN4Monthly, ECCO4Monthly
