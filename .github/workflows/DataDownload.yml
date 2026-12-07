@@ -93,7 +93,8 @@ jobs:
                      test_glofas_downloading
                      test_geus_downloading
                      test_openlandmap_downloading
-                     test_soilgrids_downloading)
+                     test_soilgrids_downloading
+                     test_aq1_downloading)
           # ASTER GED and BedMachine need NASA Earthdata credentials
           if [[ -n "${EARTHDATA_USERNAME}" ]]; then
             TEST_ARGS+=(test_asterged_downloading test_bedmachine_downloading)
