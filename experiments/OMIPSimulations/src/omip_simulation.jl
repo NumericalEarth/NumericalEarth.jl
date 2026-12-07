@@ -2013,12 +2013,7 @@ Return the `TwoColorRadiation` the ocean is forced with. `chlorophyll` is `:seaw
 monthly climatology, cycled every `chlorophyll_period`, or anything `TwoColorRadiation` accepts
 directly — a number for globally uniform optics, a surface `Field`, or a `FieldTimeSeries`.
 
-The SeaWiFS months are taken from 2000, a leap year, so left to itself the series would repeat every
-366 days (its averaging windows span the whole of 2000). The repeat-year JRA55 forcing and the WOA
-climatology both repeat every 365 days, so a 366-day chlorophyll cycle falls one day further behind
-the forcing every model year: after 90 years the bloom season arrives three months late. The cycle
-is therefore set explicitly. With interannual forcing on the real calendar, 365.2425days keeps it
-in step with the calendar instead.
+The SeaWiFS months are taken from 2000, a leap year, we keep it in step with a standard calendar by setting 365.2425days
 
 `:none` returns `nothing`, which routes the whole shortwave into the surface heat flux instead of the
 interior: `shortwave_radiative_forcing` falls back to returning the flux to the boundary condition
