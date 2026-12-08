@@ -37,7 +37,7 @@ using Oceananigans.AbstractOperations: Average
 using Oceananigans.BoundaryConditions: fill_halo_regions!, FieldBoundaryConditions
 using Oceananigans.DistributedComputations: DistributedComputations, @root, all_reduce
 using Oceananigans.Grids: AbstractGrid, Center, Face, Flat, Bounded,
-                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnodes, φnodes,
+                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnode, φnode,
                           topology, x_domain, y_domain, z_domain
 using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, regrid!, set!
 using Oceananigans.Grids: node, _node

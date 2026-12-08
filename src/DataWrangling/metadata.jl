@@ -55,10 +55,9 @@ function BoundingBox(grid::OrthogonalSphericalShellGrid;
                      j = 1:size(grid, 2)+1)
     
     δλ, δφ = axis_padding(padding)
-    λ = λnodes(grid, Face(), Face(), Center())
-    φ = φnodes(grid, Face(), Face(), Center())
-    λ = on_architecture(CPU(), λ)[i, j]
-    φ = on_architecture(CPU(), φ)[i, j]
+    cpu_grid = on_architecture(CPU(), grid)
+    λ = [λnode(i′, j′, 1, cpu_grid, Face(), Face(), Center()) for i′ in i, j′ in j]
+    φ = [φnode(i′, j′, 1, cpu_grid, Face(), Face(), Center()) for i′ in i, j′ in j]
     φ₁, φ₂ = extrema(φ)
 
     edge(a) = vcat(a[:, 1], a[end, 2:end], a[end-1:-1:1, end], a[1, end-1:-1:1])
