@@ -74,7 +74,7 @@ using Breeze.AtmosphereModels: prognostic_field_names, continuity_density
     (ξnode(i, j, k, grid, ℓx, ℓy, ℓz), ηnode(i, j, k, grid, ℓx, ℓy, ℓz), rnode(i, j, k, grid, ℓx, ℓy, ℓz))
 
 # The height of a terrain-following grid's lowest face.
-NumericalEarth.Grids.surface_elevation(grid::TerrainFollowingGrid) =
+NumericalEarth.DataWrangling.surface_elevation(grid::TerrainFollowingGrid) =
     KernelFunctionOperation{Center, Center, Nothing}(znode, grid, Center(), Center(), Face()) |> Field
 
 #####
@@ -96,10 +96,10 @@ state_exchanger(::LiveParentAtmosphere, pˢᵗ, constants; kw...) = nothing
 default_parent_condensates(::LiveParentAtmosphere) = nothing
 resident_time_indices(::LiveParentAtmosphere) = nothing
 
-NumericalEarth.Grids.surface_elevation(parent::LiveParentAtmosphere) =
+NumericalEarth.DataWrangling.surface_elevation(parent::LiveParentAtmosphere) =
     surface_elevation(first(Oceananigans.fields(parent)).grid)
 
-NumericalEarth.Grids.surface_elevation(coupled_model::EarthSystemModel) =
+NumericalEarth.DataWrangling.surface_elevation(coupled_model::EarthSystemModel) =
     surface_elevation(component_model(coupled_model.atmosphere))
 
 # A live parent covers the child, so the child starts from it; a prescribed parent's child is
