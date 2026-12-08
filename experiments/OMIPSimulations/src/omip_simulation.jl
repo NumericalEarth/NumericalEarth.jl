@@ -2007,11 +2007,13 @@ config_Δz_top(::Val{:test})          = 1.5
 
 
 """
-    omip_radiative_forcing(grid, chlorophyll, restoring_dir)
+    omip_radiative_forcing(grid, chlorophyll, restoring_dir; chlorophyll_period = 365days)
 
 Return the `TwoColorRadiation` the ocean is forced with. `chlorophyll` is `:seawifs` for the SeaWiFS
-monthly climatology, cycled every year, or anything `TwoColorRadiation` accepts directly — a number for
-globally uniform optics, a surface `Field`, or a `FieldTimeSeries`.
+monthly climatology, cycled every `chlorophyll_period`, or anything `TwoColorRadiation` accepts
+directly — a number for globally uniform optics, a surface `Field`, or a `FieldTimeSeries`.
+
+The SeaWiFS months are taken from 2000, a leap year, we keep it in step with a standard calendar by setting 365.2425days
 
 `:none` returns `nothing`, which routes the whole shortwave into the surface heat flux instead of the
 interior: `shortwave_radiative_forcing` falls back to returning the flux to the boundary condition
@@ -2019,13 +2021,13 @@ rather than stashing it for a penetrating scheme. The vertical closure's surface
 built from the tracer boundary conditions, so this is also the only setting under which it sees the
 shortwave at all.
 """
-function omip_radiative_forcing(grid, chlorophyll, restoring_dir)
+function omip_radiative_forcing(grid, chlorophyll, restoring_dir; chlorophyll_period = 365days)
     chlorophyll === :none && return nothing
 
     if chlorophyll === :seawifs
         dates = (DateTime(2000, 1, 1), DateTime(2000, 12, 1))
         metadata = Metadata(:chlorophyll; dataset = SeaWiFSMonthly(), dates, dir = restoring_dir)
-        chlorophyll = FieldTimeSeries(metadata, grid)
+        chlorophyll = FieldTimeSeries(metadata, grid; time_indexing = Cyclical(chlorophyll_period))
     end
 
     return TwoColorRadiation(grid; chlorophyll)
