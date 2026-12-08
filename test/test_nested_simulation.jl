@@ -1,7 +1,7 @@
 include("runtests_setup.jl")
 
 using NumericalEarth
-using NumericalEarth.NestedModels: parent_boundary_conditions, nested_atmosphere_model, interpolate_from_parent!, interpolation_node, Interpolated, blend_parent_terrain
+using NumericalEarth.NestedModels: parent_boundary_conditions, nested_atmosphere_model, interpolate_from_parent!, interpolation_node, Interpolated, blend_parent_terrain!
 using NumericalEarth.DataWrangling: BoundingBox
 using NumericalEarth.EarthSystemModels: component_model
 using Oceananigans
