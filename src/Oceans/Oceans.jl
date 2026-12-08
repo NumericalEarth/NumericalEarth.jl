@@ -1,7 +1,7 @@
 module Oceans
 
 export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
-       TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
+       parent_tracer_series, TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
 
 using Adapt: Adapt, adapt
 using KernelAbstractions: @kernel, @index
@@ -83,6 +83,7 @@ include("ocean_boundary_relaxation.jl")
 include("ocean_boundary_bathymetry.jl")
 include("ocean_boundary_exchanger.jl")
 include("nested_ocean_model.jl")
+include("parent_tracer_series.jl")
 
 forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(nm.child)
 
