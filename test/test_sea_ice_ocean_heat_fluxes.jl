@@ -10,7 +10,17 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces
 
-using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature
+using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
+using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: ConstantField
+using Oceananigans.Utils: launch!
+using KernelAbstractions: @kernel, @index
+
+@kernel function _compute_friction_velocity!(u★, friction_velocity, grid, τₛ, clock, fields, ρᵒᶜ)
+    i, j = @index(Global, NTuple)
+    @inbounds u★[i, j, 1] = get_friction_velocity(friction_velocity, i, j, 1, grid, τₛ, clock, fields, ρᵒᶜ)
+end
 
 @testset "Ocean-sea ice heat flux formulations" begin
 
@@ -176,6 +186,49 @@ using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature
             @test Sb ≤ Sᵒᶜ
             @test Tb ≈ melting_temperature(liquidus, Sb)
         end
+    end
+
+    @testset "Interface heat flux excludes conduction through the ice" begin
+        liquidus = LinearLiquidus(Float64)
+        ocean_properties = (reference_density = 1025.0, heat_capacity = 3991.0)
+        ρᵒᶜ = ocean_properties.reference_density
+        cᵒᶜ = ocean_properties.heat_capacity
+        αₕ = 0.0095
+        αₛ = αₕ / 35
+        u★ = 0.002
+        ℰ  = 334e3
+        k  = 2.0
+        hˢⁱ = 1.0
+        ℵ  = 0.8
+        Tˢⁱ = -15.0
+
+        ocean_state = (; T = -1.0, S = 34.0)
+        ice_state = (; S = 5.0, h = hˢⁱ, hc = 0.1, ℵ, T = Tˢⁱ)
+
+        bare = ThreeEquationHeatFlux()
+        conducting = ThreeEquationHeatFlux(ConductiveFlux(conductivity=k), ConstantField(Tˢⁱ), αₕ, αₛ, u★)
+
+        for (flux, kᵢ) in ((bare, 0.0), (conducting, k))
+            Q, T★, S★, q★ = compute_interface_heat_flux(flux, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
+            T★′, S★′, q = solve_interface_conditions(flux, ocean_state.T, ocean_state.S, ice_state,
+                                                     αₕ, αₛ, u★, ℰ, ρᵒᶜ, cᵒᶜ, liquidus)
+
+            Fᵒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (ocean_state.T - T★)
+            Fᶜ = kᵢ * (Tˢⁱ - T★) / hˢⁱ
+
+            @test T★ ≈ T★′
+            @test S★ ≈ S★′
+            @test Q ≈ Fᵒ * ℵ
+            @test ℰ * q ≈ Fᵒ + Fᶜ
+        end
+
+        Q_bare, T★_bare, = compute_interface_heat_flux(bare, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
+        Q_cond, T★_cond, = compute_interface_heat_flux(conducting, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
+        # (trailing comma intentionally discards the remaining Sb, q return values)
+
+        # Cold ice draws the interface colder, so the ocean loses more heat, not less
+        @test T★_cond < T★_bare
+        @test Q_cond > Q_bare > 0
     end
 end
 
@@ -463,9 +516,10 @@ end
         end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(),
-                                        ThreeEquationHeatFlux()]
+                                        ThreeEquationHeatFlux(),
+                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity())]
 
-            @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
+            @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
                                                  radiation,
                                                  sea_ice_ocean_heat_flux)
@@ -476,5 +530,49 @@ end
                 end
             end
         end
+    end
+end
+
+@testset "Momentum-based friction velocity uses the ice-ocean velocity difference" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing MomentumBasedFrictionVelocity on $A"
+
+        grid = RectilinearGrid(arch, size = (4, 4), extent = (1, 1), topology = (Periodic, Periodic, Flat))
+
+        uᵒ = XFaceField(grid)
+        vᵒ = YFaceField(grid)
+        uⁱ = XFaceField(grid)
+        vⁱ = YFaceField(grid)
+
+        ρₑ  = 1026.0
+        Cᴰ  = 5.5e-3
+        ρᵒᶜ = 1026.0
+        τₛ  = SemiImplicitStress(uₑ = uᵒ, vₑ = vᵒ, ρₑ = ρₑ, Cᴰ = Cᴰ)
+
+        fields = (; u = uⁱ, v = vⁱ)
+        clock  = Clock{Float64}(time = 0)
+        u★     = CenterField(grid)
+
+        function friction_velocity(uᵒ₀, uⁱ₀)
+            set!(uᵒ, uᵒ₀)
+            set!(uⁱ, uⁱ₀)
+            fill_halo_regions!((uᵒ, vᵒ, uⁱ, vⁱ))
+            launch!(arch, grid, :xy, _compute_friction_velocity!,
+                    u★, MomentumBasedFrictionVelocity(), grid, τₛ, clock, fields, ρᵒᶜ)
+            return Array(interior(u★))
+        end
+
+        Δu = 0.1
+        expected = sqrt(ρₑ * Cᴰ / ρᵒᶜ) * Δu
+
+        # Stationary ice under a moving ocean
+        @test all(friction_velocity(Δu, 0) .≈ expected)
+
+        # Ice drifting with the ocean: no shear, no friction velocity
+        @test all(friction_velocity(Δu, Δu) .== 0)
+
+        # Only the velocity difference matters
+        @test all(friction_velocity(0.3, 0.3 - Δu) .≈ expected)
     end
 end

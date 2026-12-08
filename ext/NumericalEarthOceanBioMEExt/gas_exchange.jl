@@ -1,30 +1,26 @@
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
-using Oceananigans.Fields: ZeroField
 
-using OceanBioME: CarbonDioxideGasExchangeBoundaryCondition,
-                  OxygenGasExchangeBoundaryCondition
-
-using OceanBioME.Models.GasExchangeModel: PartiallySolubleGas, OxygenSolubility, GarciaGordonOxygenSaturation,
-                                          CarbonDioxideAirConcentration, MolPerKgPerAtmToMMolPerCubicMPerMicroAtm, ATM
+using OceanBioME: CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, DiscreteBiogeochemistry
 using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry, FF
+using OceanBioME.Models.GasExchangeModel: GarciaGordonOxygenSaturation, CarbonDioxideAirConcentration,
+                                          MolPerKgPerAtmToMMolPerCubicMPerMicroAtm, ATM
 
-import NumericalEarth.EarthSystemModels.InterfaceComputations: biogeochemical_interface
-import NumericalEarth.Oceans: update_net_ocean_biogeochemical_fluxes!, biogeochemistry_surface_exchanged_tracers
+using NumericalEarth.EarthSystemModels.InterfaceComputations: biogeochemical_interface
+using NumericalEarth.Oceans: biogeochemistry_surface_exchanged_tracers
 
-biogeochemistry_surface_exchanged_tracers(biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}) =
+NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(::Oxygen) = (:O₂, )
+NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(::AbstractInorganicCarbon{1}) = (:DIC, )
+NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(::AbstractInorganicCarbon{N}) where N = carbon_replicate_names(Val(N))
+NumericalEarth.Oceans.biogeochemistry_surface_exchanged_tracers(biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}) =
     (biogeochemistry_surface_exchanged_tracers(biogeochemistry.underlying_biogeochemistry.nutrients)...,
      biogeochemistry_surface_exchanged_tracers(biogeochemistry.underlying_biogeochemistry.plankton)...,
      biogeochemistry_surface_exchanged_tracers(biogeochemistry.underlying_biogeochemistry.detritus)...,
      biogeochemistry_surface_exchanged_tracers(biogeochemistry.underlying_biogeochemistry.oxygen)...,
      biogeochemistry_surface_exchanged_tracers(biogeochemistry.underlying_biogeochemistry.inorganic_carbon)...)
 
-biogeochemistry_surface_exchanged_tracers(::Oxygen) = (:O₂, )
-biogeochemistry_surface_exchanged_tracers(::AbstractInorganicCarbon{1}) = (:DIC, )
-biogeochemistry_surface_exchanged_tracers(::AbstractInorganicCarbon{N}) where N = carbon_replicate_names(Val(N))
-
 @inline carbon_replicate_names(::Val{N}) where N = ntuple(n -> Symbol(:DIC, n), Val(N))
 
-function biogeochemical_interface(exchanger, ocean, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}; kwargs...)
+function NumericalEarth.EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ocean, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}; kwargs...)
     gas_exchange_state = (wind_speed = Field(sqrt(exchanger.atmosphere.state.u^2 + exchanger.atmosphere.state.v^2)),
                           atmospheric_pressure = Field(exchanger.atmosphere.state.p / ATM))
 
@@ -38,16 +34,16 @@ function biogeochemical_interface(exchanger, ocean, biogeochemistry::DiscreteBio
     )
 end
 
-biogeochemical_interface(exchanger, ocean, ::Oxygen; gas_exchange_state, kwargs...) =
+NumericalEarth.EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ocean, ::Oxygen; gas_exchange_state, kwargs...) =
     (; O₂ = OxygenGasExchangeBoundaryCondition(;
                 wind_speed = gas_exchange_state.wind_speed,
                 air_concentration = GarciaGordonOxygenSaturation(; atmospheric_pressure = gas_exchange_state.atmospheric_pressure),
                 kwargs...).condition.func)
 
-biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{1}; kwargs...) =
+NumericalEarth.EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{1}; kwargs...) =
     (; DIC = carbon_dioxide_exchange(exchanger, :DIC, :Alk; kwargs...))
 
-function biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{N}; kwargs...) where N
+function NumericalEarth.EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ocean, ::AbstractInorganicCarbon{N}; kwargs...) where N
     names = carbon_replicate_names(Val(N))
     exchanges = ntuple(n -> carbon_dioxide_exchange(exchanger, Symbol(:DIC, n), Symbol(:Alk, n); kwargs...), Val(N))
     return NamedTuple{names}(exchanges)
@@ -73,7 +69,7 @@ end
 ##### Applying it
 #####
 
-function update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}, ocean, grid)
+function NumericalEarth.Oceans.update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}, ocean, grid)
     properties = coupled_model.interfaces.properties
 
     compute!(properties.gas_exchange_state.wind_speed)
@@ -81,7 +77,7 @@ function update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry:
 
     exchangers = gas_transfer_parametrisations(biogeochemistry, properties)
 
-    ℵ = coupled_model.sea_ice.model.ice_concentration
+    ℵˢⁱ = coupled_model.sea_ice.model.ice_concentration
 
     required_ocean_tracers = (:T, :S,
                               if_phosphate_available(ocean.model.tracers)...,
@@ -96,7 +92,7 @@ function update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry:
     map(fluxes, exchangers) do flux, exchanger
         launch!(architecture(grid), grid, :xy,
                 compute_gas_exchange!,
-                flux, grid, ocean.model.clock, ℵ, ocean_tracers, exchanger)
+                flux, grid, ocean.model.clock, ℵˢⁱ, ocean_tracers, exchanger)
     end
 
     return nothing
