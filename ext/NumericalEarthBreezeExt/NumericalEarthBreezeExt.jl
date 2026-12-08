@@ -1,15 +1,16 @@
 module NumericalEarthBreezeExt
 
 using Breeze: Breeze
-using DocStringExtensions: TYPEDSIGNATURES
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: architecture
 using Oceananigans.Advection: cell_advection_timescale
+using Oceananigans.Diagnostics: cell_diffusion_timescale
 using Oceananigans.BoundaryConditions: FluxBoundaryCondition, FieldBoundaryConditions
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: launch!, SIGNATURES, TYPEDSIGNATURES
 using NumericalEarth: NumericalEarth
+using NumericalEarth.EarthSystemModels: sea_ice_concentration
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger, computed_fluxes
 
 include("coupled_radiation.jl")

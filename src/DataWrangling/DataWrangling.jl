@@ -17,35 +17,40 @@ export update_restoring_flux!, ConservativeSurfaceFluxRestoringCallback
 export ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels
 export ERA5HourlyLand, ERA5MonthlyLand
 export native_grid
+export CDSAPIClient, CopernicusClimateDataStoreClient
+export fill_gaps!, fill_seasonal_gaps!, gap_fill_provenance, gap_fill_denial
+export class_fractions, valid_area_mean!
+export PressureLevelVerticalDiscretization, PressureLevelGrid, surface_elevation
+export building_morphometry
 
 using Adapt: Adapt
-using DocStringExtensions: TYPEDSIGNATURES
+using Dates: Dates
+using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
-using KernelAbstractions: @kernel, @index
+using KernelAbstractions: KernelAbstractions, @kernel, @index
 using Oceananigans: Oceananigans, pretty_filesize, location
-using Oceananigans.Architectures: AbstractArchitecture, CPU, architecture,
+using Oceananigans.Architectures: AbstractArchitecture, CPU, architecture, device,
                                   on_architecture, child_architecture
 using Oceananigans.AbstractOperations: Average
 using Oceananigans.BoundaryConditions: fill_halo_regions!, FieldBoundaryConditions
 using Oceananigans.DistributedComputations: DistributedComputations, @root, all_reduce
 using Oceananigans.Grids: AbstractGrid, Center, Flat, Bounded,
-                          LatitudeLongitudeGrid, RectilinearGrid, λnodes, φnodes,
+                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnodes, φnodes,
                           topology, x_domain, y_domain, z_domain
-using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, set!
-using Oceananigans.Grids: node
+using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, regrid!, set!
+using Oceananigans.Grids: node, _node
 using Oceananigans.OutputReaders: OnDisk, AbstractInMemoryBackend, Cyclical,
-                                  FieldTimeSeries, FlavorOfFTS, time_indices
+                                  FieldTimeSeries, FlavorOfFTS, time_indices,
+                                  GPUAdaptedFieldTimeSeries, TimeInterpolator
 using Oceananigans.OutputReaders: Linear as LinearTimeIndexing
 using Oceananigans.Utils: launch!, prettytime, prettysummary
-using DocStringExtensions: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES, SIGNATURES
 using NCDatasets: NCDatasets, Dataset
 using Printf: Printf, @sprintf
 using ZipFile: ZipFile
 using Scratch: @get_scratch!
-
-using ..NumericalEarth: NumericalEarth, stateindex
 
 #####
 ##### Downloading utilities
@@ -75,6 +80,25 @@ function download_cache(key)
 end
 
 """
+    $(TYPEDSIGNATURES)
+
+Call `write!(staging_path)` with a staging path unique to this writer in `filepath`'s
+directory, which is created if missing, then rename the staged file into place, so
+`filepath` never appears half-written. A failed `write!` removes its staging file.
+"""
+function write_atomically(write!, filepath)
+    directory = mkpath(dirname(abspath(filepath)))
+    staging_path = tempname(directory; cleanup = false) * splitext(filepath)[2]
+    try
+        write!(staging_path)
+        mv(staging_path, filepath; force = true)
+    finally
+        rm(staging_path; force = true)
+    end
+    return filepath
+end
+
+"""
 $(TYPEDSIGNATURES)
 
 Extract the zip archive `file` into the directory `exdir`, which is created if missing.
@@ -90,6 +114,29 @@ function unzip(file, exdir = dirname(file))
     end
     close(archive)
     return exdir
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Group an iterable of `DateTime`s by `(year, month)`. Returns a `Dict` whose
+keys are `Tuple{Int, Int}` `(year, month)` pairs and whose values are the
+datetimes that fall in that month. The `00:00` instant of a day belongs to
+that day (not the previous one).
+"""
+function group_by_calendar_month(datetimes)
+    keys = unique([(Dates.year(dt), Dates.month(dt)) for dt in datetimes])
+    return Dict(k => filter(dt -> (Dates.year(dt), Dates.month(dt)) == k, datetimes)
+                for k in keys)
+end
+
+const ZIP_MAGIC = UInt8[0x50, 0x4b, 0x03, 0x04]
+
+function is_zip(path)
+    open(path, "r") do io
+        magic = read(io, 4)
+        return length(magic) ≥ 4 && magic == ZIP_MAGIC
+    end
 end
 
 mutable struct DownloadProgress <: Function
@@ -133,7 +180,7 @@ function (d::DownloadProgress)(total, now; filename="")
 end
 
 """
-    netrc_downloader(username, password, machine, dir; verify_ssl = true)
+$(TYPEDSIGNATURES)
 
 Create a downloader that uses a netrc file to authenticate with the given machine.
 Pass `verify_ssl = false` only for hosts serving an untrusted CA certificate, as
@@ -188,17 +235,9 @@ destination and is renamed into place once it has arrived in full, so `path` nev
 Extra keyword arguments are forwarded to `Downloads.download` (`progress`, `downloader`, ...).
 """
 function download_with_retries(url, path; attempts = 3, description = "Download", kw...)
-    dir = dirname(path)
-    mkpath(dir)
-
     for attempt in 1:attempts
         try
-            # Same filesystem as the destination, so the rename is atomic rather than a copy.
-            mktemp(dir) do partial_path, partial_io
-                close(partial_io)
-                Downloads.download(url, partial_path; kw...)
-                mv(partial_path, path; force=true)
-            end
+            write_atomically(partial_path -> Downloads.download(url, partial_path; kw...), path)
             return path
         catch error
             attempt == attempts && rethrow()
@@ -267,7 +306,7 @@ Arguments
 
     within julia. More detailed instructions for obtaining WebDAV credentials are at:
 
-        https://github.com/CliMA/NumericalEarth.jl/blob/main/src/DataWrangling/ECCO/README.md
+        https://github.com/NumericalEarth/NumericalEarth.jl/blob/main/src/DataWrangling/ECCO/README.md
 """
 # `download(::Metadata)` extends `Downloads.download` (the modern stdlib function,
 # not `Base.download` which is a 1.0-era shim). Per-dataset methods are added
@@ -305,7 +344,7 @@ last_date(::AbstractStaticDataset,  args...) = nothing
 """
     AbstractStaticBathymetry <: AbstractStaticDataset
 
-Supertype for static, two-dimensional bathymetry datasets (e.g. ETOPO, GEBCO, IBCSO, IBCAO).
+Supertype for static, two-dimensional bathymetry datasets (e.g. ETOPO, GEBCO, IBCSO, IBCAO, RTopo).
 Adds defaults for the degenerate vertical axis and a variable-agnostic `Base.size`.
 """
 abstract type AbstractStaticBathymetry <: AbstractStaticDataset end
@@ -313,7 +352,22 @@ abstract type AbstractStaticBathymetry <: AbstractStaticDataset end
 z_interfaces(::AbstractStaticBathymetry) = (0, 1)
 Base.size(dataset::AbstractStaticBathymetry, variable) = size(dataset)
 
+"""
+$(TYPEDSIGNATURES)
+
+Return the two-dimensional array of `metadata`'s variable on the dataset's native grid.
+Datasets whose file layout differs from their native grid extend this.
+"""
+function retrieve_bathymetry(metadata)
+    return Dataset(metadata_path(metadata), "r") do dataset
+        dataset[dataset_variable_name(metadata)][:, :]
+    end
+end
+
 # Fundamentals
+include("stateindex.jl")
+include("pressure_level_grid.jl")
+include("building_morphometry.jl")
 include("metadata.jl")
 include("set_region_data.jl")
 include("field_cache.jl")
@@ -322,9 +376,14 @@ include("tiled_regridding.jl")
 include("dataset_backend.jl")
 include("metadata_field_time_series.jl")
 include("inpainting.jl")
+include("donor_pools.jl")
+include("gap_filling.jl")
+include("class_fractions.jl")
+include("time_average.jl")
 include("restoring.jl")
 include("earthdata.jl")
 include("figshare.jl")
+include("cds_clients.jl")
 
 function metadata_time_step end
 function metadata_epoch end
@@ -404,7 +463,6 @@ function default_inpainting(metadata)
     end
 end
 
-include("prescribed_radiation.jl")
 
 # Datasets
 include("ETOPO/ETOPO.jl")
@@ -418,9 +476,11 @@ include("ORCA/ORCA.jl")
 include("WOA/WOA.jl")
 include("JRA55/JRA55.jl")
 include("GloFAS/GloFAS.jl")
+include("GEUS/GEUS.jl")
 include("SoilGrids/SoilGrids.jl")
 include("OpenLandMap/OpenLandMap.jl")
 include("IBCSO/IBCSO.jl")
+include("RTopo/RTopo.jl")
 include("GEBCO/GEBCO.jl")
 include("IBCAO/IBCAO.jl")
 include("CopernicusDEM/CopernicusDEM.jl")
@@ -428,6 +488,7 @@ include("ASTERGED/ASTERGED.jl")
 include("GloBFP3D/GloBFP3D.jl")
 include("GHSL/GHSL.jl")
 include("CopernicusLandAlbedo/CopernicusLandAlbedo.jl")
+include("MODISLand/MODISLand.jl")
 include("WorldCover/WorldCover.jl")
 
 using .ETOPO
@@ -441,8 +502,11 @@ using .ORCA
 using .WOA
 using .JRA55
 using .GloFAS
+using .GEUS
+using .SoilGrids
 using .OpenLandMap
 using .IBCSO
+using .RTopo
 using .GEBCO
 using .IBCAO
 using .CopernicusDEM
@@ -450,6 +514,7 @@ using .ASTERGED
 using .GloBFP3D
 using .GHSL
 using .CopernicusLandAlbedo
+using .MODISLand
 using .WorldCover
 
 function dataset_modules()

@@ -117,3 +117,67 @@ end
         @test typeof(u_bcs.immersed) == typeof(reference_u_bcs.immersed)
     end
 end
+
+@testset "Ocean exchanger state covers the halo columns the flux kernels visit" begin
+    for arch in test_architectures
+        A = typeof(arch)
+
+        @testset "on $A" begin
+            # Bounded, so nothing but the conversion kernel itself can put the ocean temperature in
+            # the exchanger's halo columns (interface_kernel_parameters spans 0:N+1).
+            grid = RectilinearGrid(arch, size = (8, 6, 4), halo = (5, 5, 5),
+                                   x = (0, 80e3), y = (0, 60e3), z = (-100, 0),
+                                   topology = (Bounded, Bounded, Bounded))
+
+            ocean = ocean_simulation(grid; momentum_advection = nothing, tracer_advection = nothing,
+                                     closure = nothing, bottom_drag_coefficient = 0, warn = false)
+            set!(ocean.model, T = 15, S = 35)
+
+            model = OceanOnlyModel(ocean)
+            Oceananigans.TimeSteppers.update_state!(model)
+
+            Nx, Ny, _ = size(grid)
+            Hx, Hy, _ = Oceananigans.Grids.halo_size(grid)
+            T = Array(parent(model.interfaces.exchanger.ocean.state.T))
+            T₀ = T[Hx+1, Hy+1, 1]
+
+            # Halo columns and rows, corners excluded (the ocean's own tracer corners are not filled)
+            edges = vcat(T[Hx, Hy+1:Hy+Ny, 1], T[Hx+Nx+1, Hy+1:Hy+Ny, 1],
+                         T[Hx+1:Hx+Nx, Hy, 1], T[Hx+1:Hx+Nx, Hy+Ny+1, 1])
+
+            @test all(isapprox.(edges, T₀; rtol = 1e-4))
+        end
+    end
+end
+
+@testset "ocean_simulation default Δt on an immersed rectilinear grid" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing ocean_simulation default Δt on an immersed RectilinearGrid on $A..."
+
+        underlying_grid = RectilinearGrid(arch; size = (8, 8, 8), halo = (7, 7, 7), x = (0, 8e3), y = (0, 8e3), z = (-100, 0),
+                                          topology = (Bounded, Bounded, Bounded))
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(-80))
+
+        ocean = ocean_simulation(grid; coriolis = nothing)
+        @test ocean.Δt == NumericalEarth.Oceans.estimate_maximum_Δt(underlying_grid)
+    end
+end
+
+@testset "reset! an OceanOnlyModel whose sea ice has no clock" begin
+    for arch in test_architectures
+        grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1), y=(0, 1), z=(-1, 0))
+        ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing, closure=nothing)
+        coupled_model = OceanOnlyModel(ocean)
+        @test coupled_model.sea_ice isa FreezingLimitedOceanTemperature
+
+        time_step!(coupled_model, 60)
+        @test coupled_model.clock.time == 60
+
+        Oceananigans.TimeSteppers.reset!(coupled_model)
+        @test coupled_model.clock.time == 0
+        @test coupled_model.clock.iteration == 0
+        @test ocean.model.clock.time == 0
+        @test ocean.model.clock.iteration == 0
+    end
+end

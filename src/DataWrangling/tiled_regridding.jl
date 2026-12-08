@@ -172,10 +172,14 @@ function tiled_native_grid(target, metadata, inpainting, halo)
     isnothing(horizontal_centers(target.grid)) && return nothing
 
     native = native_grid(metadata, child_architecture(target.grid); halo)
+    same_grid(target.grid, native) && return nothing
     topology(native, 1) === Bounded || return nothing
 
     return native
 end
+
+# Tiles interpolate only the interior, leaving the halos facing neighbouring ranks unset
+tiled_native_grid(::LocallyConnectedField, metadata, inpainting, halo) = nothing
 
 # A dataset with one vertical level carries a placeholder vertical extent, so only a resolved
 # vertical axis is compared. The 1% slack covers pressure-level data whose per-timestep extent
@@ -188,7 +192,7 @@ function validate_vertical_extent(target_grid, native, metadata)
 end
 
 """
-    regrid_from_metadata!(target, metadata; tile_bytes = default_tile_bytes, kw...)
+$(SIGNATURES)
 
 Fill `target` from `metadata`, regridding in tiles of at most `tile_bytes` of source each where
 the dataset reads windows, and in a single pass otherwise. Remaining keyword arguments go to
@@ -207,6 +211,15 @@ function regrid_from_metadata!(target, metadata;
     if isnothing(native)
         source = Field(metadata, architecture(target.grid); inpainting, halo, kw...)
         validate_vertical_extent(target.grid, source.grid, metadata)
+
+        # A copy has no stencil to spread missing cells through.
+        if same_grid(target.grid, source.grid) && location(target) === location(source) &&
+           target.indices == source.indices
+            interior(target) .= interior(source)
+            fill_halo_regions!(target)
+            return target
+        end
+
         return interpolate_physical!(target, source, metadata)
     end
 

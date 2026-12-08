@@ -1,17 +1,18 @@
 module GloBFP3D
 
-export GlobalBuildingFootprints3D, building_morphometry
+export GlobalBuildingFootprints3D
 
 using Downloads: Downloads
-using Oceananigans: Center, Face
+
+using Oceananigans: Oceananigans, Center, CPU, Face
+using Oceananigans.Architectures: on_architecture
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: LatitudeLongitudeGrid, λnodes, φnodes
-using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: SIGNATURES
 
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path,
-                       BoundingBox, bounding_box_suffix, latitude_summary, native_region_grid
-
-import Oceananigans
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, metadata_path, native_region_grid, BoundingBox, bounding_box_suffix, latitude_summary
 
 download_GloBFP3D_cache::String = ""
 function __init__()
@@ -30,7 +31,7 @@ end
 estimated height, distributed globally as per-tile shapefiles in EPSG:4326.
 
 The heights are rasterized onto a fine grid of `resolution` meters, giving a single variable
-`:building_height` (m, `0` where unbuilt). [`building_morphometry`](@ref) reduces that raster
+`:building_height` (m, `0` where unbuilt). [`building_morphometry`](@ref DataWrangling.building_morphometry) reduces that raster
 onto a coarser target grid.
 
 Being a global vector product, it is read in regional windows only: build the `Metadatum` with
@@ -59,8 +60,7 @@ function GlobalBuildingFootprints3D(; resolution = 3)
     return GlobalBuildingFootprints3D(resolution)
 end
 
-Base.summary(dataset::GlobalBuildingFootprints3D) =
-    string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
+Base.summary(dataset::GlobalBuildingFootprints3D) = string("GlobalBuildingFootprints3D(resolution = ", dataset.resolution, " m)")
 Base.show(io::IO, dataset::GlobalBuildingFootprints3D) = print(io, summary(dataset))
 
 const GlobalBuildingFootprints3DMetadatum = Metadatum{<:GlobalBuildingFootprints3D}
@@ -88,12 +88,11 @@ globfp3d_native_resolution(dataset::GlobalBuildingFootprints3D) = dataset.resolu
 # The same degree step in longitude and latitude, so the raster is a sub-window of the global
 # lattice `Field(::Metadatum)` assumes; a latitude-dependent Δλ would misalign that read. Cells
 # are therefore ~`resolution` m N–S and shorter E–W.
-globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) =
-    rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
+globfp3d_native_cell_size(dataset::GlobalBuildingFootprints3D) = rad2deg(globfp3d_native_resolution(dataset) / Oceananigans.defaults.planet_radius)
 
 # Nominal global size; only the windowed portion is ever materialized.
 function Base.size(dataset::GlobalBuildingFootprints3D, variable)
-    Δ = globfp3d_native_cell_size(dataset)
+    Δ  = globfp3d_native_cell_size(dataset)
     Nx = round(Int, 360 / Δ)
     Ny = round(Int, 180 / Δ)
     return (Nx, Ny, 1)
@@ -150,7 +149,7 @@ target_index_map(faces, coordinates) = Int[searchsortedlast(faces, c) for c in c
 
 Reduce the fine building-height raster `height` (m), on the regular grid of cell-center
 `longitudes`/`latitudes` (degrees), onto `target_grid`. Returns the arrays that
-[`building_morphometry`](@ref) wraps in `Field`s; empty target cells are `0`.
+[`building_morphometry`](@ref DataWrangling.building_morphometry) wraps in `Field`s; empty target cells are `0`.
 
 Fine cells are binned by the target cell faces, so a stretched `target_grid` works too.
 """
@@ -242,6 +241,7 @@ function morphometry_fields(reduced, target_grid)
     return map(reduced) do array
         field = Field{Center, Center, Nothing}(target_grid)
         set!(field, array)
+        fill_halo_regions!(field)
         return field
     end
 end
@@ -288,12 +288,11 @@ function morphometry_latitude_bands(target_grid, region, Δ, maximum_raster_cell
 end
 
 """
-    building_morphometry(target_grid; dataset = GlobalBuildingFootprints3D(), region,
-                         maximum_raster_cells = 400_000_000)
+$(SIGNATURES)
 
 Per-cell building morphometry on `target_grid` (a `LatitudeLongitudeGrid`, coarser than the
 `dataset` rasterization resolution), aggregated from the fine 3D-GloBFP building-height raster
-over `region`. Returns a NamedTuple of `Field`s:
+over `region` (default: the extent of `target_grid`). Returns a NamedTuple of `Field`s:
 
 - `plan_area_index` `λᵖ` — fraction of fine cells that are built.
 - `mean_building_height` `h` — mean height over the built fine cells.
@@ -303,22 +302,24 @@ over `region`. Returns a NamedTuple of `Field`s:
 - `frontal_area_index` `λᶠ` — windward wall area from height steps, direction-averaged:
   `(Σₓ|δh|·dy + Σᵧ|δh|·dx) / (4·A)`, with `A` the cell area.
 
-A `region` whose native raster exceeds `maximum_raster_cells` (default `400_000_000` cells,
+A region whose native raster exceeds `maximum_raster_cells` (default `400_000_000` cells,
 3.2 GB of `Float64`) is reduced in latitude bands sized to the limit, reproducing the single
 pass exactly while memory stays bounded regardless of the region size; band raster files are
 deleted once reduced (the downloaded footprint tiles stay cached).
 
+The default `dataset` is `GlobalBuildingFootprints3D()`.
 Downloading and rasterizing the footprints requires `using ArchGDAL`.
 """
-function building_morphometry(target_grid::LatitudeLongitudeGrid; dataset = GlobalBuildingFootprints3D(),
-                              region, maximum_raster_cells = 400_000_000)
+function DataWrangling.building_morphometry(target_grid::LatitudeLongitudeGrid, dataset::GlobalBuildingFootprints3D = GlobalBuildingFootprints3D();
+                                    region = BoundingBox(target_grid), maximum_raster_cells = 400_000_000)
     metadatum = Metadatum(:building_height; dataset, region)
     DataWrangling.validate_dataset_coverage(nothing, metadatum)
 
     Δ = globfp3d_native_cell_size(dataset)
     raster = native_region_grid(region, Δ, Δ)
+    cpu_grid = on_architecture(CPU(), target_grid)
     if raster.Nx * raster.Ny <= maximum_raster_cells
-        reduced = reduced_morphometry(target_grid, metadatum)
+        reduced = reduced_morphometry(cpu_grid, metadatum)
         isnothing(reduced) && error("No 3D-GloBFP tiles intersect the requested region $(summary(region)).")
         return morphometry_fields(reduced, target_grid)
     end
@@ -327,7 +328,7 @@ function building_morphometry(target_grid::LatitudeLongitudeGrid; dataset = Glob
     # cells (`cld` is ceiling division) so buildings overhanging a tile just outside the band
     # still land in the band's rows.
     padding = cld(200, globfp3d_native_resolution(dataset))
-    bands = morphometry_latitude_bands(target_grid, region, Δ, maximum_raster_cells, padding)
+    bands = morphometry_latitude_bands(cpu_grid, region, Δ, maximum_raster_cells, padding)
     @info string(summary(dataset), ": reducing the ", raster.Nx, " × ", raster.Ny,
                  " cell raster over ", summary(region), " in ", length(bands), " latitude bands.")
 
@@ -339,7 +340,7 @@ function building_morphometry(target_grid::LatitudeLongitudeGrid; dataset = Glob
         @info string("Reducing latitude band ", b, " of ", length(bands),
                      " (target rows ", band.rows, ", ", latitude_summary(band.region.latitude), ")...")
         band_metadatum = Metadatum(:building_height; dataset, region = band.region)
-        reduced = reduced_morphometry(target_grid, band_metadatum)
+        reduced = reduced_morphometry(cpu_grid, band_metadatum)
         # An all-water/unbuilt band intersects no tiles and reduces to zero, as in a single pass.
         isnothing(reduced) && continue
         any_tiles = true
