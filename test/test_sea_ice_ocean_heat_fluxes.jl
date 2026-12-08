@@ -212,6 +212,7 @@ using Oceananigans.Fields: ConstantField
             @test S★ ≈ S★′
             @test Q ≈ Fᵒ * ℵ
             @test ℰ * q ≈ Fᵒ + Fᶜ
+            @test q★ ≈ q * ℵ
         end
 
         Q_bare, T★_bare, = compute_interface_heat_flux(bare, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
@@ -279,6 +280,46 @@ end
                 @test all(Jˢ_cpu .< 0)
             end
         end
+    end
+end
+
+@testset "Meltwater heat content under partial sea ice cover" begin
+    # Bottom meltwater enters at the interface temperature T★. Its melt rate is per unit cell area,
+    # like the interface heat flux 𝒬ⁱⁿ, so without conduction Jᴴ = T★ 𝒬ⁱⁿ / (ρᵒᶜ ℰ) for any ℵ.
+
+    for arch in test_architectures
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+
+        interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                         radiation,
+                                         sea_ice_ocean_heat_flux = ThreeEquationHeatFlux())
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+
+        set!(ocean.model, T=2.0, S=35.0)
+        set!(sea_ice.model, h=1.0, ℵ=0.5)
+
+        time_step!(coupled_model, 60)
+
+        interface = coupled_model.interfaces.sea_ice_ocean_interface
+        ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
+        ℰ   = sea_ice.model.phase_transitions.reference_latent_heat
+
+        𝒬ⁱⁿ = Array(interior(interface.fluxes.interface_heat, :, :, 1))
+        Jᴴ  = Array(interior(interface.fluxes.freshwater_heat_content, :, :, 1))
+        T★  = Array(interior(interface.temperature, :, :, 1))
+
+        @test all(𝒬ⁱⁿ .> 0)
+        @test Jᴴ ≈ T★ .* 𝒬ⁱⁿ ./ (ρᵒᶜ * ℰ)
     end
 end
 
