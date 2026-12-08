@@ -231,6 +231,8 @@ function distributed_earth_system_checkpointing_script()
     MPI.Init()
 
     using Oceananigans.OutputWriters: Checkpointer
+    using NumericalEarth.SeaIces: sea_ice_dynamics
+    using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
 
     mpi_ranks = MPI.Comm_size(MPI.COMM_WORLD)
 
@@ -245,7 +247,7 @@ function distributed_earth_system_checkpointing_script()
                                                     halo = (6, 6, 6))
 
     y_arch = Distributed(CPU(), partition=Partition(1, mpi_ranks))
-    underlying_tripolar_grid = TripolarGrid(y_arch; size = (40, 10 * mpi_ranks, 4), z = (-100, 0), halo = (6, 6, 6))
+    underlying_tripolar_grid = TripolarGrid(y_arch; size = (40, 12 * mpi_ranks, 4), z = (-100, 0), halo = (6, 6, 6))
 
     # Land over the two north poles (the grid singularities) and south of the southernmost latitude
     λp = underlying_tripolar_grid.conformal_mapping.first_pole_longitude
@@ -269,7 +271,10 @@ function distributed_earth_system_checkpointing_script()
             ocean = ocean_simulation(grid; free_surface, closure=nothing)
             set!(ocean.model, T=20, S=35, u=0.01, v=-0.005)
 
-            sea_ice = sea_ice_simulation(grid, ocean)
+            # The sea-ice split-explicit solver extends the halo to 2 substeps + 3 cells, which must fit in
+            # the local grid (12 cells), so use 4 substeps instead of the default 150
+            dynamics = sea_ice_dynamics(grid, ocean; solver=SplitExplicitSolver(grid; substeps=4))
+            sea_ice = sea_ice_simulation(grid, ocean; dynamics)
             set!(sea_ice.model, h=hi, ℵ=hi)
 
             backend = JRA55NetCDFBackend(4)
