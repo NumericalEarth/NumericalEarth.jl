@@ -67,6 +67,10 @@ search on the momentum relation, and the skin temperature by Newton iteration. I
 `FixedPointSolver` updates all characteristic scales and the interface state together in one loop.
 Pass as the `solver` of `SimilarityTheoryFluxes`.
 
+Where that search does not converge, because a friction velocity has two stationary stabilities, as with
+`atmosphere_land_stability_functions` and little gustiness in free convection, a second search has the
+unknown `log u★ - asinh(ζ)`, for which the stationary layer is unique.
+
 At each `u★`, an interface with a sea-ice `SkinTemperature` or with a massless `EnergyBalanceTemperature`
 over land has the temperature that closes its surface energy budget, and an interface with a
 `BulkTemperature` has that temperature. Building an interface with any other state, such as a prognostic

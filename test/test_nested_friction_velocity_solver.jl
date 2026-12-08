@@ -3,9 +3,12 @@ include("runtests_setup.jl")
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     NestedFrictionVelocitySolver, FixedPointSolver, DefaultInterfaceSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
-    BulkTemperature, SoilSkinTemperature,
+    BulkTemperature, SoilSkinTemperature, ConvectiveGustiness, AirLandInterfaceState,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
-    atmosphere_sea_ice_stability_functions
+    atmosphere_sea_ice_stability_functions,
+    atmosphere_land_solve_inputs, local_atmosphere_land_state, temperature_formulation,
+    nested_friction_velocity_interface_state, similarity_transfer_coefficients, buoyancy_scale, monin_obukhov_length,
+    velocity_difference, vsgs², surface_atmosphere_temperature
 
 # Skin temperature (K) of a bare soil tile, the imbalance of its energy budget (W m⁻²), and its friction velocity
 # (m s⁻¹) and sensible and latent heat fluxes (W m⁻²).
@@ -29,6 +32,41 @@ function bare_soil_skin(arch, FT, solver; ℓ, ℓˢ = ℓ / 10, wet_soil_resist
     turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
     fluxes = (scalar(skin.fluxes.friction_velocity), scalar(skin.fluxes.sensible_heat), scalar(skin.fluxes.latent_heat))
     return T, net_radiation - ground_heat_flux - turbulent_heat_flux, fluxes
+end
+
+# A bare soil tile with a massless skin in a dry column at the air temperature, and the pointwise arguments
+# of its interface solver.
+function soil_skin_column(arch, FT, solver; ℓ, subgrid_velocities = ConvectiveGustiness{FT}(), column...)
+    soil = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT), ground_heat_flux = SoilConductiveFlux(FT(0.625), FT(0.05)))
+    fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
+                                    momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
+                                    water_vapor_roughness_length = ℓ / 10, subgrid_velocities, solver)
+    model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes),
+                             air_temperature = 290.0, land_temperature = 290.0, water = 5.0, column...)
+    skin = model.interfaces.atmosphere_land_interface.bare
+    inputs = atmosphere_land_solve_inputs(model, skin.formulation, skin.state)
+    Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs)
+    return skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ = inputs.atmosphere_properties)
+end
+
+# Skin temperature (K), friction velocity (m s⁻¹) and sensible heat flux (W m⁻²) of the tile, and the relative
+# misses of the similarity relations u★ = Ξu U, θ★ = Ξθ Δθ and q★ = Ξq Δq by its stored state, with the transfer
+# coefficients and the bulk speed U evaluated at the stability and the gustiness that the stored scales imply.
+function soil_skin_similarity(arch, FT, solver; column...)
+    skin, (; Ψₐ, ℙⁱⁿ, ℙₐ) = soil_skin_column(arch, FT, solver; column...)
+    fluxes, ℂᵃᵗ = ℙⁱⁿ.turbulent_fluxes, ℙₐ.thermodynamics_parameters
+    u★, θ★, q★ = scalar(skin.fluxes.friction_velocity), scalar(skin.fluxes.temperature_scale), scalar(skin.fluxes.water_vapor_scale)
+    T, q = scalar(skin.state.temperature), scalar(skin.state.specific_humidity)
+
+    b★ = buoyancy_scale(θ★, q★, ℂᵃᵗ, T, q, ℙₐ.gravitational_acceleration)
+    Δu, Δv = velocity_difference(ℙⁱⁿ.velocity_difference, Ψₐ, (; u = zero(FT), v = zero(FT)))
+    U = sqrt(Δu^2 + Δv^2 + vsgs²(fluxes.subgrid_velocities, u★, b★, Ψₐ.h_bℓ))
+    L = monin_obukhov_length(u★, b★, fluxes.von_karman_constant)
+    Ξu, Ξθ, Ξq = similarity_transfer_coefficients(fluxes, u★, U, L, T, Ψₐ.z, ℂᵃᵗ)
+    Δθ = surface_atmosphere_temperature(Ψₐ, ℙₐ) - T
+    misses = (u★ / (Ξu * U) - 1, θ★ / (Ξθ * Δθ) - 1, q★ / (Ξq * (Ψₐ.q - q)) - 1)
+
+    return (T, u★, scalar(skin.fluxes.sensible_heat)), misses
 end
 
 # Friction velocity (m s⁻¹) and sensible and latent heat fluxes (W m⁻²) of a bare soil column whose interface is
@@ -132,6 +170,63 @@ end
     end
 end
 
+@testset "NestedFrictionVelocitySolver satisfies the similarity relations over a massless land skin in free convection" begin
+    # In light wind under strong sun, the momentum transfer coefficient of the land stability functions peaks at a
+    # moderately unstable stability, so a friction velocity has two stationary stabilities unless the gustiness
+    # outweighs the fall of the coefficient, and the skin lies on the free-convective one.
+    gustiness = ((; subgrid_velocities = nothing),
+                 (; subgrid_velocities = 0.5),
+                 (; subgrid_velocities = ConvectiveGustiness{Float64}()),
+                 (; subgrid_velocities = ConvectiveGustiness{Float64}(), surface_layer_height = 100, boundary_layer_height = 100),
+                 (; subgrid_velocities = ConvectiveGustiness{Float64}(gustiness_parameter = 0.5), boundary_layer_height = 100))
+
+    for arch in test_architectures, setting in gustiness, wind in (0.25, 0.75, 1.5), shortwave in (500.0, 1000.0), ℓ in (0.01, 0.1, 0.5)
+        column = (; ℓ, wind, shortwave, setting...)
+        state, misses = soil_skin_similarity(arch, Float64, NestedFrictionVelocitySolver(Float64); column...)
+        @test all(abs.(misses) .< 1e-6)
+
+        # The solver of the default satisfies them too, at the same state.
+        reference, reference_misses = soil_skin_similarity(arch, Float64, DefaultInterfaceSolver(Float64); column...)
+        @test all(abs.(reference_misses) .< 1e-6)
+        @test all(isapprox.(state, reference; rtol = 1e-6))
+    end
+
+    for arch in test_architectures
+        # The skin of #1000: without gustiness the stationary layer is at the bound of the stability functions,
+        # where u★ is well below the largest u★ of a stationary layer.
+        worst = (; ℓ = 0.1, wind = 0.75, shortwave = 1000.0, subgrid_velocities = nothing)
+        (T, u★, 𝒬ᵀ), misses = soil_skin_similarity(arch, Float64, NestedFrictionVelocitySolver(Float64); worst...)
+        (T₀, u★₀, 𝒬ᵀ₀), _ = soil_skin_similarity(arch, Float64, DefaultInterfaceSolver(Float64); worst...)
+        @test all(abs.(misses) .< 1e-6)
+        @test T ≈ T₀ rtol=1e-8
+        @test u★ ≈ u★₀ rtol=1e-6
+        @test 𝒬ᵀ ≈ 𝒬ᵀ₀ rtol=1e-6
+
+        # A column with several interface states: the search returns one of them.
+        several = (; ℓ = 0.5, wind = 0.5, shortwave = 1000.0, subgrid_velocities = 0.5)
+        _, misses = soil_skin_similarity(arch, Float64, NestedFrictionVelocitySolver(Float64); several...)
+        @test all(abs.(misses) .< 1e-6)
+
+        # Both searches are type stable and do not allocate, in either precision.
+        for FT in (Float64, Float32)
+            column = (; ℓ = FT(0.1), wind = 0.75, shortwave = 1000.0, subgrid_velocities = nothing)
+            state, misses = soil_skin_similarity(arch, FT, NestedFrictionVelocitySolver(FT); column...)
+            reference, _ = soil_skin_similarity(arch, FT, DefaultInterfaceSolver(FT); column...)
+            @test first(state) isa FT
+            @test all(abs.(misses) .< ifelse(FT == Float64, 1e-6, 1e-3))
+            @test all(isapprox.(state, reference; rtol = ifelse(FT == Float64, 1e-6, 1e-3)))
+
+            _, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(CPU(), FT, NestedFrictionVelocitySolver(FT); column...)
+            t  = temperature_formulation(ℙⁱⁿ.state)
+            Ψ⁰ = AirLandInterfaceState(FT(1e-4), FT(1e-4), FT(1e-4), zero(FT), zero(FT), Ψˡᵃ.T, FT(0.01))
+            Ψ  = @inferred nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
+            @test Ψ.temperature isa FT
+            @test Ψ.temperature ≈ first(state) rtol=ifelse(FT == Float64, 1e-8, 1e-4)
+            @test (@allocated nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)) == 0
+        end
+    end
+end
+
 @testset "NestedFrictionVelocitySolver closes the energy balance of a sea-ice skin in still air" begin
     # Still air under a cloudy night sky: the skin is warmer than the air and loses heat by free convection.
     for arch in test_architectures, (FT, tolerance) in ((Float64, 1e-2), (Float32, 5e-2))
@@ -165,6 +260,8 @@ end
         @test imbalance₀ ≈ 0 atol=1e-2
         @test imbalanceʳ ≈ 0 atol=1e-2
         @test fluxes₀ !== fluxesʳ
+        @test T₀ ≈ Tʳ rtol=1e-6
+        @test all(isapprox.(fluxes₀, fluxesʳ; rtol = 1e-6))
 
         # ...and the FixedPointSolver forces the fixed point, which does not close the budget in calm air.
         Tᶠ, _, fluxesᶠ = bare_soil_skin(arch, Float64, FixedPointSolver(Float64); calm...)
