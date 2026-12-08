@@ -7,10 +7,10 @@ using NumericalEarth: IceShelfOceanInterface,
                       ice_shelf_boundary_conditions,
                       ice_shelf_tracer_forcing
 
-using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus,
+using NumericalEarth.IceShelves: IceShelfColumn, ice_shelf_liquidus,
                                  melting_temperature_salinity_derivative, U²ᶜᶜᶜ
 
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux, ice_ocean_friction_velocity
 
 using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
 
@@ -108,7 +108,7 @@ end
 
 @testset "VelocityBasedFrictionVelocity" begin
     # Constant friction velocity passes through untouched
-    @test ice_shelf_friction_velocity(0.01, 1, 1, 1, nothing, nothing, nothing) == 0.01
+    @test ice_ocean_friction_velocity(0.01, nothing, 1, 1, 1, nothing, nothing, nothing) == 0.01
 
     fv = VelocityBasedFrictionVelocity()
     @test fv.drag_coefficient == 0.0015
@@ -124,9 +124,10 @@ end
 
     # Uniform velocities: interpolation and boundary-layer averaging are both
     # exact for a uniform field, u★ = √(Cd (u² + v²))
-    H_TBL = 1.0
+    properties = (; boundary_layer_thickness = 1.0)
     U² = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u, v)
-    u★ = ice_shelf_friction_velocity(fv, 2, 2, 2, grid, U², H_TBL)
+    column = IceShelfColumn(nothing, nothing, nothing, U²)
+    u★ = ice_ocean_friction_velocity(fv, column, 2, 2, 2, grid, nothing, properties)
     @test u★ ≈ sqrt(0.0015 * (0.1^2 + 0.2^2))
 
     # Tidal RMS velocity keeps u★ from vanishing at rest (ISOMIP+, Eq. 27)
@@ -134,9 +135,10 @@ end
     u₀ = XFaceField(grid)
     v₀ = YFaceField(grid)
     U²₀ = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u₀, v₀)
-    u★₀ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U²₀, H_TBL)
+    column₀ = IceShelfColumn(nothing, nothing, nothing, U²₀)
+    u★₀ = ice_ocean_friction_velocity(fv_tidal, column₀, 2, 2, 2, grid, nothing, properties)
     @test u★₀ ≈ sqrt(2.5e-3) * 0.01
-    u★₁ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U², H_TBL)
+    u★₁ = ice_ocean_friction_velocity(fv_tidal, column, 2, 2, 2, grid, nothing, properties)
     @test u★₁ ≈ sqrt(2.5e-3 * (0.1^2 + 0.2^2 + 0.01^2))
 end
 
