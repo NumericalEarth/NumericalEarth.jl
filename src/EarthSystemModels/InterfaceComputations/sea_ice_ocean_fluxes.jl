@@ -2,9 +2,9 @@ using Oceananigans.Grids: inactive_node, znode, rnode
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, immersed_cell
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δrᶜᶜᶜ
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
-using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient
+using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress, implicit_τx_coefficient, implicit_τy_coefficient
 
-using ..EarthSystemModels: ocean_temperature, ocean_salinity
+using ..EarthSystemModels: ocean_temperature, ocean_salinity, ocean_surface_velocities
 
 """
     compute_sea_ice_ocean_fluxes!(coupled_model)
@@ -61,16 +61,20 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     # Mass the ice/snow exchanged with the ocean during the previous sea-ice step
     mass_fluxes = sea_ice.model.mass_fluxes.thermodynamics
 
+    τₛ = isnothing(dynamics) ? nothing : dynamics.external_momentum_stresses.bottom
+
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
-        τₛ = dynamics.external_momentum_stresses.bottom
         launch!(arch, grid, kernel_parameters, _compute_sea_ice_ocean_stress!,
                 fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
     end
 
     freeze_supercooled_water!(fluxes, grid, liquidus, Tᵒᶜ, Sᵒᶜ, ocean_properties, Δt)
 
-    column = SeaIceColumn(hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, mass_fluxes.ice, mass_fluxes.snow)
+    uᵒᶜ, vᵒᶜ = drag_reference_velocities(τₛ, ocean)
+    U² = KernelFunctionOperation{Center, Center, Center}(ΔU²ᶜᶜᶜ, grid, uᵒᶜ, vᵒᶜ, uˢⁱ, vˢⁱ)
+
+    column = SeaIceColumn(hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, mass_fluxes.ice, mass_fluxes.snow, U²)
     compute_ice_ocean_fluxes!(column, fluxes, Tⁱⁿ, Sⁱⁿ, grid, flux_formulation, liquidus,
                               Tᵒᶜ, Sᵒᶜ, ocean_properties, L, Δt)
 
@@ -121,7 +125,7 @@ The ocean receives the mass the sea-ice model exchanged with it during its previ
 
 $(TYPEDFIELDS)
 """
-struct SeaIceColumn{H, C, A, S, I, N}
+struct SeaIceColumn{H, C, A, S, I, N, V}
     "sea ice thickness"
     ice_thickness :: H
     "thickness above which sea ice conducts heat"
@@ -134,6 +138,8 @@ struct SeaIceColumn{H, C, A, S, I, N}
     ice_ocean_mass_flux :: I
     "snow mass flux from the sea ice to the ocean"
     snow_ocean_mass_flux :: N
+    "squared speed of the ocean relative to the sea ice"
+    U² :: V
 end
 
 Adapt.adapt_structure(to, column::SeaIceColumn) =
@@ -142,7 +148,17 @@ Adapt.adapt_structure(to, column::SeaIceColumn) =
                  Adapt.adapt(to, column.ice_concentration),
                  Adapt.adapt(to, column.ice_salinity),
                  Adapt.adapt(to, column.ice_ocean_mass_flux),
-                 Adapt.adapt(to, column.snow_ocean_mass_flux))
+                 Adapt.adapt(to, column.snow_ocean_mass_flux),
+                 Adapt.adapt(to, column.U²))
+
+# The ocean velocities the sea-ice drag sees
+drag_reference_velocities(τ, ocean) = ocean_surface_velocities(ocean)
+drag_reference_velocities(τ::SemiImplicitStress, ocean) = τ.uₑ, τ.vₑ
+
+@inline Δϕ²(i, j, k, grid, a, b) = @inbounds (a[i, j, k] - b[i, j, k])^2
+@inline ΔU²ᶜᶜᶜ(i, j, k, grid, uᵒᶜ, vᵒᶜ, uˢⁱ, vˢⁱ) = ℑxᶜᵃᵃ(i, j, k, grid, Δϕ², uᵒᶜ, uˢⁱ) + ℑyᵃᶜᵃ(i, j, k, grid, Δϕ², vᵒᶜ, vˢⁱ)
+
+@inline relative_speed²(column::SeaIceColumn, i, j, k, grid, properties) = @inbounds column.U²[i, j, k]
 
 @inline interface_cell(::SeaIceColumn, i, j, grid) = size(grid, 3)
 

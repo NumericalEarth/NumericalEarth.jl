@@ -322,6 +322,65 @@ end
     end
 end
 
+@testset "Velocity-based friction velocity under sea ice" begin
+    # With the ice at rest and a uniform ocean flow, u★ = √(Cd (u² + v² + u_tidal²)) exactly
+    Cᴰ = 2.5e-3
+    uₜ = 0.01
+    U, V = 0.1, 0.2
+    u★ = sqrt(Cᴰ * (U^2 + V^2 + uₜ^2))
+
+    for arch in test_architectures
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        interface_heat = Dict()
+        for (name, friction_velocity) in (("velocity", VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ, tidal_velocity = uₜ)),
+                                          ("constant", u★))
+            ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+            sea_ice = sea_ice_simulation(grid, ocean; dynamics=nothing)
+
+            atmosphere = synthetic_prescribed_atmosphere(arch)
+            radiation = synthetic_prescribed_radiation(arch)
+
+            interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                             radiation,
+                                             sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity))
+            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+
+            set!(ocean.model, T=2.0, S=35.0, u=U, v=V)
+            set!(sea_ice.model, h=1.0, ℵ=1.0)
+            compute_sea_ice_ocean_fluxes!(coupled_model)
+
+            interface = coupled_model.interfaces.sea_ice_ocean_interface
+            interface_heat[name] = Array(interior(interface.fluxes.interface_heat, 2:3, 2:3, 1))
+        end
+
+        @test all(interface_heat["constant"] .> 0)
+        @test interface_heat["velocity"] ≈ interface_heat["constant"]
+
+        # With dynamics, the ocean velocities come from the sea-ice drag
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        friction_velocity = VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ, tidal_velocity = uₜ)
+        interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                         radiation,
+                                         sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity))
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+        set!(ocean.model, T=2.0, S=35.0, u=U, v=V)
+        set!(sea_ice.model, h=1.0, ℵ=1.0)
+        time_step!(coupled_model, 60)
+
+        𝒬ⁱⁿ = Array(interior(coupled_model.interfaces.sea_ice_ocean_interface.fluxes.interface_heat))
+        @test all(isfinite, 𝒬ⁱⁿ)
+        @test all(𝒬ⁱⁿ .> 0)
+    end
+end
+
 @testset "Salt flux unit consistency" begin
     # The salt flux Jˢ = Eᵢ Sˢⁱ / ρᵒᶜ comes out in psu m s⁻¹: Eᵢ is a mass flux (kg m⁻² s⁻¹),
     # dividing by ρᵒᶜ (kg m⁻³) gives a volume flux (m s⁻¹), and the ice salinity (psu) scales it.
