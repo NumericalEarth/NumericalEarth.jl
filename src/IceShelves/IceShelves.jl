@@ -18,12 +18,15 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition, MutableGridOfS
 using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, Δzᶜᶜᶜ
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!
+using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 using ClimaSeaIce.SeaIceThermodynamics: SeaIceThermodynamics, LinearLiquidus, melting_temperature
 
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ThreeEquationHeatFlux, compute_interface_heat_flux,
-                                                   ice_ocean_interface_fluxes, ice_base_height
+                                                   compute_ice_ocean_fluxes!, ice_base_height
+import ..EarthSystemModels.InterfaceComputations: interface_cell, interface_inputs, freeze_supercooled_water!,
+                                                  meltwater_fluxes, store_interface_state!
 using ..Oceans: bottom_drag_bc, free_surface_grid,
                 u_immersed_drag_coefficient, v_immersed_drag_coefficient,
                 u_immersed_bottom_drag, v_immersed_bottom_drag,

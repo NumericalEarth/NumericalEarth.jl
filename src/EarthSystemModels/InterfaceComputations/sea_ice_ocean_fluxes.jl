@@ -66,14 +66,11 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
         τₛ = dynamics.external_momentum_stresses.bottom
         launch!(arch, grid, kernel_parameters, _compute_sea_ice_ocean_stress!,
                 fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
-    else
-        τₛ = nothing
     end
 
-    launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
-            flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
-            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
-            liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow)
+    column = SeaIceColumn(hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, mass_fluxes.ice, mass_fluxes.snow)
+    compute_ice_ocean_fluxes!(column, fluxes, Tⁱⁿ, Sⁱⁿ, grid, flux_formulation, liquidus,
+                              Tᵒᶜ, Sᵒᶜ, ocean_properties, L, Δt)
 
     return nothing
 end
@@ -110,55 +107,50 @@ end
     end
 end
 
-@kernel function _compute_sea_ice_ocean_fluxes!(flux_formulation,
-                                                fluxes,
-                                                interface_temperature,
-                                                interface_salinity,
-                                                grid,
-                                                clock,
-                                                ice_thickness,
-                                                ice_consolidation_thickness,
-                                                ice_concentration,
-                                                ice_salinity,
-                                                ocean_temperature,
-                                                ocean_salinity,
-                                                sea_ice_u_velocity,
-                                                sea_ice_v_velocity,
-                                                sea_ice_ocean_stresses,
-                                                liquidus,
-                                                ocean_properties,
-                                                latent_heat,
-                                                Δt,
-                                                ice_ocean_mass_flux,
-                                                snow_ocean_mass_flux)
+#####
+##### Sea ice in the shared ice–ocean column kernel
+#####
 
-    i, j = @index(Global, NTuple)
+"""
+$(TYPEDEF)
 
-    Nz = size(grid, 3)
-    𝒬ᶠʳᶻ = fluxes.frazil_heat
-    𝒬ⁱⁿ = fluxes.interface_heat
-    Jˢ = fluxes.salt
-    Jʷ = fluxes.freshwater
-    Jᴴ = fluxes.freshwater_heat_content
-    τˣ = fluxes.x_momentum
-    τʸ = fluxes.y_momentum
-    T★ = interface_temperature
-    S★ = interface_salinity
-    Tᵒᶜ = ocean_temperature
-    Sᵒᶜ = ocean_salinity
-    hc = ice_consolidation_thickness
-    ℰ  = latent_heat
+Sea ice over the top cell of each ocean column, for `compute_ice_ocean_fluxes!`.
+The ocean receives the mass the sea-ice model exchanged with it during its previous step.
 
-    ρᵒᶜ = ocean_properties.reference_density
-    cᵒᶜ = ocean_properties.heat_capacity
+$(TYPEDFIELDS)
+"""
+struct SeaIceColumn{H, C, A, S, I, N}
+    "sea ice thickness"
+    ice_thickness :: H
+    "thickness above which sea ice conducts heat"
+    ice_consolidation_thickness :: C
+    "sea ice concentration"
+    ice_concentration :: A
+    "sea ice salinity"
+    ice_salinity :: S
+    "ice mass flux from the sea ice to the ocean"
+    ice_ocean_mass_flux :: I
+    "snow mass flux from the sea ice to the ocean"
+    snow_ocean_mass_flux :: N
+end
 
-    # =============================================
-    # Part 1: Frazil ice formation (all formulations)
-    # =============================================
-    # When ocean temperature drops below freezing, frazil ice forms
-    # and heat is released to the ice component.
+Adapt.adapt_structure(to, column::SeaIceColumn) =
+    SeaIceColumn(Adapt.adapt(to, column.ice_thickness),
+                 Adapt.adapt(to, column.ice_consolidation_thickness),
+                 Adapt.adapt(to, column.ice_concentration),
+                 Adapt.adapt(to, column.ice_salinity),
+                 Adapt.adapt(to, column.ice_ocean_mass_flux),
+                 Adapt.adapt(to, column.snow_ocean_mass_flux))
 
-    δ𝒬ᶠʳᶻ = zero(grid)
+@inline interface_cell(::SeaIceColumn, i, j, grid) = size(grid, 3)
+
+# Water colder than its melting temperature freezes into frazil ice, warming the ocean back to the melting temperature.
+@inline function freeze_supercooled_water!(::SeaIceColumn, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
+    Nz  = size(grid, 3)
+    ρᵒᶜ = properties.reference_density
+    cᵒᶜ = properties.heat_capacity
+
+    𝒬ᶠʳᶻ = zero(grid)
 
     # No frazil under an ice shelf, where the surface liquidus is wrong
     covered = inactive_node(i, j, Nz, grid, Center(), Center(), Center()) |
@@ -171,75 +163,62 @@ end
             Sᵏ = Sᵒᶜ[i, j, k]
         end
 
-        # Melting/freezing temperature at this depth
         z  = znode(i, j, k, grid, Center(), Center(), Center())
         Tₘ = melting_temperature(liquidus, Sᵏ, z)
         freezing = !covered & (Tᵏ < Tₘ)
 
-        # Compute change in ocean heat energy due to freezing.
-        # When Tᵏ < Tₘ, we heat the ocean back to melting temperature
-        # by extracting heat from the ice.
         δE = freezing * ρᵒᶜ * cᵒᶜ * (Tₘ - Tᵏ)
 
-        # Perform temperature adjustment
         @inbounds Tᵒᶜ[i, j, k] = ifelse(freezing, Tₘ, Tᵏ)
 
-        # Compute the heat flux from ocean into ice during frazil formation.
-        # A negative value δ𝒬ᶠʳᶻ < 0 implies heat is fluxed from the ice into
-        # the ocean (frazil ice formation).
-        δ𝒬ᶠʳᶻ -= δE * Δz / Δt
+        # 𝒬ᶠʳᶻ < 0: frazil formation moves heat from the ice into the ocean
+        𝒬ᶠʳᶻ -= δE * Δz / Δt
     end
 
-    # Store frazil heat flux
-    @inbounds 𝒬ᶠʳᶻ[i, j, 1] = δ𝒬ᶠʳᶻ
+    @inbounds fluxes.frazil_heat[i, j, 1] = 𝒬ᶠʳᶻ
 
+    return nothing
+end
+
+@inline function interface_inputs(column::SeaIceColumn, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)
     @inbounds begin
-        Tᴺ  = Tᵒᶜ[i, j, Nz]
-        Sᴺ  = Sᵒᶜ[i, j, Nz]
-        Sˢⁱ = ice_salinity[i, j, 1]
-        hˢⁱ = ice_thickness[i, j, 1]
-        ℵˢⁱ = ice_concentration[i, j, 1]
-        hc  = ice_consolidation_thickness[i, j, 1]
+        Tᴺ  = Tᵒᶜ[i, j, k]
+        Sᴺ  = Sᵒᶜ[i, j, k]
+        Sˢⁱ = column.ice_salinity[i, j, 1]
+        hˢⁱ = column.ice_thickness[i, j, 1]
+        ℵˢⁱ = column.ice_concentration[i, j, 1]
+        hc  = column.ice_consolidation_thickness[i, j, 1]
     end
 
-    # Extract internal temperature (for ConductiveFluxTEF, zero otherwise)
     Tˢⁱ = extract_internal_temperature(flux_formulation, i, j)
 
-    # Package states
-    ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
+    ocean_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
-    # Compute friction velocity
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, τˣ, τʸ, ρᵒᶜ)
+    ρᵒᶜ = properties.reference_density
+    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, fluxes.x_momentum, fluxes.y_momentum, ρᵒᶜ)
 
-    # =============================================
-    # Part 3: Interface heat flux (formulation-specific)
-    # =============================================
-    # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
-    zᵈ = znode(i, j, Nz + 1, grid, Center(), Center(), Face())
-    𝒬ⁱᵒ, Tb, Sb, q = ice_ocean_interface_heat_flux(flux_formulation, ocean_surface_state, ice_state,
-                                                   liquidus, zᵈ, ocean_properties, ℰ, u★)
+    zᵈ = znode(i, j, k + 1, grid, Center(), Center(), Face())
 
-    # Store interface values and heat flux
-    @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
-    store_interface_state!(flux_formulation, T★, S★, i, j, Tb, Sb)
-
-    # =============================================
-    # Part 4: Freshwater and salt fluxes
-    # =============================================
-    # Jʷ is the total ice+snow mass lost to the ocean (top + bottom + any flooding). 
-    # Jˢ the salinity flux carried by the ice-share of the total meltwater Jʷ (the snow does not carry salinity), 
-    # while Jᴴ the heat content associated with Jʷ, where the bottom (ice-ocean) share of Jʷ has a 
-    # temperature equal to the ice-ocean interface temperature and the remaining share is at 0 degrees Celsius
-    @inbounds begin
-        Eᵢ = ice_ocean_mass_flux[i, j, 1]
-        Eₛ = snow_ocean_mass_flux[i, j, 1]
-        Jʷ[i, j, 1] = - (Eᵢ + Eₛ) / ρᵒᶜ
-        Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
-        Eᵢᵒ = - q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
-        Jᴴ[i, j, 1] = - Tb * Eᵢᵒ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0
-    end
+    return zᵈ, ocean_state, ice_state, u★
 end
+
+# The ocean gains the ice and snow mass the sea-ice model lost (top, bottom and flooding). The ice share carries salt; snow
+# does not. Only the bottom melt `q`, driven by the ocean, enters at the interface temperature; the rest enters at 0 °C.
+@inline function meltwater_fluxes(column::SeaIceColumn, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)
+    ρᵒᶜ = properties.reference_density
+    @inbounds begin
+        Eᵢ = column.ice_ocean_mass_flux[i, j, 1]
+        Eₛ = column.snow_ocean_mass_flux[i, j, 1]
+    end
+    Jʷ = - (Eᵢ + Eₛ) / ρᵒᶜ
+    Jˢ = Eᵢ * Sˢⁱ / ρᵒᶜ
+    Jᴴ = Tᵦ * q / ρᵒᶜ
+    return 𝒬, Jʷ, Jˢ, Jᴴ
+end
+
+@inline store_interface_state!(::SeaIceColumn, flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ, u★) =
+    store_interface_state!(flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ)
 
 """
 $(TYPEDSIGNATURES)

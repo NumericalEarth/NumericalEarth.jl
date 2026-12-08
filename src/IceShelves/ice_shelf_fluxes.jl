@@ -1,4 +1,4 @@
-using DocStringExtensions: TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
 
 #####
 ##### Melt-rate computation at the ice shelf base
@@ -27,69 +27,85 @@ compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, ocean::Simulation) 
 
 function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
     grid = model.grid
-    arch = architecture(grid)
+    FT = eltype(grid)
 
     Tᵒᶜ = model.tracers.T
     Sᵒᶜ = model.tracers.S
-    uᵒᶜ = model.velocities.u
-    vᵒᶜ = model.velocities.v
-    U²  = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, uᵒᶜ, vᵒᶜ)
+    U²  = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, model.velocities.u, model.velocities.v)
 
-    launch!(arch, grid, :xy, _compute_ice_shelf_fluxes!,
-            interface.fluxes, interface.temperature, interface.salinity,
-            interface.friction_velocity, interface.k_draft, interface.ice_concentration, grid,
-            interface.flux_formulation, ice_shelf_liquidus(interface, model),
-            Tᵒᶜ, Sᵒᶜ, U², interface.properties)
+    column = IceShelfColumn(interface.k_draft, interface.ice_concentration, interface.friction_velocity, U²)
+
+    compute_ice_ocean_fluxes!(column, interface.fluxes, interface.temperature, interface.salinity, grid,
+                              interface.flux_formulation, ice_shelf_liquidus(interface, model),
+                              Tᵒᶜ, Sᵒᶜ, interface.properties, interface.properties.latent_heat,
+                              convert(FT, model.clock.last_Δt))
 
     fill_halo_regions!(interface.fluxes.freshwater)
 
     return nothing
 end
 
-@kernel function _compute_ice_shelf_fluxes!(fluxes, T★, S★, u★_field, k_draft, ℵ, grid,
-                                            flux_formulation, liquidus,
-                                            Tᵒᶜ, Sᵒᶜ, U², properties)
-    i, j = @index(Global, NTuple)
+#####
+##### Ice shelves in the shared ice–ocean column kernel
+#####
 
+"""
+$(TYPEDEF)
+
+Ice shelf over the cavity columns of the ocean, for `compute_ice_ocean_fluxes!`.
+The ocean receives the melt diagnosed at the ice base.
+
+$(TYPEDFIELDS)
+"""
+struct IceShelfColumn{K, A, U, V}
+    "index of the ocean cell under the ice base, `0` where there is no ice shelf"
+    k_draft :: K
+    "ice shelf concentration"
+    ice_concentration :: A
+    "friction velocity at the ice base"
+    friction_velocity :: U
+    "squared ocean speed"
+    U² :: V
+end
+
+Adapt.adapt_structure(to, column::IceShelfColumn) =
+    IceShelfColumn(Adapt.adapt(to, column.k_draft),
+                   Adapt.adapt(to, column.ice_concentration),
+                   Adapt.adapt(to, column.friction_velocity),
+                   Adapt.adapt(to, column.U²))
+
+@inline interface_cell(column::IceShelfColumn, i, j, grid) = @inbounds column.k_draft[i, j, 1]
+
+@inline freeze_supercooled_water!(::IceShelfColumn, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt) = nothing
+
+@inline function interface_inputs(column::IceShelfColumn, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)
     FT = eltype(grid)
-    kd = @inbounds k_draft[i, j, 1]
+    H  = properties.boundary_layer_thickness
 
-    𝒬  = zero(FT)
-    Jʷ = zero(FT)
-    Jˢ = zero(FT)
-    Tᵦ = zero(FT)
-    Sᵦ = zero(FT)
-    u★ = zero(FT)
+    Tᵈ = surface_layer_average(i, j, k, grid, Center(), Center(), Tᵒᶜ, H)
+    Sᵈ = surface_layer_average(i, j, k, grid, Center(), Center(), Sᵒᶜ, H)
 
-    if kd > 0
-        zᵈ = ice_base_height(i, j, kd, grid)
+    ocean_state = (; T = Tᵈ, S = Sᵈ)
+    ice_state = (; S = properties.ice_salinity, h = zero(FT), hc = zero(FT), ℵ = @inbounds(column.ice_concentration[i, j, 1]), T = zero(FT))
 
-        H_TBL = properties.boundary_layer_thickness
-        Tᵈ = surface_layer_average(i, j, kd, grid, Center(), Center(), Tᵒᶜ, H_TBL)
-        Sᵈ = surface_layer_average(i, j, kd, grid, Center(), Center(), Sᵒᶜ, H_TBL)
+    u★ = ice_shelf_friction_velocity(flux_formulation.friction_velocity, i, j, k, grid, column.U², H)
 
-        ρᵒᶜ = properties.reference_density
-        ℰ   = properties.latent_heat
-        Sˢⁱ = properties.ice_salinity
+    zᵈ = ice_base_height(i, j, k, grid)
 
-        u★ = ice_shelf_friction_velocity(flux_formulation.friction_velocity, i, j, kd, grid, U², H_TBL)
+    return zᵈ, ocean_state, ice_state, u★
+end
 
-        ocean_state = (; T = Tᵈ, S = Sᵈ)
-        ice_state = (; S = Sˢⁱ, h = zero(FT), hc = zero(FT), ℵ = @inbounds(ℵ[i, j, 1]), T = zero(FT))
-        𝒬, q, Tᵦ, Sᵦ = ice_ocean_interface_fluxes(nothing, i, j, flux_formulation, ocean_state, ice_state,
-                                                 liquidus, zᵈ, properties, ℰ, u★)
+@inline function meltwater_fluxes(::IceShelfColumn, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)
+    Jʷ = q / properties.reference_density
+    Jˢ = - Jʷ * Sˢⁱ
+    return 𝒬, Jʷ, Jˢ, Tᵦ * Jʷ
+end
 
-        Jʷ = q / ρᵒᶜ
-        Jˢ = - Jʷ * Sˢⁱ
-    end
-
+@inline function store_interface_state!(column::IceShelfColumn, flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ, u★)
     @inbounds begin
-        fluxes.interface_heat[i, j, 1]          = 𝒬
-        fluxes.salt[i, j, 1]                    = Jˢ
-        fluxes.freshwater[i, j, 1]              = Jʷ
-        fluxes.freshwater_heat_content[i, j, 1] = Tᵦ * Jʷ
         T★[i, j, 1] = Tᵦ
         S★[i, j, 1] = Sᵦ
-        u★_field[i, j, 1] = u★
+        column.friction_velocity[i, j, 1] = u★
     end
+    return nothing
 end
