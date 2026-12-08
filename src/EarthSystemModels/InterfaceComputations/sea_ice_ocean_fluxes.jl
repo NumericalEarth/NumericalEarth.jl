@@ -202,8 +202,7 @@ end
     ocean_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
-    ρᵒᶜ = properties.reference_density
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, fluxes.x_momentum, fluxes.y_momentum, ρᵒᶜ)
+    u★ = ice_ocean_friction_velocity(flux_formulation.friction_velocity, column, i, j, k, grid, fluxes, properties)
 
     zᵈ = znode(i, j, k + 1, grid, Center(), Center(), Face())
 

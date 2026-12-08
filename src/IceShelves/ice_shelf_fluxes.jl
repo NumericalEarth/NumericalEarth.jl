@@ -86,12 +86,15 @@ Adapt.adapt_structure(to, column::IceShelfColumn) =
     ocean_state = (; T = Tᵈ, S = Sᵈ)
     ice_state = (; S = properties.ice_salinity, h = zero(FT), hc = zero(FT), ℵ = @inbounds(column.ice_concentration[i, j, 1]), T = zero(FT))
 
-    u★ = ice_shelf_friction_velocity(flux_formulation.friction_velocity, i, j, k, grid, column.U², H)
+    u★ = ice_ocean_friction_velocity(flux_formulation.friction_velocity, column, i, j, k, grid, fluxes, properties)
 
     zᵈ = ice_base_height(i, j, k, grid)
 
     return zᵈ, ocean_state, ice_state, u★
 end
+
+@inline relative_speed²(column::IceShelfColumn, i, j, k, grid, properties) =
+    surface_layer_average(i, j, k, grid, Center(), Center(), column.U², properties.boundary_layer_thickness)
 
 @inline function meltwater_fluxes(::IceShelfColumn, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)
     Jʷ = q / properties.reference_density
