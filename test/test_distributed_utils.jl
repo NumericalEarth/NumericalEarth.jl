@@ -264,7 +264,9 @@ function distributed_earth_system_checkpointing_script()
         function make_coupled_model(grid, arch)
             @inline hi(λ, φ) = φ > 70 || φ < -70
 
-            ocean = ocean_simulation(grid, free_surface=SplitExplicitFreeSurface(grid; substeps=30), closure=nothing)
+            # extend_halos = false: extended halos for 30 substeps would exceed the local grid size
+            free_surface = SplitExplicitFreeSurface(grid; substeps=30, extend_halos=false)
+            ocean = ocean_simulation(grid; free_surface, closure=nothing)
             set!(ocean.model, T=20, S=35, u=0.01, v=-0.005)
 
             sea_ice = sea_ice_simulation(grid, ocean)
