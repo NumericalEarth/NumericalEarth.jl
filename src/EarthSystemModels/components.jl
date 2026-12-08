@@ -44,6 +44,14 @@ ocean_salinity(ocean) = ZeroField()
 ocean_surface_temperature(ocean) = ZeroField()
 ocean_surface_salinity(ocean) = ZeroField()
 ocean_surface_velocities(ocean) = ZeroField(), ZeroField()
+
+"""
+$(TYPEDSIGNATURES)
+
+Ocean velocities averaged over the top `reference_depth` meters, the reference velocities of the sea ice-ocean drag;
+`reference_depth = nothing` returns `ocean_surface_velocities`.
+"""
+surface_layer_velocities(ocean, reference_depth) = ocean_surface_velocities(ocean)
 temperature_units(ocean) = DegreesCelsius()
 
 #####
@@ -60,6 +68,7 @@ function default_sea_ice end
 #####
 
 function thermodynamics_parameters end
+function molmass_dryair end
 function surface_layer_height end
 function boundary_layer_height end
 
@@ -115,42 +124,56 @@ surface_temperature(::Any) = nothing
 """
     adopt_clock(component, clock)
 
-Return `component` reconfigured so that its time is tracked with the same time type as the authoritative
-`EarthSystemModel` `clock`. `EarthSystemModel` construction calls this on every component so their clocks
-cannot drift apart over long runs — e.g. `Float32` and `Float64` clocks accumulating `Δt` differently across
-thousands of days.
+Return `component` reconfigured so that its clock starts at the time of the authoritative `EarthSystemModel`
+`clock` and tracks time with the same time type. `EarthSystemModel` construction calls this on every component
+so their clocks cannot drift apart over long runs — e.g. `Float32` and `Float64` clocks accumulating `Δt`
+differently across thousands of days.
 
 Behavior depends on how the component tracks time:
 
   - the generic method leaves `component` untouched, so a component with its own clock representation (e.g.
     SpeedyWeather or Veros, which track time internally) only extends this method if it needs coercion;
-  - a `Simulation`, whose clock type is fixed by its grid, errors on a mismatch since it cannot be coerced;
+  - a `Simulation`, whose state is at its clock's time and whose clock type is fixed by its grid, errors when
+    either differs from `clock`;
   - prescribed components that carry an Oceananigans `Clock` extend this method through `reclock`, which
-    coerces the clock to the model time type and warns when the type actually changes.
+    moves the clock to the time of `clock`, coerces it to the model time type, and warns when the type changes.
 """
 adopt_clock(component, clock) = component
 adopt_clock(::Nothing, clock) = nothing
 
 function adopt_clock(simulation::Simulation, clock)
-    same_time_type(simulation.model.clock.time, clock.time) && return simulation
-    throw(ArgumentError(string("the simulation clock tracks time as ", typeof(simulation.model.clock.time),
+    time = simulation.model.clock.time
+    time == clock.time || throw(ArgumentError(string("the simulation clock is at t = ", time,
+                                                     " but the EarthSystemModel clock starts at t = ", clock.time)))
+    same_time_type(time, clock.time) && return simulation
+    throw(ArgumentError(string("the simulation clock tracks time as ", typeof(time),
                                " but the EarthSystemModel clock uses ", typeof(clock.time))))
 end
 
 same_time_type(::TT, ::ST) where {TT, ST} = ST === TT
 
-# Return a clock matching `clock`'s time type (or nothing if clocks are the same)
+"""
+$(TYPEDSIGNATURES)
+
+A clock for a component on `architecture` whose kernels see time as `FT`, for constructors that need one
+before the grid exists (`Clock(grid)` otherwise): `Float64` time, and a device clock on `ReactantState`
+(NumericalEarthReactantExt), which a compiled time step can advance.
+"""
+default_clock(architecture, FT) = Clock{Float64}(; time = 0, kernel_time_type = FT)
+
+# Return a clock at `clock`'s time with its time type (or nothing if `old` already is)
 function matching_clock(old::Clock, clock)
-    same_time_type(old.time, clock.time) && return nothing
+    same_time_type(old.time, clock.time) && old.time == clock.time && return nothing
     TT = typeof(clock.time)
-    return Clock{TT}(time = convert(TT, old.time),
+    return Clock{TT}(time = clock.time,
                      last_Δt = old.last_Δt,
                      last_stage_Δt = old.last_stage_Δt,
                      iteration = old.iteration,
                      stage = old.stage)
 end
 
-warn_clock_coercion(component, new_clock) = @warn string(summary(component), " tracks time as ",  typeof(component.clock.time),
+warn_clock_coercion(component, new_clock) = same_time_type(component.clock.time, new_clock.time) ||
+                                            @warn string(summary(component), " tracks time as ",  typeof(component.clock.time),
                                                          " but the EarthSystemModel clock uses ", typeof(new_clock.time),
                                                          "; coercing the component clock to keep components synchronized.")
 

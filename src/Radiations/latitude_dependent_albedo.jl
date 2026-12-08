@@ -6,7 +6,7 @@ struct LatitudeDependentAlbedo{FT}
 end
 
 """
-    LatitudeDependentAlbedo([FT::DataType=Float64]; diffuse = 0.069, direct = 0.011)
+$(SIGNATURES)
 
 Constructs a `LatitudeDependentAlbedo` object. The albedo of the ocean surface is assumed to be a function of the latitude,
 obeying the following formula [large2009global](@citep):
@@ -45,10 +45,9 @@ end
 
 Base.show(io::IO, α::LatitudeDependentAlbedo) = print(io, summary(α))
 
-@inline function NumericalEarth.stateindex(α::LatitudeDependentAlbedo, i, j, k, grid, time, (LX, LY, LZ), args...)
+@inline function DataWrangling.stateindex(α::LatitudeDependentAlbedo, i, j, k, grid, time, (LX, LY, LZ), args...)
     φ = ηnode(i, j, k, grid, LX(), LY(), LZ())
     α₀ = α.diffuse
     α₁ = α.direct
     return α₀ - α₁ * hack_cosd(2φ)
 end
-

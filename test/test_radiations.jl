@@ -73,8 +73,8 @@ end
 
         @test rad.surface_properties.land.albedo isa Number
         @test rad.surface_properties.land.emissivity isa Number
-        @test NumericalEarth.stateindex(rad.surface_properties.land.albedo, 1, 1, 1, grid, 0, nothing) == 0.15
-        @test NumericalEarth.stateindex(rad.surface_properties.land.emissivity, 1, 1, 1, grid, 0, nothing) == 0.93
+        @test NumericalEarth.DataWrangling.stateindex(rad.surface_properties.land.albedo, 1, 1, 1, grid, 0, nothing) == 0.15
+        @test NumericalEarth.DataWrangling.stateindex(rad.surface_properties.land.emissivity, 1, 1, 1, grid, 0, nothing) == 0.93
     end
 end
 
@@ -94,7 +94,12 @@ end
         @test model.radiation.interface_fluxes.ocean isa InterfaceRadiationFlux
         @test model.radiation.interface_fluxes.sea_ice isa InterfaceRadiationFlux
 
+        set!(radiation; downwelling_shortwave = 250, downwelling_longwave = 350)
+        set!(ocean.model, T = 20, S = 35)
         time_step!(model, 60)
+        state = model.interfaces.exchanger.radiation.state
+        @test only(Array(interior(state.ℐꜜˢʷ))) ≈ -250
+        @test only(Array(interior(state.ℐꜜˡʷ))) ≈ -350
         @test iteration(model) == 1
     end
 end

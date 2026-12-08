@@ -45,8 +45,14 @@ NumericalEarth.jl provides infrastructure for running Earth system model compone
 
 ### Imports
 
-- Source code: explicit imports (checked by tests). Never use `import` to extend functions;
-  always use `Module.function_name(...) = ...` or `function Module.function_name() ... end`
+- Source code: explicit imports (checked by tests). **Never write `import` in `src/` or `ext/`** —
+  not to extend functions (`import ..DataWrangling: foo`), not to bring in a module (`import Dates`).
+  Bring names in with `using Module: Module, name`, and extend with the qualified name:
+  `Module.function_name(...) = ...` or `function Module.function_name() ... end`
+  (e.g. `DataWrangling.metadata_filename(::GEBCO2026, ...) = ...`,
+  `Oceananigans.Fields.set!(nm::NestedModel, ...) = ...`)
+- Helpers shared by several dataset modules live in their common parent (e.g. `DataWrangling`),
+  never in one sibling that the others reach into (e.g. `using ..ERA5: is_zip` from another dataset)
 - Exports at the top of module files, before other code
 - Import Oceananigans/NumericalEarth names first, then external packages
 - Internal NumericalEarth imports use absolute paths, not relative
@@ -54,7 +60,9 @@ NumericalEarth.jl provides infrastructure for running Earth system model compone
 
 ### Docstrings
 
-- Use `$(TYPEDSIGNATURES)` from DocStringExtensions.jl (never write explicit signatures)
+- Use `$(TYPEDSIGNATURES)` or `$(SIGNATURES)` (never write explicit signatures), imported from
+  `NumericalEarth`, not DocStringExtensions: they show default values with DocStringExtensions v0.10
+  and plain signatures with v0.9
 - **ALWAYS `jldoctest` blocks, NEVER plain `julia` blocks** — doctests are tested; plain blocks rot
 - Include expected output after `# output`; prefer `show` methods over boolean comparisons
 - **Citations**: Use inline `[Author (year)](@cite Key)` syntax woven into prose
@@ -91,6 +99,8 @@ NumericalEarth.jl provides infrastructure for running Earth system model compone
   models' displays inherit it — never manually print what `show`/`summary` already displays.
 - **Extension-implemented API**: declare a stub with docstring and export in `src`
   (`function foo end`), define the method in the extension as `NumericalEarth.Module.foo(...) = ...`.
+- **New extensions**: add the extension's trigger packages to `test/Project.toml` and load them with
+  `using` in `test/test_quality_assurance.jl` — ExplicitImports checks only extensions that are loaded.
 - Minimize code duplication (allow only for trivial one-liners)
 - When something would be better in Oceananigans, add a detailed TODO note
 - Almost always extend functions in source code, not in examples
@@ -115,13 +125,17 @@ NumericalEarth.jl provides infrastructure for running Earth system model compone
 ```
 src/
 ├── NumericalEarth.jl         # Main module, exports
-├── Atmospheres/              # Interfaces for atmospheres (prescribed or diagnostic)
-├── Bathymetry/               # Module for downloading and modifying bathymetry and topography
-├── DataWrangling/            # Interfaces for atmospheres (prescribed or diagnostic)
-├── Diagnostics/              # Various diagnostics from all model components
-├── EarthSystemModels/        # Module that brings all Earth system model components together
-├── Oceans/                   # Interfaces for oceans (prescribed or diagnostic)
-└── SeaIces/                  # Interfaces for sea ices (prescribed or diagnostic)
+├── Atmospheres/              # Atmosphere components (prescribed, or Breeze via extension)
+├── Bathymetry/               # Downloading, regridding, and smoothing bathymetry and topography
+├── DataWrangling/            # Datasets for bathymetry, initialization, forcing, restoring, validation
+├── Diagnostics/              # Diagnostics across model components
+├── EarthSystemModels/        # Brings all Earth system model components together
+├── Grids/                    # Pressure-level grids
+├── Lands/                    # Land components (prescribed, slab, hydrology, river routing)
+├── NestedModels/             # Nested regional models driven by a parent
+├── Oceans/                   # Ocean components (Oceananigans simulations, slab, prescribed)
+├── Radiations/               # Prescribed radiation and surface radiative properties
+└── SeaIces/                  # Sea ice components
 ```
 
 ## Common Pitfalls
@@ -145,8 +159,8 @@ src/
 Follow [ColPrac](https://github.com/SciML/ColPrac). Feature branches, descriptive commits,
 update tests and docs with code changes, check CI before merging.
 
-**PRs fail CI with trailing whitespace or trailing blank lines.** Before committing:
-remove trailing whitespace, remove trailing blank lines, ensure file ends with exactly one newline.
+Before committing: remove trailing whitespace, remove trailing blank lines, ensure each file
+ends with exactly one newline.
 
 ## Agent Behavior
 
@@ -156,7 +170,7 @@ remove trailing whitespace, remove trailing blank lines, ensure file ends with e
 - Follow established patterns in existing code
 - Add tests for new functionality; update exports when adding public API
 - Reference physics equations in comments when implementing dynamics
-- When unsure: study working examples first (BOMEX, RICO, etc.), look at similar
+- When unsure: study working examples in `examples/` first, look at similar
   Oceananigans implementations, review tests for usage patterns
 
 ## Further Reading
@@ -165,10 +179,6 @@ Detailed reference docs are in `.agents/` — read on demand:
 
 | Document | Content |
 |----------|---------|
-| `.agents/testing.md` | Running tests, writing tests, debugging, QA |
-| `.agents/documentation.md` | Building docs, fast builds, Literate.jl examples, doctest details |
-| `.agents/validation.md` | Reproducing paper results, common issues, TC genesis |
-| `.agents/physics-debugging.md` | Thermodynamic variables, diagnose-before-fix, model architecture |
 | `.agents/cluster.md` | Slurm/GPU clusters: precompilation, MPI launches, job health, sysimages |
 
 ### Auto-loading Rules
@@ -179,13 +189,7 @@ Rules in `.claude/rules/` load automatically when you touch matching files:
 - `testing-rules.md` — test writing and running (test/)
 - `docs-rules.md` — documentation building and style (docs/)
 - `examples-rules.md` — Literate.jl example conventions (examples/)
+- `style-rules.md` — naming, notation, and comment style (src/, test/, validation/, examples/)
+- `julia-repl-rules.md` — prefer an MCP Julia REPL over Bash when available (always)
 - `restraint-rules.md` — **keeping the code human-written**: diff size, one invariant one mechanism,
   no guards for unreachable states, comments that describe only this code (src/, test/, examples/)
-
-### Skills (slash commands)
-
-- `/run-tests` — run targeted tests, prioritized by what's likely to break
-- `/build-docs` — build documentation locally
-- `/add-feature` — checklist for adding new physics/features
-- `/new-simulation` — set up, run, and visualize a new simulation
-- `/babysit-ci` — monitor CI, auto-fix small issues, retrigger flaky runs
