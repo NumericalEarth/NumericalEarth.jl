@@ -156,6 +156,7 @@ export
     GLORYSDaily, GLORYSMonthly, GLORYSStatic,
     AVISODaily, AVISOMonthly, AVISOMetadatum,
     RepeatYearJRA55, MultiYearJRA55,
+    RACMOAntarcticaMonthly,
     ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5YearlySingleLevel,
     ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,
     ERA5HourlyLand, ERA5MonthlyLand,
@@ -285,6 +286,7 @@ using .DataWrangling.GloBFP3D
 using .DataWrangling.GHSL
 using .DataWrangling.MODISLand
 using .DataWrangling.WorldCover
+using .DataWrangling.RACMO
 
 using PrecompileTools: @setup_workload, @compile_workload
 
