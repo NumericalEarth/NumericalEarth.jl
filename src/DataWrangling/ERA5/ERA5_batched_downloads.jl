@@ -1,7 +1,7 @@
 #####
 ##### Shared machinery for batched ERA5 downloads
 #####
-##### Both backends (CDSAPI.jl, era5cli via CopernicusClimateDataStore.jl) fetch many datetimes
+##### Every CDS client (CDSAPI.jl, CopernicusClimateDataStore.jl) fetches many datetimes
 ##### per CDS request — batched by calendar month, capped by the CDS per-request cost limit —
 ##### then split the returned multi-step NetCDF into the per-variable, per-datetime files the
 ##### readers expect. The batching and splitting utilities live here.
@@ -29,20 +29,6 @@ coord_vars(::ERA5PressureLevelsDataset) = ERA5PL_COORD_VARS
 
 nc_varnames(::ERA5Dataset)               = ERA5_netcdf_variable_names
 nc_varnames(::ERA5PressureLevelsDataset) = ERA5PL_netcdf_variable_names
-
-"""
-$(TYPEDSIGNATURES)
-
-Group an iterable of `DateTime`s by `(year, month)`. Returns a `Dict` whose
-keys are `Tuple{Int, Int}` `(year, month)` pairs and whose values are the
-datetimes that fall in that month. The `00:00` instant of a day belongs to
-that day (not the previous one).
-"""
-function group_by_calendar_month(datetimes)
-    keys = unique([(Dates.year(dt), Dates.month(dt)) for dt in datetimes])
-    return Dict(k => filter(dt -> (Dates.year(dt), Dates.month(dt)) == k, datetimes)
-                for k in keys)
-end
 
 fields_per_datetime(dataset::ERA5Dataset)               = 1
 fields_per_datetime(dataset::ERA5PressureLevelsDataset) = length(dataset.pressure_levels)
@@ -83,19 +69,6 @@ function batch_datetimes_for_cds(datetimes, dataset, num_vars;
     return batches
 end
 
-#####
-##### ZIP detection — CDS returns a ZIP when mixing step types (inst/accum/avg)
-#####
-
-const ZIP_MAGIC = UInt8[0x50, 0x4b, 0x03, 0x04]
-
-function is_zip(path)
-    open(path, "r") do io
-        magic = read(io, 4)
-        return length(magic) ≥ 4 && magic == ZIP_MAGIC
-    end
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -121,6 +94,15 @@ end
 ##### NetCDF splitting utilities
 #####
 
+# A file takes its final name only once it is complete, so an interrupted split leaves a `.partial`
+# file that `skip_existing` does not mistake for a finished download.
+function create_nc(f, dst_path)
+    partial_path = dst_path * ".partial"
+    NCDatasets.Dataset(f, partial_path, "c")
+    mv(partial_path, dst_path; force=true)
+    return nothing
+end
+
 """
 $(TYPEDSIGNATURES)
 
@@ -131,7 +113,7 @@ function split_era5_nc(src_path, nc_name_path_pairs, coordinate_vars)
         src_varnames = Set(keys(src))
         for (nc_varname, dst_path) in nc_name_path_pairs
             nc_varname in src_varnames || continue
-            NCDatasets.Dataset(dst_path, "c") do dst
+            create_nc(dst_path) do dst
                 unlimited = NCDatasets.unlimited(src)
                 for (dname, dlen) in src.dim
                     NCDatasets.defDim(dst, dname, dname in unlimited ? Inf : dlen)
@@ -165,9 +147,18 @@ function split_era5_nc_multistep(src::NCDatasets.NCDataset, nc_varname_tidx_path
     src_varnames = Set(keys(src))
     unlimited = NCDatasets.unlimited(src)
 
-    for (nc_varname, tidx, dst_path) in nc_varname_tidx_path_triples
+    # CDS chunks span many time steps, so reading one time step decompresses all of them, and the
+    # default chunk cache cannot hold a whole time slab: each variable is read once, in full, instead.
+    loaded_varname = nothing
+    loaded_data = nothing
+
+    for (nc_varname, tidx, dst_path) in sort(nc_varname_tidx_path_triples, by=first)
         nc_varname in src_varnames || continue
-        NCDatasets.Dataset(dst_path, "c") do dst
+        if nc_varname != loaded_varname
+            var = src[nc_varname].var
+            loaded_varname, loaded_data = nc_varname, var[ntuple(_ -> Colon(), ndims(var))...]
+        end
+        create_nc(dst_path) do dst
             for (dname, dlen) in src.dim
                 out_len = dname in time_dimnames ? 1 :
                           dname in unlimited     ? Inf : dlen
@@ -180,7 +171,8 @@ function split_era5_nc_multistep(src::NCDatasets.NCDataset, nc_varname_tidx_path
 
             for (vname, var) in src
                 (vname in coordinate_vars || vname == nc_varname) || continue
-                ncvar_copy_tslice!(dst, var, vname, tidx, time_dimnames)
+                data = vname == nc_varname ? loaded_data : var.var
+                ncvar_copy_tslice!(dst, var, vname, tidx, time_dimnames, data)
             end
         end
     end
@@ -236,7 +228,7 @@ function ncvar_copy!(dst, src_var, vname)
     return nothing
 end
 
-function ncvar_copy_tslice!(dst, src_var, vname, tidx, time_dimnames)
+function ncvar_copy_tslice!(dst, src_var, vname, tidx, time_dimnames, data=src_var.var)
     dims     = NCDatasets.dimnames(src_var)
     T        = eltype(src_var.var)
     attribs  = src_var.attrib
@@ -256,7 +248,7 @@ function ncvar_copy_tslice!(dst, src_var, vname, tidx, time_dimnames)
         idx = ntuple(ndims(src_var.var)) do i
             dims[i] in time_dimnames ? (tidx:tidx) : Colon()
         end
-        dst_var.var[:] = src_var.var[idx...]
+        dst_var.var[:] = data[idx...]
     else
         dst_var.var[:] = src_var.var[:]
     end

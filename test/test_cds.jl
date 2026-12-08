@@ -5,8 +5,10 @@ using Dates
 using Random: shuffle!
 using NCDatasets
 using ZipFile: ZipFile
+using Thermodynamics: Liquid
 
-using NumericalEarth.DataWrangling: metadata_path, BoundingBox, Column, Linear, Nearest, is_three_dimensional
+using NumericalEarth.DataWrangling: metadata_path, BoundingBox, Column, Linear, Nearest, is_three_dimensional,
+                                    group_by_calendar_month, is_zip
 using NumericalEarth.DataWrangling.ERA5
 using NumericalEarth.DataWrangling.ERA5: ERA5HourlySingleLevel, ERA5MonthlySingleLevel,
                                          ERA5_dataset_variable_names, ERA5_netcdf_variable_names
@@ -15,10 +17,10 @@ using NumericalEarth.DataWrangling.ERA5: ERA5HourlyPressureLevels, ERA5MonthlyPr
                                          ERA5PL_netcdf_variable_names, pressure_field
 using NumericalEarth.DataWrangling.ERA5: split_era5_nc_by_datetime, ERA5_COORD_VARS, ERA5_TIME_DIMNAMES
 using NumericalEarth.DataWrangling.GloFAS: GloFASReanalysis, GloFAS_dataset_variable_names
+using NumericalEarth.EarthSystemModels.InterfaceComputations: saturation_specific_humidity
 # ERA5-owned batching / NetCDF helpers are exercised at their owner module, not through the
 # CDS extension (the extension no longer re-imports the ones it does not itself use).
-using NumericalEarth.DataWrangling.ERA5: max_dts_per_cds_request, is_zip, ncvar_copy!, ncvar_copy_tslice!,
-                                         split_era5_nc_multistep
+using NumericalEarth.DataWrangling.ERA5: max_dts_per_cds_request, ncvar_copy!, ncvar_copy_tslice!, split_era5_nc_multistep
 
 # Internal extension module — exposes dispatch helpers and NetCDF utilities
 # that are not part of the public API but worth pinning behavior for.
@@ -42,6 +44,17 @@ start_date = DateTime(2005, 2, 16, 12)
         @test ERA5_dataset_variable_names[:temperature] == "2m_temperature"
         @test ERA5_dataset_variable_names[:eastward_velocity] == "10m_u_component_of_wind"
         @test ERA5_dataset_variable_names[:northward_velocity] == "10m_v_component_of_wind"
+
+        # CDS request names and netcdf short names from the reanalysis-era5-single-levels catalog
+        for (name, request_name, short_name) in ((:boundary_layer_height,                 "boundary_layer_height",                 "blh"),
+                                                 (:convective_available_potential_energy, "convective_available_potential_energy", "cape"),
+                                                 (:convective_precipitation,              "convective_precipitation",              "cp"),
+                                                 (:land_sea_mask,                         "land_sea_mask",                         "lsm"),
+                                                 (:sea_ice_concentration,                 "sea_ice_cover",                         "siconc"),
+                                                 (:forecast_albedo,                       "forecast_albedo",                       "fal"))
+            @test ERA5_dataset_variable_names[name] == request_name
+            @test ERA5_netcdf_variable_names[name] == short_name
+        end
     end
 
     @testset "ERA5 metadata properties" begin
@@ -120,6 +133,10 @@ start_date = DateTime(2005, 2, 16, 12)
         # default_inpainting is nothing for ERA5 (vs NearestNeighborInpainting for ECCO);
         # accidentally enabling it would massively slow Field construction
         @test NumericalEarth.DataWrangling.default_inpainting(md) === nothing
+
+        # ... except for sea surface temperature, which is undefined over land
+        sst = Metadatum(:sea_surface_temperature; dataset=ds, region, date=start_date)
+        @test NumericalEarth.DataWrangling.default_inpainting(sst).maxiter == Inf
     end
 
     @testset "ERA5 single-level load-time unit conversions" begin
@@ -132,11 +149,13 @@ start_date = DateTime(2005, 2, 16, 12)
         era5m(name) = Metadatum(name; dataset=ds, date=start_date)
 
         # Surface geopotential ÷ g → meters; accumulated SW/LW (J/m²) ÷ 3600 → W/m²;
-        # accumulated precip depth (m) × 1000/3600 → kg/m²/s. Others are unconverted.
+        # accumulated total and convective precip and snowfall depth (m) × 1000/3600 → kg/m²/s. Others are unconverted.
         @test conversion_units(era5m(:topography)) isa InverseGravity
         @test conversion_units(era5m(:downwelling_shortwave_radiation)) isa Jm²ph
         @test conversion_units(era5m(:downwelling_longwave_radiation))  isa Jm²ph
         @test conversion_units(era5m(:total_precipitation)) isa MetersPerHour
+        @test conversion_units(era5m(:convective_precipitation)) isa MetersPerHour
+        @test conversion_units(era5m(:snowfall)) isa MetersPerHour
         @test conversion_units(era5m(:temperature)) === nothing
 
         @test convert_units(3600, Jm²ph()) ≈ 1               # 3600 J/m²/hr → 1 W/m²
@@ -261,19 +280,19 @@ end
     pl = ERA5HourlyPressureLevels(pressure_levels=[500hPa, 850hPa])
 
     @testset "cds_product / cds_varnames / nc_varnames" begin
-        @test CDSExt.cds_product(sl) == "reanalysis-era5-single-levels"
-        @test CDSExt.cds_product(pl) == "reanalysis-era5-pressure-levels"
+        @test ERA5.cds_product(sl) == "reanalysis-era5-single-levels"
+        @test ERA5.cds_product(pl) == "reanalysis-era5-pressure-levels"
 
-        @test CDSExt.cds_varnames(sl) === ERA5_dataset_variable_names
-        @test CDSExt.cds_varnames(pl) === ERA5PL_dataset_variable_names
+        @test ERA5.cds_varnames(sl) === ERA5_dataset_variable_names
+        @test ERA5.cds_varnames(pl) === ERA5PL_dataset_variable_names
 
-        @test CDSExt.nc_varnames(sl) === ERA5_netcdf_variable_names
-        @test CDSExt.nc_varnames(pl) === ERA5PL_netcdf_variable_names
+        @test ERA5.nc_varnames(sl) === ERA5_netcdf_variable_names
+        @test ERA5.nc_varnames(pl) === ERA5PL_netcdf_variable_names
     end
 
     @testset "coord_vars" begin
-        sl_coords = CDSExt.coord_vars(sl)
-        pl_coords = CDSExt.coord_vars(pl)
+        sl_coords = ERA5.coord_vars(sl)
+        pl_coords = ERA5.coord_vars(pl)
 
         @test sl_coords isa Set
         @test "longitude" in sl_coords
@@ -289,32 +308,32 @@ end
     @testset "extra_request_keys!" begin
         # ERA5Dataset (single level): no-op
         request = Dict{String, Any}("variable" => ["2m_temperature"])
-        CDSExt.extra_request_keys!(request, sl)
+        ERA5.extra_request_keys!(request, sl)
         @test !haskey(request, "pressure_level")
 
         # ERA5PressureLevelsDataset: populates `pressure_level` (in hPa, as strings)
-        CDSExt.extra_request_keys!(request, pl)
+        ERA5.extra_request_keys!(request, pl)
         @test haskey(request, "pressure_level")
         @test Set(request["pressure_level"]) == Set(["500", "850"])
     end
 
     @testset "build_era5_area" begin
         # Nothing → nothing
-        @test CDSExt.build_era5_area(nothing) === nothing
+        @test ERA5.build_era5_area(nothing) === nothing
 
         # BoundingBox with both axes → [N, W, S, E]
         bbox = BoundingBox(longitude=(-10.0, 5.0), latitude=(40.0, 50.0))
-        @test CDSExt.build_era5_area(bbox) == [50.0, -10.0, 40.0, 5.0]
+        @test ERA5.build_era5_area(bbox) == [50.0, -10.0, 40.0, 5.0]
 
         # BoundingBox with one axis missing → nothing (CDS gets the global slab)
         bbox_no_lat = BoundingBox(longitude=(-10.0, 5.0))
-        @test CDSExt.build_era5_area(bbox_no_lat) === nothing
+        @test ERA5.build_era5_area(bbox_no_lat) === nothing
         bbox_no_lon = BoundingBox(latitude=(40.0, 50.0))
-        @test CDSExt.build_era5_area(bbox_no_lon) === nothing
+        @test ERA5.build_era5_area(bbox_no_lon) === nothing
 
         # Column with Nearest interpolation → tight ε=1e-3 box around the point
         col_nr = Column(-61.5, 18.0; interpolation=Nearest())
-        area_nr = CDSExt.build_era5_area(col_nr)
+        area_nr = ERA5.build_era5_area(col_nr)
         @test length(area_nr) == 4
         # [N, W, S, E]
         @test area_nr[1] ≈ 18.0 + 1e-3      # north
@@ -324,7 +343,7 @@ end
 
         # Column with Linear interpolation → ε=0.3 padding for 2x2 stencil
         col_lin = Column(-61.5, 18.0; interpolation=Linear())
-        area_lin = CDSExt.build_era5_area(col_lin)
+        area_lin = ERA5.build_era5_area(col_lin)
         @test area_lin[1] ≈ 18.0 + 0.3
         @test area_lin[2] ≈ -61.5 - 0.3
         @test area_lin[3] ≈ 18.0 - 0.3
@@ -344,13 +363,13 @@ end
     dt = DateTime(2005, 2, 16, 12)
 
     @testset "Single-level dataset: no pressure_level key" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=nothing)
         @test !haskey(req, "pressure_level")
     end
 
     @testset "Pressure-level dataset: pressure_level is sorted hPa strings" begin
         # Constructor sorts levels descending (highest-pressure-first); request preserves that order
-        req = CDSExt.build_era5_request(:temperature, pl, dt; region=nothing)
+        req = ERA5.build_era5_request(:temperature, pl, dt; region=nothing)
         @test haskey(req, "pressure_level")
         @test req["pressure_level"] == ["850", "500"]
         @test all(s -> s isa String, req["pressure_level"])
@@ -359,13 +378,20 @@ end
     @testset "BoundingBox region: area in [N, W, S, E] order, padded by 2 native cells" begin
         # The request fetches two native cells (2 × 0.25° = 0.5°) of margin so the
         # downloaded file covers the center-bracketed native grid the data lands on.
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=bbox)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=bbox)
         @test haskey(req, "area")
         @test req["area"] == [50.5, -10.5, 39.5, 5.5]
+
+        # A longitude span that padding would push past 360° requests the full circle
+        for (longitude, expected) in (((0, 360), (0, 360)), ((-180, 180), (-180, 180)), ((0, 359.5), (0, 360)))
+            arctic = NumericalEarth.DataWrangling.BoundingBox(; longitude, latitude = (50, 90))
+            req = ERA5.build_era5_request(:temperature, sl, dt; region=arctic)
+            @test req["area"] == [90.0, expected[1], 49.5, expected[2]]
+        end
     end
 
     @testset "Column with Nearest interpolation: tight ε=1e-3 box" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=col_nr)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=col_nr)
         @test haskey(req, "area")
         area = req["area"]
         @test area[1] ≈ 18.0 + 1e-3      # north
@@ -375,7 +401,7 @@ end
     end
 
     @testset "Column with Linear interpolation: ε=0.3 padding" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=col_lin)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=col_lin)
         @test haskey(req, "area")
         area = req["area"]
         @test area[1] ≈ 18.0 + 0.3
@@ -385,13 +411,13 @@ end
     end
 
     @testset "region=nothing omits area key" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=nothing)
         @test !haskey(req, "area")
     end
 
     @testset "Multiple datetimes on same day: time is an array, not a single string" begin
         dts = [DateTime(2005, 2, 16, 0), DateTime(2005, 2, 16, 6), DateTime(2005, 2, 16, 18)]
-        req = CDSExt.build_era5_request(:temperature, sl, dts; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dts; region=nothing)
         @test req["time"]  == ["00:00", "06:00", "18:00"]
         # year/month/day are scalars-in-an-array, taken from the first datetime
         @test req["year"]  == ["2005"]
@@ -407,7 +433,7 @@ end
                DateTime(2005, 2, 16, 12),
                DateTime(2005, 2, 17, 0),
                DateTime(2005, 2, 17, 12)]
-        req = CDSExt.build_era5_request(:temperature, sl, dts; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dts; region=nothing)
         @test req["year"]  == ["2005"]
         @test req["month"] == ["02"]
         @test Set(req["day"])  == Set(["16", "17"])
@@ -415,14 +441,14 @@ end
     end
 
     @testset "Single datetime still produces a one-element time array" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=nothing)
         @test req["time"] isa AbstractVector
         @test req["time"] == ["12:00"]
     end
 
     @testset "Zero-padded month/day/hour" begin
         # Month=2, day=3, hour=4 — must come out "02", "03", "04:00"
-        req = CDSExt.build_era5_request(:temperature, sl, DateTime(2005, 2, 3, 4); region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, DateTime(2005, 2, 3, 4); region=nothing)
         @test req["year"]  == ["2005"]
         @test req["month"] == ["02"]
         @test req["day"]   == ["03"]
@@ -430,18 +456,18 @@ end
     end
 
     @testset "Single Symbol and Vector{Symbol} inputs are equivalent" begin
-        req_sym = CDSExt.build_era5_request(:temperature, sl, dt; region=nothing)
-        req_vec = CDSExt.build_era5_request([:temperature], sl, dt; region=nothing)
+        req_sym = ERA5.build_era5_request(:temperature, sl, dt; region=nothing)
+        req_vec = ERA5.build_era5_request([:temperature], sl, dt; region=nothing)
         @test req_sym["variable"] == req_vec["variable"] == ["2m_temperature"]
     end
 
     @testset "Multi-variable request unique-ifies variable list" begin
-        req = CDSExt.build_era5_request([:temperature, :temperature], sl, dt; region=nothing)
+        req = ERA5.build_era5_request([:temperature, :temperature], sl, dt; region=nothing)
         @test req["variable"] == ["2m_temperature"]
     end
 
     @testset "Constant keys present on every request" begin
-        req = CDSExt.build_era5_request(:temperature, sl, dt; region=nothing)
+        req = ERA5.build_era5_request(:temperature, sl, dt; region=nothing)
         @test req["product_type"]    == ["reanalysis"]
         @test req["data_format"]     == "netcdf"
         @test req["download_format"] == "unarchived"
@@ -463,7 +489,7 @@ end
         p1, p2 = expected_path(dt1), expected_path(dt2)
 
         @testset "all paths missing: all pending, full plan populated" begin
-            plan = CDSExt.plan_era5_month(:temperature, ds, [dt1, dt2];
+            plan = ERA5.plan_era5_month(:temperature, ds, [dt1, dt2];
                                           region, dir=tmp, skip_existing=true)
             @test plan.dt_path_pairs == [(dt1, p1), (dt2, p2)]
             @test length(plan.pending) == 2
@@ -478,7 +504,7 @@ end
 
         @testset "partial coverage: pending narrows to missing datetime" begin
             mkpath(dirname(p1)); touch(p1)
-            plan = CDSExt.plan_era5_month(:temperature, ds, [dt1, dt2];
+            plan = ERA5.plan_era5_month(:temperature, ds, [dt1, dt2];
                                           region, dir=tmp, skip_existing=true)
             @test length(plan.dt_path_pairs) == 2
             @test length(plan.pending) == 1
@@ -492,7 +518,7 @@ end
             for p in (p1, p2)
                 mkpath(dirname(p)); touch(p)
             end
-            plan = CDSExt.plan_era5_month(:temperature, ds, [dt1, dt2];
+            plan = ERA5.plan_era5_month(:temperature, ds, [dt1, dt2];
                                           region, dir=tmp, skip_existing=true)
             @test length(plan.dt_path_pairs) == 2
             @test isempty(plan.pending)
@@ -505,7 +531,7 @@ end
         @testset "skip_existing=false ignores existing files" begin
             mkpath(dirname(p1)); touch(p1)
             mkpath(dirname(p2)); touch(p2)
-            plan = CDSExt.plan_era5_month(:temperature, ds, [dt1, dt2];
+            plan = ERA5.plan_era5_month(:temperature, ds, [dt1, dt2];
                                           region, dir=tmp, skip_existing=false)
             @test length(plan.pending) == 2
             @test plan.request !== nothing
@@ -528,7 +554,7 @@ end
         end
 
         @testset "all missing: full plan with both names and times" begin
-            plan = CDSExt.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
+            plan = ERA5.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
                                                    region, dir=tmp, skip_existing=true)
             @test length(plan.name_dt_paths) == 4   # 2 names × 2 datetimes
             @test length(plan.pending) == 4
@@ -547,7 +573,7 @@ end
                 p = expected_path(:temperature, dt)
                 mkpath(dirname(p)); touch(p)
             end
-            plan = CDSExt.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
+            plan = ERA5.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
                                                    region, dir=tmp, skip_existing=true)
             @test length(plan.pending) == 2
             @test all(p -> p[1] == :eastward_velocity, plan.pending)
@@ -561,7 +587,7 @@ end
                 p = expected_path(name, dt)
                 mkpath(dirname(p)); touch(p)
             end
-            plan = CDSExt.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
+            plan = ERA5.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
                                                    region, dir=tmp, skip_existing=true)
             @test length(plan.name_dt_paths) == 4
             @test isempty(plan.pending)
@@ -578,7 +604,7 @@ end
                 p = expected_path(name, dt)
                 mkpath(dirname(p)); touch(p)
             end
-            plan = CDSExt.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
+            plan = ERA5.plan_era5_multivar_month(names, ds_pl, [dt1, dt2];
                                                    region, dir=tmp, skip_existing=false)
             @test length(plan.pending) == 4
             @test plan.request !== nothing
@@ -587,12 +613,12 @@ end
     end
 end
 
-@testset "ERA5 CDSAPIExt group_by_calendar_month" begin
+@testset "DataWrangling group_by_calendar_month" begin
     # Multiple days in one calendar month → one group
     same_month = [DateTime(2005, 2, 16, 0),
                   DateTime(2005, 2, 17, 6),
                   DateTime(2005, 2, 28, 23)]
-    g = CDSExt.group_by_calendar_month(same_month)
+    g = group_by_calendar_month(same_month)
     @test length(g) == 1
     @test (2005, 2) in keys(g)
     @test length(g[(2005, 2)]) == 3
@@ -600,7 +626,7 @@ end
     # Month boundary: each month is its own group
     month_boundary = [DateTime(2005, 2, 28, 23),
                       DateTime(2005, 3, 1, 0)]
-    g = CDSExt.group_by_calendar_month(month_boundary)
+    g = group_by_calendar_month(month_boundary)
     @test length(g) == 2
     @test g[(2005, 2)] == [DateTime(2005, 2, 28, 23)]
     @test g[(2005, 3)] == [DateTime(2005, 3, 1, 0)]
@@ -608,7 +634,7 @@ end
     # Year boundary: crossing Dec/Jan produces two groups under different years
     year_boundary = [DateTime(2004, 12, 31, 23),
                      DateTime(2005, 1, 1, 0)]
-    g = CDSExt.group_by_calendar_month(year_boundary)
+    g = group_by_calendar_month(year_boundary)
     @test length(g) == 2
     @test g[(2004, 12)] == [DateTime(2004, 12, 31, 23)]
     @test g[(2005, 1)]  == [DateTime(2005, 1, 1, 0)]
@@ -618,19 +644,19 @@ end
              DateTime(2005, 2, 16),
              DateTime(2005, 3, 12),
              DateTime(2005, 2, 28)]
-    g = CDSExt.group_by_calendar_month(mixed)
+    g = group_by_calendar_month(mixed)
     @test length(g) == 2
     @test Set(g[(2005, 2)]) == Set([DateTime(2005, 2, 16), DateTime(2005, 2, 28)])
     @test Set(g[(2005, 3)]) == Set([DateTime(2005, 3, 6),  DateTime(2005, 3, 12)])
 
     # Duplicate datetimes are preserved (CDS will dedupe; we don't)
     dups = [DateTime(2005, 2, 16, 12), DateTime(2005, 2, 16, 12)]
-    g = CDSExt.group_by_calendar_month(dups)
+    g = group_by_calendar_month(dups)
     @test length(g) == 1
     @test length(g[(2005, 2)]) == 2
 
     # Single-element input
-    g = CDSExt.group_by_calendar_month([DateTime(2005, 2, 16, 12)])
+    g = group_by_calendar_month([DateTime(2005, 2, 16, 12)])
     @test length(g) == 1
     @test g[(2005, 2)] == [DateTime(2005, 2, 16, 12)]
 end
@@ -645,7 +671,7 @@ end
 
     @testset "single-level fits in one batch per month" begin
         # Each datetime costs 1 field × 1 level = 1; well under the 5000 cap.
-        batches = CDSExt.batch_datetimes_for_cds(dates, sl, 1)
+        batches = ERA5.batch_datetimes_for_cds(dates, sl, 1)
         @test length(batches) == 2
         @test all(b -> length(unique(Dates.month.(b))) == 1, batches)
         # Dec 2004 group has 120 dts, Jan 2005 has 48
@@ -655,7 +681,7 @@ end
     @testset "pressure-level with many vars+levels splits within a month" begin
         # 5 vars × 37 levels = 185 fields per datetime → max 27 dts per request
         # at default cap of 5000.
-        batches = CDSExt.batch_datetimes_for_cds(dates, pl_21, 5)
+        batches = ERA5.batch_datetimes_for_cds(dates, pl_21, 5)
         @test length(batches) > 2   # must split within at least one month
         @test all(b -> length(unique(Dates.month.(b))) == 1, batches)
         # Batches are sorted in time and within each month
@@ -676,7 +702,7 @@ end
 
     @testset "ordering: batches come out chronologically" begin
         scrambled = shuffle!(collect(dates))
-        batches = CDSExt.batch_datetimes_for_cds(scrambled, sl, 1)
+        batches = ERA5.batch_datetimes_for_cds(scrambled, sl, 1)
         flattened = reduce(vcat, batches)
         @test flattened == sort(dates)
     end
@@ -769,7 +795,7 @@ end
             expected = [touch_expected(:temperature, ds_sl, dt) for dt in (date1, date2)]
 
             # Returns the existing paths without raising — the early-return guard fires
-            result = CDSExt.download_era5_month(:temperature, ds_sl, [date1, date2];
+            result = ERA5.download_era5_month(:temperature, ds_sl, [date1, date2];
                                               region, dir=tmp,
                                               skip_existing=true, cleanup=true)
             @test result isa Vector{String}
@@ -780,7 +806,7 @@ end
             ds_sl = ERA5HourlySingleLevel()
             expected = [touch_expected(name, ds_sl, dt) for name in names for dt in (date1, date2)]
 
-            result = CDSExt.download_era5_multivar_month(names, ds_sl, [date1, date2];
+            result = ERA5.download_era5_multivar_month(names, ds_sl, [date1, date2];
                                                        region, dir=tmp,
                                                        skip_existing=true, cleanup=true)
             @test result isa Vector{String}
@@ -939,7 +965,7 @@ end
                 ("missing_var", joinpath(dir, "should_not_exist.nc")),
             ]
 
-            CDSExt.split_era5_nc(src_path, pairs, coord_vars)
+            ERA5.split_era5_nc(src_path, pairs, coord_vars)
 
             @test !isfile(joinpath(dir, "should_not_exist.nc"))
 
@@ -1070,7 +1096,7 @@ end
             touch(nc_path)
 
             received = String[]
-            CDSExt.foreach_nc(p -> push!(received, p), nc_path, tmp)
+            ERA5.foreach_nc(p -> push!(received, p), nc_path, tmp)
 
             @test received == [nc_path]
         end
@@ -1088,7 +1114,7 @@ end
             close(archive)
 
             received = String[]
-            CDSExt.foreach_nc(p -> push!(received, basename(p)), zip_path, tmp)
+            ERA5.foreach_nc(p -> push!(received, basename(p)), zip_path, tmp)
 
             @test sort(received) == ["a.nc", "b.nc"]   # readme.txt filtered out
         end
@@ -1139,6 +1165,59 @@ end
     @testset "Metadatum resolves the NetCDF short name" begin
         metadatum = Metadatum(:river_discharge; dataset, date=dt)
         @test NumericalEarth.DataWrangling.dataset_variable_name(metadatum) == "avg_dis"
+    end
+end
+
+@testset "CDSAPI client" begin
+    @test NumericalEarth.DataWrangling.cds_retrieve(CDSAPIClient()) === CDSAPI.retrieve
+    @test NumericalEarth.DataWrangling.default_cds_client() isa NumericalEarth.DataWrangling.CDSClient
+end
+
+@testset "retrieve_with_retries" begin
+    retrieve_with_retries = NumericalEarth.DataWrangling.retrieve_with_retries
+    is_transient_cds_error = NumericalEarth.DataWrangling.is_transient_cds_error
+
+    @test is_transient_cds_error(ErrorException("502 Bad Gateway"))
+    @test !is_transient_cds_error(ArgumentError("no client"))
+
+    @testset "succeeds on the first attempt" begin
+        calls = 0
+        retrieve(product, request, path) = (calls += 1; path)
+        @test retrieve_with_retries("product", Dict(), "path"; retrieve) == "path"
+        @test calls == 1
+    end
+
+    @testset "retries past a transient error, then succeeds" begin
+        # max_retries=2 keeps this to a single 5s backoff sleep.
+        calls = 0
+        function retrieve(product, request, path)
+            calls += 1
+            calls < 2 && error("502 Bad Gateway")
+            return path
+        end
+        @test retrieve_with_retries("product", Dict(), "path"; retrieve, max_retries=2) == "path"
+        @test calls == 2
+    end
+
+    @testset "rethrows a non-transient error immediately, without retrying" begin
+        calls = 0
+        function retrieve(product, request, path)
+            calls += 1
+            throw(ArgumentError("no client"))
+        end
+        @test_throws ArgumentError retrieve_with_retries("product", Dict(), "path"; retrieve, max_retries=5)
+        @test calls == 1
+    end
+
+    @testset "gives up and rethrows after max_retries transient failures" begin
+        # max_retries=2 keeps this to a single 5s backoff sleep.
+        calls = 0
+        function retrieve(product, request, path)
+            calls += 1
+            error("502 Bad Gateway")
+        end
+        @test_throws ErrorException retrieve_with_retries("product", Dict(), "path"; retrieve, max_retries=2)
+        @test calls == 2
     end
 end
 
@@ -1196,6 +1275,88 @@ end
         # The files are on disk: nothing is fetched again
         download(metadata; retrieve = fake_retrieve)
         @test length(requests) == 1
+    end
+end
+
+@testset "ERA5PrescribedAtmosphere derives specific humidity and rain one window at a time" begin
+    dataset = ERA5HourlySingleLevel()
+    start_date = DateTime(2005, 2, 16)
+    end_date = start_date + Hour(7)
+    region = BoundingBox(longitude=(0, 1), latitude=(40, 41))
+    netcdf_names = Dict(ERA5_dataset_variable_names[name] => ERA5_netcdf_variable_names[name]
+                        for name in keys(ERA5_netcdf_variable_names))
+
+    # Dewpoint, surface pressure, total precipitation and snowfall change every hour, so each snapshot of qᵛ and of
+    # the rain is distinct. Precipitation and snowfall are hourly depths (m): 3.6e-3 m is 1e-3 kg m⁻² s⁻¹. At hour 0
+    # the snowfall exceeds the total precipitation, so the rain is floored at zero.
+    hourly_value(nc_name, time) = nc_name == "d2m" ? 260 + Dates.hour(time) :
+                                  nc_name == "sp"  ? 9e4 + 1e3 * Dates.hour(time) :
+                                  nc_name == "msl" ? 1.01e5 + 1e2 * Dates.hour(time) :
+                                  nc_name == "tp"  ? 3.6e-3 * (1 + Dates.hour(time)) :
+                                  nc_name == "sf"  ? 3.6e-3 * 1.5 : 1
+
+    function fake_retrieve(product, request, path)
+        times = vec([DateTime(parse(Int, y), parse(Int, m), parse(Int, d), parse(Int, h[1:2]))
+                     for y in request["year"], m in request["month"], d in request["day"], h in request["time"]])
+        NCDataset(path, "c") do ds
+            defDim(ds, "longitude", 5)
+            defDim(ds, "latitude", 5)
+            defDim(ds, "valid_time", length(times))
+            defVar(ds, "longitude", collect(0:0.25:1), ("longitude",))
+            defVar(ds, "latitude", collect(41:-0.25:40), ("latitude",))
+            time_var = defVar(ds, "valid_time", Float64, ("valid_time",),
+                              attrib = Dict("units" => "seconds since 1970-01-01"))
+            time_var[:] = times
+            for variable in request["variable"]
+                nc_name = netcdf_names[variable]
+                data = defVar(ds, nc_name, Float32, ("longitude", "latitude", "valid_time"))
+                for (k, time) in enumerate(times)
+                    data[:, :, k] .= hourly_value(nc_name, time)
+                end
+            end
+        end
+        return path
+    end
+
+    mktempdir() do dir
+        names = (:eastward_velocity, :northward_velocity, :temperature,
+                 :dewpoint_temperature, :surface_pressure, :total_precipitation, :snowfall)
+        download(MetadataSet(names...; dataset, start_date, end_date, dir, region); retrieve = fake_retrieve)
+
+        atmosphere = ERA5PrescribedAtmosphere(CPU(); dataset, start_date, end_date, dir, region,
+                                              time_indices_in_memory = 3)
+        qᵛ = atmosphere.specific_humidity
+        ℂ = atmosphere.thermodynamics_parameters
+        @test size(parent(qᵛ), 4) == 3
+
+        # Snapshots 5 and 8 lie outside the first window
+        for n in (1, 5, 8)
+            time = start_date + Hour(n - 1)
+            Tᵈ = Float32(hourly_value("d2m", time))
+            pˢ = Float32(hourly_value("sp", time))
+            @test all(interior(qᵛ[n]) .≈ saturation_specific_humidity(ℂ, Tᵈ, pˢ, Liquid()))
+        end
+
+        rain = atmosphere.precipitation_flux.rain
+        snow = atmosphere.precipitation_flux.snow
+        @test size(parent(rain), 4) == 3
+
+        for n in (1, 5, 8)
+            time = start_date + Hour(n - 1)
+            Jᵖ  = Float32(hourly_value("tp", time) * 1000 / 3600)
+            Jˢⁿ = Float32(hourly_value("sf", time) * 1000 / 3600)
+            @test all(interior(snow[n]) .≈ Jˢⁿ)
+            @test all(interior(rain[n]) .≈ max(Jᵖ - Jˢⁿ, 0))
+        end
+        @test all(interior(rain[1]) .== 0)
+
+        download(MetadataSet(:mean_sea_level_pressure; dataset, start_date, end_date, dir, region); retrieve = fake_retrieve)
+        atmosphere = ERA5PrescribedAtmosphere(CPU(); dataset, start_date, end_date, dir, region,
+                                              time_indices_in_memory = 3, pressure = :mean_sea_level_pressure)
+        time = start_date + Hour(4)
+        @test all(interior(atmosphere.pressure[5]) .≈ Float32(hourly_value("msl", time)))
+        @test all(interior(atmosphere.specific_humidity[5]) .≈
+                  saturation_specific_humidity(ℂ, Float32(hourly_value("d2m", time)), Float32(hourly_value("msl", time)), Liquid()))
     end
 end
 
