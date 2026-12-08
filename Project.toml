@@ -79,7 +79,7 @@ NumericalEarthZarrExt = "Zarr"
 
 [sources]
 ClimaSeaIce = {url = "https://github.com/dkytezab/ClimaSeaIce.jl", rev = "dkzdev/oceananigans-breeze-main"}
-Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "256e2f19f386f047b515135ff83ac0967769e81c"}
 
 [compat]
 Accessors = "0.1.44"

@@ -45,7 +45,7 @@ ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 [sources]
 ClimaSeaIce = {url = "https://github.com/dkytezab/ClimaSeaIce.jl", rev = "dkzdev/oceananigans-breeze-main"}
 Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "dkzdev/oceananigans-breeze-main"}
-Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "256e2f19f386f047b515135ff83ac0967769e81c"}
 NumericalEarth = {path = ".."}
 OceanBioME = {url = "https://github.com/dkytezab/OceanBioME.jl", rev = "dkzdev/oceananigans-breeze-main"} # TODO: remove once an OceanBioME release supports Oceananigans 0.119
 Terrarium = {url = "https://github.com/dkytezab/Terrarium.jl", rev = "dkzdev/oceananigans-breeze-main"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it and it supports Oceananigans 0.119
