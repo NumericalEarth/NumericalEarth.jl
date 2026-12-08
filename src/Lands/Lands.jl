@@ -2,9 +2,12 @@ module Lands
 
 export AbstractLand,
        PrescribedLand,
+       JRA55PrescribedLand,
+       GloFASPrescribedLand,
+       GEUSPrescribedLand,
        RiverRouting,
        build_river_routing,
-       coastal_outlet_indices,
+       river_mouth_indices,
        routable_grid,
        # Composable container
        SlabLand, PrognosticCanopyAir, PrognosticSkin,
@@ -48,7 +51,8 @@ instead.
 abstract type AbstractLand end
 
 using Adapt: Adapt
-using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
+using Distances: haversine
+using DocStringExtensions: TYPEDEF
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -57,17 +61,17 @@ using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, ZeroField, interior, regrid!, compute!,
                            dimension_faces
 using Oceananigans.Grids: grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
-                          znodes, λnode, φnode, hack_cosd, hack_sind
+                          znodes, λnode, φnode, λnodes, φnodes, hack_cosd, hack_sind
 using Oceananigans.Operators: Δxᶜᶜᶜ, Δyᶜᶜᶜ
-using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series
-using Oceananigans.TimeSteppers: Clock, tick!, update_state!
-using Oceananigans.Units: Time
-using Oceananigans.Utils: launch!, prettysummary, prettytime
+using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series, Clamp
+using Oceananigans.TimeSteppers: Clock, tick!, update_state!, clock_convert, kernel_time_type
+using Oceananigans.Units: Time, days, kilometers
+using Oceananigans.Utils: launch!, prettysummary, prettytime, SIGNATURES, TYPEDSIGNATURES
 using Base: ForwardOrdering
 
-using ..NumericalEarth: NumericalEarth, stateindex
+using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature
-using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations,
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  CanopyInterface, EnergyBalanceTemperature,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
@@ -76,7 +80,24 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputati
                                                  convert_if_number, maybe_write!
 
 # Extended by external land models
+"""
+    land_model(grid; kwargs...)
+
+Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land`
+component of an `AtmosphereLandModel` / `EarthSystemModel`. Land models provide the methods:
+loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) adds one that builds a
+Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+"""
 function land_model end
+
+"""
+    land_simulation(grid; kwargs...)
+
+Return an Oceananigans `Simulation` of a land model on `grid`, ready to pass as the `land`
+component of an `AtmosphereLandModel` / `EarthSystemModel`. Land models provide the methods:
+loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) adds one that builds a
+Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+"""
 function land_simulation end
 
 # Closure interfaces
@@ -124,5 +145,6 @@ include("prescribed_land.jl")
 include("prescribed_land_regridder.jl")
 include("interpolate_land_state.jl")
 include("river_routing.jl")
+include("dataset_lands.jl")
 
 end # module Lands
