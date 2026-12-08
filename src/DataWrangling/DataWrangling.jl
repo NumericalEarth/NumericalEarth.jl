@@ -17,16 +17,21 @@ export update_restoring_flux!, ConservativeSurfaceFluxRestoringCallback
 export ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels
 export ERA5HourlyLand, ERA5MonthlyLand
 export native_grid
+export CDSAPIClient, CopernicusClimateDataStoreClient
 export fill_gaps!, fill_seasonal_gaps!, gap_fill_provenance, gap_fill_denial
 export class_fractions, valid_area_mean!
+export PressureLevelVerticalDiscretization, PressureLevelGrid, surface_elevation
+export building_morphometry
 
 using Adapt: Adapt
+using Dates: Dates
+using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
 using LibCURL: LibCURL
 using JLD2: JLD2, jldopen
-using KernelAbstractions: @kernel, @index
+using KernelAbstractions: KernelAbstractions, @kernel, @index
 using Oceananigans: Oceananigans, pretty_filesize, location
-using Oceananigans.Architectures: AbstractArchitecture, CPU, architecture,
+using Oceananigans.Architectures: AbstractArchitecture, CPU, architecture, device,
                                   on_architecture, child_architecture
 using Oceananigans.AbstractOperations: Average
 using Oceananigans.BoundaryConditions: fill_halo_regions!, FieldBoundaryConditions
@@ -35,17 +40,17 @@ using Oceananigans.Grids: AbstractGrid, Center, Flat, Bounded,
                           LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnodes, φnodes,
                           topology, x_domain, y_domain, z_domain
 using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, regrid!, set!
-using Oceananigans.Grids: node
+using Oceananigans.Grids: node, _node
 using Oceananigans.OutputReaders: OnDisk, AbstractInMemoryBackend, Cyclical,
-                                  FieldTimeSeries, FlavorOfFTS, time_indices
+                                  FieldTimeSeries, FlavorOfFTS, time_indices,
+                                  GPUAdaptedFieldTimeSeries, TimeInterpolator
 using Oceananigans.OutputReaders: Linear as LinearTimeIndexing
 using Oceananigans.Utils: launch!, prettytime, prettysummary
+using Oceananigans.Utils: TYPEDSIGNATURES, SIGNATURES
 using NCDatasets: NCDatasets, Dataset
 using Printf: Printf, @sprintf
 using ZipFile: ZipFile
 using Scratch: @get_scratch!
-
-using ..NumericalEarth: NumericalEarth, stateindex, SIGNATURES, TYPEDSIGNATURES
 
 #####
 ##### Downloading utilities
@@ -111,6 +116,29 @@ function unzip(file, exdir = dirname(file))
     return exdir
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Group an iterable of `DateTime`s by `(year, month)`. Returns a `Dict` whose
+keys are `Tuple{Int, Int}` `(year, month)` pairs and whose values are the
+datetimes that fall in that month. The `00:00` instant of a day belongs to
+that day (not the previous one).
+"""
+function group_by_calendar_month(datetimes)
+    keys = unique([(Dates.year(dt), Dates.month(dt)) for dt in datetimes])
+    return Dict(k => filter(dt -> (Dates.year(dt), Dates.month(dt)) == k, datetimes)
+                for k in keys)
+end
+
+const ZIP_MAGIC = UInt8[0x50, 0x4b, 0x03, 0x04]
+
+function is_zip(path)
+    open(path, "r") do io
+        magic = read(io, 4)
+        return length(magic) ≥ 4 && magic == ZIP_MAGIC
+    end
+end
+
 mutable struct DownloadProgress <: Function
     next_fraction :: Float64
     download_start_time :: UInt64
@@ -152,7 +180,7 @@ function (d::DownloadProgress)(total, now; filename="")
 end
 
 """
-$(SIGNATURES)
+$(TYPEDSIGNATURES)
 
 Create a downloader that uses a netrc file to authenticate with the given machine.
 Pass `verify_ssl = false` only for hosts serving an untrusted CA certificate, as
@@ -337,6 +365,9 @@ function retrieve_bathymetry(metadata)
 end
 
 # Fundamentals
+include("stateindex.jl")
+include("pressure_level_grid.jl")
+include("building_morphometry.jl")
 include("metadata.jl")
 include("set_region_data.jl")
 include("field_cache.jl")
@@ -352,6 +383,7 @@ include("time_average.jl")
 include("restoring.jl")
 include("earthdata.jl")
 include("figshare.jl")
+include("cds_clients.jl")
 
 function metadata_time_step end
 function metadata_epoch end
@@ -431,8 +463,6 @@ function default_inpainting(metadata)
     end
 end
 
-include("prescribed_radiation.jl")
-include("boundary_prescribed_component.jl")
 
 # Datasets
 include("ETOPO/ETOPO.jl")

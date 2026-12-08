@@ -44,11 +44,12 @@ ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [sources]
 NumericalEarth = {path = ".."}
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "main"} # TODO: remove once Terrarium 0.1.11 is released with Oceananigans 0.117 compat
+OceanBioME = {url = "https://github.com/OceanBioME/OceanBioME.jl", rev = "e826a8ebcbf1fdebbedf7af7b92aeacdd9b37e0a"} # TODO: remove once an OceanBioME release supports Oceananigans 0.118
+Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
 
 [compat]
 ArchGDAL = "0.10"
-Breeze = "0.15"
+Breeze = "0.15.4"
 CDSAPI = "2.2.2"
 CFTime = "0.1, 0.2"
 CUDA = "5.9.5, 6"
@@ -69,7 +70,7 @@ Makie = "0.24"
 MPI = "0.20"
 NCDatasets = "0.12, 0.13, 0.14"
 NaturalEarth = "0.1"
-Oceananigans = "0.117.2, 0.118"
+Oceananigans = "0.117.2, 0.118, 0.119"
 OceanBioME = "0.21"
 Profile = "<0.0.1, 1"
 PythonCall = "0.9.28"

@@ -1,5 +1,5 @@
 using Adapt: Adapt
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 using Oceananigans.OutputReaders: update_field_time_series!
 
 
