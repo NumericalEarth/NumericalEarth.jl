@@ -232,19 +232,34 @@ function distributed_earth_system_checkpointing_script()
 
     using Oceananigans.OutputWriters: Checkpointer
 
-    @testset "Distributed EarthSystemModel checkpointing" begin
-        mpi_ranks = MPI.Comm_size(MPI.COMM_WORLD)
+    mpi_ranks = MPI.Comm_size(MPI.COMM_WORLD)
 
-        # Use an x-only partition that matches the active MPI communicator.
-        arch = Distributed(CPU(), partition=Partition(mpi_ranks, 1))
+    # An x-partitioned LatitudeLongitudeGrid, and a y-partitioned immersed TripolarGrid
+    # (which carries the fold and the sea ice at high latitudes). Sizes divide by mpi_ranks.
+    x_arch = Distributed(CPU(), partition=Partition(mpi_ranks, 1))
+    latitude_longitude_grid = LatitudeLongitudeGrid(x_arch;
+                                                    size = (12 * mpi_ranks, 24, 4),
+                                                    z = (-100, 0),
+                                                    latitude = (-10, 10),
+                                                    longitude = (0, 24),
+                                                    halo = (6, 6, 6))
 
-        # Choose a size divisible by mpi_ranks for robust domain decomposition.
-        grid = LatitudeLongitudeGrid(arch;
-                                     size = (12 * mpi_ranks, 24, 4),
-                                     z = (-100, 0),
-                                     latitude = (-10, 10),
-                                     longitude = (0, 24),
-                                     halo = (6, 6, 6))
+    y_arch = Distributed(CPU(), partition=Partition(1, mpi_ranks))
+    underlying_tripolar_grid = TripolarGrid(y_arch; size = (40, 10 * mpi_ranks, 4), z = (-100, 0), halo = (6, 6, 6))
+
+    # Land over the two north poles (the grid singularities) and south of the southernmost latitude
+    λp = underlying_tripolar_grid.conformal_mapping.first_pole_longitude
+    φp = underlying_tripolar_grid.conformal_mapping.north_poles_latitude
+    φm = underlying_tripolar_grid.conformal_mapping.southernmost_latitude
+    near_pole(λ, φ, λ₀) = (abs(λ - λ₀) < 5) & (abs(φp - φ) < 5)
+    bottom_height(λ, φ) = near_pole(λ, φ, λp) | near_pole(λ, φ, λp + 180) | (φ < φm) ? 0 : -100
+
+    tripolar_grid = ImmersedBoundaryGrid(underlying_tripolar_grid, GridFittedBottom(bottom_height);
+                                         active_cells_map = true)
+
+    @testset "Distributed EarthSystemModel checkpointing on $name" for (name, grid, arch) in
+            (("x-partitioned LatitudeLongitudeGrid", latitude_longitude_grid, x_arch),
+             ("y-partitioned immersed TripolarGrid", tripolar_grid, y_arch))
 
         function make_coupled_model(grid, arch)
             @inline hi(λ, φ) = φ > 70 || φ < -70
@@ -283,7 +298,7 @@ function distributed_earth_system_checkpointing_script()
         model = make_coupled_model(grid, arch)
         simulation = Simulation(model, Δt=60, stop_iteration=3)
 
-        prefix = "distributed_osm_checkpointer_test_rank$(MPI.Comm_rank(MPI.COMM_WORLD))"
+        prefix = "distributed_osm_checkpointer_test_$(nameof(typeof(grid)))_rank$(MPI.Comm_rank(MPI.COMM_WORLD))"
         simulation.output_writers[:checkpointer] = Checkpointer(simulation.model;
                                                                 schedule = IterationInterval(3),
                                                                 prefix = prefix)
