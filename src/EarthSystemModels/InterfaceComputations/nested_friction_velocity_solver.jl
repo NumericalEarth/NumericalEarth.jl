@@ -22,10 +22,6 @@
 
 const NestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:NestedFrictionVelocitySolver}
 
-# Similarity fluxes whose solver solves a massless land skin by the root search.
-const LandNestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any,
-                                                    <:Union{NestedFrictionVelocitySolver, DefaultInterfaceSolver}}
-
 #####
 ##### The range of stability parameters
 #####
@@ -341,9 +337,8 @@ end
 ##### Interfaces solved by the root search
 #####
 
-# A massless land skin is diagnosed by the root search unless its solver is the `FixedPointSolver`. A skin with a
-# heat capacity is prognostic and held fixed by the fixed point.
-@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:LandNestedSolvedFluxes},
+# A massless land skin whose solver is the `NestedFrictionVelocitySolver` is diagnosed by the root search.
+@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes},
                              Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
     nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
 

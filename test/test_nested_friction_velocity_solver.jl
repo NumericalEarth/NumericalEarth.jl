@@ -158,16 +158,20 @@ end
               land_temperature = 295.0, water = 150.0)
 
     for arch in test_architectures
-        # The default solver solves a massless land skin by the nested search...
-        T₀, _, fluxes₀ = bare_soil_skin(arch, Float64, DefaultInterfaceSolver(Float64); calm...)
-        Tʳ, _, fluxesʳ = bare_soil_skin(arch, Float64, NestedFrictionVelocitySolver(Float64); calm...)
-        @test T₀ === Tʳ
-        @test fluxes₀ === fluxesʳ
+        # The default solver solves a massless land skin by its own nested searches, not by the friction-velocity
+        # root search, and both close the energy budget...
+        T₀, imbalance₀, fluxes₀ = bare_soil_skin(arch, Float64, DefaultInterfaceSolver(Float64); calm...)
+        Tʳ, imbalanceʳ, fluxesʳ = bare_soil_skin(arch, Float64, NestedFrictionVelocitySolver(Float64); calm...)
+        @test imbalance₀ ≈ 0 atol=1e-2
+        @test imbalanceʳ ≈ 0 atol=1e-2
+        @test fluxes₀ !== fluxesʳ
 
         # ...and the FixedPointSolver forces the fixed point, which does not close the budget in calm air.
         Tᶠ, _, fluxesᶠ = bare_soil_skin(arch, Float64, FixedPointSolver(Float64); calm...)
         @test fluxesᶠ !== fluxesʳ
+        @test fluxesᶠ !== fluxes₀
         @test Tᶠ != Tʳ
+        @test Tᶠ != T₀
     end
 
     # The nested solver over sea ice reproduces, bit for bit, the skin temperature (ᵒC) that the same search found
@@ -198,5 +202,21 @@ end
         grid, atmosphere, radiation, ocean = ocean_column_components(arch, Float64; wind = 1, air_temperature = 290,
                                                                      air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
         @test_throws "requires SimilarityTheoryFluxes" ComponentInterfaces(atmosphere, ocean; radiation, atmosphere_ocean_fluxes = coefficient_fluxes)
+    end
+
+    # The default solver of a land skin needs bounded stability functions and a closed-form gustiness, which the
+    # nested search and the fixed point do not.
+    for arch in test_architectures, heat_capacity in (nothing, 1e5)
+        skin = (; temperature = SoilSkinTemperature(1.5, 0.05; heat_capacity), specific_humidity = bare_soil_humidity(Float64))
+        column = Base.structdiff(calm, NamedTuple{(:ℓ,)})
+        unbounded(solver) = SimilarityTheoryFluxes(Float64; solver)
+        @test_throws "requires atmosphere_land_stability_functions" coupled_land_model(arch; atmosphere_land_fluxes = unbounded(DefaultInterfaceSolver(Float64)),
+                                                                                       atmosphere_land_interface_state = skin, column...)
+        model = coupled_land_model(arch; atmosphere_land_fluxes = unbounded(FixedPointSolver(Float64)), atmosphere_land_interface_state = skin, column...)
+        @test isfinite(scalar(model.interfaces.atmosphere_land_interface.state.temperature))
+        if isnothing(heat_capacity)
+            model = coupled_land_model(arch; atmosphere_land_fluxes = unbounded(NestedFrictionVelocitySolver(Float64)), atmosphere_land_interface_state = skin, column...)
+            @test isfinite(scalar(model.interfaces.atmosphere_land_interface.state.temperature))
+        end
     end
 end

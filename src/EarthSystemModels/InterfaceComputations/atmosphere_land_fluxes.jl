@@ -35,6 +35,34 @@ function atmosphere_land_interface(grid, atmosphere, land;
     return build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
 end
 
+# Similarity fluxes whose solver diagnoses a massless land skin by `massless_skin_interface_state`, and every
+# other interface by the fixed point.
+const DefaultSolvedSimilarityFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:DefaultInterfaceSolver}
+
+@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:DefaultSolvedSimilarityFluxes},
+                             Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
+    massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+
+validate_interface_solver(fluxes::DefaultSolvedSimilarityFluxes, state) =
+    validate_massless_skin(temperature_formulation(state), fluxes)
+
+# A massless skin is solved for its stability between the finite bounds of the land stability functions, with a
+# friction velocity in closed form at each stability. A skin with a heat capacity starts from the massless skin.
+validate_massless_skin(temperature, fluxes) = nothing
+
+function validate_massless_skin(::EnergyBalanceTemperature, fluxes)
+    other_solvers = "or the NestedFrictionVelocitySolver or FixedPointSolver as the solver of the fluxes"
+    fluxes.stability_functions.momentum isa BoundedStabilityFunction ||
+        throw(ArgumentError("an EnergyBalanceTemperature skin with the DefaultInterfaceSolver requires atmosphere_land_stability_functions, $other_solvers, found $(summary(fluxes.stability_functions))"))
+    fluxes.subgrid_velocities isa ClosedFormSubgridVelocity ||
+        throw(ArgumentError("an EnergyBalanceTemperature skin with the DefaultInterfaceSolver requires subgrid velocities of nothing, a Number, ConvectiveGustiness, or a SubgridVelocityCorrection of these with a static mesoscale part, $other_solvers, found $(summary(fluxes.subgrid_velocities))"))
+    ψ = fluxes.stability_functions.momentum
+    ζᵐⁱⁿ, ζᵐᵃˣ = -ψ.unstable.maximum_stability_parameter, ψ.stable.maximum_stability_parameter
+    isfinite(ζᵐⁱⁿ) && isfinite(ζᵐᵃˣ) ||
+        throw(ArgumentError("an EnergyBalanceTemperature skin with the DefaultInterfaceSolver requires finite stability bounds, $other_solvers, found [$ζᵐⁱⁿ, $ζᵐᵃˣ]"))
+    return nothing
+end
+
 function build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
     validate_flux_formulation(fluxes, grid)
     validate_interface_solver(fluxes, state)

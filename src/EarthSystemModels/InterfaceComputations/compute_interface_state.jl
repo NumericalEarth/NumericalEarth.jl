@@ -22,8 +22,8 @@ end
 
 Stop criteria running the interface fixed point, and each Newton iteration and root search, for at
 most `iterations`, rather than to the tolerance of `ConvergenceStopCriteria`. The fixed point then
-takes the same path on every GPU thread; the friction-velocity root search, which also solves
-massless land skins, still stops early where a trial reaches a limit of the search.
+takes the same path on every GPU thread; the friction-velocity root search still stops early
+where a trial reaches a limit of the search.
 """
 struct FixedIterations{I}
     iterations :: I
@@ -94,9 +94,13 @@ end
     DefaultInterfaceSolver(stop_criteria)
     DefaultInterfaceSolver(FT = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100)
 
-Solve each interface with the solver that suits its state, stopped by `stop_criteria`: a massless
-`EnergyBalanceTemperature` over land with the `NestedFrictionVelocitySolver`, because the fixed point
-does not close its energy budget in calm air, and every other interface with the `FixedPointSolver`.
+Solve each interface with the solver that suits its state, stopped by `stop_criteria`. A massless
+`EnergyBalanceTemperature` over land with `SimilarityTheoryFluxes` is solved by nested searches for the
+stability parameter at which its fluxes imply that stability, for the skin temperature that closes the
+energy budget at each stability, and then for the friction velocity, because the fixed point does not
+close its energy budget in calm air. This requires `atmosphere_land_stability_functions`, which are
+bounded, and subgrid velocities with a closed form for the friction velocity. Every other interface is
+solved with the `FixedPointSolver`.
 """
 struct DefaultInterfaceSolver{S}
     stop_criteria :: S

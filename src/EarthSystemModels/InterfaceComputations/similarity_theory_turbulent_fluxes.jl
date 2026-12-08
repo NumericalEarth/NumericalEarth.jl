@@ -88,6 +88,32 @@ end
 @inline vsgs²(sv::SubgridVelocityCorrection, u★, b★, h_bℓ) =
     vsgs²(sv.convective, u★, b★, h_bℓ) + vsgs²(sv.mesoscale, u★, b★, h_bℓ)
 
+const ClosedFormSubgridVelocity = Union{Nothing, Number, ConvectiveGustiness,
+                                        SubgridVelocityCorrection{<:Union{Nothing, Number, ConvectiveGustiness},
+                                                                  <:Union{Nothing, Number}}}
+
+# Friction velocity u★ = Ξu U of a surface layer whose stability parameter at the displaced height Δhᵈ
+# is ζ, given the resolved velocity difference ΔU. Its buoyancy flux Jᵇ = −ζ u★³ / (ϰ Δhᵈ) makes the
+# convective gustiness γ u★, γ = β (−ζ h_bℓ / ϰ Δhᵈ)^⅓, so U² = ΔU² + max(Uᴳ², γ² u★²) solves for u★
+# directly. Where Ξu γ ≥ 1 no stationary layer has stability ζ, and u★ is infinite.
+@inline similarity_friction_velocity(::Nothing, Ξu, ΔU, ζ, Δhᵈ, h_bℓ, ϰ) = Ξu * ΔU
+@inline similarity_friction_velocity(v::Number, Ξu, ΔU, ζ, Δhᵈ, h_bℓ, ϰ) = Ξu * sqrt(ΔU^2 + v^2)
+
+@inline similarity_friction_velocity(sv::SubgridVelocityCorrection, Ξu, ΔU, ζ, Δhᵈ, h_bℓ, ϰ) =
+    similarity_friction_velocity(sv.convective, Ξu, sqrt(ΔU^2 + vsgs²(sv.mesoscale, zero(ΔU), zero(ΔU), h_bℓ)), ζ, Δhᵈ, h_bℓ, ϰ)
+
+@inline function similarity_friction_velocity(g::ConvectiveGustiness, Ξu, ΔU, ζ, Δhᵈ, h_bℓ, ϰ)
+    FT = typeof(Ξu)
+    γ  = g.gustiness_parameter * cbrt(max(0, -ζ) * h_bℓ / (ϰ * Δhᵈ))
+    Uᴳ = convert(FT, g.minimum_gustiness)
+
+    floor_friction_velocity = Ξu * sqrt(ΔU^2 + Uᴳ^2)
+    s = 1 - (Ξu * γ)^2
+    convective_friction_velocity = ifelse(s > 0, Ξu * ΔU / sqrt(max(s, eps(FT))), convert(FT, Inf))
+
+    return ifelse(γ * floor_friction_velocity < Uᴳ, floor_friction_velocity, convective_friction_velocity)
+end
+
 """
 $(SIGNATURES)
 
@@ -153,7 +179,8 @@ Keyword Arguments
                              interface fluxes / characteristic scales.
 - `solver`: The solver for the interface state, which carries its stop criteria: a `FixedPointSolver`,
             a `NestedFrictionVelocitySolver`, or a `DefaultInterfaceSolver`, which solves a massless
-            land skin by the root search and every other interface by the fixed point.
+            land skin by nested stability, temperature and friction-velocity searches and every
+            other interface by the fixed point.
             Default: `DefaultInterfaceSolver(FT; tolerance = 1e-8, maxiter = 100)`.
 """
 function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
