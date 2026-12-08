@@ -2,9 +2,10 @@
 ##### Boundary bands: the parent ocean sampled onto the child grid along each open side
 #####
 
-using Oceananigans.Fields: Field, interpolate
-using Oceananigans.Grids: Center, Closed, Connected, Face, Open, TwoSided, halo_size, inactive_cell, new_data, topology,
-                          validate_indices, λnode, φnode, rnode, ξnode, ηnode
+using Oceananigans.Architectures: CPU, on_architecture
+using Oceananigans.Fields: Field, interpolate, location
+using Oceananigans.Grids: AbstractGrid, Center, Closed, Connected, Face, Open, OrthogonalSphericalShellGrid, TwoSided, halo_size,
+                          inactive_cell, new_data, topology, validate_indices, λnode, φnode, rnode, ξnode, ηnode
 using Oceananigans.Operators: Δz, rotation_angle
 using Oceananigans.OutputReaders: FlavorOfFTS
 using Oceananigans.Utils: KernelParameters, launch!

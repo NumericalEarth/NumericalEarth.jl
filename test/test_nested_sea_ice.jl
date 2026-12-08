@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.NestedModels: SeaIceBoundarySeries, SeaIceBoundaryVelocity, boundary_ice_velocity
+using NumericalEarth.SeaIces: SeaIceBoundarySeries, SeaIceBoundaryVelocity, boundary_ice_velocity
 using Oceananigans.BoundaryConditions: fill_halo_regions!, getbc, NormalFlow, TracerReservoir, Value
 using Oceananigans.Grids: halo_size
 using Oceananigans.Units: days, minutes

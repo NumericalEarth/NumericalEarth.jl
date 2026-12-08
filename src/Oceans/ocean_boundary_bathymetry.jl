@@ -3,6 +3,8 @@
 #####
 
 using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: interpolate!
+using Oceananigans.Grids: OrthogonalSphericalShellGrid
 using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom, GridFittedBottom, PartialCellBottom, ImmersedBoundaryGrid,
                                        bottom_height_field, has_active_cells_map, has_active_z_columns
 using KernelAbstractions: @kernel, @index

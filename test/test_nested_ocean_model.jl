@@ -2,9 +2,9 @@ include("runtests_setup.jl")
 
 using NumericalEarth.Bathymetry: bottom_height_from_mask
 using NumericalEarth.DataWrangling: bracketing_dates, sea_level_includes_inverse_barometer
-using NumericalEarth.NestedModels: open_boundary_sides, parent_ocean_sources, relaxation_masks, sample_parent!,
-                                   BoundaryTimeSeries, BarotropicBoundaryTransport, ConsistentBoundaryVelocity,
-                                   OceanBoundaryExchanger
+using NumericalEarth.Oceans: open_boundary_sides, parent_ocean_sources, relaxation_masks, sample_parent!,
+                             BoundaryTimeSeries, BarotropicBoundaryTransport, ConsistentBoundaryVelocity,
+                             OceanBoundaryExchanger
 using NumericalEarth.Oceans: fill_prescribed_halo_regions!, forcing_barotropic_potential
 using Oceananigans.Grids: TwoSided, halo_size, topology
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature,

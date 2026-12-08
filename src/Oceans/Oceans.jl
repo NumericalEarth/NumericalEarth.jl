@@ -1,6 +1,6 @@
 module Oceans
 
-export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
+export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
 
 using Adapt: Adapt, adapt
@@ -76,6 +76,15 @@ include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
 include("assemble_net_ocean_fluxes.jl")
+include("ocean_boundary_bands.jl")
+include("ocean_open_boundaries.jl")
+include("ocean_inverse_barometer.jl")
+include("ocean_boundary_relaxation.jl")
+include("ocean_boundary_bathymetry.jl")
+include("ocean_boundary_exchanger.jl")
+include("nested_ocean_model.jl")
+
+forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(nm.child)
 
 #####
 ##### Extend utility functions to grab the state of the ocean

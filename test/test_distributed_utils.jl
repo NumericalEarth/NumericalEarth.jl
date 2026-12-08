@@ -14,7 +14,7 @@ using Oceananigans.Grids: Sides, Closed
 using Oceananigans.ImmersedBoundaries: bottom_height_field
 using Oceananigans.Operators: Azᶜᶜᶜ
 using NumericalEarth.Lands: build_flux_routing
-using NumericalEarth.NestedModels: default_velocity_scheme, open_boundary_sides, relaxation_masks
+using NumericalEarth.Oceans: default_velocity_scheme, open_boundary_sides, relaxation_masks
 using NumericalEarth.Oceans: river_mouth_vertical_diffusivity
 using NumericalEarth.SeaIces: sea_ice_dynamics, SplitExplicitSolver
 using Oceananigans.BoundaryConditions: regularize_boundary_condition, LeftBoundary

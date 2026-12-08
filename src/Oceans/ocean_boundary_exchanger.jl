@@ -2,8 +2,10 @@
 ##### OceanBoundaryExchanger: parent ocean → the boundary bands of a nested ocean
 #####
 
-using ..Oceans: PrescribedOcean
+using Oceananigans.TimeSteppers: time_step!
+
 using ..EarthSystemModels: BoundaryPrescribedComponent
+using ..NestedModels: NestedModels, NestedModel, exchange_state!
 
 parent_ocean_sources(ocean::PrescribedOcean) = (u = ocean.velocities.u,
                                                v = ocean.velocities.v,
@@ -102,7 +104,7 @@ function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width,
 end
 
 # Sample the parent at `time` into the bands, keeping their state as the earlier time level; idempotent at the current time
-function exchange_state!(exchanger::OceanBoundaryExchanger, time)
+function NestedModels.exchange_state!(exchanger::OceanBoundaryExchanger, time)
     times = exchanger.times
     time > times.current || return nothing
 
@@ -116,7 +118,7 @@ function exchange_state!(exchanger::OceanBoundaryExchanger, time)
 end
 
 # Both band levels hold the parent at the restored `time`, as at construction
-function restart_exchange!(exchanger::OceanBoundaryExchanger, time)
+function NestedModels.restart_exchange!(exchanger::OceanBoundaryExchanger, time)
     sample_bands!(exchanger, time)
     roll_bands!(exchanger)
     exchanger.times.previous = time

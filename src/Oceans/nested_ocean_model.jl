@@ -12,7 +12,6 @@ using Oceananigans.DistributedComputations: all_reduce, reconstruct_global_grid
 using Oceananigans.ImmersedBoundaries: has_active_cells_map, has_active_z_columns, underlying_grid
 
 using ..Bathymetry: regrid_bathymetry
-using ..Oceans: hydrostatic_ocean_model, merge_boundary_conditions, estimate_maximum_Δt
 using ..DataWrangling: BoundingBox, Metadatum, default_download_directory, default_horizontal_padding,
                        matching_bathymetry, sea_level_includes_inverse_barometer
 

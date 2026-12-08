@@ -7,8 +7,6 @@ using Oceananigans.TimeSteppers: reconcile_state!
 using Oceananigans.Operators: Azᶜᶜᶜ
 using Oceananigans.Simulations: Callback
 
-using ..Oceans: forcing_barotropic_potential
-
 # The Flather exterior sea level of one open side: the parent's plus the child's inverse-barometer sea level
 struct InverseBarometerSeaLevel{Dim, S, I}
     sea_level         :: S

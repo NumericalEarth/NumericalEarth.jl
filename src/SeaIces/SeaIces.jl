@@ -1,6 +1,6 @@
 module SeaIces
 
-export sea_ice_simulation, FreezingLimitedOceanTemperature, LandfastBasalStress
+export sea_ice_simulation, nested_sea_ice_boundary_conditions, nested_sea_ice_simulation, parent_sea_ice, set_parent_sea_ice!, FreezingLimitedOceanTemperature, LandfastBasalStress
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: architecture
@@ -23,6 +23,7 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, Componen
 
 include("freezing_limited_ocean_temperature.jl")
 include("sea_ice_simulation.jl")
+include("sea_ice_open_boundaries.jl")
 include("assemble_net_sea_ice_fluxes.jl")
 
 EarthSystemModels.default_sea_ice() = FreezingLimitedOceanTemperature()

@@ -2,9 +2,21 @@
 ##### Open lateral boundary conditions for the sea ice over a nested ocean, read from the parent's sea ice
 #####
 
-using ..DataWrangling: Metadata, bracketing_dates
-using ..SeaIces: sea_ice_simulation
+using Adapt: Adapt, adapt
+using Oceananigans.Architectures: on_architecture
+using Oceananigans.BoundaryConditions: BoundaryConditions, NormalFlowBoundaryCondition
+using Oceananigans.Fields: set!
+using Oceananigans.Grids: AbstractGrid
+using Oceananigans.ImmersedBoundaries: underlying_grid
+using Oceananigans.Operators: intrinsic_vector
 using Oceananigans.OutputReaders: Clamp, FieldTimeSeries
+using Oceananigans.Units: Time
+using Oceananigans.Utils: TYPEDSIGNATURES
+
+using ..DataWrangling: Metadata, BoundingBox, bracketing_dates, default_download_directory, default_horizontal_padding
+using ..Oceans: merge_boundary_conditions, merge_by_name, default_tracer_scheme,
+                along_bounds, band_value_at, boundary_dimension, boundary_index, boundary_time,
+                horizontal_indices, normal_velocity_name, tracer_location
 
 @inline zero_nan(x) = ifelse(isnan(x), zero(x), x)
 @inline normal_component(::Val{Dim}, vector) where Dim = vector[Dim]
@@ -110,7 +122,7 @@ end
 $(TYPEDSIGNATURES)
 
 Return the open lateral boundary conditions of the sea ice over the nested `ocean` (a `Simulation` of a
-[`nested_ocean_model`](@ref)) from the parent's sea ice `parent_ice` (see [`parent_sea_ice`](@ref)): `h` and `ℵ` relax
+[`nested_ocean_model`](@ref NumericalEarth.Oceans.nested_ocean_model)) from the parent's sea ice `parent_ice` (see [`parent_sea_ice`](@ref)): `h` and `ℵ` relax
 toward the parent with `tracer_scheme`, inflowing ice carries no snow, and the boundary-normal velocity brings the
 parent ice in at the faster of its own and the interior velocity, and lets the ice leave but not be pulled inward.
 """

@@ -2,7 +2,7 @@
 ##### Open lateral boundary conditions for a regional ocean, read from its boundary bands
 #####
 
-using Oceananigans.BoundaryConditions: BoundaryConditions, GravityWaveRadiationBoundaryCondition,
+using Oceananigans.BoundaryConditions: BoundaryConditions, GravityWaveRadiationBoundaryCondition, NormalFlowBoundaryCondition,
                                        SurfaceWaveRadiationBoundaryCondition,
                                        ValueBoundaryCondition
 using Oceananigans.Operators: Δzᶠᶜᶜ, Δzᶜᶠᶜ
