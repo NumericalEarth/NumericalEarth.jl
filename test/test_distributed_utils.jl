@@ -304,13 +304,15 @@ function distributed_earth_system_checkpointing_script()
         model = make_coupled_model(grid, arch)
         simulation = Simulation(model, Δt=60, stop_iteration=3)
 
-        prefix = "distributed_osm_checkpointer_test_$(nameof(typeof(grid)))_rank$(MPI.Comm_rank(MPI.COMM_WORLD))"
+        # The Checkpointer appends "_rank$r" to the prefix on distributed architectures.
+        prefix = "distributed_osm_checkpointer_test_$(nameof(typeof(grid)))"
+        rank_prefix = "$(prefix)_rank$(MPI.Comm_rank(MPI.COMM_WORLD))"
         simulation.output_writers[:checkpointer] = Checkpointer(simulation.model;
                                                                 schedule = IterationInterval(3),
                                                                 prefix = prefix)
         run!(simulation)
 
-        @test !isempty(glob("$(prefix)_iteration3*.jld2"))
+        @test !isempty(glob("$(rank_prefix)_iteration3*.jld2"))
 
         # Recreate and restore from latest checkpoint.
         model = make_coupled_model(grid, arch)
@@ -346,7 +348,7 @@ function distributed_earth_system_checkpointing_script()
         @test model.clock.time == ref_time
         @test model.clock.iteration == ref_iteration
 
-        rm.(glob("$(prefix)_iteration*.jld2"), force=true)
+        rm.(glob("$(rank_prefix)_iteration*.jld2"), force=true)
     end
 
     MPI.Barrier(MPI.COMM_WORLD)
