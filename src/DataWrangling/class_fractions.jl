@@ -24,8 +24,11 @@ function horizontal_grid(grid)
     kwargs[:size] = pop_flat_elements(size(grid), kwargs[:topology])
     kwargs[:halo] = pop_flat_elements(halo_size(grid), kwargs[:topology])
     delete!(kwargs, :z)
-    return LatitudeLongitudeGrid(args[:architecture], args[:number_type]; kwargs...)
+    return grid_constructor(grid)(args[:architecture], args[:number_type]; kwargs...)
 end
+
+grid_constructor(::LatitudeLongitudeGrid) = LatitudeLongitudeGrid
+grid_constructor(::RectilinearGrid) = RectilinearGrid
 
 """
     $(TYPEDSIGNATURES)
