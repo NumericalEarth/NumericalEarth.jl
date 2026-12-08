@@ -25,7 +25,7 @@ using ClimaSeaIce.SeaIceThermodynamics: SeaIceThermodynamics, LinearLiquidus, me
 
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ThreeEquationHeatFlux, compute_interface_heat_flux,
                                                    compute_ice_ocean_fluxes!, ice_base_height
-import ..EarthSystemModels.InterfaceComputations: interface_cell, interface_inputs, freeze_supercooled_water!,
+import ..EarthSystemModels.InterfaceComputations: interface_cell, interface_inputs,
                                                   meltwater_fluxes, store_interface_state!
 using ..Oceans: bottom_drag_bc, free_surface_grid,
                 u_immersed_drag_coefficient, v_immersed_drag_coefficient,

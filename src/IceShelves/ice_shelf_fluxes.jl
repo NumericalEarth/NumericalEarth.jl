@@ -76,8 +76,6 @@ Adapt.adapt_structure(to, column::IceShelfColumn) =
 
 @inline interface_cell(column::IceShelfColumn, i, j, grid) = @inbounds column.k_draft[i, j, 1]
 
-@inline freeze_supercooled_water!(::IceShelfColumn, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt) = nothing
-
 @inline function interface_inputs(column::IceShelfColumn, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)
     FT = eltype(grid)
     H  = properties.boundary_layer_thickness

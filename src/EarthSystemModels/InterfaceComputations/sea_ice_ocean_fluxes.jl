@@ -68,6 +68,8 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
                 fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
     end
 
+    freeze_supercooled_water!(fluxes, grid, liquidus, Tᵒᶜ, Sᵒᶜ, ocean_properties, Δt)
+
     column = SeaIceColumn(hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, mass_fluxes.ice, mass_fluxes.snow)
     compute_ice_ocean_fluxes!(column, fluxes, Tⁱⁿ, Sⁱⁿ, grid, flux_formulation, liquidus,
                               Tᵒᶜ, Sᵒᶜ, ocean_properties, L, Δt)
@@ -145,7 +147,14 @@ Adapt.adapt_structure(to, column::SeaIceColumn) =
 @inline interface_cell(::SeaIceColumn, i, j, grid) = size(grid, 3)
 
 # Water colder than its melting temperature freezes into frazil ice, warming the ocean back to the melting temperature.
-@inline function freeze_supercooled_water!(::SeaIceColumn, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
+function freeze_supercooled_water!(fluxes, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
+    launch!(architecture(grid), grid, :xy, _freeze_supercooled_water!, fluxes, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
+    return nothing
+end
+
+@kernel function _freeze_supercooled_water!(fluxes, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
+    i, j = @index(Global, NTuple)
+
     Nz  = size(grid, 3)
     ρᵒᶜ = properties.reference_density
     cᵒᶜ = properties.heat_capacity
@@ -176,8 +185,6 @@ Adapt.adapt_structure(to, column::SeaIceColumn) =
     end
 
     @inbounds fluxes.frazil_heat[i, j, 1] = 𝒬ᶠʳᶻ
-
-    return nothing
 end
 
 @inline function interface_inputs(column::SeaIceColumn, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)

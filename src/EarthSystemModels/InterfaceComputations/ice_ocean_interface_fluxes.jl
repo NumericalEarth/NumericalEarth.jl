@@ -41,10 +41,8 @@ $(TYPEDSIGNATURES)
 Compute the ice–ocean fluxes of every column of `grid` and store them in `fluxes`, with the interface
 temperature and salinity in `T★` and `S★`.
 
-`column` holds what differs between kinds of ice, through five functions:
+`column` holds what differs between kinds of ice, through four functions:
 
-- `freeze_supercooled_water!(column, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)`
-  removes supercooling in the ocean below the ice;
 - `interface_cell(column, i, j, grid)` returns the ocean cell under the ice base, or `0` where there is no ice;
 - `interface_inputs(column, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)` returns
   the ice-base height, the ocean and ice states, and the friction velocity seen by the interface solve;
@@ -64,8 +62,6 @@ end
     i, j = @index(Global, NTuple)
 
     FT = eltype(grid)
-
-    freeze_supercooled_water!(column, fluxes, i, j, grid, liquidus, Tᵒᶜ, Sᵒᶜ, properties, Δt)
 
     k = interface_cell(column, i, j, grid)
 
