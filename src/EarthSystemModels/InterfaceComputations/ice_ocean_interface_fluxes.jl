@@ -46,19 +46,19 @@ temperature and salinity in `T★` and `S★`.
 - `interface_cell(column, i, j, grid)` returns the ocean cell under the ice base, or `0` where there is no ice;
 - `interface_inputs(column, i, j, k, grid, flux_formulation, fluxes, Tᵒᶜ, Sᵒᶜ, properties)` returns
   the ice-base height, the ocean and ice states, and the friction velocity seen by the interface solve;
-- `meltwater_fluxes(column, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)` returns the interface heat flux and
-  the freshwater, salt and meltwater heat-content fluxes into the ocean;
+- `meltwater_fluxes(column, i, j, q, Tᵦ, Sˢⁱ, properties)` returns the freshwater, salt and
+  meltwater heat-content fluxes into the ocean;
 - `store_interface_state!(column, flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ, u★)` stores the interface state.
 """
 function compute_ice_ocean_fluxes!(column, fluxes, T★, S★, grid, flux_formulation, liquidus,
-                                   Tᵒᶜ, Sᵒᶜ, properties, ℰ, Δt)
+                                   Tᵒᶜ, Sᵒᶜ, properties, ℰ)
     launch!(architecture(grid), grid, :xy, _compute_ice_ocean_fluxes!,
-            column, fluxes, T★, S★, grid, flux_formulation, liquidus, Tᵒᶜ, Sᵒᶜ, properties, ℰ, Δt)
+            column, fluxes, T★, S★, grid, flux_formulation, liquidus, Tᵒᶜ, Sᵒᶜ, properties, ℰ)
     return nothing
 end
 
 @kernel function _compute_ice_ocean_fluxes!(column, fluxes, T★, S★, grid, flux_formulation, liquidus,
-                                            Tᵒᶜ, Sᵒᶜ, properties, ℰ, Δt)
+                                            Tᵒᶜ, Sᵒᶜ, properties, ℰ)
     i, j = @index(Global, NTuple)
 
     FT = eltype(grid)
@@ -79,7 +79,7 @@ end
         𝒬, q, Tᵦ, Sᵦ = ice_ocean_interface_fluxes(nothing, i, j, flux_formulation, ocean_state, ice_state,
                                                  liquidus, zᵈ, properties, ℰ, u★)
 
-        𝒬, Jʷ, Jˢ, Jᴴ = meltwater_fluxes(column, i, j, 𝒬, q, Tᵦ, ice_state.S, properties, ℰ, Δt)
+        Jʷ, Jˢ, Jᴴ = meltwater_fluxes(column, i, j, q, Tᵦ, ice_state.S, properties)
     end
 
     @inbounds begin
