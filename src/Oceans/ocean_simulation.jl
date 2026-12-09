@@ -1,4 +1,3 @@
-using NumericalEarth: TYPEDSIGNATURES
 using Oceananigans.Architectures: architecture
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
 using Oceananigans.BuoyancyFormulations: LinearEquationOfState

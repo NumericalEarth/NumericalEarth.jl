@@ -1,9 +1,11 @@
 module Oceans
 
 export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
-       TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
+       TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
+       earth_tidal_harmonics, earth_tidal_constituents
 
 using Adapt: Adapt, adapt
+using Dates: Dates, DateTime
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -11,7 +13,7 @@ using Oceananigans.Advection: WENO, WENOVectorInvariant
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: DefaultBoundaryCondition, DiscreteBoundaryFunction,
                                        FieldBoundaryConditions, FluxBoundaryCondition,
-                                       IMEXFluxBoundaryCondition, IMEXFlux, getbc
+                                       IMEXFluxBoundaryCondition, IMEXFlux, TidalHarmonics, getbc
 using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Coriolis: HydrostaticSphericalCoriolis
 using Oceananigans.Fields: Field, CenterField, compute!, set!, interior
@@ -30,18 +32,21 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!
+using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
-using ...NumericalEarth: SIGNATURES
 using ..EarthSystemModels: EarthSystemModels,
                            ocean_surface_velocities,
                            ocean_surface_salinity,
                            DegreesKelvin,
                            default_stop_time,
                            heat_capacity
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger, state2dindex, interface_kernel_parameters,
+
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, 
+                                                 ComponentExchanger, 
+                                                 state2dindex, 
+                                                 interface_kernel_parameters,
                                                  vector_component_boundary_conditions
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
@@ -66,6 +71,7 @@ default_or_override(override, alternative_default=nothing) = override
 
 include("slab_ocean.jl")
 include("prescribed_ocean.jl")
+include("earth_tides.jl")
 include("barotropic_potential_forcing.jl")
 include("radiative_forcing.jl")
 include("multiple_surface_fluxes.jl")
