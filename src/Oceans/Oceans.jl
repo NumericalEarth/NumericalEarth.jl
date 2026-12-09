@@ -1,6 +1,6 @@
 module Oceans
 
-export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
+export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean, Frazil,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
 
 using Adapt: Adapt, adapt
@@ -31,21 +31,17 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
 using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
+
+using ..NumericalEarth: vector_component_boundary_conditions, horizontal_view
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
 using ..EarthSystemModels: EarthSystemModels,
-                           ocean_surface_velocities,
                            DegreesKelvin,
                            default_stop_time,
-                           heat_capacity
+                           store!
 
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
-                                                 ComponentExchanger,
-                                                 state2dindex,
-                                                 interface_kernel_parameters,
-                                                 validate_exchange_grid,
-                                                 vector_component_boundary_conditions
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, state2dindex, convert_if_number
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
 default_planet_rotation_rate = Oceananigans.defaults.planet_rotation_rate
@@ -74,70 +70,11 @@ include("radiative_forcing.jl")
 include("multiple_surface_fluxes.jl")
 include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
-include("surface_layer_velocities.jl")
-include("assemble_net_ocean_fluxes.jl")
+include("ocean_component.jl")
 
 #####
 ##### Extend utility functions to grab the state of the ocean
 #####
-
-# An ocean simulation is not a sea ice model — used to catch swapped positional
-# args in the convenience constructors (e.g. `OceanSeaIceModel`).
-EarthSystemModels.is_sea_ice_component(::OceananigansModelSimulations) = false
-
-EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)    = ocean.model.tracers.S
-EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean.model.tracers.T
-
-function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
-    kᴺ = size(Grids.grid(ocean), 3)
-    return view(ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
-end
-
-function EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations)
-    kᴺ = size(Grids.grid(ocean), 3)
-    return view(ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
-end
-
-function EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations)
-    kᴺ = size(Grids.grid(ocean), 3)
-    return view(ocean.model.velocities.u, :, :, kᴺ), view(ocean.model.velocities.v, :, :, kᴺ)
-end
-
-@kernel function _ocean_state_to_potential_temperature!(Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
-    i, j = @index(Global, NTuple)
-    @inbounds Tᵉˣ[i, j, 1] = θ_from_Θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
-end
-
-function EarthSystemModels.update_surface_state!(state, model::HydrostaticFreeSurfaceModel)
-    grid = Grids.grid(model)
-    kᴺ = size(grid, 3)
-    # Over the halo columns too, which the interface flux kernels visit: the ocean's own tracer
-    # halos are already filled, so this needs no separate fill of `T`.
-    launch!(architecture(grid), grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!,
-            state.T, model.tracers.T, model.tracers.S, kᴺ)
-    return nothing
-end
-
-function EarthSystemModels.surface_state(model::OceananigansModels)
-    grid = Grids.grid(model)
-    u = model.velocities.u
-    v = model.velocities.v
-    S = model.tracers.S
-    T = Field{Center, Center, Nothing}(grid)
-
-    # Near-surface vertical tracer diffusivity, evaluated lazily inside the
-    # interface flux kernel by formulations that consume it (`InteriorDiffusivity`).
-    temperature_index = findfirst(name -> name === :T, collect(keys(model.tracers)))
-    κ = KernelFunctionOperation{Center, Center, Nothing}(Σκzᴺ,
-                                                         grid,
-                                                         model.closure,
-                                                         model.closure_fields,
-                                                         Val(temperature_index),
-                                                         model.clock,
-                                                         Oceananigans.fields(model))
-
-    return (; u, v, T, S, κ)
-end
 
 #####
 ##### Near-surface vertical diffusivity assessment
@@ -186,7 +123,8 @@ end
 @inline net_flux_coefficient(condition) = nothing
 @inline net_flux_coefficient(bc::IMEXFlux) = net_flux(bc.implicit_coefficient)
 
-function EarthSystemModels.InterfaceComputations.net_fluxes(model::OceananigansModels)
+# The ocean's own storage of the surface fluxes its boundary conditions apply.
+function flux_storage(model::OceananigansModels)
     u_top = model.velocities.u.boundary_conditions.top.condition
     v_top = model.velocities.v.boundary_conditions.top.condition
     net_ocean_surface_fluxes = (; u = net_flux(u_top),

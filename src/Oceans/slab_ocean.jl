@@ -1,7 +1,7 @@
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: ConstantField, ZeroField
+using Oceananigans.Fields: ConstantField, ZeroField, field
 
-struct SlabOcean{FT, G, Clk, T, F, H, ρ, C}
+struct SlabOcean{FT, G, Clk, T, F, H, ρ, C, A}
     grid :: G
     clock :: Clk
     temperature :: T
@@ -9,6 +9,7 @@ struct SlabOcean{FT, G, Clk, T, F, H, ρ, C}
     depth :: H
     density :: ρ
     heat_capacity :: C
+    area_fraction :: A
 end
 
 """
@@ -42,25 +43,28 @@ Keyword Arguments
 - `heat_capacity`: Seawater specific heat capacity in J/(kg·K). Default: 4000.
 - `clock`: Clock for tracking slab ocean time. Default: `Clock{FT}(time=0)` where `FT` is the
   float type of the grid.
+- `area_fraction`: The share of each cell the ocean covers, `ℵᵒᶜ` (a number or a field). Default: 1.
 """
 function SlabOcean(grid;
                    FT = eltype(grid),
                    depth = 50,
                    density = 1025,
                    heat_capacity = 4000,
-                   clock = Clock{FT}(time=0))
+                   clock = Clock{FT}(time=0),
+                   area_fraction = 1)
 
     temperature = CenterField(grid)
     temperature_flux = CenterField(grid)
+    ℵ = field((Center(), Center(), nothing), convert_if_number(FT, area_fraction), grid)
 
     return SlabOcean{FT}(grid, clock, temperature,
-                         temperature_flux, depth, density, heat_capacity)
+                         temperature_flux, depth, density, heat_capacity, ℵ)
 end
 
 # Inner constructor that captures FT
-SlabOcean{FT}(grid, clock, T, tf, d, ρ, c) where FT =
+SlabOcean{FT}(grid, clock, T, tf, d, ρ, c, ℵ) where FT =
     SlabOcean{FT, typeof(grid), typeof(clock), typeof(T),
-              typeof(tf), typeof(d), typeof(ρ), typeof(c)}(grid, clock, T, tf, d, ρ, c)
+              typeof(tf), typeof(d), typeof(ρ), typeof(c), typeof(ℵ)}(grid, clock, T, tf, d, ρ, c, ℵ)
 
 function Oceananigans.set!(ocean::SlabOcean; T=nothing)
     !isnothing(T) && set!(ocean.temperature, T)
@@ -87,29 +91,20 @@ Base.eltype(::SlabOcean{FT}) where FT = FT
 Grids.grid(ocean::SlabOcean) = ocean.grid
 
 #####
-##### EarthSystemModels interface
+##### What the slab ocean presents
 #####
 
-EarthSystemModels.reference_density(ocean::SlabOcean) = ocean.density
-EarthSystemModels.heat_capacity(ocean::SlabOcean) = ocean.heat_capacity
-EarthSystemModels.temperature_units(::SlabOcean) = DegreesKelvin()
-
-#####
-##### InterfaceComputations interface
-#####
+reference_density(ocean::SlabOcean) = ocean.density
+heat_capacity(ocean::SlabOcean)     = ocean.heat_capacity
 
 EarthSystemModels.surface_state(ocean::SlabOcean{FT}) where FT =
-    (; u = ZeroField(FT), v = ZeroField(FT), T = ocean.temperature, S = ConstantField(convert(FT, 35)))
-
-function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::SlabOcean)
-    grid = Grids.grid(ocean)
-    Jˢ = CenterField(grid)
-    τx = CenterField(grid)
-    τy = CenterField(grid)
-    Jʷ = CenterField(grid)
-    Jᴴ = CenterField(grid)
-    return (T=ocean.temperature_flux, S=Jˢ, u=τx, v=τy, η=Jʷ, freshwater_heat_content=Jᴴ, u_coefficient=nothing, v_coefficient=nothing)
-end
+    merge((temperature = ocean.temperature,
+           salinity    = ConstantField(convert(FT, 35)),
+           x_velocity  = ZeroField(FT),
+           y_velocity  = ZeroField(FT)),
+          ocean_constants(ocean),
+          (temperature_units = DegreesKelvin(),
+           area_fraction     = ocean.area_fraction))
 
 # `FT` is not inferable from the fields, so rebuild explicitly to preserve it.
 function EarthSystemModels.adopt_clock(ocean::SlabOcean{FT}, clock) where FT
@@ -117,7 +112,7 @@ function EarthSystemModels.adopt_clock(ocean::SlabOcean{FT}, clock) where FT
     isnothing(new_clock) && return ocean
     EarthSystemModels.warn_clock_coercion(ocean, new_clock)
     return SlabOcean{FT}(Grids.grid(ocean), new_clock, ocean.temperature,
-                         ocean.temperature_flux, ocean.depth, ocean.density, ocean.heat_capacity)
+                         ocean.temperature_flux, ocean.depth, ocean.density, ocean.heat_capacity, ocean.area_fraction)
 end
 
 #####

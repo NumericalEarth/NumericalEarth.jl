@@ -110,4 +110,6 @@ update_diagnostics!(::AbstractEnergyBalance, land) = nothing
 
 Return the field of surface temperatures the atmosphere reads as a BC.
 """
-EarthSystemModels.surface_temperature(::AbstractEnergyBalance, land) = land.temperature
+function surface_temperature end
+
+surface_temperature(::AbstractEnergyBalance, land) = land.temperature

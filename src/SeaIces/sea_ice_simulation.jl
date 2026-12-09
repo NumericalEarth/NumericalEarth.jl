@@ -7,17 +7,13 @@ using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver, SemiImplicitStress, SeaIc
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind
 
-using ..EarthSystemModels: ocean_surface_salinity, surface_layer_velocities, reference_density
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, SkinTemperature
+using ..NumericalEarth: vector_component_boundary_conditions
+using ..Oceans: reference_density
 
 default_rotation_rate = Oceananigans.defaults.planet_rotation_rate
 
-ocean_reference_density(ocean) = reference_density(ocean)
+ocean_reference_density(ocean)     = reference_density(ocean)
 ocean_reference_density(::Nothing) = 1026.0
-
-# typed so that no `Int` zero enters the Float sea-ice kernels
-ocean_surface_height(ocean::Simulation, grid) = ocean.model.free_surface.displacement
-ocean_surface_height(ocean, grid) = ZeroField(eltype(grid))
 
 # No slip is a zero-value condition on the immersed boundary; free slip leaves the wall stress-free
 velocity_boundary_conditions(grid, location, ::Val{:no_slip})   = velocity_boundary_conditions(grid, location, Val(:free_slip))
@@ -63,7 +59,8 @@ with the option to specify a free drift velocity.
 Arguments
 =========
 - `grid`: the grid on which to build the sea ice model
-- `ocean`: optional ocean simulation to provide surface velocities and salinity for the sea ice
+- `ocean`: optional ocean simulation whose constants the ice's drag uses (its reference density and Coriolis); the
+           coupler gives the ice the ocean's velocity, salinity and surface height
 
 Keyword Arguments
 =================
@@ -86,7 +83,7 @@ Keyword Arguments
                                 narrow channels; `:free_slip` leaves them stress-free
 - `dynamics`: sea ice dynamics model to use (default is `sea_ice_dynamics(grid, ocean)`)
 - `bottom_heat_boundary_condition`: heat boundary condition at the ice-ocean interface (default
-                                    is `IceWaterThermalEquilibrium` with ocean surface salinity)
+                                    is `IceWaterThermalEquilibrium` with the ocean surface salinity it receives)
 - `top_heat_boundary_condition`: heat boundary condition at the ice-atmosphere interface (default
                                  is a prescribed temperature calculated in the flux computation)
 - `timestepper`: time stepper to use for the sea ice model (default is `:ForwardEuler`)
@@ -134,13 +131,9 @@ function sea_ice_simulation(grid, ocean=nothing;
         top_heat_boundary_condition = PrescribedTemperature(top_surface_temperature.data)
     end
 
+    # The salinity of the ocean below, received at each coupling point.
     if isnothing(bottom_heat_boundary_condition)
-        if isnothing(ocean)
-            surface_ocean_salinity = 0
-        else
-            surface_ocean_salinity = ocean_surface_salinity(ocean)
-        end
-        bottom_heat_boundary_condition = IceWaterThermalEquilibrium(surface_ocean_salinity)
+        bottom_heat_boundary_condition = IceWaterThermalEquilibrium(Field{Center, Center, Nothing}(grid))
     end
 
     ice_thermodynamics = sea_ice_slab_thermodynamics(grid;
@@ -185,7 +178,6 @@ default_coriolis(ocean) = HydrostaticSphericalCoriolis(; rotation_rate=default_r
 
 function sea_ice_dynamics(grid, ocean=nothing;
                           sea_ice_ocean_drag_coefficient = 5.5e-3,
-                          sea_ice_ocean_drag_reference_depth = nothing,
                           basal_stress = LandfastBasalStress(eltype(grid)),
                           rheology = ElastoViscoPlasticRheology(),
                           coriolis = default_coriolis(ocean),
@@ -194,12 +186,16 @@ function sea_ice_dynamics(grid, ocean=nothing;
                           solver = SplitExplicitSolver(grid; substeps=150),
                           with_ocean_surface_tilt = true)
 
-    SSU, SSV = surface_layer_velocities(ocean, sea_ice_ocean_drag_reference_depth)
     FT = eltype(grid)
     sea_ice_ocean_drag_coefficient = convert(FT, sea_ice_ocean_drag_coefficient)
     ρₑ = convert(FT, ocean_reference_density)
 
-    τo = SemiImplicitStress(uₑ=SSU, vₑ=SSV, Cᴰ=sea_ice_ocean_drag_coefficient, ρₑ=ρₑ)
+    # The velocity and surface height of the ocean below, received at each coupling point.
+    uₑ = Field{Face, Center, Nothing}(grid; boundary_conditions = vector_component_boundary_conditions(grid, (Face(), Center(), nothing)))
+    vₑ = Field{Center, Face, Nothing}(grid; boundary_conditions = vector_component_boundary_conditions(grid, (Center(), Face(), nothing)))
+    η  = with_ocean_surface_tilt ? Field{Center, Center, Nothing}(grid) : ZeroField(FT)
+
+    τo = SemiImplicitStress(; uₑ, vₑ, Cᴰ=sea_ice_ocean_drag_coefficient, ρₑ)
 
     velocity_grid = maybe_extended_grid(solver, grid)
 
@@ -217,59 +213,6 @@ function sea_ice_dynamics(grid, ocean=nothing;
                                   basal_stress,
                                   rheology,
                                   free_drift,
-                                  ocean_surface_height = ocean_surface_height(with_ocean_surface_tilt ? ocean : nothing, grid),
+                                  ocean_surface_height = η,
                                   solver)
-end
-
-#####
-##### Extending EarthSystemModels interface
-#####
-
-EarthSystemModels.intercepted_snowfall(sea_ice::Simulation{<:SeaIceModel}) = sea_ice.model.mass_fluxes.intercepted_snowfall
-
-EarthSystemModels.heat_capacity(sea_ice::Simulation{<:SeaIceModel}) = sea_ice.model.phase_transitions.heat_capacity
-EarthSystemModels.reference_density(sea_ice::Simulation{<:SeaIceModel}) = sea_ice.model.phase_transitions.density
-
-function InterfaceComputations.net_fluxes(model::SeaIceModel)
-    net_momentum_fluxes = if isnothing(model.dynamics)
-        u = Field{Face, Center, Nothing}(Grids.grid(model))
-        v = Field{Center, Face, Nothing}(Grids.grid(model))
-        (; u, v)
-    else
-        u = model.dynamics.external_momentum_stresses.top.u
-        v = model.dynamics.external_momentum_stresses.top.v
-        (; u, v)
-    end
-
-    net_top_sea_ice_fluxes = merge((; heat=model.external_heat_fluxes.top, snowfall=model.snowfall), net_momentum_fluxes)
-    net_bottom_sea_ice_fluxes = (; heat=model.external_heat_fluxes.bottom)
-
-    return (; bottom = net_bottom_sea_ice_fluxes, top = net_top_sea_ice_fluxes)
-end
-
-function InterfaceComputations.default_ai_temperature(sea_ice::Simulation{<:SeaIceModel})
-    ice_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
-    snow_thermo = sea_ice.model.snow_thermodynamics
-    internal_flux = if isnothing(snow_thermo)
-        ice_flux
-    else
-        IceSnowConductiveFlux(snow_thermo.internal_heat_flux, ice_flux)
-    end
-    return SkinTemperature(internal_flux)
-end
-
-# Constructor that accepts the sea-ice model
-function InterfaceComputations.ThreeEquationHeatFlux(sea_ice::Simulation{<:SeaIceModel}, FT::DataType = Oceananigans.defaults.FloatType;
-                                                     heat_transfer_coefficient = 0.0095,
-                                                     salt_transfer_coefficient = heat_transfer_coefficient / 35,
-                                                     friction_velocity = convert(FT, 0.002))
-
-    conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
-    ice_temperature = sea_ice.model.ice_thermodynamics.top_surface_temperature
-
-    return ThreeEquationHeatFlux(conductive_flux,
-                                 ice_temperature,
-                                 convert(FT, heat_transfer_coefficient),
-                                 convert(FT, salt_transfer_coefficient),
-                                 friction_velocity)
 end

@@ -40,15 +40,15 @@ end
 @inline constant_value(ρ) = ρ
 @inline constant_value(ρ::ConstantField) = ρ.constant
 
-TotalWaterNormalization(coupled_model) = TotalWaterNormalization(coupled_model, coupled_model.ocean.model.grid)
+TotalWaterNormalization(coupled_model) = TotalWaterNormalization(coupled_model, coupled_model.components.ocean.model.grid)
 
 TotalWaterNormalization(coupled_model, grid) =
     throw(ArgumentError("TotalWaterNormalization requires an ocean grid with a MutableVerticalDiscretization"))
 
 function TotalWaterNormalization(coupled_model, grid::MutableGridOfSomeKind)
     FT = eltype(grid)
-    sea_ice = coupled_model.sea_ice.model
-    ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
+    sea_ice = coupled_model.components.sea_ice.model
+    ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
 
     unit_area = Field{Center, Center, Nothing}(grid)
     set!(unit_area, 1)
@@ -76,7 +76,7 @@ end
 # Freshwater-equivalent volume of the ocean, sea ice and snow, up to the constant volume below the free surface
 function compute_total_water!(normalization, coupled_model)
     # The free surface displacement lives on a grid with extended halos, whose reductions count them as area
-    interior(normalization.surface_height) .= interior(coupled_model.ocean.model.free_surface.displacement)
+    interior(normalization.surface_height) .= interior(coupled_model.components.ocean.model.free_surface.displacement)
 
     normalization.total_water .= interior(compute!(normalization.ocean_water)) .+
         normalization.sea_ice_density_ratio .* interior(compute!(normalization.sea_ice_water)) .+
@@ -104,7 +104,7 @@ end
 
 function (normalization::TotalWaterNormalization)(simulation)
     coupled_model = simulation.model
-    ocean = coupled_model.ocean.model
+    ocean = coupled_model.components.ocean.model
     grid = ocean.grid
     Nz = size(grid, 3)
 

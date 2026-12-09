@@ -6,10 +6,6 @@ export
     EarthSystemModel,
     AbstractPrescribedComponent,
     BoundaryPrescribedComponent,
-    OceanOnlyModel,
-    OceanSeaIceModel,
-    AtmosphereOceanModel,
-    AtmosphereLandModel,
     BulkHumidity,
     SkinHumidity,
     FractionalHumidity,
@@ -27,17 +23,18 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    AltitudeCorrection,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
-    AltitudeCorrection,
-    atmosphere_land_interface,
-    surface_layer_diagnostics,
-    SurfacePartition,
+    AtmosphereSurfaceFluxes,
+    SeaIceOceanFluxes,
+    WaterSurface,
+    IceSurface,
+    LandSurface,
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
     CoefficientBasedFluxes,
-    FreezingLimitedOceanTemperature,
     SkinTemperature,
     BulkTemperature,
     DiffusiveFlux,
@@ -45,9 +42,6 @@ export
     EnergyBalanceTemperature,
     SoilSkinTemperature,
     InteriorDiffusivity,
-    compute_atmosphere_ocean_fluxes!,
-    compute_atmosphere_sea_ice_fluxes!,
-    compute_sea_ice_ocean_fluxes!,
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
     ThreeEquationHeatFlux,
@@ -56,21 +50,32 @@ export
     default_stop_time,
     TotalWaterNormalization
 
+using Accessors: setproperties
+using ConservativeRegridding: ConservativeRegridding, Regridder, IntersectionGridOperator
+using ConservativeRegridding.SparseArrays: sparse, findnz
+using Adapt: Adapt
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using Dates: Dates
 using KernelAbstractions: @kernel, @index
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
-using Oceananigans: Oceananigans, AbstractModel, initialize!,
+using Oceananigans: Oceananigans, AbstractModel, initialize!, instantiated_location,
                     prognostic_state, restore_prognostic_state!
-using Oceananigans.Architectures: architecture, AbstractArchitecture, ReactantState
-using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Architectures: architecture, on_architecture, AbstractArchitecture, CPU, ReactantState
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, labeled_indices
+using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
+using Oceananigans.Units: Time
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
-using Oceananigans.Fields: ZeroField
+using Oceananigans.AbstractOperations: KernelFunctionOperation, RegriddedOperation, interpolate_identity, interpolate_operation, _compute!
+using Oceananigans.Fields: AbstractField, Center, Face, Field, FractionalIndices, ZeroField, compute_at!, interior
+using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
 using Oceananigans.Simulations: reset_clock!, Simulation
 using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!, reconcile_state!
-using Oceananigans.Grids: x_domain, y_domain
-using Oceananigans.Utils: launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Grids: AbstractGrid, Flat, horizontally_extended_interior_kernel_parameters, x_domain, y_domain, ξnode, ηnode
+using Oceananigans.Utils: KernelParameters, contiguousrange, getvalue, launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
+
+using ..NumericalEarth: UnstructuredSurfaceGrid, intrinsic_frame_is_extrinsic, oceananigans_extension, GeometryOps, GI, GOCore, Trees
 
 # Reactant does not support `stop_time`; it must stay `nothing` there.
 default_stop_time(grid, clock) = default_stop_time(architecture(grid), clock)
@@ -91,44 +96,15 @@ const default_latent_heat_of_fusion = 334e3 # J kg⁻¹
 include("InterfaceComputations/InterfaceComputations.jl")
 
 using .InterfaceComputations
+using .InterfaceComputations: interface_fluxes, interface_outputs, interface_flux_names, local_interface_formulation, derived_state,
+                              validate_formulation,
+                              coupling_stage, BeforeStep, AfterStep, WaterSurface, LandSurface
 
+include("exchange_grid.jl")
+include("moving_values.jl")
+include("couplings.jl")
 include("earth_system_model.jl")
 include("time_step_earth_system_model.jl")
 include("total_water_normalization.jl")
-
-#####
-#####  Fallbacks for no-interface models
-#####
-
-using .InterfaceComputations: ComponentInterfaces, AtmosphereInterface, SeaIceOceanInterface
-
-const NoSeaIceInterface = ComponentInterfaces{<:AtmosphereInterface,  <:Nothing, <:Nothing}
-const NoOceanInterface  = ComponentInterfaces{<:Nothing, <:AtmosphereInterface,  <:Nothing}
-const NoAtmosInterface  = ComponentInterfaces{<:Nothing, <:Nothing, <:SeaIceOceanInterface}
-const NoInterface       = ComponentInterfaces{<:Nothing, <:Nothing, <:Nothing}
-
-const NoSeaIceInterfaceModel = EarthSystemModel{R, A, L, I, O, <:NoSeaIceInterface} where {R, A, L, I, O}
-const NoAtmosInterfaceModel  = EarthSystemModel{R, A, L, I, O, <:NoAtmosInterface}  where {R, A, L, I, O}
-const NoOceanInterfaceModel  = EarthSystemModel{R, A, L, I, O, <:NoOceanInterface}  where {R, A, L, I, O}
-const NoInterfaceModel       = EarthSystemModel{R, A, L, I, O, <:NoInterface}       where {R, A, L, I, O}
-
-InterfaceComputations.compute_atmosphere_sea_ice_fluxes!(::NoSeaIceInterfaceModel) = nothing
-InterfaceComputations.compute_sea_ice_ocean_fluxes!(::NoSeaIceInterfaceModel)      = nothing
-
-InterfaceComputations.compute_atmosphere_ocean_fluxes!(::NoAtmosInterfaceModel)   = nothing
-InterfaceComputations.compute_atmosphere_sea_ice_fluxes!(::NoAtmosInterfaceModel) = nothing
-InterfaceComputations.compute_atmosphere_land_fluxes!(::NoAtmosInterfaceModel, Δt) = nothing
-
-InterfaceComputations.compute_atmosphere_ocean_fluxes!(::NoOceanInterfaceModel) = nothing
-InterfaceComputations.compute_sea_ice_ocean_fluxes!(::NoOceanInterfaceModel)    = nothing
-
-# `NoInterface` means atmosphere-ocean / atmosphere-sea-ice / sea-ice-ocean
-# are all absent. The atmosphere-land interface may still be present
-# (e.g. an `AtmosphereLandModel` with ocean = sea_ice = nothing), so we
-# explicitly do *not* fall back `compute_atmosphere_land_fluxes!` here —
-# its own Nothing dispatch handles the missing-AL-interface case.
-InterfaceComputations.compute_atmosphere_ocean_fluxes!(::NoInterfaceModel)   = nothing
-InterfaceComputations.compute_atmosphere_sea_ice_fluxes!(::NoInterfaceModel) = nothing
-InterfaceComputations.compute_sea_ice_ocean_fluxes!(::NoInterfaceModel)      = nothing
 
 end # module

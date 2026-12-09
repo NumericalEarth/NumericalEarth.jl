@@ -116,20 +116,14 @@ References
 - [shi2021sensitivity](@citet): Shi, X., Notz, D., Liu, J., Yang, H., & Lohmann, G. (2021). Sensitivity of Northern
   Hemisphere climate to ice-ocean interface heat flux parameterizations. *Geosci. Model Dev.*, 14, 4891-4908.
 """
-struct ThreeEquationHeatFlux{F, T, FT, U}
+struct ThreeEquationHeatFlux{F, FT, U}
     conductive_flux :: F
-    internal_temperature :: T
     heat_transfer_coefficient :: FT
     salt_transfer_coefficient :: FT
     friction_velocity :: U
 end
 
-Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) =
-    ThreeEquationHeatFlux(Adapt.adapt(to, f.conductive_flux),
-                          Adapt.adapt(to, f.internal_temperature),
-                          f.heat_transfer_coefficient,
-                          f.salt_transfer_coefficient,
-                          Adapt.adapt(to, f.friction_velocity))
+Adapt.@adapt_structure ThreeEquationHeatFlux
 
 """
 $(SIGNATURES)
@@ -150,14 +144,11 @@ function ThreeEquationHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                                salt_transfer_coefficient = heat_transfer_coefficient / 35,
                                friction_velocity = convert(FT, 0.002))
     return ThreeEquationHeatFlux(nothing,
-                                 nothing,
                                  convert(FT, heat_transfer_coefficient),
                                  convert(FT, salt_transfer_coefficient),
                                  friction_velocity)
 end
 
-# Constructor that accepts the sea-ice model
-ThreeEquationHeatFlux(sea_ice, FT::DataType = Oceananigans.defaults.FloatType; kwargs...) = ThreeEquationHeatFlux(FT; kwargs...)
 
 #####
 ##### Interface heat flux computation
@@ -196,21 +187,12 @@ Returns `(Q, Tb, Sb, q)` where:
     return Qᵢₒ, Tₘ, Sᵒᶜ, q
 end
 
-const NoInternalFluxTEF{FT} = ThreeEquationHeatFlux{<:Nothing, <:Nothing, FT} where FT
-const ConductiveFluxTEF{FT} = ThreeEquationHeatFlux{<:ConductiveFlux, <:AbstractField, FT} where FT
+const NoInternalFluxTEF = ThreeEquationHeatFlux{Nothing}
+const ConductiveFluxTEF = ThreeEquationHeatFlux{<:ConductiveFlux}
 
-# Helper for internal temperature extraction (used in kernel)
-@inline extract_internal_temperature(::NoInternalFluxTEF{FT}, i, j) where FT = zero(FT)
-@inline extract_internal_temperature(::IceBathHeatFlux{FT},   i, j) where FT = zero(FT)
-@inline extract_internal_temperature(flux::ConductiveFluxTEF, i, j) = @inbounds flux.internal_temperature[i, j, 1]
-
-# For IceBathHeatFlux, T★ and S★ are views into ocean surface fields so we skip writing.
-# For ThreeEquationHeatFlux, T★ and S★ are dedicated interface fields.
-@inline store_interface_state!(::IceBathHeatFlux, T★, S★, i, j, Tb, Sb) = nothing
-@inline function store_interface_state!(::ThreeEquationHeatFlux, T★, S★, i, j, Tb, Sb)
-    @inbounds T★[i, j, 1] = Tb
-    @inbounds S★[i, j, 1] = Sb
-end
+# The internal temperature of the ice (°C) enters only a conductive interface balance.
+@inline internal_temperature(heat_flux, ice) = zero(ice.salinity)
+@inline internal_temperature(::ConductiveFluxTEF, ice) = convert_to_celsius(ice.temperature_units, ice.internal_temperature)
 
 """
     compute_interface_heat_flux(flux::ThreeEquationHeatFlux, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)

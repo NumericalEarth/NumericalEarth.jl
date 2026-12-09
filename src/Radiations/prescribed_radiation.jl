@@ -1,25 +1,16 @@
 """
-    PrescribedRadiation{G, T, FT, SW, LW, S, IF, TI}
+    PrescribedRadiation{G, T, FT, SW, LW, S, TI}
 
-Top-level radiation component holding prescribed downwelling shortwave and
-longwave radiation as `FieldTimeSeries`, plus per-surface radiative properties
-(albedo, emissivity) and the Stefan–Boltzmann constant. Diagnostic radiative
-fluxes (one `InterfaceRadiationFlux` per surface) are populated by the
-`apply_air_sea_*_radiative_fluxes!` kernels at every step; `interface_fluxes`
-is `nothing` until the radiation is paired with an `EarthSystemModel` (which
-allocates the per-surface buffers on the exchange grid).
+Top-level radiation component holding prescribed downwelling shortwave and longwave radiation as `FieldTimeSeries`,
+the radiative properties (albedo, emissivity) it gives each surface, and the Stefan–Boltzmann constant.
 """
-mutable struct PrescribedRadiation{G, T, FT, SW, LW, S, TI} <: AbstractPrescribedComponent
+struct PrescribedRadiation{G, T, FT, SW, LW, S, TI} <: AbstractPrescribedComponent
     grid :: G
     clock :: Clock{T}
     downwelling_shortwave :: SW
     downwelling_longwave :: LW
     surface_properties :: S
     stefan_boltzmann_constant :: FT
-    # NamedTuple of `InterfaceRadiationFlux`, allocated at `EarthSystemModel`
-    # construction time once the exchange grid is known. Untyped so the field
-    # can be reassigned from `nothing` to a populated NamedTuple.
-    interface_fluxes
     times :: TI
 end
 
@@ -37,15 +28,7 @@ function Base.show(io::IO, r::PrescribedRadiation)
     print(io, "└── surface_properties: ", keys(r.surface_properties))
 end
 
-# Filter out surfaces whose property kwarg was passed as `nothing`.
-@inline function _filter_surface_properties(; ocean=nothing, sea_ice=nothing, snow=nothing, land=nothing)
-    pairs = ()
-    isnothing(ocean)   || (pairs = (pairs..., :ocean   => ocean))
-    isnothing(sea_ice) || (pairs = (pairs..., :sea_ice => sea_ice))
-    isnothing(snow)    || (pairs = (pairs..., :snow    => snow))
-    isnothing(land)    || (pairs = (pairs..., :land    => land))
-    return NamedTuple(pairs)
-end
+
 
 """
 $(SIGNATURES)
@@ -55,14 +38,13 @@ downwelling shortwave and longwave radiation. Grid + times are inferred from
 the shortwave FTS. Inputs are positive downwelling magnitudes (W m⁻²);
 the exchanged radiation state uses positive-upward fluxes.
 
-Pass `*_surface = nothing` to omit that surface from `surface_properties`.
+Pass `*_surface = nothing` for a surface the radiation does not cover.
 """
 function PrescribedRadiation(downwelling_shortwave::FieldTimeSeries,
                              downwelling_longwave::FieldTimeSeries;
                              clock = nothing,
                              ocean_surface = SurfaceRadiationProperties(0.05, default_water_emissivity),
                              sea_ice_surface = SurfaceRadiationProperties(0.7, 1.0),
-                             snow_surface = nothing,
                              land_surface = nothing,
                              stefan_boltzmann_constant = default_stefan_boltzmann_constant)
 
@@ -74,10 +56,7 @@ function PrescribedRadiation(downwelling_shortwave::FieldTimeSeries,
         clock = Clock{Float64}(time = 0)
     end
 
-    surface_properties = _filter_surface_properties(ocean = ocean_surface,
-                                                    sea_ice = sea_ice_surface,
-                                                    snow = snow_surface,
-                                                    land = land_surface)
+    surface_properties = (ocean = ocean_surface, sea_ice = sea_ice_surface, land = land_surface)
 
     radiation = PrescribedRadiation(grid,
                                     clock,
@@ -85,7 +64,6 @@ function PrescribedRadiation(downwelling_shortwave::FieldTimeSeries,
                                     downwelling_longwave,
                                     surface_properties,
                                     convert(FT, stefan_boltzmann_constant),
-                                    nothing, # interface_fluxes — populated at ESM construction
                                     times)
     update_state!(radiation)
     return radiation
@@ -137,18 +115,6 @@ end
 end
 
 EarthSystemModels.adopt_clock(radiation::PrescribedRadiation, clock) = EarthSystemModels.reclock(radiation, clock)
-
-"""
-    allocate_interface_fluxes!(radiation, exchange_grid, surfaces)
-
-Populate `radiation.interface_fluxes` with one `InterfaceRadiationFlux`
-per surface present in the model.
-"""
-function EarthSystemModels.allocate_interface_fluxes!(radiation::PrescribedRadiation, exchange_grid, surfaces)
-    pairs = (surface => InterfaceRadiationFlux(exchange_grid) for surface in surfaces)
-    radiation.interface_fluxes = NamedTuple(pairs)
-    return nothing
-end
 
 #####
 ##### Checkpointing

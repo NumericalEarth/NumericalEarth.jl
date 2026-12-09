@@ -18,8 +18,8 @@ for arch in test_architectures
     interface_heat_flux_value = 0.3
     sea_ice_ocean_salt_flux_value = 0.9
 
-    model_configurations = ((name = "OceanOnlyModel", with_sea_ice = false),
-                            (name = "OceanSeaIceModel", with_sea_ice = true))
+    model_configurations = ((name = "an ocean", with_sea_ice = false),
+                            (name = "an ocean with sea ice", with_sea_ice = true))
 
     for config in model_configurations
         @testset "InterfaceFluxOutputs on $(config.name) [$A]" begin
@@ -31,9 +31,9 @@ for arch in test_architectures
             atmosphere = PrescribedAtmosphere(grid, [0.0])
             esm = if config.with_sea_ice
                 sea_ice = sea_ice_simulation(grid, ocean)
-                OceanSeaIceModel(ocean, sea_ice; atmosphere)
+                EarthSystemModel((; atmosphere, sea_ice, ocean))
             else
-                OceanOnlyModel(ocean; atmosphere)
+                EarthSystemModel((; atmosphere, ocean))
             end
 
             T_flux = Diagnostics.flux_field(ocean.model.tracers.T.boundary_conditions.top.condition)
@@ -43,8 +43,8 @@ for arch in test_architectures
             fill!(S_flux, S_flux_value)
 
             if config.with_sea_ice
-                sea_ice_ocean_fluxes = esm.interfaces.sea_ice_ocean_interface.fluxes
-                fill!(sea_ice_ocean_fluxes.frazil_heat, frazil_heat_flux_value)
+                sea_ice_ocean_fluxes = esm.exchange.fluxes.sea_ice_ocean
+                fill!(NumericalEarth.Oceans.frazil(ocean).heat, frazil_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.interface_heat, interface_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.salt, sea_ice_ocean_salt_flux_value)
             end
@@ -53,8 +53,8 @@ for arch in test_architectures
             expected_interface_heat = config.with_sea_ice ? interface_heat_flux_value : 0
             expected_sea_ice_ocean_salt = config.with_sea_ice ? sea_ice_ocean_salt_flux_value : 0
 
-            ρᵒᶜ = esm.interfaces.ocean_properties.reference_density
-            cᵒᶜ = esm.interfaces.ocean_properties.heat_capacity
+            ρᵒᶜ = esm.exchange.values.ocean.reference_density
+            cᵒᶜ = esm.exchange.values.ocean.heat_capacity
             Sᵒᶜ = 35.0
 
             # exported diagnostics

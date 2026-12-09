@@ -187,7 +187,7 @@ end
 
 time_step!(energy::WaterCoupledEnergy, land, Δt, time) = step_land_temperature!(energy, land, Δt, time)
 
-EarthSystemModels.surface_temperature(::WaterCoupledEnergy, land) = land.temperature
+surface_temperature(::WaterCoupledEnergy, land) = land.temperature
 
 Base.summary(energy::WaterCoupledEnergy) =
     string("WaterCoupledEnergy(dry_heat_capacity=", prettysummary(energy.dry_heat_capacity),

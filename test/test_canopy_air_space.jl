@@ -10,11 +10,12 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation, absorbed_par_value,
     SoilConductiveFlux, SoilSkinTemperature, canopy_air_space_solve, dry_layer_terms,
     saturation_specific_humidity, AtmosphericThermodynamics,
-    AirLandInterfaceState, InterfaceFluxScales, InterfaceVelocities, AirLandRadiationState,
+    AirLandInterfaceState, InterfaceFluxScales, InterfaceVelocities,
     AreaIndexUndercanopyVelocity, FrictionVelocityUndercanopyVelocity, undercanopy_transfer_velocity,
     ExponentialSoilResistance, GroundSurfaceResistance, soil_surface_resistance, ground_surface_resistance,
-    kernel_surface_field, canopy_transmittance
-using NumericalEarth.DataWrangling: stateindex
+    state2dindex, canopy_transmittance
+using Oceananigans.OutputReaders: update_field_time_series!
+using Oceananigans.Units: Time
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 
 canopy_ground_surface(FT; leaf_area_index = 4.0, soil_humidity = bare_soil_humidity(FT), kw...) =
@@ -40,7 +41,7 @@ function canopy_arguments(FT; air_temperature = 300, air_specific_humidity = 0.0
     Ψˡᵃ = (T = FT(land_temperature), 𝒮 = FT(saturation), effective_vapor_diffusivity = FT(vapor_diffusivity),
            canopy_water_storage = FT(canopy_water_storage), canopy_water_capacity = FT(canopy_water_capacity),
            surface_storage = nothing, thermal_exchange_depth = FT(0.05), leaf_area_index = FT(leaf_area_index))
-    Ψᵣ = AirLandRadiationState(FT(5.670374e-8), FT(albedo), FT(emissivity), FT(-600), FT(-350))
+    Ψᵣ = (σ = FT(5.670374e-8), α = FT(albedo), ϵ = FT(emissivity), ℐꜜˢʷ = FT(-600), ℐꜜˡʷ = FT(-350))
     ℙₐ = (thermodynamics_parameters = AtmosphereThermodynamicsParameters(FT), gravitational_acceleration = FT(9.81))
     return Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ
 end
@@ -53,13 +54,13 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
 
 @testset "CanopyInterface" begin
     canopy_surface = canopy_ground_surface(Float64)
-    canopy_model(arch; kw...) = coupled_land_model(arch; atmosphere_land_interface_state = canopy_surface, kw...)
+    canopy_model(arch; kw...) = coupled_land_model(arch; interface_state = canopy_surface, kw...)
 
     for arch in test_architectures
         model = canopy_model(arch)
-        Ts = model.interfaces.atmosphere_land_interface.temperature
-        fluxes = model.interfaces.atmosphere_land_interface.fluxes
-        Tᵃᶜᵃⁿ, Tˡᵉᵃᶠ, Tᵍʳⁿᵈ, Tʳᵃᵈ, 𝒬ᵍʳⁿᵈ = scalar.((Ts.interface, Ts.canopy, Ts.ground, Ts.effective, Ts.ground_heat_flux))
+        Ts = fluxes = land_outputs(model)
+        Tᵃᶜᵃⁿ, Tˡᵉᵃᶠ, Tᵍʳⁿᵈ, Tʳᵃᵈ, 𝒬ᵍʳⁿᵈ = scalar.((Ts.interface_temperature, Ts.canopy_temperature, Ts.ground_temperature,
+                                                Ts.effective_temperature, Ts.ground_heat_flux))
         𝒬ᵀ, 𝒬ᵛ = scalar(fluxes.sensible_heat), scalar(fluxes.latent_heat)
         𝒬ᵛˡᵉᵃᶠ, 𝒬ᵛᵍʳⁿᵈ = scalar(Ts.canopy_latent_heat), scalar(Ts.ground_latent_heat)
 
@@ -67,17 +68,17 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
         @test 285 < Tᵃᶜᵃⁿ < 320
         @test Tᵍʳⁿᵈ < Tˡᵉᵃᶠ
         @test min(Tᵍʳⁿᵈ, Tˡᵉᵃᶠ, 300) - 1 ≤ Tᵃᶜᵃⁿ ≤ max(Tᵍʳⁿᵈ, Tˡᵉᵃᶠ, 300) + 1   # 300 K is the air temperature
-        @test scalar(model.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-6
+        @test scalar(model.components.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-6
         @test scalar(Ts.canopy_sensible_heat) + scalar(Ts.ground_sensible_heat) ≈ 𝒬ᵀ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ + 𝒬ᵛᵍʳⁿᵈ ≈ 𝒬ᵛ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ > 𝒬ᵛᵍʳⁿᵈ
-        @test Tˡᵉᵃᶠ > scalar(canopy_model(arch; shortwave = 0.0).interfaces.atmosphere_land_interface.temperature.canopy)
+        @test Tˡᵉᵃᶠ > scalar(land_outputs(canopy_model(arch; shortwave = 0.0)).canopy_temperature)
 
         skin = SoilSkinTemperature(1.5, 0.05)
         model = coupled_land_model(arch; air_temperature = 290.0, air_specific_humidity = 0.006, wind = 5.0,
                                    land_temperature = 300.0, water = 90.0, radiation = nothing,
-                                   atmosphere_land_interface_state = (temperature = skin, specific_humidity = BulkHumidity()))
-        @test scalar(model.interfaces.atmosphere_land_interface.temperature) < 300.0
+                                   interface_state = (temperature = skin, specific_humidity = BulkHumidity()))
+        @test scalar(land_outputs(model).interface_temperature) < 300.0
     end
 
     for FT in (Float32, Float64)
@@ -122,7 +123,7 @@ end
 @testset "Absorbed PAR absorbs on the canopy's own structure" begin
     FT = Float64
     par = AbsorbedPhotosyntheticallyActiveRadiation(FT; leaf_par_albedo = 0.08, extinction = 0.5, clumping = 1)
-    Ψᵣ = AirLandRadiationState(FT(5.67e-8), FT(0.2), FT(0.95), FT(-800), FT(-350))
+    Ψᵣ = (σ = FT(5.67e-8), α = FT(0.2), ϵ = FT(0.95), ℐꜜˢʷ = FT(-800), ℐꜜˡʷ = FT(-350))
     λˡᵉᵃᶠ = FT(3)
     incident = - par.par_fraction * Ψᵣ.ℐꜜˢʷ * par.photon_per_joule
 
@@ -150,8 +151,8 @@ end
         set!(leaf_albedo, (λ, φ) -> ifelse(λ < 11, scalar_canopy_surface.leaf_albedo, 0.6))
 
         function leaf_temperature(surface)
-            model = coupled_land_model(arch; grid, atmosphere_land_interface_state = surface)
-            return Array(interior(model.interfaces.atmosphere_land_interface.temperature.canopy))
+            model = coupled_land_model(arch; grid, interface_state = surface)
+            return Array(interior(land_outputs(model).canopy_temperature))
         end
         Tˡᵉᵃᶠ = leaf_temperature(canopy_ground_surface(Float64; leaf_albedo))
         @test Tˡᵉᵃᶠ[2, 1, 1] < Tˡᵉᵃᶠ[1, 1, 1]
@@ -177,9 +178,9 @@ end
         evaporating_surface = bare(ground_surface_resistance = GroundSurfaceResistance(Float64; transfer_coefficient = per_cell(0.00633, 1e6)))
 
         function ground_state(surface)
-            model = coupled_land_model(arch; grid, atmosphere_land_interface_state = surface, land_temperature = 298.0)
-            Ts = model.interfaces.atmosphere_land_interface.temperature
-            return (Tᵍʳⁿᵈ = Array(interior(Ts.ground))[:, 1, 1], 𝒬ᵛᵍʳⁿᵈ = Array(interior(Ts.ground_latent_heat))[:, 1, 1])
+            model = coupled_land_model(arch; grid, interface_state = surface, land_temperature = 298.0)
+            Ts = land_outputs(model)
+            return (Tᵍʳⁿᵈ = Array(interior(Ts.ground_temperature))[:, 1, 1], 𝒬ᵛᵍʳⁿᵈ = Array(interior(Ts.ground_latent_heat))[:, 1, 1])
         end
 
         reference = ground_state(scalar_surface)
@@ -301,14 +302,14 @@ end
         canopy_surface = canopy_ground_surface(Float64)
         skin_state = (temperature=skin, specific_humidity=BulkHumidity())
         for state in (skin_state, canopy_surface)
-            model = coupled_land_model(arch; atmosphere_land_interface_state = state)
+            model = coupled_land_model(arch; interface_state = state)
             time_step!(model, 60.0)
-            σ  = model.radiation.stefan_boltzmann_constant
-            radiation = model.radiation.interface_fluxes.land
-            Ts = model.interfaces.atmosphere_land_interface.temperature
-            ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts)^4, α) : (σ * scalar(Ts.effective)^4, scalar(Ts.effective_albedo))
+            σ  = model.components.radiation.stefan_boltzmann_constant
+            Ts = radiation = land_outputs(model)
+            ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts.interface_temperature)^4, α) :
+                                              (σ * scalar(Ts.effective_temperature)^4, scalar(Ts.effective_albedo))
             @test scalar(radiation.upwelling_longwave) ≈ ϵσT⁴ rtol = 1e-6
-            @test scalar(radiation.downwelling_shortwave) ≈ -(1 - αₛ) * ℐꜜˢʷ rtol = 1e-6
+            @test scalar(radiation.transmitted_shortwave) ≈ -(1 - αₛ) * ℐꜜˢʷ rtol = 1e-6
         end
     end
 end
@@ -324,8 +325,8 @@ end
         set!(fts, field, n)
     end
 
-    # Two snapshots resident; sampling between the third and fourth has to load them first.
+    # Two snapshots resident; a coupling brings them to the time it samples, between the third and fourth.
     lai = FieldTimeSeries(path, "lai"; backend = InMemory(2), architecture = CPU())
-    vegetation, interpolator = kernel_surface_field(lai, CPU(), 2.5)
-    @test stateindex(vegetation, 1, 1, 1, interpolator) ≈ 3.5
+    update_field_time_series!(lai, Time(2.5))
+    @test state2dindex(lai, 1, 1, grid, Time(2.5)) ≈ 3.5
 end

@@ -1,4 +1,3 @@
-using ..EarthSystemModels: EarthSystemModel, reference_density, heat_capacity
 
 """
 $(SIGNATURES)
@@ -61,7 +60,7 @@ sea_ice = sea_ice_simulation(grid, ocean)
 atmosphere = PrescribedAtmosphere(grid, [0.0])
 radiation = PrescribedRadiation(grid)
 
-esm = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+esm = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
 
 mht = meridional_heat_transport(esm)
 
@@ -74,7 +73,8 @@ Integral of BinaryOperation at (Center, Face, Center) over dims (1, 3)
 """
 function meridional_heat_transport(esm::EarthSystemModel; reference_temperature=0)
 
-    grid = Oceananigans.Grids.grid(esm.ocean)
+    ocean = esm.components.ocean
+    grid = Oceananigans.Grids.grid(ocean)
 
     validation_grid = grid isa ImmersedBoundaryGrid ? grid.underlying_grid : grid
 
@@ -84,11 +84,11 @@ function meridional_heat_transport(esm::EarthSystemModel; reference_temperature=
     FT = eltype(esm)
     reference_temperature = convert(FT, reference_temperature)
 
-    ρᵒᶜ = reference_density(esm.ocean)
-    cᵒᶜ = heat_capacity(esm.ocean)
+    ρᵒᶜ = reference_density(ocean)
+    cᵒᶜ = heat_capacity(ocean)
 
-    T = esm.ocean.model.tracers.T
-    v = esm.ocean.model.velocities.v
+    T = ocean.model.tracers.T
+    v = ocean.model.velocities.v
 
     MHT = Integral(ρᵒᶜ * cᵒᶜ * v * (T - reference_temperature), dims=(1, 3))
     return MHT

@@ -1,5 +1,5 @@
 """
-    SeaIceAlbedo{FT, HI, HS, TS}
+    SeaIceAlbedo{FT}
 
 Sea ice albedo parameterization following the CCSM3 scheme (Briegleb et al. 2004).
 
@@ -19,7 +19,7 @@ References:
   Scientific description of the sea ice component in CCSM3. NCAR Tech Note.
 - Briegleb, B.P. and B. Light (2007): NCAR/TN-472+STR.
 """
-struct SeaIceAlbedo{FT, HI, HS, TS}
+struct SeaIceAlbedo{FT}
     # Cold base albedos (broadband, approx 0.52 * vis + 0.48 * nir)
     ice_albedo :: FT    # 0.52*0.73 + 0.48*0.33 = 0.538 ≈ 0.54
     snow_albedo :: FT   # 0.52*0.96 + 0.48*0.68 = 0.825 ≈ 0.83
@@ -32,39 +32,20 @@ struct SeaIceAlbedo{FT, HI, HS, TS}
     ocean_albedo :: FT          # 0.06
     minimum_ice_thickness :: FT # 0.5 m
     minimum_snow_depth :: FT    # 0.02 m
-    # References to model fields
-    ice_thickness :: HI
-    snow_thickness :: HS
-    surface_temperature :: TS
 end
-
-Adapt.adapt_structure(to, α::SeaIceAlbedo) =
-    SeaIceAlbedo(α.ice_albedo,
-                      α.snow_albedo,
-                      α.ice_melt_reduction,
-                      α.snow_melt_reduction,
-                      α.melting_temperature,
-                      α.temperature_range,
-                      α.ocean_albedo,
-                      α.minimum_ice_thickness,
-                      α.minimum_snow_depth,
-                      Adapt.adapt(to, α.ice_thickness),
-                      Adapt.adapt(to, α.snow_thickness),
-                      Adapt.adapt(to, α.surface_temperature))
 
 """
 $(SIGNATURES)
 
-Construct a CCSM3 sea ice albedo parameterization. Requires references to the sea ice
-model's ice thickness, snow thickness, and surface temperature fields.
+Construct a CCSM3 sea ice albedo parameterization of the ice's thickness, snow thickness and surface temperature,
+which it reads from the coupling's inputs.
 
 Broadband albedos are approximate averages of the visible and near-IR bands
 weighted by solar spectrum (52% visible, 48% near-IR):
 - ice_albedo ≈ 0.52 x 0.73 + 0.48 x 0.33 ≈ 0.54
 - snow_albedo ≈ 0.52 x 0.96 + 0.48 x 0.68 ≈ 0.83
 """
-function SeaIceAlbedo(ice_thickness, snow_thickness, surface_temperature;
-                      FT = Float64,
+function SeaIceAlbedo(FT = Float64;
                       ice_albedo = 0.54,
                       snow_albedo = 0.83,
                       ice_melt_reduction = 0.075,
@@ -83,10 +64,7 @@ function SeaIceAlbedo(ice_thickness, snow_thickness, surface_temperature;
                         convert(FT, temperature_range),
                         convert(FT, ocean_albedo),
                         convert(FT, minimum_ice_thickness),
-                        convert(FT, minimum_snow_depth),
-                        ice_thickness,
-                        snow_thickness,
-                        surface_temperature)
+                        convert(FT, minimum_snow_depth))
 end
 
 Base.summary(::SeaIceAlbedo{FT}) where FT = "SeaIceAlbedo{$FT}"
@@ -94,12 +72,13 @@ Base.show(io::IO, α::SeaIceAlbedo{FT}) where FT =
     print(io, "SeaIceAlbedo{$FT}(ice=", α.ice_albedo,
               ", snow=", α.snow_albedo, ")")
 
-@inline function DataWrangling.stateindex(α::SeaIceAlbedo, i, j, k, grid, time, loc, args...)
-    @inbounds hi = α.ice_thickness[i, j, 1]
-    @inbounds Ts = α.surface_temperature[i, j, 1]
+@inline DataWrangling.stateindex(α::SeaIceAlbedo, i, j, k, args...) = α
 
-    # Snow thickness: may be nothing (no snow model)
-    hs = get_snow_thickness(α.snow_thickness, i, j, grid)
+# The ice below is the coupling's lower role; its surface temperature `T` is in kelvin.
+@inline function InterfaceComputations.surface_albedo(α::SeaIceAlbedo, point, T, inputs)
+    hi = inputs.lower.ice_thickness
+    hs = inputs.lower.snow_thickness
+    Ts = convert_from_kelvin(DegreesCelsius(), T)
 
     # Temperature-dependent reduction (implicit melt ponds)
     Tm = α.melting_temperature
@@ -118,7 +97,3 @@ Base.show(io::IO, α::SeaIceAlbedo{FT}) where FT =
     fs = clamp(hs / α.minimum_snow_depth, zero(hs), one(hs))
     return fs * αs + (1 - fs) * αi
 end
-
-# Helper to handle nothing snow thickness (no snow model)
-@inline get_snow_thickness(hs::Nothing, i, j, grid) = zero(grid)
-@inline get_snow_thickness(hs, i, j, grid) = @inbounds hs[i, j, 1]

@@ -1,6 +1,6 @@
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.OutputReaders: update_field_time_series!, FieldTimeSeries, cpu_interpolating_time_indices
+using Oceananigans.OutputReaders: update_field_time_series!, FieldTimeSeries, TimeSeriesInterpolation
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: launch!, prettysummary, prettytime
@@ -38,8 +38,9 @@ Keyword Arguments
 - `sea_surface_temperature`: `FieldTimeSeries` for SST.
 - `sea_surface_salinity`: `FieldTimeSeries` for SSS.
 - `velocities`: `NamedTuple` of `FieldTimeSeries` for `(u, v)`.
+- `area_fraction`: The share of each cell the ocean covers, `ℵᵒᶜ` (a number or a field). Default: 1.
 """
-mutable struct PrescribedOcean{FT, G, C, T, S, U, TI, R, HC} <: AbstractPrescribedComponent
+mutable struct PrescribedOcean{FT, G, C, T, S, U, TI, R, HC, A} <: AbstractPrescribedComponent
     grid :: G
     clock :: C
     sea_surface_temperature :: T
@@ -48,9 +49,10 @@ mutable struct PrescribedOcean{FT, G, C, T, S, U, TI, R, HC} <: AbstractPrescrib
     times :: TI
     density :: R
     heat_capacity :: HC
+    area_fraction :: A
 
-    function PrescribedOcean{FT}(grid::G, clock::C, sst::T, sss::S, u::U, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, TI, R, HC}
-        return new{FT, G, C, T, S, U, TI, R, HC}(grid, clock, sst, sss, u, times, ρ, cp)
+    function PrescribedOcean{FT}(grid::G, clock::C, sst::T, sss::S, u::U, times::TI, ρ::R, cp::HC, ℵ::A) where {FT, G, C, T, S, U, TI, R, HC, A}
+        return new{FT, G, C, T, S, U, TI, R, HC, A}(grid, clock, sst, sss, u, times, ρ, cp, ℵ)
     end
 end
 
@@ -77,7 +79,8 @@ function PrescribedOcean(grid, times=[zero(grid)];
                          clock = Clock{FT}(time=0),
                          sea_surface_temperature = default_prescribed_sst(grid, times),
                          sea_surface_salinity = default_prescribed_sss(grid, times),
-                         velocities = default_prescribed_velocities(grid, times))
+                         velocities = default_prescribed_velocities(grid, times),
+                         area_fraction = 1)
 
     ocean = PrescribedOcean{FT}(grid,
                                 clock,
@@ -86,7 +89,8 @@ function PrescribedOcean(grid, times=[zero(grid)];
                                 velocities,
                                 times,
                                 convert(FT, density),
-                                convert(FT, heat_capacity))
+                                convert(FT, heat_capacity),
+                                field((Center(), Center(), nothing), convert_if_number(FT, area_fraction), grid))
 
     fill_prescribed_halo_regions!(ocean)
 
@@ -104,9 +108,8 @@ function Oceananigans.set!(ocean::PrescribedOcean; T=nothing, S=nothing, u=nothi
     return nothing
 end
 
-# The exchanger reads the halo columns straight out of the time series (see
-# `interpolate_prescribed_state!`), so their halos must be valid. Fill them whenever the data is
-# set; a partly-in-memory series fills its own halos each time it loads a new window.
+# Its values are read at neighboring cells when centered, so their halos are filled whenever the data is set; a
+# partly-in-memory series fills its own halos each time it loads a new window.
 function fill_prescribed_halo_regions!(ocean::PrescribedOcean)
     fill_halo_regions!(ocean.sea_surface_temperature)
     fill_halo_regions!(ocean.sea_surface_salinity)
@@ -134,10 +137,8 @@ end
 Base.eltype(::PrescribedOcean{FT}) where FT = FT
 
 #####
-##### EarthSystemModels interface
+##### What the prescribed ocean presents: its time series at its clock's time
 #####
-
-EarthSystemModels.is_sea_ice_component(::PrescribedOcean) = false
 
 function EarthSystemModels.adopt_clock(ocean::PrescribedOcean{FT}, clock) where FT
     new_clock = EarthSystemModels.matching_clock(ocean.clock, clock)
@@ -150,74 +151,21 @@ function EarthSystemModels.adopt_clock(ocean::PrescribedOcean{FT}, clock) where 
                                ocean.velocities,
                                ocean.times,
                                ocean.density,
-                               ocean.heat_capacity)
+                               ocean.heat_capacity,
+                               ocean.area_fraction)
 end
 
-EarthSystemModels.reference_density(ocean::PrescribedOcean) = ocean.density
-EarthSystemModels.heat_capacity(ocean::PrescribedOcean) = ocean.heat_capacity
-EarthSystemModels.temperature_units(::PrescribedOcean) = DegreesKelvin()
+reference_density(ocean::PrescribedOcean) = ocean.density
+heat_capacity(ocean::PrescribedOcean)     = ocean.heat_capacity
 
-EarthSystemModels.ocean_temperature(ocean::PrescribedOcean) = ocean.sea_surface_temperature
-EarthSystemModels.ocean_salinity(ocean::PrescribedOcean) = ocean.sea_surface_salinity
-EarthSystemModels.ocean_surface_temperature(ocean::PrescribedOcean) = ocean.sea_surface_temperature
-EarthSystemModels.ocean_surface_salinity(ocean::PrescribedOcean) = ocean.sea_surface_salinity
-EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.velocities.u, ocean.velocities.v
-
-#####
-##### InterfaceComputations interface
-#####
-
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::PrescribedOcean, exchange_grid)
-    grid = Grids.grid(ocean)
-    validate_exchange_grid("prescribed ocean", grid, exchange_grid)
-    T = CenterField(grid)
-    S = CenterField(grid)
-    u = CenterField(grid)
-    v = CenterField(grid)
-
-    state = (; u, v, T, S)
-    interpolate_prescribed_state!(state, ocean)
-
-    return ComponentExchanger(state, nothing)
-end
-
-EarthSystemModels.InterfaceComputations.net_fluxes(ocean::PrescribedOcean) = nothing
-EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ::PrescribedOcean; kwargs...) = NamedTuple()
-
-EarthSystemModels.interpolate_state!(exchanger, grid, ocean::PrescribedOcean, coupled_model) =
-    interpolate_prescribed_state!(exchanger.state, ocean)
-
-# Read each series at the ocean clock, linearly interpolating between the two snapshots that bracket it.
-# The interface flux kernels run over the halo columns too (`interface_kernel_parameters` spans 0:N+1), and
-# the atmosphere's face-centered momentum fluxes average them into the first interior face, so the
-# interpolation covers those columns rather than leaving them at zero (#754).
-function interpolate_prescribed_state!(state, ocean::PrescribedOcean)
-    Tᵒ = ocean.sea_surface_temperature
-    Sᵒ = ocean.sea_surface_salinity
-    uᵒ, vᵒ = ocean.velocities
-
-    grid = Grids.grid(ocean)
-    arch = architecture(grid)
-    t = ocean.clock.time
-    interpolator(fts) = cpu_interpolating_time_indices(arch, fts.times, fts.time_indexing, t)
-
-    launch!(arch, grid, interface_kernel_parameters(grid), _interpolate_prescribed_ocean_state!,
-            state.T, state.S, state.u, state.v,
-            Tᵒ, Sᵒ, uᵒ, vᵒ,
-            interpolator(Tᵒ), interpolator(Sᵒ), interpolator(uᵒ), interpolator(vᵒ))
-
-    return nothing
-end
-
-@kernel function _interpolate_prescribed_ocean_state!(T, S, u, v, Tᵒ, Sᵒ, uᵒ, vᵒ, τT, τS, τu, τv)
-    i, j = @index(Global, NTuple)
-    @inbounds begin
-        T[i, j, 1] = Tᵒ[i, j, 1, τT]
-        S[i, j, 1] = Sᵒ[i, j, 1, τS]
-        u[i, j, 1] = uᵒ[i, j, 1, τu]
-        v[i, j, 1] = vᵒ[i, j, 1, τv]
-    end
-end
+EarthSystemModels.surface_state(ocean::PrescribedOcean) =
+    merge((temperature = TimeSeriesInterpolation(ocean.sea_surface_temperature, ocean.grid; ocean.clock),
+           salinity    = TimeSeriesInterpolation(ocean.sea_surface_salinity,    ocean.grid; ocean.clock),
+           x_velocity  = TimeSeriesInterpolation(ocean.velocities.u,            ocean.grid; ocean.clock),
+           y_velocity  = TimeSeriesInterpolation(ocean.velocities.v,            ocean.grid; ocean.clock)),
+          ocean_constants(ocean),
+          (temperature_units = DegreesKelvin(),
+           area_fraction     = ocean.area_fraction))
 
 #####
 ##### Time stepping — update FieldTimeSeries backends, tick the clock

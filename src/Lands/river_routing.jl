@@ -12,7 +12,7 @@ using Oceananigans.Operators: Azᶜᶜᶜ, Δzᶜᶜᶜ
     RiverRouting
 
 A static map from river-mouth cells on a forcing dataset's native grid to the
-active (wet) cells of a target ocean grid, used to deposit river discharge as a
+active (wet) cells of a target ocean `grid`, used to deposit river discharge as a
 conservative freshwater mass flux (kg m⁻² s⁻¹).
 
 Contributions are grouped by destination ocean cell so the scatter writes each
@@ -21,7 +21,8 @@ river mouths are `contribution_outlet_{i,j}[offsets[c]:offsets[c+1]-1]` with
 `contribution_weight = outlet_weight / Aᵒᶜᵉᵃⁿ` (see [`build_river_routing`](@ref)),
 chosen so the area integral of the deposited flux equals the total mass delivered.
 """
-struct RiverRouting{I, W}
+struct RiverRouting{G, I, W}
+    grid :: G
     contribution_outlet_i :: I
     contribution_outlet_j :: I
     contribution_weight   :: W
@@ -206,7 +207,8 @@ function build_river_routing(target_grid, outlet_i, outlet_j, outlet_λ, outlet_
         push!(offsets, length(contribution_outlet_i) + 1)
     end
 
-    return RiverRouting(on_architecture(arch, contribution_outlet_i),
+    return RiverRouting(target_grid,
+                        on_architecture(arch, contribution_outlet_i),
                         on_architecture(arch, contribution_outlet_j),
                         on_architecture(arch, contribution_weight),
                         on_architecture(arch, target_i),
@@ -340,39 +342,28 @@ end
 ##### Conservative scatter of river discharge onto the ocean grid
 #####
 
-"""Scatter each prescribed freshwater component onto coastal ocean cells, conserving volume."""
-function EarthSystemModels.interpolate_state!(exchanger, grid, land::RoutedPrescribedLand, coupled_model)
-    arch = architecture(grid)
-    runoff_freshwater_flux  = exchanger.state.runoff_freshwater_flux
-    iceberg_freshwater_flux = exchanger.state.iceberg_freshwater_flux
-    time = Time(coupled_model.clock.time)
+# A routed land presents its discharge scattered onto the grid its routing targets.
+EarthSystemModels.surface_state(land::RoutedPrescribedLand) = land.discharge
 
-    fill!(runoff_freshwater_flux,  0)
-    fill!(iceberg_freshwater_flux, 0)
-
-    for name in keys(land.freshwater_flux)
-        target_flux = name == :icebergs ? iceberg_freshwater_flux : runoff_freshwater_flux
-        scatter_freshwater_flux!(target_flux, land.freshwater_flux[name], land.river_routing[name], arch, grid, time)
+function route_discharge!(land)
+    time      = Time(land.clock.time)
+    discharge = land.discharge
+    for name in keys(discharge)
+        fill!(discharge[name], 0)
+        for component in discharge_components(land.freshwater_flux)[name]
+            scatter_freshwater_flux!(discharge[name], land.freshwater_flux[component], land.river_routing[component], time)
+        end
     end
-
     return nothing
 end
 
-function scatter_freshwater_flux!(land_freshwater_flux, discharge, routing, arch, grid, time)
-    n_targets = length(routing.target_i)
-    n_targets == 0 && return nothing
+function scatter_freshwater_flux!(flux, discharge, routing, time)
+    isempty(routing.target_i) && return nothing
 
-    launch!(arch, grid, (n_targets,),
-            _scatter_river_discharge!,
-            land_freshwater_flux.data,
-            discharge,
-            time,
-            routing.contribution_outlet_i,
-            routing.contribution_outlet_j,
-            routing.contribution_weight,
-            routing.target_i,
-            routing.target_j,
-            routing.offsets)
+    launch!(architecture(flux.grid), flux.grid, (length(routing.target_i),), _scatter_river_discharge!,
+            flux.data, discharge, time,
+            routing.contribution_outlet_i, routing.contribution_outlet_j, routing.contribution_weight,
+            routing.target_i, routing.target_j, routing.offsets)
 
     return nothing
 end

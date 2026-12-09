@@ -1,0 +1,133 @@
+#####
+##### Definitions that belong in Oceananigans
+#####
+
+using Adapt: Adapt
+using KernelAbstractions: @kernel, @index
+using Oceananigans.Architectures: architecture, on_architecture
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
+using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
+using Oceananigans.Utils: SIGNATURES
+using Oceananigans.AbstractOperations: AbstractOperations, RegriddedOperation
+using Oceananigans.Fields: Fields, AbstractField, Field, instantiated_location, interpolate, location
+using Oceananigans.Utils: KernelParameters, launch!, StaticStridesOffsetArray
+using Oceananigans.TimeSteppers: Clock
+using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
+using Oceananigans.Units: Time
+
+"""
+$(SIGNATURES)
+
+Boundary conditions for one component of a horizontal vector located at `location` on `grid`. The north fold of a
+tripolar grid reverses the sign of a vector component.
+"""
+vector_component_boundary_conditions(grid, location)                         = FieldBoundaryConditions(grid, location)
+vector_component_boundary_conditions(grid::TripolarGridOfSomeKind, location) = FieldBoundaryConditions(grid, location; north = north_fold_boundary_condition(grid, -1))
+
+# A field without a location (`ZeroField`, `ConstantField`) has the same value at every location.
+AbstractOperations.interpolate_operation(L, x::AbstractField{Nothing, Nothing, Nothing}) = x
+
+AbstractOperations.@binary Base.min
+
+"""
+$(SIGNATURES)
+
+Whether the directions of `grid` are its extrinsic ones (east and north, or `x` and `y`), so that `intrinsic_vector`
+and `extrinsic_vector` are the identity on it.
+"""
+intrinsic_frame_is_extrinsic(grid)                           = true
+intrinsic_frame_is_extrinsic(::OrthogonalSphericalShellGrid) = false
+intrinsic_frame_is_extrinsic(grid::ImmersedBoundaryGrid)     = intrinsic_frame_is_extrinsic(grid.underlying_grid)
+
+"""
+$(SIGNATURES)
+
+A surface grid of `length(λ)` cells without neighbors or halos, stored in one row: cell `i` is the polygon
+`polygons[i]`, centered at longitude `λ[i]` and latitude `φ[i]`, with the area `Az[i]`. It carries fields and pointwise
+kernels; it has no horizontal operators.
+"""
+struct UnstructuredSurfaceGrid{FT, Arch, V, P} <: AbstractGrid{FT, Bounded, Bounded, Flat, Arch, Nothing}
+    architecture :: Arch
+    Nx :: Int
+    Ny :: Int
+    Nz :: Int
+    Hx :: Int
+    Hy :: Int
+    Hz :: Int
+    λ  :: V
+    φ  :: V
+    Az :: V
+    polygons :: P
+end
+
+function UnstructuredSurfaceGrid(architecture, λ, φ, Az, polygons)
+    λ, φ, Az       = on_architecture.(Ref(architecture), (λ, φ, Az))
+    FT, Arch, V, P = eltype(λ), typeof(architecture), typeof(λ), typeof(polygons)
+    return UnstructuredSurfaceGrid{FT, Arch, V, P}(architecture, length(λ), 1, 1, 0, 0, 0, λ, φ, Az, polygons)
+end
+
+function Adapt.adapt_structure(to, grid::UnstructuredSurfaceGrid)
+    λ, φ, Az = Adapt.adapt.(Ref(to), (grid.λ, grid.φ, grid.Az))
+    FT, V    = eltype(grid), typeof(λ)
+    return UnstructuredSurfaceGrid{FT, Nothing, V, Nothing}(nothing, grid.Nx, grid.Ny, grid.Nz, grid.Hx, grid.Hy, grid.Hz,
+                                                            λ, φ, Az, nothing)
+end
+
+@inline Grids.ξnode(i, j, k, grid::UnstructuredSurfaceGrid, ℓx, ℓy, ℓz) = @inbounds grid.λ[i]
+@inline Grids.ηnode(i, j, k, grid::UnstructuredSurfaceGrid, ℓx, ℓy, ℓz) = @inbounds grid.φ[i]
+
+Grids.horizontally_extended_interior_kernel_parameters(grid::UnstructuredSurfaceGrid) = KernelParameters(1:grid.Nx, 1:1, 1:1)
+
+Oceananigans.BoundaryConditions.FieldBoundaryConditions(::UnstructuredSurfaceGrid, location::Tuple, indices = (:, :, :); kwargs...) = nothing
+
+Base.summary(grid::UnstructuredSurfaceGrid)      = string(grid.Nx, "-cell UnstructuredSurfaceGrid{", eltype(grid), "}")
+Base.show(io::IO, grid::UnstructuredSurfaceGrid) = print(io, summary(grid))
+
+"""
+$(SIGNATURES)
+
+Interpolate `from_field` onto a column of a `LatitudeLongitudeGrid`, `Flat` in longitude and latitude, at the column's
+longitude and latitude.
+"""
+function Fields.interpolate!(to_field::Field{<:Any, <:Any, <:Any, <:Any, <:LatitudeLongitudeGrid{<:Any, Flat, Flat}},
+                             from_field::AbstractField)
+    to_grid = to_field.grid
+    launch!(architecture(to_grid), to_grid, size(to_field), _interpolate_onto_column!, to_field, to_grid,
+            instantiated_location(to_field), from_field, from_field.grid, instantiated_location(from_field))
+    fill_halo_regions!(to_field)
+    return to_field
+end
+
+@kernel function _interpolate_onto_column!(to_field, to_grid, to_location, from_field, from_grid, from_location)
+    i, j, k = @index(Global, NTuple)
+    @inbounds to_field[i, j, k] = interpolate(_node(i, j, k, to_grid, to_location...), from_field, from_location, from_grid)
+end
+
+"""
+$(SIGNATURES)
+
+The level `k` of `field` as a two-dimensional field (located at `nothing` in `z`) that shares the memory of `field`.
+"""
+function horizontal_view(field::Field, k)
+    LX, LY, _                    = location(field)
+    offset_x, offset_y, offset_z = first.(axes(field.data)) .- 1
+    level                        = view(parent(field.data), :, :, k - offset_z:k - offset_z)
+    data                         = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
+    return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
+end
+
+# Upstream: the value at a cell of each entry of a NamedTuple.
+@inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) =
+    NamedTuple{keys(values)}(Oceananigans.Utils.getvalue.(Tuple(values), i, j, k, (grid,), map(tuple, args)...))
+
+Base.summary(operation::RegriddedOperation) = string("RegriddedOperation from a field on ", summary(operation.source.grid))
+AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"
+
+# Upstream: a time series reduced along a horizontal dimension has one value along it, as a reduced field does.
+@inline Base.getindex(fts::Union{FlavorOfFTS{Nothing}, FlavorOfFTS{<:Any, Nothing}}, i::Int, j::Int, k::Int, time_index::Time) =
+    interpolating_getindex(fts, ifelse(location(fts, 1) === Nothing, 1, i), ifelse(location(fts, 2) === Nothing, 1, j), k, time_index)
+
+# A clock at time zero with the time type of `clock`.
+Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)

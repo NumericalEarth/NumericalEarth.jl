@@ -37,11 +37,7 @@ end NumericalEarth
 
 export
     EarthSystemModel,
-    OceanOnlyModel,
-    OceanSeaIceModel,
     TotalWaterNormalization,
-    AtmosphereOceanModel,
-    AtmosphereLandModel,
     NestedModel,
     NestedSimulation,
     nested_atmosphere_model,
@@ -66,12 +62,13 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    AltitudeCorrection,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
-    AltitudeCorrection,
     atmosphere_land_interface,
     SlabOcean,
     PrescribedOcean,
+    Frazil,
     TwoColorRadiation,
     ChlorophyllOptics,
     absorption_coefficient,
@@ -90,9 +87,7 @@ export
     GEUSSolidIceDischarge,
     ERA5PrescribedAtmosphere,
     ERA5PrescribedRadiation,
-    FreezingLimitedOceanTemperature,
     SurfaceRadiationProperties,
-    InterfaceRadiationFlux,
     LatitudeDependentAlbedo,
     TabulatedAlbedo,
     SeaIceAlbedo,
@@ -103,8 +98,6 @@ export
     SimilarityScales,
     MomentumRoughnessLength,
     ScalarRoughnessLength,
-    ComponentInterfaces,
-    SurfacePartition,
     SkinTemperature,
     BulkTemperature,
     DiffusiveFlux,
@@ -178,7 +171,6 @@ export
     ocean_simulation,
     river_mouth_vertical_diffusivity,
     sea_ice_simulation,
-    default_sea_ice,
     initialize!,
     net_ocean_heat_flux, sea_ice_ocean_heat_flux, atmosphere_ocean_heat_flux,
     net_ocean_freshwater_flux, sea_ice_ocean_freshwater_flux, atmosphere_ocean_freshwater_flux,
@@ -242,6 +234,10 @@ function visualize_nested_domain end
 ##### Source code
 #####
 
+include("oceananigans_changes.jl")
+include("climaseaice_changes.jl")
+include("conservative_regridding_changes.jl")
+
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
 include("Oceans/Oceans.jl")
@@ -263,7 +259,7 @@ using .Radiations
 using .Oceans
 using .SeaIces
 using .Diagnostics
-using .EarthSystemModels: ComponentInterfaces, MomentumRoughnessLength, ScalarRoughnessLength, default_sea_ice
+using .EarthSystemModels: MomentumRoughnessLength, ScalarRoughnessLength
 using .NestedModels
 using .NestedModels: NestedModel, NestedSimulation, nested_atmosphere_model, parent_boundary_conditions
 using .DataWrangling.ETOPO
@@ -296,7 +292,7 @@ using PrecompileTools: @setup_workload, @compile_workload
         grid = Oceananigans.OrthogonalSphericalShellGrids.TripolarGrid(CPU(); size=(Nx, Ny, Nz), halo=(7, 7, 7), z)
         grid = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> -5000))
         # ocean = ocean_simulation(grid)
-        # model = OceanOnlyModel(ocean)
+        # model = EarthSystemModel((; ocean))
     end
 end
 

@@ -5,8 +5,8 @@ using Oceananigans.Operators: Azᶜᶜᶜ, Δzᶜᶜᶜ
 using Oceananigans.ImmersedBoundaries: inactive_node
 using Oceananigans.Units: Time, kilometers
 using NumericalEarth.Lands: RiverRouting, build_flux_routing, build_river_routing, river_mouth_indices, routable_grid
-using NumericalEarth.EarthSystemModels: interpolate_state!
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
+using NumericalEarth.EarthSystemModels: surface_state
+using Oceananigans.TimeSteppers: update_state!
 using NumericalEarth.Oceans: river_mouth_vertical_diffusivity
 using Oceananigans.TurbulenceClosures: VerticalScalarDiffusivity
 
@@ -234,7 +234,7 @@ end
     @test (coast_i, 30) ∉ outlets
 end
 
-@testset "Routed PrescribedLand interpolate_state! [$arch]" for arch in test_architectures
+@testset "Routed PrescribedLand presents its discharge on the target grid [$arch]" for arch in test_architectures
     Q₀ = 555.0
     Q₁ = 111.0
     ρ = 1000.0
@@ -255,11 +255,10 @@ end
                        icebergs = constant_time_series(iceberg_snapshot))
     land = PrescribedLand(freshwater_flux; river_routing = (rivers = routing, icebergs = routing))
 
-    exchanger = ComponentExchanger(land, target_grid)
-    interpolate_state!(exchanger, target_grid, land, (; clock = Clock(time = 0.0)))
+    state = surface_state(land)
 
-    runoff_flux  = Array(interior(exchanger.state.runoff_freshwater_flux))[:, :, 1]
-    iceberg_flux = Array(interior(exchanger.state.iceberg_freshwater_flux))[:, :, 1]
+    runoff_flux  = Array(interior(state.runoff))[:, :, 1]
+    iceberg_flux = Array(interior(state.icebergs))[:, :, 1]
 
     @test integrated_mass_flux(runoff_flux, on_architecture(CPU(), target_grid))  ≈ ρ * Q₀ rtol = 1e-5
     @test integrated_mass_flux(iceberg_flux, on_architecture(CPU(), target_grid)) ≈ ρ * Q₁ rtol = 1e-5
@@ -332,14 +331,14 @@ end
 
     land = merge(river_land, geus_land)
     cpu_grid = on_architecture(CPU(), target_grid)
-    exchanger = ComponentExchanger(land, target_grid)
+    state = surface_state(land)
 
     for date in (DateTime(1980, 3, 1), DateTime(1990, 7, 10))
-        time = Dates.value(Millisecond(date - DateTime(1980, 1, 1))) / 1000
-        interpolate_state!(exchanger, target_grid, land, (; clock = Clock(; time)))
+        land.clock.time = Dates.value(Millisecond(date - DateTime(1980, 1, 1))) / 1000
+        update_state!(land)
 
-        runoff_flux  = Array(interior(exchanger.state.runoff_freshwater_flux))[:, :, 1]
-        iceberg_flux = Array(interior(exchanger.state.iceberg_freshwater_flux))[:, :, 1]
+        runoff_flux  = Array(interior(state.runoff))[:, :, 1]
+        iceberg_flux = Array(interior(state.icebergs))[:, :, 1]
 
         @test integrated_mass_flux(runoff_flux, cpu_grid) ≈ ρ * Q₀ rtol = 1e-5
         @test integrated_mass_flux(iceberg_flux, cpu_grid) ≈ sum(gate_discharge) * 1e12 / (365.25 * 86400) rtol = 1e-5

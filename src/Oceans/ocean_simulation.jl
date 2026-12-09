@@ -238,11 +238,12 @@ Simulation of HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds
 ├── stop_iteration: Inf
 ├── wall_time_limit: Inf
 ├── minimum_relative_step: 0.0
-├── callbacks: OrderedDict with 4 entries:
+├── callbacks: OrderedDict with 5 entries:
 │   ├── stop_time_exceeded => Callback of stop_time_exceeded on IterationInterval(1)
 │   ├── stop_iteration_exceeded => Callback of stop_iteration_exceeded on IterationInterval(1)
 │   ├── wall_time_limit_exceeded => Callback of wall_time_limit_exceeded on IterationInterval(1)
-│   └── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   ├── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   └── frazil => Callback of Frazil with LinearLiquidus on IterationInterval(1)
 └── output_writers: OrderedDict with no entries
 
 julia> les = ocean_simulation(grid; model = :nonhydrostatic, Δt = 2)
@@ -365,6 +366,7 @@ override the defaults on a per-field basis.
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
+- `frazil`: frazil formation at the end of each step, a [`Frazil`](@ref), or `nothing` for none. Default: `Frazil(eltype(grid))`.
 - `warn`: If `true`, warnings are emitted for potentially unintended setups.
 - `verbose`: If `true`, prints additional setup information.
 """
@@ -397,6 +399,7 @@ function hydrostatic_ocean_simulation(grid;
                                       river_routing = nothing,
                                       river_mouth_diffusivity = 0.1,
                                       river_mouth_mixing_depth = 10,
+                                      frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
 
@@ -472,8 +475,8 @@ function hydrostatic_ocean_simulation(grid;
     bottom_drag_background_velocity = convert(FT, bottom_drag_background_velocity)
 
     # Set up boundary conditions
-    x_velocity_bcs = InterfaceComputations.vector_component_boundary_conditions(grid, (Face(), Center(), nothing))
-    y_velocity_bcs = InterfaceComputations.vector_component_boundary_conditions(grid, (Center(), Face(), nothing))
+    x_velocity_bcs = vector_component_boundary_conditions(grid, (Face(), Center(), nothing))
+    y_velocity_bcs = vector_component_boundary_conditions(grid, (Center(), Face(), nothing))
 
     top_zonal_momentum_flux      = τˣ = Field{Face, Center, Nothing}(grid; boundary_conditions = x_velocity_bcs)
     top_meridional_momentum_flux = τʸ = Field{Center, Face, Nothing}(grid; boundary_conditions = y_velocity_bcs)
@@ -561,6 +564,8 @@ function hydrostatic_ocean_simulation(grid;
                                               boundary_conditions)
 
     ocean = Simulation(ocean_model; Δt, stop_time, verbose)
+    isnothing(frazil) || (ocean.callbacks[:frazil] = Callback(Frazil(frazil.liquidus, Field{Center, Center, Nothing}(grid)),
+                                                              IterationInterval(1); callsite = TimeStepCallsite()))
 
     return ocean
 end
@@ -575,20 +580,20 @@ const OceananigansModelSimulations = Simulation{<:OceananigansModels}
 ##### Extending NumericalEarth interface
 #####
 
-EarthSystemModels.reference_density(eos::TEOS10EquationOfState) = eos.reference_density
-EarthSystemModels.reference_density(eos::LinearEquationOfState{FT}) where FT = FT(1026)
-EarthSystemModels.reference_density(buoyancy_formulation::SeawaterBuoyancy) = EarthSystemModels.reference_density(buoyancy_formulation.equation_of_state)
-EarthSystemModels.reference_density(ocean::OceananigansModelSimulations) = EarthSystemModels.reference_density(ocean.model.buoyancy.formulation)
+reference_density(eos::TEOS10EquationOfState) = eos.reference_density
+reference_density(eos::LinearEquationOfState{FT}) where FT = FT(1026)
+reference_density(buoyancy_formulation::SeawaterBuoyancy) = reference_density(buoyancy_formulation.equation_of_state)
+reference_density(ocean::OceananigansModelSimulations) = reference_density(ocean.model.buoyancy.formulation)
 
 
-EarthSystemModels.heat_capacity(ocean::OceananigansModelSimulations) = heat_capacity(ocean.model.buoyancy.formulation)
-EarthSystemModels.heat_capacity(buoyancy_formulation::SeawaterBuoyancy) = heat_capacity(buoyancy_formulation.equation_of_state)
+heat_capacity(ocean::OceananigansModelSimulations) = heat_capacity(ocean.model.buoyancy.formulation)
+heat_capacity(buoyancy_formulation::SeawaterBuoyancy) = heat_capacity(buoyancy_formulation.equation_of_state)
 
-function EarthSystemModels.heat_capacity(::TEOS10EquationOfState{FT}) where FT
+function heat_capacity(::TEOS10EquationOfState{FT}) where FT
     cₚ⁰ = SeawaterPolynomials.TEOS10.teos10_reference_heat_capacity
     return convert(FT, cₚ⁰)
 end
-EarthSystemModels.heat_capacity(::LinearEquationOfState{FT}) where FT = FT(3991.86795711963)
+heat_capacity(::LinearEquationOfState{FT}) where FT = FT(3991.86795711963)
 
 # setup helpers
 biogeochemistry_surface_exchanged_tracers(biogeochemistry) = tuple()

@@ -10,7 +10,6 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     LogarithmicSimilarityProfile, similarity_profile, inner_stability_profile,
     PaulsonMomentumStabilityFunction, PaulsonScalarStabilityFunction,
     SimilarityScales,
-    ComponentInterfaces,
     stability_profile,
     FixedIterations
 
@@ -135,12 +134,11 @@ function coefficient_based_fluxes(arch, flux_formulation)
                              bottom_drag_coefficient = 0)
 
     atmosphere = synthetic_prescribed_atmosphere(arch)
-    interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=flux_formulation)
 
     set!(ocean.model, T=15, S=35)
-    coupled_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+    coupled_model = EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; turbulent_fluxes = flux_formulation)))
 
-    return coupled_model.interfaces.atmosphere_ocean_interface.fluxes
+    return coupled_model.exchange.fluxes.atmosphere_ocean
 end
 
 @testset "CoefficientBasedFluxes" begin

@@ -1,118 +1,76 @@
-using ClimaSeaIce: SeaIceThermodynamics
+#####
+##### The time step: components step independently between coupling points
+#####
+
 using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 
-using .InterfaceComputations: compute_atmosphere_ocean_fluxes!,
-                              compute_atmosphere_land_fluxes!,
-                              compute_sea_ice_ocean_fluxes!,
-                              update_surface_temperature!,
-                              update_surface_fluxes!
+function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
+    
+    maybe_prepare_first_time_step!(model, Δt, callbacks)
+    
+    # Compute "implicit" fluxes
+    couple!(model, BeforeStep(), Δt)
 
-function assemble_net_ocean_fluxes! end
-function assemble_net_sea_ice_fluxes! end
-
-# Hooks called from `update_state!` to apply radiative contributions on top of
-# turbulent fluxes. Concrete radiation types overload these (no-op when
-# `coupled_model.radiation === nothing`).
-apply_air_sea_radiative_fluxes!(::Any) = nothing
-apply_air_sea_ice_radiative_fluxes!(::Any) = nothing
-
-function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, Δt; callbacks=[])
-    maybe_prepare_first_time_step!(coupled_model, Δt, callbacks)
-
-    radiation  = coupled_model.radiation
-    atmosphere = coupled_model.atmosphere
-    land       = coupled_model.land
-    sea_ice    = coupled_model.sea_ice
-    ocean      = coupled_model.ocean
-
-    compute_land_fluxes!(coupled_model, Δt)
-
-    !isnothing(radiation)  && time_step!(radiation, Δt)
-    !isnothing(atmosphere) && time_step!(atmosphere, Δt)
-    !isnothing(land)       && time_step!(land, Δt)
-    # Ocean before sea ice: the ice-ocean drag is evaluated against the just-updated ocean velocity.
-    !isnothing(ocean)      && time_step!(ocean, Δt)
-    !isnothing(sea_ice)    && time_step!(sea_ice, Δt)
-
-    # TODO:
-    # - Store fractional ice-free / ice-covered _time_ for more
-    #   accurate flux computation?
-    tick!(coupled_model.clock, Δt)
-    update_state!(coupled_model)
-
-    return nothing
-end
-
-initialize_land_surface!(land) = nothing
-
-function compute_land_fluxes!(coupled_model, Δt)
-    isnothing(coupled_model.land) && return nothing
-    compute_atmosphere_land_fluxes!(coupled_model, Δt)
-    update_net_fluxes!(coupled_model, component_model(coupled_model.land))
-    update_surface_fluxes!(coupled_model)
-    update_net_fluxes!(coupled_model, component_model(coupled_model.atmosphere))
-    apply_air_land_radiative_fluxes!(coupled_model)
-    return nothing
-end
-
-function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel, callbacks=[])
-
-    radiation  = coupled_model.radiation
-    atmosphere = coupled_model.atmosphere
-    land       = coupled_model.land
-    sea_ice    = coupled_model.sea_ice
-    ocean      = coupled_model.ocean
-
-    exchanger = coupled_model.interfaces.exchanger
-    grid      = exchanger.grid
-
-    # Phase 1: bring all component states onto the exchange grid
-    interpolate_state!(exchanger.radiation,  grid, radiation,  coupled_model)
-    interpolate_state!(exchanger.atmosphere, grid, atmosphere, coupled_model)
-    interpolate_state!(exchanger.land,       grid, land,       coupled_model)
-    interpolate_state!(exchanger.sea_ice,    grid, sea_ice,    coupled_model)
-    interpolate_state!(exchanger.ocean,      grid, ocean,      coupled_model)
-
-    # Phase 1.5: apply each component's optional post-regrid correction
-    # (no-op when the component carries no correction).
-    InterfaceComputations.correct_state!(exchanger.radiation,  grid)
-    InterfaceComputations.correct_state!(exchanger.atmosphere, grid)
-    InterfaceComputations.correct_state!(exchanger.land,       grid)
-    InterfaceComputations.correct_state!(exchanger.sea_ice,    grid)
-    InterfaceComputations.correct_state!(exchanger.ocean,      grid)
-
-    # Phase 2: compute interface turbulent fluxes
-    compute_atmosphere_ocean_fluxes!(coupled_model)
-    compute_atmosphere_sea_ice_fluxes!(coupled_model)
-    compute_sea_ice_ocean_fluxes!(coupled_model)
-
-    # Phase 2.5: blend the per-surface skin temperatures over the surface partition
-    update_surface_temperature!(coupled_model)
-
-    # Phase 3: assemble the net fluxes of each surface (turbulent only)
-    update_surface_fluxes!(coupled_model)
-    assemble_net_sea_ice_fluxes!(coupled_model)
-    assemble_net_ocean_fluxes!(coupled_model)
-
-    # Phase 4: add radiative contributions on top
-    apply_air_sea_radiative_fluxes!(coupled_model)
-    apply_air_sea_ice_radiative_fluxes!(coupled_model)
-
-    # Phase 5: hand each component its fluxes
-    update_net_fluxes!(coupled_model, component_model(radiation))
-    update_net_fluxes!(coupled_model, component_model(atmosphere))
-    update_net_fluxes!(coupled_model, component_model(sea_ice))
-    update_net_fluxes!(coupled_model, component_model(ocean))
-
-    maybe_initialize_land_surface!(coupled_model)
-
-    return nothing
-end
-
-function maybe_initialize_land_surface!(coupled_model)
-    if coupled_model.clock.iteration == 0
-        compute_land_fluxes!(coupled_model, 0)
-        initialize_land_surface!(coupled_model.land)
+    # Time-step the components 
+    # TODO: for multi-GPU just switch the device!
+    foreach_element(model.components) do component
+        time_step!(component, Δt)
     end
+    
+    tick!(model.clock, Δt)
+    
+    # Couple "explicit" fluxes
+    update_state!(model) # -> couple!(model, AfterStep(), Δt)
+    return nothing
+end
+
+Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, args...) = couple!(model, AfterStep(), model.clock.last_Δt)
+
+# The initial coupling point: the couplings implicit in the time step are solved at equilibrium (`Δt = 0`), then the
+# others.
+function Oceananigans.TimeSteppers.reconcile_state!(model::EarthSystemModel)
+    couple!(model, BeforeStep(), 0)
+    update_state!(model)
+    return nothing
+end
+
+Oceananigans.initialize!(model::EarthSystemModel) = nothing
+
+"""
+$(SIGNATURES)
+
+The coupling point `stage` of `model`, for the components the couplings of `stage` involve (and, after the step, the
+components no coupling involves): the boundaries computed into a component's own memory, from its partners, are computed
+first; the values move onto the exchange grid; the couplings compute their fluxes; the other boundaries are computed;
+all are applied. Everything is computed at `nothing`, which recomputes it whatever the clock's time: the points after a
+step and before the next one share it.
+"""
+function couple!(model::EarthSystemModel, stage, Δt)
+    stage_couplings = Tuple(name for name in keys(model.couplings) if coupling_stage(model.couplings[name].formulation) isa typeof(stage))
+    partnered       = Tuple(component for coupling in model.couplings for role in coupling.partners for component in role)
+    coupled         = Tuple(unique(component for name in stage_couplings for role in model.couplings[name].partners for component in role))
+    uncoupled       = Tuple(name for name in keys(model.components) if !(name in partnered))
+    involved        = stage isa AfterStep ? (coupled..., uncoupled...) : coupled
+
+    for name in involved, side in model.boundaries[name], boundary in side
+        boundary isa Field && compute_at!(boundary, nothing)
+    end
+
+    for name in involved, value in model.exchange.values[name]
+        value isa AbstractField && compute_at!(value, nothing)
+    end
+
+    for name in stage_couplings
+        compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
+    end
+
+    for name in involved, side in model.boundaries[name], boundary in side
+        boundary isa Field || compute_at!(boundary, nothing)
+    end
+
+    for name in involved
+        apply_boundaries!(model.components[name], model.boundaries[name])
+    end
+
     return nothing
 end

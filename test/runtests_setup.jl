@@ -15,7 +15,8 @@ using NumericalEarth.WOA
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.Fields: interpolate!, interior
 using Oceananigans: set!
-using Oceananigans.TimeSteppers: update_state!
+using Oceananigans.TimeSteppers: update_state!, reconcile_state!
+using NumericalEarth.EarthSystemModels: surface_radiative_properties, LandSurface
 
 using CFTime
 using Dates
@@ -98,25 +99,35 @@ const coupled_land_component_keys = (:grid, :air_temperature, :air_specific_humi
                                      :hydrology, :land_temperature, :water, :surface_storage, :shortwave, :longwave,
                                      :α, :ϵ, :radiation)
 
-# Component keywords go to `coupled_land_components`, the rest to `AtmosphereLandModel`.
-function coupled_land_model(arch, FT = Float64; time = nothing, kw...)
+# An atmosphere–land model of `atmosphere`, `land` and `radiation` (omitted when `nothing`); `fields` replace those of the
+# atmosphere–land coupling's formulation (`interface_state`, `turbulent_fluxes`, `altitude_correction`, ...).
+function coupled_atmosphere_land(atmosphere, land; radiation = nothing, clock = Clock{Float64}(time = 0), fields...)
+    components = isnothing(radiation) ? (; atmosphere, land) : (; atmosphere, radiation, land)
+    couplings  = isempty(fields) ? NamedTuple() : (; atmosphere_land = (; fields...))
+    return EarthSystemModel(components; couplings, clock)
+end
+
+# Component keywords go to `coupled_land_components`, the others to `coupled_atmosphere_land`.
+function coupled_land_model(arch, FT = Float64; time = 0, kw...)
     nt = (; kw...)
     _, atmosphere, land, radiation = coupled_land_components(arch, FT; nt[filter(in(coupled_land_component_keys), keys(nt))]...)
-    model = AtmosphereLandModel(atmosphere, land; radiation, nt[filter(!in(coupled_land_component_keys), keys(nt))]...)
-    isnothing(time) || (model.clock.time = time)
-    update_state!(model.land)
-    update_state!(model)
-    return model
+    update_state!(land)
+    return coupled_atmosphere_land(atmosphere, land; radiation, clock = Clock{Float64}(; time),
+                                   nt[filter(!in(coupled_land_component_keys), keys(nt))]...)
 end
 
 function tiled_land_model(arch, FT = Float64; vegetated, cover_fraction, interface_kw = (;), kw...)
-    grid, atmosphere, land, radiation = coupled_land_components(arch, FT; kw...)
-    tiled = TiledLandInterface(grid, atmosphere, land; vegetated, cover_fraction, interface_kw...)
-    model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_interface = tiled)
-    update_state!(model.land)
-    update_state!(model)
-    return model
+    _, atmosphere, land, radiation = coupled_land_components(arch, FT; kw...)
+    update_state!(land)
+    radiative_properties = surface_radiative_properties(radiation, LandSurface())
+    tiled      = TiledLandInterface(FT; vegetated, cover_fraction, radiative_properties, interface_kw...)
+    components = isnothing(radiation) ? (; atmosphere, land) : (; atmosphere, radiation, land)
+    return EarthSystemModel(components; couplings = (; atmosphere_land = tiled))
 end
+
+# The atmosphere–land coupling of a model and its outputs.
+land_coupling(model) = model.couplings.atmosphere_land
+land_outputs(model)  = model.exchange.fluxes.atmosphere_land
 
 function test_setting_from_metadata(arch, dataset, start_date, inpainting;
                                     loc = (Center, Center, Center),

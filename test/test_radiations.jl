@@ -1,8 +1,7 @@
 include("runtests_setup.jl")
 
 using NumericalEarth.Radiations: PrescribedRadiation,
-                                 SurfaceRadiationProperties,
-                                 InterfaceRadiationFlux
+                                 SurfaceRadiationProperties
 
 @testset "PrescribedRadiation construction" begin
     for arch in test_architectures
@@ -21,13 +20,12 @@ using NumericalEarth.Radiations: PrescribedRadiation,
         @test rad.surface_properties.sea_ice.albedo == 0.7
         @test rad.surface_properties.sea_ice.emissivity == 1.0
         @test rad.stefan_boltzmann_constant ≈ 5.67e-8 atol=1e-10
-        @test isnothing(rad.interface_fluxes)
 
         # Surfaces can be omitted
         @info "Testing PrescribedRadiation(grid; sea_ice_surface=nothing) on $A..."
         rad_ocean_only = PrescribedRadiation(grid; sea_ice_surface = nothing)
         @test haskey(rad_ocean_only.surface_properties, :ocean)
-        @test !haskey(rad_ocean_only.surface_properties, :sea_ice)
+        @test isnothing(rad_ocean_only.surface_properties.sea_ice)
 
         # Custom surface properties
         custom_ocean = SurfaceRadiationProperties(0.1, 0.95)
@@ -82,24 +80,26 @@ end
     for arch in test_architectures
         A = typeof(arch)
 
-        @info "Testing OceanOnlyModel with PrescribedRadiation on $A..."
+        @info "Testing an ocean with PrescribedRadiation on $A..."
 
         grid = RectilinearGrid(arch, size = 10, z = (-100, 0), topology = (Flat, Flat, Bounded))
         ocean = ocean_simulation(grid)
         radiation = PrescribedRadiation(grid)
-        model = OceanOnlyModel(ocean; radiation)
-
-        # interface_fluxes are allocated for present surfaces (ocean + sea_ice
-        # via FreezingLimitedOceanTemperature).
-        @test model.radiation.interface_fluxes.ocean isa InterfaceRadiationFlux
-        @test model.radiation.interface_fluxes.sea_ice isa InterfaceRadiationFlux
+        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+        fill!(parent(atmosphere.temperature), 290)
+        fill!(parent(atmosphere.pressure), 101325)
+        fill!(parent(atmosphere.specific_humidity), 0.005)
+        fill!(parent(atmosphere.velocities.u), 5)
 
         set!(radiation; downwelling_shortwave = 250, downwelling_longwave = 350)
         set!(ocean.model, T = 20, S = 35)
+        model = EarthSystemModel((; atmosphere, radiation, ocean))
         time_step!(model, 60)
-        state = model.interfaces.exchanger.radiation.state
-        @test only(Array(interior(state.ℐꜜˢʷ))) ≈ -250
-        @test only(Array(interior(state.ℐꜜˡʷ))) ≈ -350
+
+        # The ocean absorbs the downwelling radiation by its albedo and emissivity, positive upward.
+        outputs = model.exchange.fluxes.atmosphere_ocean
+        @test only(Array(interior(outputs.transmitted_shortwave))) ≈ -(1 - 0.05) * 250
+        @test only(Array(interior(outputs.absorbed_longwave))) ≈ -0.97 * 350
         @test iteration(model) == 1
     end
 end

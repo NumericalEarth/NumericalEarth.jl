@@ -19,7 +19,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
         add_callback!(ocean, pushdata)
         atmosphere = synthetic_prescribed_atmosphere(arch)
         radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+        coupled_model = EarthSystemModel((; atmosphere, radiation, ocean))
         Δt = 60
         for n = 1:3
             time_step!(coupled_model, Δt)
@@ -54,7 +54,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
 
         # Fluxes are computed when the model is constructed, so we just test that this works.
         @test begin
-            coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+            coupled_model = EarthSystemModel((; atmosphere, radiation, ocean))
             time_step!(coupled_model, 1)
             true
         end
@@ -63,15 +63,15 @@ using Oceananigans.OrthogonalSphericalShellGrids
         ##### Ocean with prescribed atmosphere and land
         #####
 
-        @info "Testing OceanOnlyModel with PrescribedLand on $A..."
+        @info "Testing an ocean with PrescribedLand on $A..."
         land = synthetic_prescribed_land(arch)
 
         @test begin
             ocean_with_land = ocean_simulation(grid; free_surface)
-            coupled_model = OceanOnlyModel(ocean_with_land; atmosphere, land, radiation)
+            coupled_model = EarthSystemModel((; atmosphere, land, radiation, ocean = ocean_with_land))
 
-            @test !isnothing(coupled_model.interfaces.exchanger.land)
-            @test coupled_model.land.freshwater_flux === land.freshwater_flux
+            @test haskey(coupled_model.exchange.values.land, :runoff)
+            @test coupled_model.components.land.freshwater_flux === land.freshwater_flux
 
             time_step!(coupled_model, 1)
             true
@@ -118,38 +118,6 @@ end
     end
 end
 
-@testset "Ocean exchanger state covers the halo columns the flux kernels visit" begin
-    for arch in test_architectures
-        A = typeof(arch)
-
-        @testset "on $A" begin
-            # Bounded, so nothing but the conversion kernel itself can put the ocean temperature in
-            # the exchanger's halo columns (interface_kernel_parameters spans 0:N+1).
-            grid = RectilinearGrid(arch, size = (8, 6, 4), halo = (5, 5, 5),
-                                   x = (0, 80e3), y = (0, 60e3), z = (-100, 0),
-                                   topology = (Bounded, Bounded, Bounded))
-
-            ocean = ocean_simulation(grid; momentum_advection = nothing, tracer_advection = nothing,
-                                     closure = nothing, bottom_drag_coefficient = 0, warn = false)
-            set!(ocean.model, T = 15, S = 35)
-
-            model = OceanOnlyModel(ocean)
-            Oceananigans.TimeSteppers.update_state!(model)
-
-            Nx, Ny, _ = size(grid)
-            Hx, Hy, _ = Oceananigans.Grids.halo_size(grid)
-            T = Array(parent(model.interfaces.exchanger.ocean.state.T))
-            T₀ = T[Hx+1, Hy+1, 1]
-
-            # Halo columns and rows, corners excluded (the ocean's own tracer corners are not filled)
-            edges = vcat(T[Hx, Hy+1:Hy+Ny, 1], T[Hx+Nx+1, Hy+1:Hy+Ny, 1],
-                         T[Hx+1:Hx+Nx, Hy, 1], T[Hx+1:Hx+Nx, Hy+Ny+1, 1])
-
-            @test all(isapprox.(edges, T₀; rtol = 1e-4))
-        end
-    end
-end
-
 @testset "ocean_simulation default Δt on an immersed rectilinear grid" begin
     for arch in test_architectures
         A = typeof(arch)
@@ -164,12 +132,12 @@ end
     end
 end
 
-@testset "reset! an OceanOnlyModel whose sea ice has no clock" begin
+@testset "reset! an ocean-only EarthSystemModel" begin
     for arch in test_architectures
         grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1), y=(0, 1), z=(-1, 0))
         ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing, closure=nothing)
-        coupled_model = OceanOnlyModel(ocean)
-        @test coupled_model.sea_ice isa FreezingLimitedOceanTemperature
+        coupled_model = EarthSystemModel((; ocean))
+        @test NumericalEarth.Oceans.frazil(ocean) isa Frazil
 
         time_step!(coupled_model, 60)
         @test coupled_model.clock.time == 60

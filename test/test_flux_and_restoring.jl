@@ -3,7 +3,7 @@ include("runtests_setup.jl")
 using CUDA
 using Oceananigans.BoundaryConditions: DiscreteBoundaryFunction
 using NumericalEarth.Oceans: MultipleFluxes, FreshwaterExchange, net_flux
-using NumericalEarth.EarthSystemModels.InterfaceComputations: net_fluxes
+using NumericalEarth.Oceans: flux_storage
 
 # A constant top-cell tendency `G`, mimicking the part of a `DatasetRestoring`
 # that the `MultipleFluxes` BC actually evaluates: `r * μ * (ψ_dataset - ψ)`.
@@ -44,8 +44,8 @@ end
             @test u_top.condition.explicit_flux isa Field
             @test u_top.condition.implicit_coefficient isa Field
 
-            # net_fluxes unwraps to the writable flux fields the coupled solver writes into
-            nf = net_fluxes(ocean)
+            # The ocean's flux storage is the writable flux fields its coupling writes into
+            nf = flux_storage(ocean.model)
             @test nf.S isa Field
             @test nf.T isa Field
             @test nf.S === S_top.condition.func.flux_field
@@ -71,8 +71,8 @@ end
             @test fr.flux_field isa Field
             @test size(fr.flux_field) == (8, 8, 1)
 
-            # net_fluxes peeks through DiscreteBoundaryFunction → MultipleFluxes
-            nf = net_fluxes(ocean)
+            # The flux storage peeks through DiscreteBoundaryFunction → MultipleFluxes
+            nf = flux_storage(ocean.model)
             @test nf.S isa Field
             @test nf.S === fr.flux_field
             @test nf.T === T_top.condition.func.flux_field

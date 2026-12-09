@@ -3,7 +3,7 @@
 # coupling would require additional fields (e.g. albedo, skin temperature); see
 # https://github.com/NumericalEarth/NumericalEarth.jl/issues/30 for the related
 # discussion of moving surface albedo to a radiation component.
-mutable struct PrescribedLand{G, T, F, TI, R} <: AbstractPrescribedComponent
+mutable struct PrescribedLand{G, T, F, TI, R, D} <: AbstractPrescribedComponent
     grid :: G
     clock :: Clock{T}
     freshwater_flux :: F     # NamedTuple, e.g. (rivers=FTS, icebergs=FTS)
@@ -11,6 +11,7 @@ mutable struct PrescribedLand{G, T, F, TI, R} <: AbstractPrescribedComponent
     river_routing :: R       # `nothing`, or a `NamedTuple` of `RiverRouting` (one per
                              # freshwater component) mapping native river mouths to
                              # coastal ocean cells (see river_routing.jl)
+    discharge :: D           # `nothing`, or the routed discharge on the routing's grid, by the names the ocean receives
 end
 
 function Base.summary(pl::PrescribedLand)
@@ -47,7 +48,9 @@ function PrescribedLand(freshwater_flux; clock=nothing, river_routing=nothing)
         clock = Clock{eltype(first_flux)}(time=0)
     end
 
-    land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing)
+    discharge = isnothing(river_routing) ? nothing :
+                map(_ -> Field{Center, Center, Nothing}(first(river_routing).grid), discharge_components(freshwater_flux))
+    land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing, discharge)
     update_state!(land)
     return land
 end
@@ -69,6 +72,7 @@ Base.merge(land::PrescribedLand, other::PrescribedLand) =
     for fts in ftses
         update_field_time_series!(fts, time)
     end
+    isnothing(land.discharge) || route_discharge!(land)
     return nothing
 end
 
@@ -80,9 +84,21 @@ end
 
 Grids.grid(land::PrescribedLand) = land.grid
 
-# There's no SlabLand-style closure to build an atmosphere-land flux interface from,
-# so the dispatch returns nothing for this land type.
-EarthSystemModels.InterfaceComputations.atmosphere_land_interface(grid, atmosphere, land::PrescribedLand; kw...) = nothing
+#####
+##### What the prescribed land presents: its river and iceberg discharge, by the names the ocean receives them under
+#####
+
+function discharge_components(freshwater_flux)
+    names  = keys(freshwater_flux)
+    rivers = filter(name -> name !== :icebergs, names)
+    return merge(isempty(rivers)    ? NamedTuple() : (; runoff   = rivers),
+                 :icebergs in names ? (; icebergs = (:icebergs,)) : NamedTuple())
+end
+
+EarthSystemModels.surface_state(land::PrescribedLand) =
+    map(discharge_components(land.freshwater_flux)) do components
+        reduce(+, map(name -> TimeSeriesInterpolation(land.freshwater_flux[name], land.grid; land.clock), components))
+    end
 
 EarthSystemModels.adopt_clock(land::PrescribedLand, clock) = EarthSystemModels.reclock(land, clock)
 

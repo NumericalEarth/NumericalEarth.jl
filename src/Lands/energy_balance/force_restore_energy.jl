@@ -82,7 +82,7 @@ end
 
 time_step!(energy::ForceRestoreEnergy, land, Δt, time) = step_land_temperature!(energy, land, Δt, time)
 
-EarthSystemModels.surface_temperature(::ForceRestoreEnergy, land) = land.temperature
+surface_temperature(::ForceRestoreEnergy, land) = land.temperature
 
 Base.summary(energy::ForceRestoreEnergy) =
     string("ForceRestoreEnergy(dry_heat_capacity=", prettysummary(energy.dry_heat_capacity),

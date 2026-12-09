@@ -1,171 +1,146 @@
 #####
-##### `TiledLandInterface` — a mosaic of a vegetated `CanopyInterface` tile and a bare-soil
-##### skin tile over one soil column; each tile runs the single-tile interface solve and
-##### the vegetated and bare fluxes are area-weighted by the vegetated cover fraction f.
+##### `TiledLandInterface`: a vegetated `CanopyInterface` tile and a bare-soil skin tile over one soil column, each
+##### solved as a land surface, blended by the vegetated cover fraction f.
 #####
 
 """
-    struct TiledLandInterface
+    TiledLandInterface(vegetated, bare, cover_fraction)
 
-A forested tile and a bare-soil tile over a shared soil column, each a full
-[`atmosphere_land_interface`](@ref) with its own roughness, with the area-weighted fluxes
-and temperatures the atmosphere and slab read. Build it with
-[`TiledLandInterface(grid, atmosphere, land; …)`](@ref) and pass it as
-`atmosphere_land_interface = …` to `AtmosphereLandModel` / `ComponentInterfaces`.
-
-Fields:
-- `vegetated`      : the forested tile, an `AtmosphereInterface` with a [`CanopyInterface`](@ref).
-- `bare`           : the bare-soil tile, an `AtmosphereInterface` with an [`EnergyBalanceTemperature`](@ref).
-- `cover_fraction` : the vegetated cover fraction `f ∈ [0, 1]` — a `Number`, `Field`, or `FieldTimeSeries`.
-- `fluxes`         : the blended [`AtmosphereSurfaceFluxes`](@ref).
-- `temperature`    : the blended [`CanopyInterfaceDiagnostics`](@ref). Canopy quantities (`canopy`,
-                     `canopy_latent_heat`, `canopy_sensible_heat`, `canopy_evaporation`,
-                     `wet_canopy_latent_heat`, `transpiration`) are those of the vegetated tile, per unit
-                     vegetated area; the others are per unit cell area.
+A vegetated tile and a bare-soil tile over one soil column, each an `AtmosphereSurfaceFluxes` over `LandSurface()`
+with its own roughness, blended by the vegetated `cover_fraction` `f ∈ [0, 1]` (a `Number`, `Field` or
+`FieldTimeSeries`). Fluxes and ground quantities are area-weighted; canopy quantities (`canopy_temperature`,
+`canopy_latent_heat`, `canopy_sensible_heat`, `canopy_evaporation`, `wet_canopy_latent_heat`, `transpiration`) are
+the vegetated tile's, per unit vegetated area. The land's surface storage belongs to the vegetated tile. Each tile's
+similarity scales and interface state are kept as outputs (`vegetated_friction_velocity`, `bare_friction_velocity`, ...)
+for its surface-layer profile.
 """
-struct TiledLandInterface{V, B, F, FL, T}
+struct TiledLandInterface{V, B, F}
     vegetated      :: V
     bare           :: B
     cover_fraction :: F
-    fluxes         :: FL
-    temperature    :: T
 end
+
+Adapt.@adapt_structure TiledLandInterface
 
 """
 $(TYPEDSIGNATURES)
 
-Build a tiled atmosphere–land interface from the `vegetated` canopy formulation and the
-vegetated `cover_fraction`. `bare` defaults to a soil skin that shares the canopy's ground heat
-flux and soil humidity. The land's surface storage belongs to the vegetated tile.
-`vegetated_fluxes` and `bare_fluxes` specify the turbulent transport for each tile.
+A tiled land of the `vegetated` canopy formulation and the vegetated `cover_fraction`. `bare` defaults to a soil skin
+that shares the canopy's ground heat flux and soil humidity; `vegetated_fluxes` and `bare_fluxes` give each tile's
+turbulent transport; `altitude_correction` lifts the atmosphere state both tiles see.
 """
-function TiledLandInterface(grid, atmosphere, land;
+function TiledLandInterface(FT = Oceananigans.defaults.FloatType;
                             vegetated,
                             cover_fraction,
-                            bare                = (temperature       = EnergyBalanceTemperature(vegetated.ground_heat_flux),
-                                                   specific_humidity = vegetated.soil_humidity),
-                            vegetated_fluxes    = default_atmosphere_land_fluxes(land, eltype(grid)),
-                            bare_fluxes         = default_atmosphere_land_fluxes(land, eltype(grid)),
-                            velocity_difference = RelativeVelocity())
+                            bare                 = (temperature       = EnergyBalanceTemperature(vegetated.ground_heat_flux),
+                                                    specific_humidity = vegetated.soil_humidity),
+                            vegetated_fluxes     = default_atmosphere_land_fluxes(FT),
+                            bare_fluxes          = default_atmosphere_land_fluxes(FT),
+                            velocity_difference  = RelativeVelocity(),
+                            radiative_properties = nothing,
+                            altitude_correction  = nothing)
 
     ground_conductance(temperature_formulation(bare)) == ground_conductance(vegetated) ||
         throw(ArgumentError("the bare and vegetated tiles must share the ground conductance Λᵍʳⁿᵈ"))
-    validate_surface_storage(land, vegetated)
 
-    vegetated_interface = build_atmosphere_land_interface(grid, vegetated_fluxes, vegetated, velocity_difference)
-    bare_interface      = build_atmosphere_land_interface(grid, bare_fluxes, bare, velocity_difference)
+    vegetated_tile = AtmosphereSurfaceFluxes(LandSurface(), vegetated_fluxes, vegetated, velocity_difference, radiative_properties;
+                                             altitude_correction)
+    bare_tile      = AtmosphereSurfaceFluxes(LandSurface(), bare_fluxes, bare, velocity_difference, radiative_properties;
+                                             altitude_correction)
 
-    return TiledLandInterface(vegetated_interface, bare_interface, cover_fraction,
-                              AtmosphereSurfaceFluxes(grid), CanopyInterfaceDiagnostics(grid))
+    return TiledLandInterface(vegetated_tile, bare_tile, cover_fraction)
 end
 
 Base.summary(::TiledLandInterface) = "TiledLandInterface"
 Base.show(io::IO, interface::TiledLandInterface) =
-    print(io, "TiledLandInterface(vegetated=", summary(temperature_formulation(interface.vegetated.formulation.state)),
-              ", bare=", summary(temperature_formulation(interface.bare.formulation.state)), ")")
+    print(io, "TiledLandInterface(vegetated=", summary(temperature_formulation(interface.vegetated.interface_state)),
+              ", bare=", summary(temperature_formulation(interface.bare.interface_state)), ")")
 
-@inline computed_fluxes(interface::TiledLandInterface) = interface.fluxes
+# The similarity scales and interface state of a surface-layer profile, kept for each tile.
+const profile_state_names   = (:friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature,
+                               :interface_specific_humidity)
+const vegetated_state_names = map(name -> Symbol(:vegetated_, name), profile_state_names)
+const bare_state_names      = map(name -> Symbol(:bare_, name), profile_state_names)
 
-ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated)
+@inline tile_states(::Val{names}, outputs) where names = NamedTuple{names}(values(NamedTuple{profile_state_names}(outputs)))
 
-# The land publishes the state both tiles read.
+interface_outputs(interface::TiledLandInterface)    = (interface_outputs(interface.vegetated)..., vegetated_state_names..., bare_state_names...)
+interface_flux_names(interface::TiledLandInterface) = interface_flux_names(interface.vegetated)
+function validate_formulation(interface::TiledLandInterface, roles, grid)
+    for tile in (interface.vegetated, interface.bare)
+        validate_formulation(tile, roles, grid)
+    end
+    return nothing
+end
+coupling_stage(::TiledLandInterface)                = BeforeStep()
+
+ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated.interface_state)
+
+# The land presents the state both tiles read.
 land_state_accessors(interface::TiledLandInterface) =
     merge(land_state_accessors(interface.vegetated), land_state_accessors(interface.bare))
 
-validate_zero_plane_displacement(interface::TiledLandInterface, zᵃᵗ) =
-    foreach(tile -> validate_zero_plane_displacement(tile, zᵃᵗ), (interface.vegetated, interface.bare))
-
-EarthSystemModels.surface_temperature(interface::TiledLandInterface) = interface_node_temperature(interface.temperature)
-EarthSystemModels.surface_temperature(interface::TiledLandInterface, ocean_interface) =
-    EarthSystemModels.surface_temperature(interface)
-
-# The land's surface storage belongs to the vegetated tile; the bare tile is a diagnostic skin.
-function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInterface, Δt)
-    compute_atmosphere_land_fluxes!(coupled_model, interface.vegetated, Δt)
-    compute_atmosphere_land_fluxes!(coupled_model, interface.bare, Δt, land_surface_state(nothing))
-    blend_tiles!(coupled_model, interface)
-    return nothing
+function derived_state(interface::TiledLandInterface, land)
+    validate_surface_storage(land, interface.vegetated.interface_state)
+    return map(accessor -> accessor(land), land_state_accessors(interface))
 end
 
-function initialize_land_interface!(coupled_model, interface::TiledLandInterface)
-    initialize_land_interface!(coupled_model, interface.vegetated)
-    initialize_land_interface!(coupled_model, interface.bare, land_surface_state(nothing))
-    blend_tiles!(coupled_model, interface)
-    return nothing
+@inline local_interface_formulation(interface::TiledLandInterface, i, j, grid, time) =
+    TiledLandInterface(local_interface_formulation(interface.vegetated, i, j, grid, time),
+                       local_interface_formulation(interface.bare, i, j, grid, time),
+                       state2dindex(interface.cover_fraction, i, j, grid, time))
+
+@inline function interface_fluxes(interface::TiledLandInterface, inputs, previous, point, Δt)
+    f         = clamp(interface.cover_fraction, 0, 1)
+    vegetated = interface_fluxes(interface.vegetated, inputs, previous, point, Δt)
+    bare      = interface_fluxes(interface.bare, inputs, previous, point, Δt)
+
+    # The bare tile is a single skin: its temperature is both its ground surface and its skin, and its turbulent fluxes
+    # are all ground fluxes.
+    Tᵇ  = bare.interface_temperature
+    Λ   = ground_conductance(temperature_formulation(interface.bare.interface_state))
+    Tˡᵃ = convert_to_kelvin(inputs.lower.temperature_units, inputs.lower.temperature)
+    Ψᵣ  = radiation_state(interface.bare.radiative_properties, Tᵇ, point, inputs)
+
+    # The mosaic radiates as σT⁴ = f ℐꜛˡʷ(vegetated) / σ + (1 − f) ℐꜛˡʷ(bare) / σ, where the bare tile emits ϵσT⁴ at its
+    # skin temperature and reflects (1 − ϵ) of the downwelling; both tiles see the same incident shortwave.
+    ℐꜛˡʷ = Ψᵣ.ϵ * Ψᵣ.σ * Tᵇ^4 - (1 - Ψᵣ.ϵ) * Ψᵣ.ℐꜜˡʷ
+    T⁴   = f * vegetated.effective_temperature^4 + (1 - f) * ifelse(Ψᵣ.σ > 0, ℐꜛˡʷ / Ψᵣ.σ, Tᵇ^4)
+    Tʳ   = sqrt(sqrt(T⁴))
+    αʳ   = f * vegetated.effective_albedo + (1 - f) * Ψᵣ.α
+
+    ground_heat_flux = f * vegetated.ground_heat_flux + (1 - f) * Λ * (Tᵇ - Tˡᵃ)
+    land_vapor       = f * vegetated.surface_vapor + (1 - f) * bare.water_vapor
+
+    blended = (sensible_heat               = f * vegetated.sensible_heat               + (1 - f) * bare.sensible_heat,
+               latent_heat                 = f * vegetated.latent_heat                 + (1 - f) * bare.latent_heat,
+               water_vapor                 = f * vegetated.water_vapor                 + (1 - f) * bare.water_vapor,
+               x_momentum                  = f * vegetated.x_momentum                  + (1 - f) * bare.x_momentum,
+               y_momentum                  = f * vegetated.y_momentum                  + (1 - f) * bare.y_momentum,
+               friction_velocity           = f * vegetated.friction_velocity           + (1 - f) * bare.friction_velocity,
+               temperature_scale           = f * vegetated.temperature_scale           + (1 - f) * bare.temperature_scale,
+               water_vapor_scale           = f * vegetated.water_vapor_scale           + (1 - f) * bare.water_vapor_scale,
+               interface_temperature       = f * vegetated.interface_temperature       + (1 - f) * Tᵇ,
+               interface_specific_humidity = f * vegetated.interface_specific_humidity + (1 - f) * bare.interface_specific_humidity)
+
+    return merge(blended,
+                 radiative_outputs(Ψᵣ, Tʳ, αʳ, one(Tʳ)),
+                 (surface_energy               = - ground_heat_flux,
+                  surface_vapor                = land_vapor,
+                  canopy_evaporation           = vegetated.canopy_evaporation,
+                  canopy_temperature           = vegetated.canopy_temperature,
+                  ground_temperature           = f * vegetated.ground_temperature + (1 - f) * Tᵇ,
+                  effective_temperature        = Tʳ,
+                  effective_albedo             = αʳ,
+                  ground_heat_flux             = ground_heat_flux,
+                  canopy_latent_heat           = vegetated.canopy_latent_heat,
+                  ground_latent_heat           = f * vegetated.ground_latent_heat + (1 - f) * bare.latent_heat,
+                  canopy_sensible_heat         = vegetated.canopy_sensible_heat,
+                  ground_sensible_heat         = f * vegetated.ground_sensible_heat + (1 - f) * bare.sensible_heat,
+                  wet_canopy_latent_heat       = vegetated.wet_canopy_latent_heat,
+                  transpiration                = vegetated.transpiration,
+                  canopy_air_temperature       = vegetated.canopy_air_temperature,
+                  canopy_air_specific_humidity = vegetated.canopy_air_specific_humidity),
+                 tile_states(Val(vegetated_state_names), vegetated),
+                 tile_states(Val(bare_state_names),      bare))
 end
-
-function blend_tiles!(coupled_model, interface)
-    exchanger = coupled_model.interfaces.exchanger
-    grid  = exchanger.grid
-    arch  = architecture(grid)
-    clock = coupled_model.clock
-
-    cover_fraction, cover_fraction_time_interpolator = kernel_surface_field(interface.cover_fraction, arch, clock.time)
-    radiation_state = isnothing(exchanger.radiation) ? nothing : exchanger.radiation.state
-
-    launch!(arch, grid, :xy, _blend_tiled_land_fluxes!,
-            interface.fluxes, interface.temperature,
-            interface.vegetated.fluxes, interface.vegetated.temperature,
-            interface.bare.fluxes, interface.bare.temperature, ground_conductance(interface.bare), exchanger.land.state.T,
-            cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
-            kernel_radiation_properties(coupled_model.radiation, exchanger.radiation), radiation_state)
-
-    return nothing
-end
-
-@kernel function _blend_tiled_land_fluxes!(blended_fluxes, blended_temperature,
-                                           vegetated_fluxes, vegetated_temperature,
-                                           bare_fluxes, bare_temperature, Λ, T,
-                                           cover_fraction, cover_fraction_time_interpolator, grid, time,
-                                           radiation_properties, radiation_state)
-    i, j = @index(Global, NTuple)
-    f = clamp(stateindex(cover_fraction, i, j, 1, cover_fraction_time_interpolator), 0, 1)
-    bare_radiation = air_land_interface_radiation_state(radiation_properties, radiation_state,
-                                                       i, j, size(grid, 3), grid, time)
-
-    @inbounds begin
-        blended_fluxes.latent_heat[i, j, 1]       = f * vegetated_fluxes.latent_heat[i, j, 1]       + (1 - f) * bare_fluxes.latent_heat[i, j, 1]
-        blended_fluxes.sensible_heat[i, j, 1]     = f * vegetated_fluxes.sensible_heat[i, j, 1]     + (1 - f) * bare_fluxes.sensible_heat[i, j, 1]
-        blended_fluxes.water_vapor[i, j, 1]       = f * vegetated_fluxes.water_vapor[i, j, 1]       + (1 - f) * bare_fluxes.water_vapor[i, j, 1]
-        blended_fluxes.x_momentum[i, j, 1]        = f * vegetated_fluxes.x_momentum[i, j, 1]        + (1 - f) * bare_fluxes.x_momentum[i, j, 1]
-        blended_fluxes.y_momentum[i, j, 1]        = f * vegetated_fluxes.y_momentum[i, j, 1]        + (1 - f) * bare_fluxes.y_momentum[i, j, 1]
-        blended_fluxes.friction_velocity[i, j, 1] = f * vegetated_fluxes.friction_velocity[i, j, 1] + (1 - f) * bare_fluxes.friction_velocity[i, j, 1]
-        blended_fluxes.temperature_scale[i, j, 1] = f * vegetated_fluxes.temperature_scale[i, j, 1] + (1 - f) * bare_fluxes.temperature_scale[i, j, 1]
-        blended_fluxes.water_vapor_scale[i, j, 1] = f * vegetated_fluxes.water_vapor_scale[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_scale[i, j, 1]
-
-        # The bare tile is a single skin: its temperature is both its ground surface and
-        # its skin, and its turbulent fluxes are all ground fluxes. Canopy quantities are
-        # per unit vegetated area, so they are not area-weighted.
-        bare_skin_temperature = bare_temperature[i, j, 1]
-        blended_temperature.interface[i, j, 1]              = f * vegetated_temperature.interface[i, j, 1] + (1 - f) * bare_skin_temperature
-        blended_temperature.canopy[i, j, 1]                 = vegetated_temperature.canopy[i, j, 1]
-        blended_temperature.ground[i, j, 1]                 = f * vegetated_temperature.ground[i, j, 1] + (1 - f) * bare_skin_temperature
-        blended_temperature.ground_heat_flux[i, j, 1]       = f * vegetated_temperature.ground_heat_flux[i, j, 1] + (1 - f) * Λ * (bare_skin_temperature - T[i, j, 1])
-        blended_temperature.canopy_latent_heat[i, j, 1]     = vegetated_temperature.canopy_latent_heat[i, j, 1]
-        blended_temperature.ground_latent_heat[i, j, 1]     = f * vegetated_temperature.ground_latent_heat[i, j, 1] + (1 - f) * bare_fluxes.latent_heat[i, j, 1]
-        blended_temperature.canopy_sensible_heat[i, j, 1]   = vegetated_temperature.canopy_sensible_heat[i, j, 1]
-        blended_temperature.ground_sensible_heat[i, j, 1]   = f * vegetated_temperature.ground_sensible_heat[i, j, 1] + (1 - f) * bare_fluxes.sensible_heat[i, j, 1]
-        blended_temperature.canopy_evaporation[i, j, 1]     = vegetated_temperature.canopy_evaporation[i, j, 1]
-        blended_temperature.wet_canopy_latent_heat[i, j, 1] = vegetated_temperature.wet_canopy_latent_heat[i, j, 1]
-        blended_temperature.land_vapor_flux[i, j, 1]        = f * vegetated_temperature.land_vapor_flux[i, j, 1] + (1 - f) * bare_fluxes.water_vapor[i, j, 1]
-        blended_temperature.transpiration[i, j, 1]          = vegetated_temperature.transpiration[i, j, 1]
-
-        # Skin (effective radiating) temperature of the mosaic: σ T⁴ = f · ℐꜛˡʷ(vegetated) +
-        # (1 − f) · ℐꜛˡʷ(bare), where the bare tile emits ϵ σ T⁴ at its skin temperature and
-        # reflects (1 − ϵ) of the downwelling.
-        σ, ϵ = bare_radiation.σ, bare_radiation.ϵ
-        vegetated_effective_temperature = vegetated_temperature.effective[i, j, 1]
-        ℐꜛˡʷ = ϵ * σ * bare_skin_temperature^4 - (1 - ϵ) * bare_radiation.ℐꜜˡʷ
-        T⁴   = f * vegetated_effective_temperature^4 + (1 - f) * ifelse(σ > 0, ℐꜛˡʷ / σ, bare_skin_temperature^4)
-        blended_temperature.effective[i, j, 1] = sqrt(sqrt(T⁴))
-
-        # Both tiles see the same incident shortwave, so the mosaic albedo is their area weight.
-        blended_temperature.effective_albedo[i, j, 1] =
-            f * vegetated_temperature.effective_albedo[i, j, 1] + (1 - f) * bare_radiation.α
-    end
-end
-
-land_surface_fluxes(interface::TiledLandInterface, bulk_temperature) =
-    land_surface_fluxes(interface.temperature, interface, bulk_temperature)
-radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
-    radiative_surface(interface.temperature, direct_albedo, diffuse_albedo, emissivity)

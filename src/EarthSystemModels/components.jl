@@ -7,6 +7,8 @@ using Oceananigans.Grids: grid
 struct DegreesCelsius end
 struct DegreesKelvin end
 
+@inline Oceananigans.Utils.getvalue(units::Union{DegreesCelsius, DegreesKelvin}, i, j, k, grid, args...) = units
+
 const celsius_to_kelvin = 273.15
 @inline convert_to_kelvin(::DegreesCelsius, T::FT) where FT = T + convert(FT, celsius_to_kelvin)
 @inline convert_to_kelvin(::DegreesKelvin, T) = T
@@ -14,14 +16,12 @@ const celsius_to_kelvin = 273.15
 @inline convert_from_kelvin(::DegreesCelsius, T::FT) where FT = T - convert(FT, celsius_to_kelvin)
 @inline convert_from_kelvin(::DegreesKelvin, T) = T
 
+@inline convert_to_celsius(::DegreesCelsius, T) = T
+@inline convert_to_celsius(::DegreesKelvin, T::FT) where FT = T - convert(FT, celsius_to_kelvin)
+
 #####
 ##### generic defaults
 #####
-
-# Default: build the exchange grid from the ocean. When the model has no
-# ocean / sea ice, fall back to the land grid (used by AtmosphereLandModel).
-exchange_grid(atmosphere, ocean, sea_ice, land=nothing) = grid(ocean)
-exchange_grid(atmosphere, ::Nothing, ::Nothing, land) = grid(land)
 
 Oceananigans.Grids.grid(simulation::Simulation) = grid(simulation.model)
 
@@ -36,116 +36,97 @@ function set_prescribed_field!(fts, value::Number)
 end
 
 #####
-##### Functions extended by sea-ice and ocean models
-#####
-
-reference_density(::Nothing) = 0
-heat_capacity(::Nothing) = 0
-temperature_units(ocean) = DegreesCelsius()
-ocean_surface_temperature(ocean) = surface_state(component_model(ocean)).T
-ocean_surface_salinity(ocean) = surface_state(component_model(ocean)).S
-ocean_temperature(ocean) = ocean_surface_temperature(ocean)
-ocean_salinity(ocean) = ocean_surface_salinity(ocean)
-
-function ocean_surface_velocities(ocean)
-    state = surface_state(component_model(ocean))
-    return state.u, state.v
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Ocean velocities averaged over the top `reference_depth` meters, the reference velocities of the sea ice-ocean drag;
-`reference_depth = nothing` returns `ocean_surface_velocities`.
-"""
-surface_layer_velocities(ocean, reference_depth) = ocean_surface_velocities(ocean)
-
-#####
-##### Functions extended by sea-ice models
-#####
-
-sea_ice_thickness(sea_ice) = surface_state(component_model(sea_ice)).hi
-sea_ice_thickness(::Nothing) = ZeroField()
-sea_ice_concentration(sea_ice) = surface_state(component_model(sea_ice)).ℵ
-sea_ice_concentration(::Nothing) = ZeroField()
-intercepted_snowfall(sea_ice) = ZeroField()
-sea_ice_ocean_stress(sea_ice) = nothing
-function default_sea_ice end
-function sea_ice_phase_transitions end
-function sea_ice_mass_fluxes end
-
-#####
 ##### Functions extended by atmosphere models
 #####
 
-function thermodynamics_parameters end
 function molmass_dryair end
-function surface_layer_height end
-function boundary_layer_height end
-
-surface_layer_height(::Nothing) = 0
-boundary_layer_height(::Nothing) = 0
-
-# Grid-aware surface-layer height, built once and cached in `interfaces.properties`.
-# The generic fallback ignores the exchange grid and returns the scalar height
-# (prescribed atmospheres carry a fixed measurement height); atmosphere models with
-# per-column geometry (e.g. Breeze on a terrain-following grid) override this to
-# materialize a 2-D field on the exchange grid.
-surface_layer_height(atmosphere, exchange_grid) = surface_layer_height(atmosphere)
 
 #####
 ##### Functions extended by all component models
 #####
 
 """
-    component_model(component)
+$(SIGNATURES)
 
-Return the bare component model from a wrapper. ESM components are sometimes
-passed as a bare model (e.g. `Breeze.AtmosphereModel`, `Breeze.RadiativeTransferModel`)
-and sometimes as a `Simulation` wrapping that model (e.g. `Simulation{<:Breeze.AtmosphereModel}`).
-Component-interface methods that need the underlying model — to reach for
-`.grid`, `.velocities`, boundary conditions, etc. — call `component_model(x)` so
-they can share one implementation between the wrapped and unwrapped forms. The
-default unwraps a `Simulation`; the identity fallback covers bare models.
+The model of `component`: the model a `Simulation` wraps, the component itself otherwise.
 """
 @inline component_model(sim::Simulation) = sim.model
 @inline component_model(component) = component
 
-surface_state(::Nothing) = (; u = ZeroField(), v = ZeroField(), T = ZeroField(), S = ZeroField())
-update_surface_state!(state, model) = nothing
-update_net_fluxes!(coupled_model, model) = nothing
-
-function interpolate_state! end
-
-# Fallback for radiative coupling when no radiation is configured.
-apply_air_land_radiative_fluxes!(::Any) = nothing
-
 #####
-##### Surface (skin) temperature diagnostic
+##### The component contract of the coupler
 #####
 
-function surface_temperature end
-surface_temperature(::Any) = nothing
+"""
+    surface_state(component)
+
+What `component` presents for its partners, by name: values, two-dimensional fields on its own grid at any horizontal
+location (views and lazy operations of its storage), and constants, anything else (numbers, parameter objects). A
+component that occupies part of the surface presents its share as `area_fraction` (`ℵ`): of the cell, or of the surface
+it lies on; a component without one spans the cell. The fluxes it gives a partner are per unit of the area it lies
+within.
+"""
+surface_state(component) = NamedTuple()
+
+"""
+$(SIGNATURES)
+
+What `component` receives at its `top` and `bottom`, by name: a name alone is received at cell centers and `name =>
+location` at that location, both applied at once by `apply_boundaries!`; `name => field` is computed into that field of
+the component from its partners' values, before the couplings compute, for a value it reads during its step. An empty
+`NamedTuple` for a component that receives nothing.
+"""
+boundaries(component) = NamedTuple()
+
+"""
+$(SIGNATURES)
+
+Apply what `component` received, `boundaries.top` and `boundaries.bottom` by name (a `ZeroField` where nothing
+reaches it), to its storage.
+"""
+apply_boundaries!(component, boundaries) = nothing
+
+# Write `value` into a component's storage at `(i, j)`; a storage the component does not have is `nothing`.
+@inline store!(::Nothing, i, j, value) = nothing
+@inline store!(J, i, j, value) = @inbounds J[i, j, 1] = value
+
+"""
+$(SIGNATURES)
+
+The formulation of the coupling of `upper` lying on `lower`: a surface with the surface it lies on, or the components
+spanning the cell (a `NamedTuple`) with a surface. `nothing` where they do not couple.
+"""
+default_formulation(upper, lower) = nothing
+
+# Whether the components spanning the cell include an atmosphere, one with thermodynamics parameters.
+includes_atmosphere(spanning) = any(haskey(surface_state(component), :thermodynamics_parameters) for component in spanning)
+
+# The radiative properties the first of the components spanning the cell covering `surface` gives it, `nothing` for none.
+function spanning_radiative_properties(spanning, surface)
+    for component in spanning
+        properties = surface_radiative_properties(component, surface)
+        isnothing(properties) || return properties
+    end
+    return nothing
+end
+
+"""
+$(SIGNATURES)
+
+The albedo and emissivity models `radiation` gives `surface`, or `nothing` where it does not cover it.
+"""
+surface_radiative_properties(radiation, surface) = nothing
 
 #####
 ##### Clock type consistency across components
 #####
 
 """
-    adopt_clock(component, clock)
+$(SIGNATURES)
 
-Return `component` reconfigured so that its time is tracked with the same time type as the authoritative
-`EarthSystemModel` `clock`. `EarthSystemModel` construction calls this on every component so their clocks
-cannot drift apart over long runs — e.g. `Float32` and `Float64` clocks accumulating `Δt` differently across
-thousands of days.
-
-Behavior depends on how the component tracks time:
-
-  - the generic method leaves `component` untouched, so a component with its own clock representation (e.g.
-    SpeedyWeather or Veros, which track time internally) only extends this method if it needs coercion;
-  - a `Simulation`, whose clock type is fixed by its grid, errors on a mismatch since it cannot be coerced;
-  - prescribed components that carry an Oceananigans `Clock` extend this method through `reclock`, which
-    coerces the clock to the model time type and warns when the type actually changes.
+`component` with its time tracked in the time type of `clock`: unchanged by default; an error for a `Simulation` whose
+clock has another time type; for a prescribed component with an Oceananigans `Clock`, the component with a clock of that
+type, and a warning (`reclock`).
 """
 adopt_clock(component, clock) = component
 adopt_clock(::Nothing, clock) = nothing
@@ -186,7 +167,5 @@ function reclock(component, clock)
     new_clock = matching_clock(component.clock, clock)
     isnothing(new_clock) && return component
     warn_clock_coercion(component, new_clock)
-    names = fieldnames(typeof(component))
-    args = ntuple(i -> names[i] === :clock ? new_clock : getfield(component, i), length(names))
-    return typeof(component).name.wrapper(args...)
+    return setproperties(component; clock = new_clock)
 end

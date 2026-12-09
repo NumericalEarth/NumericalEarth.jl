@@ -172,6 +172,8 @@ struct AtmosphereThermodynamicsParameters{FT} <: AbstractThermodynamicsParameter
     phase_transitions :: PhaseTransitionParameters{FT}
 end
 
+@inline Utils.getvalue(ℂ::AtmosphereThermodynamicsParameters, i, j, k, grid, args...) = ℂ
+
 const ATP{FT} = AtmosphereThermodynamicsParameters{FT} where FT
 
 Base.eltype(::ATP{FT}) where FT = FT

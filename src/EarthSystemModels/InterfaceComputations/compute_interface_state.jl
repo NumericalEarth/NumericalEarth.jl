@@ -90,7 +90,7 @@ downwelling radiation `Qᵣ`, and the atmosphere and interior properties `ℙₐ
     FT = eltype(approximate_interface_state)
 
     qᵃᵗ = atmosphere_state.q
-    Tⁱⁿ, qⁱⁿ = interface_temperature_and_humidity(interface_formulation.state,
+    Tⁱⁿ, qⁱⁿ = interface_temperature_and_humidity(interface_formulation.interface_state,
                                                 approximate_interface_state,
                                                 atmosphere_state,
                                                 interior_state,

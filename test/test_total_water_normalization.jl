@@ -18,7 +18,7 @@ using NumericalEarth.EarthSystemModels: compute_total_water!
     parent(atmosphere.precipitation_flux.rain) .= 1e-4
     radiation = PrescribedRadiation(atmosphere_grid, [0, 1days])
 
-    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+    coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
     simulation = Simulation(coupled_model; Δt = 10minutes, stop_iteration = 12)
 
     normalization = TotalWaterNormalization(coupled_model)

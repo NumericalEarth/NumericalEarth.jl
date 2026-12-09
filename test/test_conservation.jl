@@ -15,7 +15,8 @@ using ClimaSeaIce.SeaIceThermodynamics: latent_heat
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.Radiations: PrescribedRadiation
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
-using NumericalEarth.EarthSystemModels: OceanSeaIceModel, update_state!
+using NumericalEarth.EarthSystemModels: update_state!
+using NumericalEarth.Oceans: flux_storage, frazil
 using NumericalEarth.Oceans: ocean_simulation
 using NumericalEarth.SeaIces: sea_ice_simulation
 
@@ -53,7 +54,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     atmosphere = PrescribedAtmosphere(atmosphere_grid, [0.0, 1e9])
     radiation  = PrescribedRadiation(atmosphere_grid, [0.0, 1e9])
 
-    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+    coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
 
     function set_forcing!(atmosphere, radiation;
                           T_air, q_air, u_air, v_air, p_air,
@@ -72,11 +73,11 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         return nothing
     end
 
-    ρᵢ  = coupled_model.sea_ice.model.sea_ice_density[1, 1, 1]
-    ρₛ  = coupled_model.sea_ice.model.snow_density[1, 1, 1]
-    ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.sea_ice.model.phase_transitions, 0.0)
-    ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
-    cᵒᶜ = coupled_model.interfaces.ocean_properties.heat_capacity
+    ρᵢ  = coupled_model.components.sea_ice.model.sea_ice_density[1, 1, 1]
+    ρₛ  = coupled_model.components.sea_ice.model.snow_density[1, 1, 1]
+    ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.components.sea_ice.model.phase_transitions, 0.0)
+    ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+    cᵒᶜ = coupled_model.exchange.values.ocean.heat_capacity
 
     Nz   = size(grid, 3)
     Az   = Azᶜᶜᶜ(1, 1, 1, grid)
@@ -99,9 +100,9 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     surface_salinity(ocean) = vec(Array(interior(ocean.model.tracers.S))[:, :, Nz])
 
     function column_state(coupled_model)
-        h  = Array(interior(coupled_model.sea_ice.model.ice_thickness))
-        ℵ  = Array(interior(coupled_model.sea_ice.model.ice_concentration))
-        hs = Array(interior(coupled_model.sea_ice.model.snow_thickness))
+        h  = Array(interior(coupled_model.components.sea_ice.model.ice_thickness))
+        ℵ  = Array(interior(coupled_model.components.sea_ice.model.ice_concentration))
+        hs = Array(interior(coupled_model.components.sea_ice.model.snow_thickness))
 
         Mᵢₛ = sum(@. (ρᵢ * h + ρₛ * hs) * ℵ) * Az
         Eᵢₛ = -sum(@. ℵ * (ρᵢ * ℒ₀ * h + ρₛ * ℒ₀ * hs)) * Az
@@ -113,18 +114,18 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     end
 
     function net_top_heat_flux(coupled_model)
-        ΣQt  = ∫dA(coupled_model.interfaces.net_fluxes.sea_ice.top.heat)
+        ΣQt  = ∫dA(coupled_model.components.sea_ice.model.external_heat_fluxes.top)
         ΣQao = ∫dA(Field(atmosphere_ocean_heat_flux(coupled_model)))
         return -(ΣQt + ΣQao)
     end
 
     # Enthalpy the atmospheric freshwater carries into the ocean, `ρᵒᶜ cᵒᶜ ∮ Jᴴ dA` with `Jᴴ = Σᵢ Tᵢ Jʷᵢ`.
     # Only a mutable grid admits the freshwater volume, so only there does its enthalpy cross the boundary.
-    freshwater_enthalpy_rate(coupled_model) = ρᵒᶜ * cᵒᶜ * ∫dA(coupled_model.interfaces.net_fluxes.ocean.freshwater_heat_content)
+    freshwater_enthalpy_rate(coupled_model) = ρᵒᶜ * cᵒᶜ * ∫dA(flux_storage(coupled_model.components.ocean.model).freshwater_heat_content)
 
     # Snowfall enthalpy actually credited to `Eᵢₛ`: ClimaSeaIce only accumulates snowfall onto the
     # ice fraction `ℵ`, not the full domain area, so this must scale with `ℵ` rather than assume ℵ≡1.
-    snowfall_enthalpy_rate(coupled_model) = -ℒ₀ * ∫dA(Field(coupled_model.sea_ice.model.mass_fluxes.intercepted_snowfall))
+    snowfall_enthalpy_rate(coupled_model) = -ℒ₀ * ∫dA(Field(coupled_model.components.sea_ice.model.mass_fluxes.intercepted_snowfall))
 
     # Short phases so the test stays under a few seconds of wall time.
     Δt = 10minutes
@@ -172,16 +173,16 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     # The intercepted snowfall the ocean loses (−Pₛᵃᵇˢ) and the ice gains (+Pₛᵃᵇˢ) cancel in the
     # combined ice+ocean budget, so Ṁ is the total atmospheric freshwater input to the coupled system.
     function freshwater_flux_state(coupled_model, rain_flux, snow_flux)
-        Jʷfield = coupled_model.interfaces.net_fluxes.ocean.η
-        Jˢ  = ∫dA(coupled_model.interfaces.net_fluxes.ocean.S)
+        Jʷfield = flux_storage(coupled_model.components.ocean.model).η
+        Jˢ  = ∫dA(flux_storage(coupled_model.components.ocean.model).S)
         Jʷ  = ∫dA(Jʷfield)
         Jʷᴬ = surface(Jʷfield)
-        Sᴺ  = surface_salinity(coupled_model.ocean)
-        mass_fluxes = coupled_model.sea_ice.model.mass_fluxes
+        Sᴺ  = surface_salinity(coupled_model.components.ocean)
+        mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
         ∂tM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
               ∫dA(mass_fluxes.intercepted_snowfall)
-        Jᵛ  = surface(coupled_model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor)
-        ℵ   = surface(coupled_model.sea_ice.model.ice_concentration)
+        Jᵛ  = surface(coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor)
+        ℵ   = surface(coupled_model.components.sea_ice.model.ice_concentration)
         Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(1 .- ℵ, Jᵛ)   # rain and snow reach the ocean in full
         return (; Jˢ, Sᴺ, Jʷᴬ, Jʷ, ∂tM, Ṁ)
     end
@@ -224,8 +225,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
                      SW_down = spec.SW_down, LW_down = spec.LW_down,
                      rain_flux = spec.rain_flux, snow_flux = spec.snow_flux)
 
-        𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
-        ΣQb  = coupled_model.interfaces.net_fluxes.sea_ice.bottom.heat
+        𝒬ᶠʳᶻ = frazil(coupled_model.components.ocean).heat
+        ΣQb  = coupled_model.components.sea_ice.model.external_heat_fluxes.bottom
         𝒬⁻   = Array(interior(𝒬ᶠʳᶻ))                                         # pending frazil
         update_state!(coupled_model)
         interior(𝒬ᶠʳᶻ) .= on_architecture(arch, 𝒬⁻)
@@ -236,7 +237,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         # enthalpy is approximated with the current (pre-step) `ℵ`, since the realized interception
         # over the upcoming interval isn't known until that step actually runs.
         fw = freshwater_flux_state(coupled_model, spec.rain_flux, spec.snow_flux)
-        Qᵖ = -spec.snow_flux * ℒ₀ * ∫dA(coupled_model.sea_ice.model.ice_concentration)
+        Qᵖ = -spec.snow_flux * ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.ice_concentration)
         history.Q[end]   = net_top_heat_flux(coupled_model) + Qᵖ
         history.Qᴴ[end]  = freshwater_enthalpy_rate(coupled_model)
         history.Jˢ[end]  = fw.Jˢ
@@ -417,13 +418,13 @@ end
         rainfall = 1e-2 # kg m⁻² s⁻¹
         fill!(parent(atmosphere.precipitation_flux.rain), rainfall)
 
-        coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere, radiation=nothing)
+        coupled_model = EarthSystemModel((; atmosphere, ocean))
         update_state!(coupled_model)
 
         # The net freshwater volume flux assembled at the surface is (rain - evaporation) / ρᵒᶜ
-        ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
-        Jʷ = coupled_model.interfaces.net_fluxes.ocean.η
-        Jᵛ = coupled_model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor
+        ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+        Jʷ = flux_storage(coupled_model.components.ocean.model).η
+        Jᵛ = coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor
         evaporation = first(Array(interior(Jᵛ)))
         @test all(Array(interior(Jʷ)) .≈ (rainfall - evaporation) / ρᵒᶜ)
 

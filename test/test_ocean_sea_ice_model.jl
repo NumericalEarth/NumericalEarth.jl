@@ -3,7 +3,6 @@ include("runtests_setup.jl")
 using CUDA
 using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.Grids: znode
-using NumericalEarth.EarthSystemModels: above_freezing_ocean_temperature!
 using ClimaSeaIce.SeaIceDynamics
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using ClimaSeaIce.Rheologies
@@ -39,9 +38,11 @@ using ClimaSeaIce.Rheologies
         sea_ice  = sea_ice_simulation(grid, ocean; advection=WENO(order=7))
         liquidus = sea_ice.model.phase_transitions.liquidus
 
-        # Set the ocean temperature and salinity
+        # Set the ocean temperature and salinity; the coupled model starts the ocean above freezing
         set!(ocean.model, initial_state)
-        above_freezing_ocean_temperature!(ocean, grid, sea_ice)
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
 
         # Test that ocean temperatures are above freezing
         T = on_architecture(CPU(), ocean.model.tracers.T)
@@ -50,28 +51,22 @@ using ClimaSeaIce.Rheologies
         Tm = KernelFunctionOperation{Center, Center, Center}(kernel_melting_temperature, grid, liquidus, S)
         @test all(T .≥ Tm)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-
-        # Fluxes are computed when the model is constructed, so we just test that this works.
-        # And that we can time step with sea ice
+        # Fluxes are computed when the model is constructed; we test that we can time step with sea ice.
         @test begin
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
             time_step!(coupled_model, 1)
             true
         end
 
-        @info "Testing OceanSeaIceModel with land on $A..."
+        @info "Testing ocean and sea ice with land on $A..."
         land = synthetic_prescribed_land(arch)
 
         @test begin
             ocean_with_land = ocean_simulation(grid; free_surface)
             set!(ocean_with_land.model, initial_state)
             sea_ice_with_land = sea_ice_simulation(grid, ocean_with_land; advection=WENO(order=7))
-            above_freezing_ocean_temperature!(ocean_with_land, grid, sea_ice_with_land)
 
-            coupled_model = OceanSeaIceModel(ocean_with_land, sea_ice_with_land; atmosphere, land, radiation)
-            @test !isnothing(coupled_model.interfaces.exchanger.land)
+            coupled_model = EarthSystemModel((; atmosphere, land, radiation, sea_ice = sea_ice_with_land, ocean = ocean_with_land))
+            @test haskey(coupled_model.exchange.values.land, :runoff)
             time_step!(coupled_model, 1)
             true
         end

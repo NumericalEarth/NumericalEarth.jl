@@ -6,7 +6,8 @@ using Oceananigans.TimeSteppers: update_state!, time_step!
 using Oceananigans.OutputReaders: OnDisk, InMemory
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity,
-    CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation, SoilConductiveFlux, land_canopy_water_capacity
+    CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation, SoilConductiveFlux
+using NumericalEarth.EarthSystemModels: surface_state
 using NumericalEarth.Lands: SlabLand, SlabEnergy, VariablySaturatedHydrology, InterceptingHydrology,
     VanGenuchtenRetention, VanGenuchtenConductivity, canopy_store_update, cover_change_update
 
@@ -18,7 +19,7 @@ soil_hydrology(FT) = VariablySaturatedHydrology(FT;
 column_grid(arch = CPU()) = LatitudeLongitudeGrid(arch; size = 1, latitude = 10, longitude = 10, z = (-1, 0), topology = (Flat, Flat, Bounded))
 intercepting_land(grid; kw...) = SlabLand(grid; energy = SlabEnergy(Float64), hydrology = InterceptingHydrology(Float64; soil = soil_hydrology(Float64), kw...))
 canopy_storage(land) = scalar(land.prognostic.canopy_water_storage)
-vapor_flux(model) = scalar(model.interfaces.atmosphere_land_interface.fluxes.water_vapor)
+vapor_flux(model) = scalar(land_outputs(model).water_vapor)
 
 function interception_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rain = 1e-3, interception = true,
                             cover_fraction = nothing)
@@ -28,7 +29,7 @@ function interception_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rai
     surface = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT), canopy_humidity, ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
     kw = (; air_temperature = 298, air_specific_humidity = 0.010, wind = 3, rain, hydrology,
             land_temperature = 298, water = 300.0, shortwave = 400)
-    isnothing(cover_fraction) && return coupled_land_model(arch, FT; atmosphere_land_interface_state = surface, kw...)
+    isnothing(cover_fraction) && return coupled_land_model(arch, FT; interface_state = surface, kw...)
     return tiled_land_model(arch, FT; vegetated = surface, cover_fraction, kw...)
 end
 
@@ -40,16 +41,16 @@ end
         series = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0, 60.0])
         foreach(n -> set!(series[n], 0.4), 1:2)
         for cover_fraction in (field, series)
-            @test interception_model(arch, Float64; cover_fraction).land.hydrology.cover_fraction === cover_fraction
+            @test interception_model(arch, Float64; cover_fraction).components.land.hydrology.cover_fraction === cover_fraction
         end
-        @test interception_model(arch, Float32; cover_fraction = 0.4).land.hydrology.cover_fraction == Float32(0.4)
+        @test interception_model(arch, Float32; cover_fraction = 0.4).components.land.hydrology.cover_fraction == Float32(0.4)
     end
 end
 
 @testset "Tiled interception shares vegetation and conserves water" begin
     for arch in test_architectures
         model = interception_model(arch, Float64; cover_fraction = 0.4)
-        land = model.land
+        land = model.components.land
         before = scalar(land.water_storage) + 0.4 * canopy_storage(land)
         time_step!(model, 60.0)
         @test scalar(land.water_storage) + 0.4 * canopy_storage(land) - before ≈ 60 * (1e-3 - vapor_flux(model)) atol = 1e-10
@@ -70,9 +71,9 @@ end
         cover_fraction = FieldTimeSeries{Center, Center, Nothing}(column_grid(), 0.0:60.0:240.0)
         foreach(n -> set!(cover_fraction[n], covers[n]), eachindex(covers))
         model = interception_model(CPU(), Float64; cover_fraction, rain)
-        land = model.land
+        land = model.components.land
         set!(land; canopy_water_storage = 0.5 * 0.1 * 3)
-        update_state!(model)
+        reconcile_state!(model)
         for n in 1:4
             before = scalar(land.water_storage) + covers[n] * canopy_storage(land)
             time_step!(model, 60.0)
@@ -113,7 +114,7 @@ end
     end
 
     # λˡᵉᵃᶠ(t = 3) = 4 lies beyond the two snapshots loaded when the series was opened
-    capacity = land_canopy_water_capacity(land)
+    capacity = surface_state(land).canopy_water_capacity
     @test scalar(compute!(Field(capacity))) ≈ 0.1 * 4
 end
 
@@ -130,29 +131,27 @@ end
 @testset "Dry canopy reduces to the bare CanopyInterface bit-for-bit" begin
     for arch in test_architectures
         with, without = interception_model(arch, Float64), interception_model(arch, Float64; interception = false)
-        interface, bare = with.interfaces.atmosphere_land_interface, without.interfaces.atmosphere_land_interface
-        @test canopy_storage(with.land) == 0
-        for name in (:interface, :canopy, :ground, :effective)
-            @test scalar(getproperty(interface.temperature, name)) == scalar(getproperty(bare.temperature, name))
+        interface, bare = land_outputs(with), land_outputs(without)
+        @test canopy_storage(with.components.land) == 0
+        for name in (:interface_temperature, :canopy_temperature, :ground_temperature, :effective_temperature,
+                     :sensible_heat, :latent_heat, :water_vapor)
+            @test scalar(interface[name]) == scalar(bare[name])
         end
-        for name in (:sensible_heat, :latent_heat, :water_vapor)
-            @test scalar(getproperty(interface.fluxes, name)) == scalar(getproperty(bare.fluxes, name))
-        end
-        @test scalar(interface.temperature.canopy_evaporation) == 0
-        @test scalar(with.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
+        @test scalar(interface.canopy_evaporation) == 0
+        @test scalar(with.components.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
     end
 end
 
 @testset "Wet canopy fills to capacity and evaporates" begin
     for arch in test_architectures
         model = interception_model(arch, Float64)
-        land = model.land
+        land = model.components.land
         foreach(_ -> time_step!(model, 600.0), 1:40)
         @test 0 ≤ canopy_storage(land) ≤ 0.1 * 3 + eps(0.1 * 3)
         @test canopy_storage(land) ≈ 0.1 * 3 rtol=1e-6
         Jʷᵉᵗ = scalar(land.fluxes.canopy_evaporation)
         @test Jʷᵉᵗ > 0
-        @test Jʷᵉᵗ == scalar(model.interfaces.atmosphere_land_interface.temperature.canopy_evaporation)
+        @test Jʷᵉᵗ == scalar(land_outputs(model).canopy_evaporation)
         @test scalar(land.fluxes.vapor_flux) ≈ vapor_flux(model) - Jʷᵉᵗ rtol = 1e-5
     end
 end
@@ -160,9 +159,9 @@ end
 @testset "Canopy water mass conservation" begin
     for arch in test_architectures
         model = interception_model(arch, Float64)
-        land = model.land
+        land = model.components.land
         set!(land; canopy_water_storage = 0.5 * 0.1 * 3)
-        update_state!(model)
+        reconcile_state!(model)
         rain = scalar(land.fluxes.liquid_water_precipitation_flux)
         Jʷᵉᵗ = scalar(land.fluxes.canopy_evaporation)
         Mᶜⁿᵖʸⁿ = canopy_storage(land)
@@ -177,7 +176,7 @@ end
 @testset "Store stays non-negative under aggressive drydown" begin
     for arch in test_architectures
         model = interception_model(arch, Float64; rain = 0.0)
-        land = model.land
+        land = model.components.land
         set!(land; canopy_water_storage = 0.8 * 0.1 * 3)
         for _ in 1:200
             Mᶜⁿᵖʸ⁻ = canopy_storage(land)
@@ -227,8 +226,8 @@ end
     for arch in test_architectures
         model = interception_model(arch, Float32; leaf_area_index = 3.0f0, capacity = 0.1f0)
         time_step!(model, 600)
-        Mᶜⁿᵖʸ = canopy_storage(model.land)
+        Mᶜⁿᵖʸ = canopy_storage(model.components.land)
         @test Mᶜⁿᵖʸ isa Float32 && isfinite(Mᶜⁿᵖʸ) && Mᶜⁿᵖʸ ≥ 0
-        @test isfinite(scalar(model.land.fluxes.canopy_evaporation))
+        @test isfinite(scalar(model.components.land.fluxes.canopy_evaporation))
     end
 end

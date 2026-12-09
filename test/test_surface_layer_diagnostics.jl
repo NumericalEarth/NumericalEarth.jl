@@ -1,6 +1,5 @@
 include("runtests_setup.jl")
 
-using Oceananigans.TimeSteppers: update_state!
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters, PrescribedAtmosphere
 using NumericalEarth.Lands: DryLand
 using NumericalEarth.EarthSystemModels.InterfaceComputations: RelativeVelocity,
@@ -38,12 +37,9 @@ function single_column_land_model(grid;
     set!(land; T = Tⁱⁿ)
     fill!(land.water_storage, water_storage)
 
-    atmosphere_land_fluxes = isnothing(fluxes) ? default_atmosphere_land_fluxes(land, FT) : fluxes
-    model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes, radiation = nothing)
-    update_state!(model.land)
-    update_state!(model)
-
-    return model
+    update_state!(land)
+    turbulent_fluxes = isnothing(fluxes) ? default_atmosphere_land_fluxes(FT) : fluxes
+    return coupled_atmosphere_land(atmosphere, land; turbulent_fluxes)
 end
 
 # The atmosphere--land flux defaults, with the pieces each testset varies left open.
@@ -101,15 +97,15 @@ end
         pᵃᵗ = 101325.0
 
         dry = single_column_land_model(single_column_grid(arch); Tⁱⁿ, pᵃᵗ, hydrology = DryLand())
-        @test column(dry.interfaces.atmosphere_land_interface.specific_humidity) == 0
+        @test column(land_outputs(dry).interface_specific_humidity) == 0
 
         wet = single_column_land_model(single_column_grid(arch); Tⁱⁿ, pᵃᵗ,
                                        hydrology = BucketHydrology(Float64; maximum_water_storage = 10),
                                        water_storage = 5)
 
-        ℂᵃᵗ = wet.atmosphere.thermodynamics_parameters
+        ℂᵃᵗ = wet.components.atmosphere.thermodynamics_parameters
         qᵛ⁺ = saturation_specific_humidity(ℂᵃᵗ, Tⁱⁿ, pᵃᵗ, Thermodynamics.Liquid())
-        @test column(wet.interfaces.atmosphere_land_interface.specific_humidity) ≈ qᵛ⁺
+        @test column(land_outputs(wet).interface_specific_humidity) ≈ qᵛ⁺
     end
 end
 
@@ -297,18 +293,17 @@ end
             fill!(parent(atmosphere.velocities.v), 0)
             fill!(parent(atmosphere.pressure),     101325)
 
-            interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes = fluxes)
-            return OceanOnlyModel(ocean; atmosphere, interfaces)
+            return EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; turbulent_fluxes = fluxes)))
         end
 
         # The air-sea defaults resolve the roughness lengths from `u★`.
         model = ocean_column_model(SimilarityTheoryFluxes(Float64; subgrid_velocities = nothing))
-        diagnostics = surface_layer_diagnostics(model, model.interfaces.atmosphere_ocean_interface;
+        diagnostics = surface_layer_diagnostics(model, :atmosphere_ocean;
                                                 velocity_height = h,
                                                 temperature_height = h,
                                                 specific_humidity_height = h)
 
-        # The surface current is added back, and the Celsius interface temperature converted.
+        # The surface current is added back.
         @test value(diagnostics.u) ≈ uᵃᵗ
         @test value(diagnostics.T) ≈ 288
 
@@ -316,8 +311,7 @@ end
         gusty_model = ocean_column_model(SimilarityTheoryFluxes(Float64))
 
         gusty_diagnostics(z; kw...) =
-            surface_layer_diagnostics(gusty_model, gusty_model.interfaces.atmosphere_ocean_interface;
-                                      velocity_height = z, kw...)
+            surface_layer_diagnostics(gusty_model, :atmosphere_ocean; velocity_height = z, kw...)
 
         @test isapprox(value(gusty_diagnostics(h).u), uᵃᵗ; rtol = 8eps())
         @test value(gusty_diagnostics(h; include_subgrid_velocities = true).u) > uᵃᵗ
@@ -330,8 +324,7 @@ end
         # A wind-dependent wave formulation needs the bulk velocity, which is not stored.
         wave_roughness = MomentumRoughnessLength(Float64; wave_formulation = WindDependentWaveFormulation(Float64))
         wave_model = ocean_column_model(SimilarityTheoryFluxes(Float64; momentum_roughness_length = wave_roughness))
-        @test_throws ArgumentError surface_layer_diagnostics(wave_model,
-                                                             wave_model.interfaces.atmosphere_ocean_interface)
+        @test_throws ArgumentError surface_layer_diagnostics(wave_model, :atmosphere_ocean)
     end
 end
 
@@ -341,6 +334,6 @@ end
                                          fluxes = CoefficientBasedFluxes(Float64))
 
         @test_throws ArgumentError surface_layer_diagnostics(model)
-        @test_throws ArgumentError surface_layer_diagnostics(model, nothing)
+        @test_throws ArgumentError surface_layer_diagnostics(model, :atmosphere_ocean)
     end
 end

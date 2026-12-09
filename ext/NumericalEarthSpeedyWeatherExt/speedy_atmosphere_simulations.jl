@@ -1,5 +1,4 @@
 const SpeedySimulation = SpeedyWeather.Simulation
-const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
 
 Base.summary(::SpeedySimulation) = "SpeedyWeather.Simulation"
 
@@ -16,24 +15,6 @@ function Oceananigans.TimeSteppers.time_step!(atmos::SpeedySimulation, Δt)
         SpeedyWeather.time_step!(atmos)
     end
 end
-
-## Make sure the atmospheric parameters from SpeedyWeather can be used in the compute fluxes function
-
-# The height of near-surface variables used in the turbulent flux solver
-function NumericalEarth.EarthSystemModels.surface_layer_height(sim::SpeedySimulation)
-    T = sim.model.atmosphere.reference_temperature
-    g = sim.model.planet.gravity
-    Φ = sim.model.geopotential.Δp_geopot_full
-    Φₙ = @allowscalar Φ[end]
-    return Φₙ * T / g
-end
-
-# This is a parameter that is used in the computation of the fluxes,
-# It probably should not be here but in the similarity theory type.
-NumericalEarth.EarthSystemModels.boundary_layer_height(::SpeedySimulation) = 600
-
-# This is a _hack_!! The parameters should be consistent with what is specified in SpeedyWeather
-NumericalEarth.EarthSystemModels.thermodynamics_parameters(::SpeedySimulation) = AtmosphereThermodynamicsParameters(Float32)
 
 function initialize_atmospheric_state!(simulation::SpeedyWeather.Simulation)
     vars, model = SpeedyWeather.unpack(simulation)

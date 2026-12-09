@@ -4,14 +4,9 @@ using ClimaSeaIce: SeaIceModel, ConductiveFlux
 using ClimaSeaIce.SeaIceThermodynamics: IceSnowConductiveFlux
 using Oceananigans.Fields: ZeroField
 using Oceananigans.Units: hours, days
-using NumericalEarth.EarthSystemModels.InterfaceComputations:
-    default_ai_temperature,
-    net_fluxes,
-    ComponentExchanger,
-    ComponentInterfaces,
-    SkinTemperature,
-    conductive_flux_balance_temperature
-using NumericalEarth.SeaIces: default_snow_thermodynamics
+using NumericalEarth.EarthSystemModels: surface_state, boundaries
+using NumericalEarth.EarthSystemModels.InterfaceComputations: SkinTemperature, conductive_flux_balance_temperature
+using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperature
 
 #####
 ##### Unit tests
@@ -48,36 +43,33 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics
             @test pt.density == 900
         end
 
-        @testset "ComponentExchanger includes hs [$A]" begin
-            # Without snow: hs should be ZeroField
+        @testset "The ice presents its snow thickness [$A]" begin
+            # Without snow: the snow thickness is a ZeroField
             sea_ice = sea_ice_simulation(grid; dynamics=nothing, snow_thermodynamics=nothing)
-            exchanger = ComponentExchanger(sea_ice, grid)
-            @test haskey(exchanger.state, :hs)
-            @test haskey(exchanger.state, :hi)
-            @test exchanger.state.hs isa ZeroField
+            state = surface_state(sea_ice)
+            @test haskey(state, :ice_thickness)
+            @test state.snow_thickness isa ZeroField
 
-            # With snow: hs should be a Field
+            # With snow: a Field
             sea_ice_snow = sea_ice_simulation(grid; dynamics=nothing)
-            exchanger_snow = ComponentExchanger(sea_ice_snow, grid)
-            @test exchanger_snow.state.hs isa Field
+            @test surface_state(sea_ice_snow).snow_thickness isa Field
         end
 
-        @testset "default_ai_temperature dispatches on snow [$A]" begin
+        @testset "default_ice_temperature dispatches on snow [$A]" begin
             sea_ice = sea_ice_simulation(grid; dynamics=nothing, snow_thermodynamics=nothing)
-            st = default_ai_temperature(sea_ice)
+            st = default_ice_temperature(sea_ice.model)
             @test st isa SkinTemperature
             @test st.internal_flux isa ConductiveFlux
 
             sea_ice_snow = sea_ice_simulation(grid; dynamics=nothing)
-            st_snow = default_ai_temperature(sea_ice_snow)
+            st_snow = default_ice_temperature(sea_ice_snow.model)
             @test st_snow isa SkinTemperature
             @test st_snow.internal_flux isa IceSnowConductiveFlux
         end
 
-        @testset "net_fluxes includes snowfall [$A]" begin
+        @testset "The ice receives snowfall [$A]" begin
             sea_ice = sea_ice_simulation(grid; dynamics=nothing)
-            fluxes = net_fluxes(sea_ice)
-            @test haskey(fluxes.top, :snowfall)
+            @test :snowfall in boundaries(sea_ice).top
         end
 
         @testset "Snow insulates: warmer surface temperature [$A]" begin
@@ -108,7 +100,7 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics
 
                 atmosphere = PrescribedAtmosphere(ocean_grid, [0.0])
                 parent(atmosphere.velocities.u) .= 2.0
-                return OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation=nothing)
+                return EarthSystemModel((; atmosphere, sea_ice, ocean))
             end
 
             bare  = build_coupled(with_snow = false)
@@ -117,8 +109,8 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics
             time_step!(bare,  1)
             time_step!(snowy, 1)
 
-            Ts_bare  = bare.interfaces.atmosphere_sea_ice_interface.temperature
-            Ts_snowy = snowy.interfaces.atmosphere_sea_ice_interface.temperature
+            Ts_bare  = bare.exchange.fluxes.atmosphere_sea_ice.interface_temperature
+            Ts_snowy = snowy.exchange.fluxes.atmosphere_sea_ice.interface_temperature
 
             @allowscalar begin
                 # Snow insulation → warmer (or equal) surface temperature
@@ -152,10 +144,9 @@ end
                                          dynamics = nothing)
 
             atmosphere = PrescribedAtmosphere(grid, [0.0])
-            radiation = nothing
 
             @test begin
-                coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+                coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
                 time_step!(coupled, 1)
                 true
             end
@@ -172,18 +163,14 @@ end
                                          dynamics = nothing,
                                          snow_thermodynamics = nothing)
 
-            atmosphere = PrescribedAtmosphere(grid, [0.0])
-            radiation = nothing
+            snow       = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
+            atmosphere = PrescribedAtmosphere(grid, [0.0]; precipitation_flux = NumericalEarth.Atmospheres.PrescribedPrecipitationFlux(; snow))
 
-            coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+            coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
-            # The snowfall field should exist in the exchanger
-            exchanger = coupled.interfaces.exchanger
-            @test haskey(exchanger.atmosphere.state, :Jˢⁿ)
-
-            # The net fluxes should include snowfall
-            top_fluxes = coupled.interfaces.net_fluxes.sea_ice.top
-            @test haskey(top_fluxes, :snowfall)
+            # The atmosphere presents its snowfall, and the ice receives it
+            @test haskey(coupled.exchange.values.atmosphere, :snowfall)
+            @test haskey(coupled.boundaries.sea_ice.top, :snowfall)
         end
 
         @testset "Snow insulation effect [$A]" begin
@@ -198,7 +185,7 @@ end
             sea_ice = sea_ice_simulation(grid, ocean;
                                          dynamics = nothing)
 
-            ai_temp = default_ai_temperature(sea_ice)
+            ai_temp = default_ice_temperature(sea_ice.model)
             @test ai_temp.internal_flux isa IceSnowConductiveFlux
             @test ai_temp.internal_flux.ice.conductivity == 2.0
             @test ai_temp.internal_flux.snow.conductivity == 0.31

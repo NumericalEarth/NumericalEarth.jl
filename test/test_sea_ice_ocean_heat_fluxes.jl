@@ -5,10 +5,7 @@ using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         MomentumBasedFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
-                                                              get_friction_velocity,
-                                                              solve_interface_conditions,
-                                                              SeaIceOceanInterface,
-                                                              ComponentInterfaces
+                                                              solve_interface_conditions
 
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using Oceananigans.Fields: ConstantField
@@ -197,7 +194,7 @@ using Oceananigans.Fields: ConstantField
         ice_state = (; S = 5.0, h = hˢⁱ, hc = 0.1, ℵ, T = Tˢⁱ)
 
         bare = ThreeEquationHeatFlux()
-        conducting = ThreeEquationHeatFlux(ConductiveFlux(conductivity=k), ConstantField(Tˢⁱ), αₕ, αₛ, u★)
+        conducting = ThreeEquationHeatFlux(ConductiveFlux(conductivity=k), αₕ, αₛ, u★)
 
         for (flux, kᵢ) in ((bare, 0.0), (conducting, k))
             Q, T★, S★, q★ = compute_interface_heat_flux(flux, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
@@ -248,10 +245,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Salt flux with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
-                                                 sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean);                                                 couplings = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Test melting conditions: warm ocean above freezing
                 # Freezing point at S=35 is about -1.9°C
@@ -261,9 +255,9 @@ end
                 time_step!(coupled_model, 60)
 
                 # Get the computed fluxes
-                Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                Jʷ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.freshwater
-                𝒬ⁱⁿ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.interface_heat
+                Jˢ = coupled_model.exchange.fluxes.sea_ice_ocean.salt
+                Jʷ = coupled_model.exchange.fluxes.sea_ice_ocean.freshwater
+                𝒬ⁱⁿ = coupled_model.exchange.fluxes.sea_ice_ocean.interface_heat
 
                 # Warm ocean should cause melting → Qᵢ > 0 (heat into ice)
                 𝒬ⁱⁿ_cpu = Array(interior(𝒬ⁱⁿ, :, :, 1))
@@ -303,10 +297,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Flux magnitude with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
-                                                 sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean);                                                 couplings = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Set up melting conditions
                 set!(ocean.model, T=2.0, S=35.0)  # Warm ocean
@@ -315,8 +306,8 @@ end
                 time_step!(coupled_model, 60)
 
                 # Get the computed fluxes
-                Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                𝒬ⁱⁿ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.interface_heat
+                Jˢ = coupled_model.exchange.fluxes.sea_ice_ocean.salt
+                𝒬ⁱⁿ = coupled_model.exchange.fluxes.sea_ice_ocean.interface_heat
 
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 𝒬ⁱⁿ_cpu = Array(interior(𝒬ⁱⁿ, :, :, 1))
@@ -440,10 +431,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Frazil with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
-                                                 sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean);                                                 couplings = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Set up conditions where frazil might form:
                 # Cold ocean near freezing with ice present
@@ -454,8 +442,8 @@ end
                 time_step!(coupled_model, 60)
 
                 # Get the computed fluxes
-                Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
+                Jˢ = coupled_model.exchange.fluxes.sea_ice_ocean.salt
+                𝒬ᶠʳᶻ = NumericalEarth.Oceans.frazil(ocean).heat
 
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 𝒬ᶠʳᶻ_cpu = Array(interior(𝒬ᶠʳᶻ, :, :, 1))
@@ -490,19 +478,16 @@ end
 
         # Test with ThreeEquationHeatFlux (default)
         @test begin
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
-            flux_form = coupled_model.interfaces.sea_ice_ocean_interface.flux_formulation
+            coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
+            flux_form = coupled_model.couplings.sea_ice_ocean.formulation.heat_flux
             flux_form isa ThreeEquationHeatFlux
         end
 
-        # Test with IceBathHeatFlux via ComponentInterfaces
+        # Test with IceBathHeatFlux as a partial override
         @test begin
             flux = IceBathHeatFlux()
-            interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                              radiation,
-                                              sea_ice_ocean_heat_flux = flux)
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
-            flux_form = coupled_model.interfaces.sea_ice_ocean_interface.flux_formulation
+            coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean);                                             couplings = (; sea_ice_ocean = (; heat_flux = flux)))
+            flux_form = coupled_model.couplings.sea_ice_ocean.formulation.heat_flux
             flux_form isa IceBathHeatFlux
         end
 
@@ -510,10 +495,7 @@ end
                                         ThreeEquationHeatFlux()]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
-                                                 sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean);                                                 couplings = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
                 @test begin
                     time_step!(coupled_model, 60)
                     true

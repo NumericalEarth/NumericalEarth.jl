@@ -31,8 +31,8 @@ using Oceananigans.Simulations: Simulation
 using Oceananigans.Units: Time
 using Oceananigans.Utils: SIGNATURES
 
-using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips,
+                           surface_state, boundaries, apply_boundaries!
 
 include("nested_model.jl")
 include("nested_component.jl")

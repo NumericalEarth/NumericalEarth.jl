@@ -2,7 +2,6 @@ module Radiations
 
 export PrescribedRadiation,
        SurfaceRadiationProperties,
-       InterfaceRadiationFlux,
        LatitudeDependentAlbedo,
        TabulatedAlbedo,
        SeaIceAlbedo,
@@ -22,42 +21,25 @@ using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture, CPU
-using Oceananigans.Fields: Center, Field, ZeroField, FractionalIndices
+using Oceananigans.Fields: Center, Field
 using Oceananigans.Grids: grid_name, ηnode, _node, topology, Flat, on_architecture
-using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices,
-                                  update_field_time_series!, extract_field_time_series
+using Oceananigans.OutputReaders: FieldTimeSeries, TimeSeriesInterpolation, update_field_time_series!, extract_field_time_series
 using Oceananigans.Simulations: Simulation
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: launch!, prettysummary, interpolator, SIGNATURES, TYPEDSIGNATURES
 
 using ..DataWrangling: DataWrangling, stateindex
-using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, sea_ice_concentration, set_prescribed_field!
-using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters,
-                                                 _compute_fractional_indices!,
-                                                 ComponentExchanger,
-                                                 kernel_radiation_properties,
-                                                 air_sea_interface_radiation_state,
-                                                 air_sea_ice_interface_radiation_state,
-                                                 air_land_interface_radiation_state,
-                                                 land_surface_energy_flux,
-                                                 land_surface_shortwave_up,
-                                                 land_surface_longwave_up,
-                                                 AirLandRadiationState
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, DegreesCelsius,
+                           convert_from_kelvin, WaterSurface, IceSurface, LandSurface
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, state2dindex
 
 include("surface_radiation_properties.jl")
-include("interface_radiation_flux.jl")
-include("radiation_kernels.jl")
 include("latitude_dependent_albedo.jl")
 include("tabulated_albedo.jl")
 include("sea_ice_albedo.jl")
 include("prescribed_radiation.jl")
 include("dataset_radiations.jl")
-include("prescribed_radiation_regridder.jl")
-include("interpolate_radiation_state.jl")
-include("air_sea_interface_radiation_state.jl")
-include("apply_air_sea_radiative_fluxes.jl")
-include("apply_air_sea_ice_radiative_fluxes.jl")
-include("apply_air_land_radiative_fluxes.jl")
+include("prescribed_radiation_component.jl")
 
 end # module Radiations

@@ -143,9 +143,8 @@ end
                                               subgrid_velocities)
             land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
             set!(land; T = neutral_skin)
-            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
-            update_state!(model)
-            f = model.interfaces.atmosphere_land_interface.fluxes
+            model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
+            f = land_outputs(model)
             return (u★ = @allowscalar(f.friction_velocity[1, 1, 1]),
                     Q  = @allowscalar(f.sensible_heat[1, 1, 1]))
         end

@@ -13,10 +13,10 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 function skin_column(arch, temperature; air_temperature = 290.0, efficiency = 1.0)
     humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency)
     model = coupled_land_model(arch; air_temperature, land_temperature=300.0, air_specific_humidity=0.006, wind=5.0,
-                               water=90.0, radiation=nothing, atmosphere_land_interface_state=(; temperature, specific_humidity=humidity))
-    interface = model.interfaces.atmosphere_land_interface
-    T = scalar(interface.temperature)
-    return T, scalar(interface.fluxes.sensible_heat) + scalar(interface.fluxes.latent_heat), 1.5 / 0.05 * (300 - T)
+                               water=90.0, radiation=nothing, interface_state=(; temperature, specific_humidity=humidity))
+    outputs = land_outputs(model)
+    T = scalar(outputs.interface_temperature)
+    return T, scalar(outputs.sensible_heat) + scalar(outputs.latent_heat), 1.5 / 0.05 * (300 - T)
 end
 
 @testset "EnergyBalanceTemperature" begin
@@ -39,7 +39,7 @@ end
         Ψₐ = (T=FT(290), p=FT(1e5), q=FT(6e-3), z=FT(10))
         Ψˡᵃ = (T=FT(300), 𝒮=FT(0.6), surface_storage=nothing)
         Ψᵣ = (σ=FT(0), α=FT(0), ϵ=FT(0), ℐꜜˢʷ=FT(0), ℐꜜˡʷ=FT(0))
-        ℙⁱⁿ = (; state = (; specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency=FT(1))))
+        ℙⁱⁿ = (; interface_state = (; specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency=FT(1))))
         ℙₐ = (thermodynamics_parameters=AtmosphereThermodynamicsParameters(FT), gravitational_acceleration=FT(9.81))
         skin = SoilSkinTemperature(FT(1.5), FT(0.05))
         @test @inferred(compute_interface_temperature(skin, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, (;))) isa FT

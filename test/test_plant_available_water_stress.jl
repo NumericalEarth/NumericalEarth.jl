@@ -2,10 +2,13 @@ include("runtests_setup.jl")
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     PlantAvailableWaterStress, CriticalSaturation, CanopyConductanceHumidity,
-    evaporation_efficiency, land_state_accessors, ComponentExchanger
+    evaporation_efficiency, land_state_accessors
 
 using NumericalEarth: VanGenuchtenRetention
 using NumericalEarth.Lands: van_genuchten_saturation, effective_saturation
+
+# What a land derives for a formulation's humidity, by name.
+derived(land, humidity) = map(accessor -> accessor(land), land_state_accessors(humidity))
 
 land_state(𝒮, curve, stress) = (𝒮 = 𝒮,
     field_capacity_saturation = effective_saturation(1, 1, 1, nothing, curve, stress.field_capacity_head),
@@ -75,8 +78,7 @@ end
     hydrology = VariablySaturatedHydrology(FT; slab_depth = 1, porosity = 0.4, storage_height = 0.1,
         retention_curve = VanGenuchtenRetention(FT; inverse_air_entry_head, pore_size_uniformity),
         hydraulic_conductivity = VanGenuchtenConductivity(FT; matching_point_conductivity = 1e-6, pore_size_uniformity))
-    published = ComponentExchanger(SlabLand(columns_grid; hydrology), columns_grid;
-                                   state_accessors = land_state_accessors(stress)).state
+    published = derived(SlabLand(columns_grid; hydrology), stress)
     for (j, curve) in enumerate((loam, clay)), 𝒮 in (FT(0.35), FT(0.6))
         state = (; 𝒮, field_capacity_saturation = published.field_capacity_saturation[1, j, 1],
                       wilting_point_saturation  = published.wilting_point_saturation[1, j, 1])
@@ -90,9 +92,7 @@ end
     canopy = CanopyInterface(FT; soil_humidity = BulkHumidity(),
                                  canopy_humidity = CanopyConductanceHumidity(FT; leaf_area_index = 2, moisture_stress = stress))
     point_grid = RectilinearGrid(FT; size = (), topology = (Flat, Flat, Flat))
-    exchanger(hydrology) = ComponentExchanger(SlabLand(point_grid; hydrology), point_grid;
-                                              state_accessors = land_state_accessors(canopy))
-    @test_throws ArgumentError exchanger(BucketHydrology())
-    exchanger(VariablySaturatedHydrology(FT; slab_depth = 0.1, porosity = 0.4, storage_height = 1000, retention_curve = loam,
-              hydraulic_conductivity = VanGenuchtenConductivity(FT; matching_point_conductivity = 1e-6, pore_size_uniformity = 1.56)))
+    @test_throws ArgumentError derived(SlabLand(point_grid; hydrology = BucketHydrology()), canopy)
+    derived(SlabLand(point_grid; hydrology = VariablySaturatedHydrology(FT; slab_depth = 0.1, porosity = 0.4, storage_height = 1000, retention_curve = loam,
+              hydraulic_conductivity = VanGenuchtenConductivity(FT; matching_point_conductivity = 1e-6, pore_size_uniformity = 1.56))), canopy)
 end

@@ -59,14 +59,14 @@ using NumericalEarth.Oceans: PrescribedOcean, SlabOcean
         # so a mismatched component cannot survive construction and time stepping proceeds.
         set!(ocean.model, T=20, S=35)
         atmos = PrescribedAtmosphere(grid; clock = Clock{Float32}(time=0))
-        model = OceanOnlyModel(ocean; atmosphere=atmos)
+        model = EarthSystemModel((; atmosphere = atmos, ocean))
 
         @test typeof(model.clock.time) === Float64
-        @test typeof(model.atmosphere.clock.time) === Float64
-        @test typeof(model.ocean.model.clock.time) === Float64
+        @test typeof(model.components.atmosphere.clock.time) === Float64
+        @test typeof(model.components.ocean.model.clock.time) === Float64
 
         time_step!(model, 60)
         @test model.clock.iteration == 1
-        @test typeof(model.atmosphere.clock.time) === Float64
+        @test typeof(model.components.atmosphere.clock.time) === Float64
     end
 end
