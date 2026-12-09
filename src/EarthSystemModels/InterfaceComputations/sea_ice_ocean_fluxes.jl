@@ -61,7 +61,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     # Mass the ice/snow exchanged with the ocean during the previous sea-ice step
     mass_fluxes = sea_ice.model.mass_fluxes.thermodynamics
 
-    τₛ = isnothing(dynamics) ? nothing : dynamics.external_momentum_stresses.bottom
+    τₛ = sea_ice_bottom_stress(dynamics)
 
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
@@ -150,6 +150,9 @@ Adapt.adapt_structure(to, column::SeaIceColumn) =
                  Adapt.adapt(to, column.ice_ocean_mass_flux),
                  Adapt.adapt(to, column.snow_ocean_mass_flux),
                  Adapt.adapt(to, column.U²))
+
+sea_ice_bottom_stress(::Nothing) = nothing
+sea_ice_bottom_stress(dynamics) = dynamics.external_momentum_stresses.bottom
 
 # The ocean velocities the sea-ice drag sees
 drag_reference_velocities(τ, ocean) = ocean_surface_velocities(ocean)
