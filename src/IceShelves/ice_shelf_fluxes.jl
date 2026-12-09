@@ -27,7 +27,6 @@ compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, ocean::Simulation) 
 
 function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
     grid = model.grid
-    FT = eltype(grid)
 
     Tᵒᶜ = model.tracers.T
     Sᵒᶜ = model.tracers.S
@@ -37,8 +36,7 @@ function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
 
     compute_ice_ocean_fluxes!(column, interface.fluxes, interface.temperature, interface.salinity, grid,
                               interface.flux_formulation, ice_shelf_liquidus(interface, model),
-                              Tᵒᶜ, Sᵒᶜ, interface.properties, interface.properties.latent_heat,
-                              convert(FT, model.clock.last_Δt))
+                              Tᵒᶜ, Sᵒᶜ, interface.properties, interface.properties.latent_heat)
 
     fill_halo_regions!(interface.fluxes.freshwater)
 
@@ -93,10 +91,10 @@ Adapt.adapt_structure(to, column::IceShelfColumn) =
     return zᵈ, ocean_state, ice_state, u★
 end
 
-@inline function meltwater_fluxes(::IceShelfColumn, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)
+@inline function meltwater_fluxes(::IceShelfColumn, i, j, q, Tᵦ, Sˢⁱ, properties)
     Jʷ = q / properties.reference_density
     Jˢ = - Jʷ * Sˢⁱ
-    return 𝒬, Jʷ, Jˢ, Tᵦ * Jʷ
+    return Jʷ, Jˢ, Tᵦ * Jʷ
 end
 
 @inline function store_interface_state!(column::IceShelfColumn, flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ, u★)
