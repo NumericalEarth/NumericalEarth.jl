@@ -2,7 +2,6 @@
 Breeze = "660aa2fb-d4c8-4359-a52c-9c057bc511da"
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 ClimaSeaIce = "6ba0ff68-24e6-4315-936c-2e99227c95a4"
-Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 Oceananigans = "9e8cae18-63c1-5223-a75c-80ca9d6e9a09"
 NumericalEarth = "904d977b-046a-4731-8b86-9235c0d1ef02"
 Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
@@ -15,7 +14,6 @@ NumericalEarth = {path = "../.."}
 [compat]
 Breeze = "0.15.4"
 CUDA = "5.9.5, 6"
-Enzyme = "0.13"
 Oceananigans = "0.118, 0.119"
 Reactant = "0.2.310"
 Statistics = "<0.0.1, 1"
