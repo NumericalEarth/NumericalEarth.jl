@@ -21,7 +21,7 @@ ERA5MonthlyPressureLevels(pressure_levels, z = nothing) =
     ERA5MonthlyPressureLevels{typeof(z)}(sort(pressure_levels, rev=true), z)
 
 """
-    ERA5HourlyPressureLevels(; pressure_levels = ERA5_all_pressure_levels, z = nothing)
+$(SIGNATURES)
 
 Hourly ERA5 pressure-levels dataset metadata. By default (`z = nothing`) the
 native grid's vertical coordinate is a 3-D
@@ -248,8 +248,7 @@ end
 #####
 
 """
-    per_column_geopotential_discretization(metadata::ERA5PressureMetadata;
-                                           clock = Clock{eltype(metadata)}(time = 0))
+$(SIGNATURES)
 
 Build a [`PressureLevelVerticalDiscretization`](@ref) whose per-column heights
 follow the ERA5 geopotential in time. The geopotential Φ(λ,φ,p,t) is loaded over
@@ -258,7 +257,7 @@ the whole date window of `metadata` (all snapshots in memory) and wrapped in a
 into a `Field` refreshed at each `update_state!(::PrescribedAtmosphere)`; `znode`
 reads that snapshot and divides by `g`. The single-level surface geopotential
 (orography × g, static in time) is downloaded from the matching `ERA5*SingleLevel`
-dataset and exposed through [`surface_elevation`](@ref).
+dataset and exposed through [`surface_elevation`](@ref DataWrangling.surface_elevation).
 
 A static-z copy of the pressure-level dataset backs the Φ `FieldTimeSeries`, to
 break the recursive `Field(ϕ) → native_grid → z_interfaces` chain. The static z
@@ -366,7 +365,7 @@ end
     FieldTimeSeries(metadata::ERA5PressureMetadata, grid::PressureLevelGrid; kw...)
 
 Load an ERA5 pressure-level variable **raw** onto an existing native
-[`PressureLevelGrid`](@ref) (e.g. a parent [`ERA5PrescribedAtmosphere`](@ref)'s
+[`PressureLevelGrid`](@ref) (e.g. a parent [`ERA5PrescribedAtmosphere`](@ref NumericalEarth.Atmospheres.ERA5PrescribedAtmosphere)'s
 `grid`), placing each pressure level straight into its `k`-slot — the same
 per-level load the atmosphere applies to its own fields. This lets an extra ERA5
 field share the parent's grid so it composes in `AbstractOperation`s with the
@@ -384,7 +383,7 @@ Oceananigans.OutputReaders.FieldTimeSeries(metadata::ERA5PressureMetadata, grid:
 #####
 
 """
-    pressure_field(metadata::ERA5PressureMetadatum, arch=CPU(); halo=(3,3,3))
+$(SIGNATURES)
 
 Return a `Field{Nothing, Nothing, Center}` on the native grid of `metadata`
 holding the pressure value (Pa) at each vertical level. Levels are ordered
@@ -400,3 +399,12 @@ function pressure_field(metadata::ERA5PressureMetadatum, arch=CPU(); halo=(3,3,3
     return field
 end
 
+# Pressure on a `PressureLevelGrid` is the level coordinate (Pa), constant in space and time
+function pressure_level_field(grid, dataset, architecture)
+    FT = eltype(grid)
+    pressure = CenterField(grid)
+    pˡᵉᵛᵉˡ = reshape(FT.(dataset.pressure_levels), 1, 1, :)
+    set!(pressure, zeros(FT, size(pressure)) .+ pˡᵉᵛᵉˡ)   # one host-to-device copy, on every architecture
+    fill_halo_regions!(pressure)
+    return pressure
+end

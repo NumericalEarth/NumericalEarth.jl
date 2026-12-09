@@ -30,7 +30,7 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!
+using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
@@ -40,7 +40,11 @@ using ..EarthSystemModels: EarthSystemModels,
                            DegreesKelvin,
                            default_stop_time,
                            heat_capacity
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger, state2dindex, interface_kernel_parameters,
+
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, 
+                                                 ComponentExchanger, 
+                                                 state2dindex, 
+                                                 interface_kernel_parameters,
                                                  vector_component_boundary_conditions
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
@@ -51,8 +55,7 @@ struct Default{V}
 end
 
 """
-    default_or_override(default::Default, alternative_default=default.value) = alternative_default
-    default_or_override(override, alternative_default) = override
+$(SIGNATURES)
 
 Either return `default.value`, an `alternative_default`, or an `override`.
 

@@ -51,7 +51,7 @@ grid = ORCAGrid(arch; dataset = ORCAOne(), Nz = 100, z, halo = (8, 8, 8), major_
 # Finally, a biharmonic viscosity ``ν = A_z^2 / λ`` damps grid-scale motions on a timescale ``λ`` = 50 days
 # independently of the cell area ``A_z``.
 
-using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity
+using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity, ScalarBiharmonicDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEMixingLength
 using Oceananigans.Operators: Az
 
@@ -82,11 +82,14 @@ land = JRA55PrescribedLand(grid; spread_radius = nothing, maximum_spread_cells =
 # ### Ocean simulation
 #
 # The penetrating shortwave radiation is absorbed in two bands, whose attenuation follows the SeaWiFS
-# monthly chlorophyll climatology, cycled every year, as in [manizza2005bio](@citet). The surface salinity is restored to the World Ocean
+# monthly chlorophyll climatology, cycled every 365 days, as in [manizza2005bio](@citet). (The twelve 2000 months span 366 days,
+# because 2000 is a leap year; left to itself the cycle would repeat every 366 days and slip a day behind the calendar each year.)
+# The surface salinity is restored to the World Ocean
 # Atlas monthly climatology with a piston velocity of 0.254 m day⁻¹, which over the 1.5 m top cell
 # corresponds to a restoring rate of 0.254 / 1.5 day⁻¹. The restoring is applied as a surface salt flux
 # whose global mean is removed, so that it neither adds nor removes salt.
 
+using Oceananigans.OutputReaders: Cyclical
 using NumericalEarth.DataWrangling: SeaWiFSMonthly,
                                     SurfaceFluxRestoring,
                                     ConservativeSurfaceFluxRestoring,
@@ -94,7 +97,7 @@ using NumericalEarth.DataWrangling: SeaWiFSMonthly,
 
 chlorophyll_dates    = (DateTime(2000, 1, 1), DateTime(2000, 12, 1))
 chlorophyll_metadata = Metadata(:chlorophyll; dataset = SeaWiFSMonthly(), dates = chlorophyll_dates)
-chlorophyll          = FieldTimeSeries(chlorophyll_metadata, grid)
+chlorophyll          = FieldTimeSeries(chlorophyll_metadata, grid; time_indexing = Cyclical(365days))
 radiative_forcing    = TwoColorRadiation(grid; chlorophyll)
 
 piston_velocity    = 0.254 / days # m s⁻¹
@@ -215,10 +218,17 @@ coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation,
                                  atmosphere_sea_ice_interface_specific_humidity)
 
 simulation = Simulation(coupled_model; Δt=90minutes, stop_time=90days)
+Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 
 # The salinity restoring flux, and with it its global mean, is recomputed from the ocean state every time step.
 
 add_callback!(simulation, ConservativeSurfaceFluxRestoringCallback(salinity_flux, ocean.model))
+
+# The prescribed precipitation and runoff do not balance the evaporation, so, as in most OMIP-2 models
+# [tsujino2020evaluation](@citep), we remove the net freshwater imbalance at every time step and hold the
+# total water of the ocean, sea ice, and snow at its initial value.
+
+add_callback!(simulation, TotalWaterNormalization(coupled_model), IterationInterval(1))
 
 # ### A progress messenger
 #
@@ -259,6 +269,13 @@ add_callback!(simulation, progress, TimeInterval(5days))
 # fields using the `indices` keyword argument. We save all the velocity and tracer components.
 # Note, that besides temperature and salinity, the CATKE vertical mixing parameterization
 # also uses a prognostic turbulent kinetic energy, ``e``, to diagnose the vertical mixing length.
+#
+# By default, the writers save the ocean model's Coriolis, buoyancy, and closure to every file.
+# JLD2 cannot store the user-defined `biharmonic_viscosity` function, so we save the closure
+# ourselves, without the biharmonic viscosity, through the writer's `init` function.
+
+save_closure_without_biharmonic(file, model) =
+    file["serialized/closure"] = filter(c -> !(c isa ScalarBiharmonicDiffusivity), model.closure)
 
 ocean_outputs = merge(ocean.model.tracers, ocean.model.velocities)
 free_surface = ocean.model.free_surface.displacement
@@ -271,11 +288,15 @@ ocean.output_writers[:surface] = JLD2Writer(ocean.model, ocean_outputs;
                                             schedule = TimeInterval(1days),
                                             filename = "ocean_one_degree_surface_fields",
                                             indices = (:, :, grid.Nz),
+                                            including = [:coriolis, :buoyancy],
+                                            init = save_closure_without_biharmonic,
                                             overwrite_files = true)
 
 ocean.output_writers[:free_surface] = JLD2Writer(ocean.model, (; η = free_surface);
                                                  schedule = TimeInterval(1days),
                                                  filename = "ocean_one_degree_free_surface",
+                                                 including = [:coriolis, :buoyancy],
+                                                 init = save_closure_without_biharmonic,
                                                  overwrite_files = true)
 
 sea_ice.output_writers[:surface] = JLD2Writer(sea_ice.model, sea_ice_outputs;

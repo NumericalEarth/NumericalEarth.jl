@@ -144,15 +144,23 @@ materialize_earth_system_surface_properties(radiation, interfaces) = radiation
 """
 $(TYPEDSIGNATURES)
 
-Return the coupled model's default clock. A `Simulation` atmosphere's clock type is fixed
-by its grid and cannot be coerced, so the coupled clock adopts it (e.g. a `Float32`
-atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to `Float64`:
-prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
+Return the coupled model's default clock, starting at the time of the first `Simulation` among `atmosphere`
+and `components` (or at zero when there is none), since a `Simulation`'s state is at its clock's time.
+A `Simulation` atmosphere's clock type is fixed by its grid and cannot be coerced, so the coupled clock
+adopts it (e.g. a `Float32` atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to
+`Float64`: prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
 authoritative model clock rather than the other way around. On `ReactantState` the coupled clock of a
 `Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
 """
-default_earth_system_clock(atmosphere::Simulation) = zero(component_model(atmosphere).clock)
-default_earth_system_clock(atmosphere) = Clock{Float64}(time = 0)
+function default_earth_system_clock(atmosphere, components...)
+    clock = atmosphere isa Simulation ? zero(atmosphere.model.clock) : Clock{Float64}(time = 0)
+    simulations = filter(component -> component isa Simulation, (atmosphere, components...))
+    isempty(simulations) && return clock
+    time = first(simulations).model.clock.time
+    # assign only on a difference, so a device clock's time is not aliased to the simulation's
+    time == clock.time || (clock.time = time)
+    return clock
+end
 
 # A clock at time zero with the time type of `clock`; NumericalEarthReactantExt extends it for device clocks
 Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)
@@ -168,13 +176,7 @@ grid-allocated diagnostic fields (e.g. `FreezingLimitedOceanTemperature`) overlo
 materialize_sea_ice!(sea_ice, ocean) = sea_ice
 
 """
-    EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
-                     clock = default_earth_system_clock(atmosphere),
-                     ocean_reference_density = reference_density(ocean),
-                     ocean_heat_capacity = heat_capacity(ocean),
-                     sea_ice_reference_density = reference_density(sea_ice),
-                     sea_ice_heat_capacity = heat_capacity(sea_ice),
-                     interfaces = nothing)
+$(SIGNATURES)
 
 Construct a coupled earth system model. Components are passed in struct order
 (top to bottom): radiation, atmosphere, land, sea_ice, ocean. Pass `nothing`
@@ -203,7 +205,7 @@ Keyword Arguments
 ==================
 
 - `clock`: Keeps track of time. Defaults to a clock whose time type matches the
-  atmosphere's (`Float64` without an atmosphere).
+  atmosphere's (`Float64` without an atmosphere), starting at the time of the first `Simulation` component.
 - `ocean_reference_density`: Reference density for the ocean. Defaults to value from ocean model.
 - `ocean_heat_capacity`: Heat capacity for the ocean. Defaults to value from ocean model.
 - `sea_ice_reference_density`: Reference density for sea ice. Defaults to value from sea ice model.
@@ -212,7 +214,7 @@ Keyword Arguments
   To customize the sea ice-ocean heat flux formulation, create interfaces manually using `ComponentInterfaces`.
 """
 function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
-                          clock = default_earth_system_clock(atmosphere),
+                          clock = default_earth_system_clock(atmosphere, ocean, sea_ice, land),
                           ocean_reference_density = reference_density(ocean),
                           ocean_heat_capacity = heat_capacity(ocean),
                           sea_ice_reference_density = reference_density(sea_ice),
@@ -300,12 +302,7 @@ function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
 end
 
 """
-    EarthSystemModel(; radiation = nothing,
-                       atmosphere = nothing,
-                       land = nothing,
-                       sea_ice = nothing,
-                       ocean = nothing,
-                       kw...)
+$(SIGNATURES)
 
 Keyword-only constructor for `EarthSystemModel`. Equivalent to the positional
 form, but lets you pass only the components you actually have:
@@ -363,7 +360,7 @@ function invalid_component(constructor, position, expected, received)
 end
 
 """
-    OceanOnlyModel(ocean; atmosphere=nothing, radiation=nothing, land=nothing, kw...)
+$(SIGNATURES)
 
 Construct an ocean-only model without a sea ice component.
 This is a convenience constructor for [`EarthSystemModel`](@ref) that sets `sea_ice`
@@ -404,7 +401,7 @@ function OceanOnlyModel(ocean; atmosphere=nothing, land=nothing, radiation=nothi
 end
 
 """
-    OceanSeaIceModel(ocean, sea_ice; atmosphere=nothing, radiation=nothing, land=nothing, kw...)
+$(SIGNATURES)
 
 Construct a coupled ocean--sea ice model.
 
@@ -465,7 +462,7 @@ function AtmosphereOceanModel(atmosphere, ocean; land=nothing, radiation=nothing
 end
 
 """
-    AtmosphereLandModel(atmosphere, land; radiation=nothing, kw...)
+$(SIGNATURES)
 
 Construct a coupled atmosphere--land model.
 Convenience constructor for [`EarthSystemModel`](@ref) with an atmosphere and
