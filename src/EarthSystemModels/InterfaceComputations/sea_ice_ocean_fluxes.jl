@@ -72,7 +72,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     column = SeaIceColumn(hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, mass_fluxes.ice, mass_fluxes.snow)
     compute_ice_ocean_fluxes!(column, fluxes, Tⁱⁿ, Sⁱⁿ, grid, flux_formulation, liquidus,
-                              Tᵒᶜ, Sᵒᶜ, ocean_properties, L, Δt)
+                              Tᵒᶜ, Sᵒᶜ, ocean_properties, L)
 
     return nothing
 end
@@ -211,7 +211,7 @@ end
 
 # The ocean gains the ice and snow mass the sea-ice model lost (top, bottom and flooding). The ice share carries salt; snow
 # does not. Only the bottom melt `q`, driven by the ocean, enters at the interface temperature; the rest enters at 0 °C.
-@inline function meltwater_fluxes(column::SeaIceColumn, i, j, 𝒬, q, Tᵦ, Sˢⁱ, properties, ℰ, Δt)
+@inline function meltwater_fluxes(column::SeaIceColumn, i, j, q, Tᵦ, Sˢⁱ, properties)
     ρᵒᶜ = properties.reference_density
     @inbounds begin
         Eᵢ = column.ice_ocean_mass_flux[i, j, 1]
@@ -220,7 +220,7 @@ end
     Jʷ = - (Eᵢ + Eₛ) / ρᵒᶜ
     Jˢ = Eᵢ * Sˢⁱ / ρᵒᶜ
     Jᴴ = Tᵦ * q / ρᵒᶜ
-    return 𝒬, Jʷ, Jˢ, Jᴴ
+    return Jʷ, Jˢ, Jᴴ
 end
 
 @inline store_interface_state!(::SeaIceColumn, flux_formulation, T★, S★, i, j, Tᵦ, Sᵦ, u★) =
