@@ -4,7 +4,10 @@ using Oceananigans
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     SoilSkinTemperature, BulkTemperature, FractionalHumidity, CanopyInterface, SoilConductiveFlux,
     SimilarityTheoryFluxes, MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
-    ConvectiveGustiness, CanopyConductanceHumidity
+    ConvectiveGustiness, CanopyConductanceHumidity,
+    compute_interface_temperature,
+    AirLandInterfaceState, InterfaceFluxScales, InterfaceVelocities
+using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
 # Skin temperature, turbulent flux sum, and conductive flux Λᵍʳⁿᵈ(Tˡᵃ − Tᵍʳⁿᵈ) over a 300 K slab with Λᵍʳⁿᵈ = 1.5 / 0.05.
@@ -14,7 +17,7 @@ function skin_column(arch, temperature, FT = Float64; air_temperature = 290.0, e
     model = coupled_land_model(arch, FT; air_temperature, land_temperature=300.0, air_specific_humidity=0.006, wind=5.0,
                                water=90.0, radiation=nothing, atmosphere_land_interface_state=(; temperature, specific_humidity=humidity))
     interface = model.interfaces.atmosphere_land_interface
-    T = scalar(interface.temperature)
+    T = scalar(interface.state.temperature)
     return T, scalar(interface.fluxes.sensible_heat) + scalar(interface.fluxes.latent_heat), 1.5 / 0.05 * (300 - T)
 end
 
@@ -36,20 +39,31 @@ end
         T, F, G = skin_column(CPU(), SoilSkinTemperature(FT(1.5), FT(0.05)), FT)
         @test T isa FT
         @test F ≈ G rtol=1e-3
+
+        # The Newton step a massless skin takes inside the fixed point.
+        Ψⁱⁿ = AirLandInterfaceState(InterfaceFluxScales(FT(0.3), FT(0.1), FT(-2e-4)), InterfaceVelocities(FT(0), FT(0)),
+                                   FT(300), FT(8e-3))
+        Ψₐ = (T=FT(290), p=FT(1e5), q=FT(6e-3), z=FT(10))
+        Ψˡᵃ = (T=FT(300), 𝒮=FT(0.6))
+        Ψᵣ = (σ=FT(0), α=FT(0), ϵ=FT(0), ℐꜜˢʷ=FT(0), ℐꜜˡʷ=FT(0))
+        ℙⁱⁿ = (; state = (; specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency=FT(1))))
+        ℙₐ = (thermodynamics_parameters=AtmosphereThermodynamicsParameters(FT), gravitational_acceleration=FT(9.81))
+        skin = SoilSkinTemperature(FT(1.5), FT(0.05))
+        @test @inferred(compute_interface_temperature(skin, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, (;))) isa FT
     end
 end
 
 # Skin temperature, friction velocity, and sensible and latent heat fluxes of a land column.
 function column_fluxes(arch, temperature; ℓ = 0.1, ℓˢ = ℓ / 10, efficiency = 0.5,
                        humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency),
-                       subgrid_velocities = ConvectiveGustiness{Float64}(), solver_stop_criteria = nothing, kw...)
+                       subgrid_velocities = ConvectiveGustiness{Float64}(), solver = NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(Float64), kw...)
     fluxes = SimilarityTheoryFluxes(Float64; stability_functions = atmosphere_land_stability_functions(Float64),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
-                                    water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver_stop_criteria)
+                                    water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver)
     model = coupled_land_model(arch; atmosphere_land_fluxes = fluxes,
                                atmosphere_land_interface_state = (; temperature, specific_humidity = humidity), kw...)
     interface = model.interfaces.atmosphere_land_interface
-    return scalar(interface.temperature), scalar(interface.fluxes.friction_velocity),
+    return scalar(interface.state.temperature), scalar(interface.fluxes.friction_velocity),
            scalar(interface.fluxes.sensible_heat), scalar(interface.fluxes.latent_heat)
 end
 
@@ -101,7 +115,7 @@ end
 @testset "Massless skin with FixedIterations" begin
     for arch in test_architectures, wind in (1.0, 3.0)
         T, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind)
-        Tⁿ, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind, solver_stop_criteria = FixedIterations(8))
+        Tⁿ, _ = column_fluxes(arch, SoilSkinTemperature(0.625, 0.05); wind, solver = NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(FixedIterations(8)))
         @test Tⁿ ≈ T atol=0.5
     end
 end
@@ -126,7 +140,7 @@ end
         model = tiled_land_model(arch; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = rough), column...)
         skin = model.interfaces.atmosphere_land_interface.bare
         radiation = model.interfaces.exchanger.radiation.state
-        T = scalar(skin.temperature)
+        T = scalar(skin.state.temperature)
 
         σ = model.radiation.stefan_boltzmann_constant
         α = model.radiation.surface_properties.land.albedo

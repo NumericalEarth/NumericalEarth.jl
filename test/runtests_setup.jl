@@ -72,17 +72,18 @@ function coupled_land_components(arch, FT = Float64;
                                                               z = (-1, 0), topology = (Flat, Flat, Bounded)),
                                  air_temperature = 300.0, air_specific_humidity = 0.008, wind = 3.0, pressure = 101325.0,
                                  rain = nothing, hydrology = BucketHydrology(FT; maximum_water_storage = 150.0),
-                                 land_temperature = 298.0, water = 45.0, surface_storage = nothing,
+                                 land_temperature = 298.0, water = 45.0,
                                  shortwave = 600.0, longwave = 350.0, α = 0.2, ϵ = 0.95,
+                                 surface_layer_height = 10, boundary_layer_height = 512,
                                  radiation = PrescribedRadiation(grid; ocean_surface = nothing, sea_ice_surface = nothing,
                                                                  land_surface = SurfaceRadiationProperties(α, ϵ)))
-    atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+    atmosphere = PrescribedAtmosphere(grid; surface_layer_height, boundary_layer_height)
     fill!(parent(atmosphere.temperature), air_temperature)
     fill!(parent(atmosphere.specific_humidity), air_specific_humidity)
     fill!(parent(atmosphere.velocities.u), wind)
     fill!(parent(atmosphere.pressure), pressure)
     isnothing(rain) || (fill!(parent(atmosphere.precipitation_flux.rain), rain); update_state!(atmosphere))
-    land = SlabLand(grid; hydrology, energy = SlabEnergy(FT), surface_storage)
+    land = SlabLand(grid; hydrology, energy = SlabEnergy(FT))
     set!(land; T = land_temperature)
     isnothing(water) || fill!(parent(land.water_storage), water)
 
@@ -95,8 +96,8 @@ function coupled_land_components(arch, FT = Float64;
 end
 
 const coupled_land_component_keys = (:grid, :air_temperature, :air_specific_humidity, :wind, :pressure, :rain,
-                                     :hydrology, :land_temperature, :water, :surface_storage, :shortwave, :longwave,
-                                     :α, :ϵ, :radiation)
+                                     :hydrology, :land_temperature, :water, :shortwave, :longwave,
+                                     :α, :ϵ, :surface_layer_height, :boundary_layer_height, :radiation)
 
 # Component keywords go to `coupled_land_components`, the rest to `AtmosphereLandModel`.
 function coupled_land_model(arch, FT = Float64; time = nothing, kw...)

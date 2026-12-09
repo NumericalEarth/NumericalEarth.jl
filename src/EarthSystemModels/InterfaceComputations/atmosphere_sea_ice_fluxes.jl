@@ -28,8 +28,8 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
     atmosphere_data = atmosphere_sea_ice_data(coupled_model)
 
     interface_fluxes = coupled_model.interfaces.atmosphere_sea_ice_interface.fluxes
-    interface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.temperature
-    interface_specific_humidity = coupled_model.interfaces.atmosphere_sea_ice_interface.specific_humidity
+    interface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.state.temperature
+    interface_specific_humidity = coupled_model.interfaces.atmosphere_sea_ice_interface.state.specific_humidity
     interface_formulation = coupled_model.interfaces.atmosphere_sea_ice_interface.formulation
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
     ocean_properties = coupled_model.interfaces.ocean_properties
@@ -116,8 +116,8 @@ end
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
     ice_free = ℵˢⁱ == 0
 
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
-    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
+    needs_to_converge = converges_to_tolerance(stop_criteria)
 
     if (needs_to_converge && not_water) || ice_free
         Tᶠ = convert_to_kelvin(sea_ice_properties.temperature_units, melting_temperature(sea_ice_properties.liquidus, Sᵒᶜ))

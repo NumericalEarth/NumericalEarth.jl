@@ -74,7 +74,7 @@ Pass as `transfer_coefficients` to `CoefficientBasedFluxes`:
 
     ly = LargeYeagerTransferCoefficients()
     fluxes = CoefficientBasedFluxes(transfer_coefficients = ly,
-                                    solver_stop_criteria = FixedIterations(5))
+                                    solver = FixedPointSolver(FixedIterations(5)))
 
 References:
 - Large, W.G. & Yeager, S.G. (2004): NCAR/TN-460+STR
@@ -141,17 +141,17 @@ $(TYPEDFIELDS)
 """
 struct CoefficientBasedFluxes{C, S}
     transfer_coefficients :: C  # `SimilarityScales` with constant or callable coefficients, or an `LargeYeagerTransferCoefficients`."
-    solver_stop_criteria  :: S  # "Criteria for iterative solver convergence."
+    solver                :: S  # "Fixed-point solver for the interface state, with its stop criteria."
 end
 
-Adapt.adapt_structure(to, f::CoefficientBasedFluxes) = CoefficientBasedFluxes(Adapt.adapt(to, f.transfer_coefficients), f.solver_stop_criteria)
+Adapt.adapt_structure(to, f::CoefficientBasedFluxes) = CoefficientBasedFluxes(Adapt.adapt(to, f.transfer_coefficients), f.solver)
 
 Base.summary(flux_formulation::CoefficientBasedFluxes) = "CoefficientBasedFluxes"
 
 function Base.show(io::IO, flux_formulation::CoefficientBasedFluxes)
     print(io, summary(flux_formulation), '\n')
     print(io, "├── transfer_coefficients: ", summary(flux_formulation.transfer_coefficients), '\n')
-    print(io, "└── solver_stop_criteria: ",  summary(flux_formulation.solver_stop_criteria))
+    print(io, "└── solver: ",                summary(flux_formulation.solver))
 end
 
 convert_if_number(FT, a::Number) = convert(FT, a)
@@ -185,10 +185,8 @@ Keyword Arguments
 - `transfer_coefficients`: Transfer coefficients for momentum, heat, and moisture.
   Can be a `SimilarityScales`, a `Tuple`, or a `NamedTuple` with constant or callable entries,
   or an `LargeYeagerTransferCoefficients`. Defaults to `(1e-3, 1e-3, 1e-3)`.
-- `solver_stop_criteria`: Criteria for iterative solver convergence. If `nothing`,
-                          creates new criteria using `solver_tolerance` and `solver_maxiter`.
-- `solver_tolerance`: Tolerance for solver convergence when creating new stop criteria, defaults to 1e-8.
-- `solver_maxiter`: Maximum iterations for solver when creating new stop criteria, defaults to 20
+- `solver`: The `FixedPointSolver` for the interface state, which carries its stop criteria.
+            Default: `FixedPointSolver(FT; tolerance = 1e-8, maxiter = 20)`.
 
 Example
 ========
@@ -210,18 +208,11 @@ ComponentInterfaces
 """
 function CoefficientBasedFluxes(FT = Oceananigans.defaults.FloatType;
                                 transfer_coefficients = (1e-3, 1e-3, 1e-3),
-                                solver_stop_criteria = nothing,
-                                solver_tolerance = 1e-8,
-                                solver_maxiter = 20)
+                                solver = FixedPointSolver(FT; tolerance = 1e-8, maxiter = 20))
 
     transfer_coefficients = validate_coefficients(FT, transfer_coefficients)
 
-    if isnothing(solver_stop_criteria)
-        solver_tolerance = convert(FT, solver_tolerance)
-        solver_stop_criteria = ConvergenceStopCriteria(solver_tolerance, solver_maxiter)
-    end
-
-    return CoefficientBasedFluxes(transfer_coefficients, solver_stop_criteria)
+    return CoefficientBasedFluxes(transfer_coefficients, solver)
 end
 
 validate_coefficients(FT, ly::LargeYeagerTransferCoefficients) = ly

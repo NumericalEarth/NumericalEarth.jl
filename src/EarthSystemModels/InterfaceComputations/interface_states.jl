@@ -677,12 +677,16 @@ end
 $(TYPEDSIGNATURES)
 
 Interface temperature from a surface energy balance with conductive coupling to the
-bulk land. Without land skin storage, solve the equilibrium balance. With land skin
-storage, evaluate the implicit energy balance over the coupled time step.
+bulk land. Without a `heat_capacity` (J m⁻² K⁻¹, a number or a horizontal field), solve the
+equilibrium balance. With a `heat_capacity`, the skin temperature is prognostic and advances
+by the implicit energy balance over the coupled time step.
 """
-struct EnergyBalanceTemperature{C}
+struct EnergyBalanceTemperature{H, C}
     coupling :: C
+    heat_capacity :: H
 end
+
+EnergyBalanceTemperature(coupling; heat_capacity = nothing) = EnergyBalanceTemperature(coupling, heat_capacity)
 
 @inline ground_conductance(t::EnergyBalanceTemperature) = ground_conductance(t.coupling)
 Adapt.@adapt_structure EnergyBalanceTemperature
@@ -691,52 +695,88 @@ Adapt.@adapt_structure EnergyBalanceTemperature
 $(TYPEDSIGNATURES)
 
 Ground energy balance with conductance `conductivity/thickness` (W m⁻² K⁻¹)
-to the bulk land. Configure `PrognosticSkin` on the land to include ground heat storage.
+to the bulk land. `heat_capacity` (J m⁻² K⁻¹) makes the ground temperature prognostic.
 """
-SoilSkinTemperature(conductivity, thickness) = EnergyBalanceTemperature(SoilConductiveFlux(conductivity, thickness))
+SoilSkinTemperature(conductivity, thickness; heat_capacity = nothing) =
+    EnergyBalanceTemperature(SoilConductiveFlux(conductivity, thickness), heat_capacity)
 
-Base.summary(t::EnergyBalanceTemperature) = string("EnergyBalanceTemperature(Λ=", prettysummary(ground_conductance(t.coupling)), ")")
+Base.summary(t::EnergyBalanceTemperature) =
+    string("EnergyBalanceTemperature(Λ=", prettysummary(ground_conductance(t.coupling)), ", C=", prettysummary(t.heat_capacity), ")")
 Base.show(io::IO, t::EnergyBalanceTemperature) = print(io, summary(t))
 
 # The surface energy imbalance F(T) = net radiation − 𝒬ᵍʳⁿᵈ − 𝒬ᵀ − 𝒬ᵛ at skin temperature T
 # and the conductance sum Σg = −dF/dT, with the similarity scales frozen at the current
 # iterate.
 @inline function skin_energy_imbalance(T, t, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+    Λ = convert(eltype(Ψⁱⁿ), ground_conductance(t))
+    return conductive_skin_energy_imbalance(T, Λ, Ψˡᵃ.T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+end
+
+# The same for any skin that conducts to an interior temperature Tᵇ with conductance Λ (W m⁻² K⁻¹).
+@inline function conductive_skin_energy_imbalance(T, Λ, Tᵇ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     FT  = eltype(Ψⁱⁿ)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
     ℒ   = interface_latent_heat(ℂᵃᵗ, Ψₐ.T, Ψⁱⁿ)
     gᵃᵀ = aerodynamic_heat_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
     gᵃᵛ = aerodynamic_vapor_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
-    Λ   = convert(FT, ground_conductance(t))
     Tᵃᵗ = surface_atmosphere_temperature(Ψₐ, ℙₐ)
 
-    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
     net_radiation = - (1 - Ψᵣ.α) * Ψᵣ.ℐꜜˢʷ - Ψᵣ.ϵ * (Ψᵣ.ℐꜜˡʷ + Ψᵣ.σ * T^4)
-    𝒬ᵍʳⁿᵈ          = Λ * (T - Ψˡᵃ.T)
+    𝒬ᵍʳⁿᵈ          = Λ * (T - Tᵇ)
     𝒬ᵀ            = gᵃᵀ * (T - Tᵃᵗ)
     𝒬ᵛ            = ℒ * gᵃᵛ * (q - Ψₐ.q)
     F             = net_radiation - 𝒬ᵍʳⁿᵈ - 𝒬ᵀ - 𝒬ᵛ
 
     # dq/dT of the humidity the formulation actually diagnoses, by a one-sided difference.
     δT = sqrt(eps(FT)) * T
-    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T + δT, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) - q) / δT
+    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T + δT, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ) - q) / δT
     Σg = 4 * Ψᵣ.ϵ * Ψᵣ.σ * T^3 + Λ + gᵃᵀ + ℒ * gᵃᵛ * dq
     return F, Σg
 end
 
-# The skin temperature is held through the Monin–Obukhov fixed point: only the similarity
-# scales iterate.
-@inline compute_interface_temperature(::EnergyBalanceTemperature, Ψⁱⁿ, args...) = Ψⁱⁿ.temperature
+# Inside the fixed point, a massless skin takes one Newton step on F(Tⁱⁿ) = 0 per iterate, so the
+# skin and the scales converge jointly. With `SimilarityTheoryFluxes` and another solver than the
+# `FixedPointSolver` it is solved by `land_interface_state` instead.
+@inline function compute_interface_temperature(t::EnergyBalanceTemperature{Nothing},
+                                               interface_state,
+                                               atmosphere_state,
+                                               interior_state,
+                                               radiation_state,
+                                               interface_formulation,
+                                               atmosphere_properties,
+                                               interior_properties)
 
-@inline land_interface_state(temperature_formulation, storage, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt) =
-    compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;), Δt)
+    T = interface_state.temperature
+    F, Σg = skin_energy_imbalance(T, t, interface_state, atmosphere_state, interior_state,
+                                  radiation_state, interface_formulation, atmosphere_properties)
+    # Σg = 0 leaves F independent of T: no root to step toward.
+    return ifelse(Σg > 0, T + F / Σg, T)
+end
+
+# A prognostic skin is model state: frozen through the fixed point (only the
+# similarity scales iterate) and advanced once per step after the flux solve.
+@inline compute_interface_temperature(::EnergyBalanceTemperature,
+                                      interface_state,
+                                      atmosphere_state,
+                                      interior_state,
+                                      radiation_state,
+                                      interface_formulation,
+                                      atmosphere_properties,
+                                      interior_properties) = interface_state.temperature
+
+# The interface state over land: the fixed point, which holds prognostic interface state fixed. A massless skin
+# under similarity fluxes is solved by `massless_skin_interface_state` with the `DefaultInterfaceSolver`, and by
+# `nested_friction_velocity_interface_state` with the `NestedFrictionVelocitySolver`.
+@inline land_interface_state(temperature_formulation, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
+    compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;), zero(eltype(Ψⁱⁿ)))
 
 # The massless skin at friction velocity u★ and scalar transfer coefficients Ξθ and Ξq: the root of F(T), found by
 # Newton steps (25 K toward the root where F does not fall with T), bisecting the temperatures that bracket the
 # root when a step leaves them.
 @inline function skin_state_at_conductance(u★, Ξθ, Ξq, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     FT = eltype(Ψⁱⁿ)
-    stop_criteria = ℙⁱⁿ.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes)
     T = Ψⁱⁿ.temperature
     scales = InterfaceFluxScales(convert(FT, u★), Ψⁱⁿ.fluxes.θ★, Ψⁱⁿ.fluxes.q★, convert(FT, Ξθ), convert(FT, Ξq))
     Ψⁱⁿ = rebuild_interface_state(Ψⁱⁿ, scales, T, Ψⁱⁿ.specific_humidity)
@@ -786,7 +826,7 @@ end
 # layers, which is located first where that is allowed and the neutral skin implies the unstable bound.
 @inline function massless_skin_stability(ζ⁰, edge_allowed, u★ʳ, Uʳ, Tʳ, ΔU, Δhᵈ, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     FT   = eltype(Ψⁱⁿ)
-    stop_criteria = ℙⁱⁿ.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes)
     ψ    = ℙⁱⁿ.turbulent_fluxes.stability_functions.momentum
     ζᵐⁱⁿ = - convert(FT, ψ.unstable.maximum_stability_parameter)
     ζᵐᵃˣ = convert(FT, ψ.stable.maximum_stability_parameter)
@@ -866,12 +906,12 @@ end
 # Each pass holds the roughness lengths at a friction velocity u★ʳ and the bulk speed and temperature of the
 # previous pass, until the transfer coefficients they give stop changing. u★ʳ is the friction velocity of the
 # first pass, and after that the secant step on u★ − u★ʳ through the last two passes.
-@inline function land_interface_state(t::EnergyBalanceTemperature, ::Nothing, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     FT     = eltype(Ψⁱⁿ)
     ℂᵃᵗ    = ℙₐ.thermodynamics_parameters
     g      = ℙₐ.gravitational_acceleration
     fluxes = ℙⁱⁿ.turbulent_fluxes
-    stop_criteria = fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(fluxes)
     Δhᵈ    = Ψₐ.z - fluxes.zero_plane_displacement
     Δu, Δv = velocity_difference(ℙⁱⁿ.velocity_difference, Ψₐ, Ψⁱⁿ)
     ΔU     = sqrt(Δu^2 + Δv^2)

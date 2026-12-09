@@ -13,7 +13,7 @@ struct SimilarityTheoryFluxes{FT, UF, R, D, B, S, SV}
     roughness_lengths :: R           # parameterization for turbulent fluxes
     zero_plane_displacement :: D     # displacement of the similarity profile
     similarity_form :: B             # similarity profile relating atmosphere to interface state
-    solver_stop_criteria :: S        # stop criteria for compute_interface_state
+    solver :: S                      # solver for the interface state, with its stop criteria
 end
 
 Adapt.@adapt_structure SimilarityTheoryFluxes
@@ -145,7 +145,7 @@ function Base.show(io::IO, fluxes::SimilarityTheoryFluxes)
           "├── roughness_lengths: ",          summary(fluxes.roughness_lengths), '\n',
           "├── zero_plane_displacement: ",    prettysummary(fluxes.zero_plane_displacement), '\n',
           "├── similarity_form: ",            summary(fluxes.similarity_form), '\n',
-          "└── solver_stop_criteria: ",       summary(fluxes.solver_stop_criteria))
+          "└── solver: ",                     summary(fluxes.solver))
 end
 
 """
@@ -177,8 +177,11 @@ Keyword Arguments
                              of per-cell displacements. Default: 0 (undisplaced).
 - `similarity_form`: The type of similarity profile used to relate the atmospheric state to the
                              interface fluxes / characteristic scales.
-- `solver_tolerance`: The tolerance for convergence. Default: 1e-8.
-- `solver_maxiter`: The maximum number of iterations. Default: 100.
+- `solver`: The solver for the interface state, which carries its stop criteria: a `FixedPointSolver`,
+            a `NestedFrictionVelocitySolver`, or a `DefaultInterfaceSolver`, which solves a massless
+            land skin by nested stability, temperature and friction-velocity searches and every
+            other interface by the fixed point.
+            Default: `DefaultInterfaceSolver(FT; tolerance = 1e-8, maxiter = 100)`.
 """
 function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                 von_karman_constant = 0.4,
@@ -190,20 +193,13 @@ function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                 water_vapor_roughness_length = ScalarRoughnessLength(FT),
                                 zero_plane_displacement = 0,
                                 similarity_form = LogarithmicSimilarityProfile(),
-                                solver_stop_criteria = nothing,
-                                solver_tolerance = 1e-8,
-                                solver_maxiter = 100)
+                                solver = DefaultInterfaceSolver(FT))
 
     roughness_lengths = SimilarityScales(convert_if_number(FT, momentum_roughness_length),
                                          convert_if_number(FT, temperature_roughness_length),
                                          convert_if_number(FT, water_vapor_roughness_length))
 
     zero_plane_displacement = convert_if_number(FT, zero_plane_displacement)
-
-    if isnothing(solver_stop_criteria)
-        solver_tolerance = convert(FT, solver_tolerance)
-        solver_stop_criteria = ConvergenceStopCriteria(solver_tolerance, solver_maxiter)
-    end
 
     if isnothing(stability_functions)
         returns_zero = Returns(zero(FT))
@@ -217,7 +213,7 @@ function SimilarityTheoryFluxes(FT::DataType = Oceananigans.defaults.FloatType;
                                   roughness_lengths,
                                   zero_plane_displacement,
                                   similarity_form,
-                                  solver_stop_criteria)
+                                  solver)
 end
 
 #####
@@ -281,7 +277,7 @@ end
                                   roughness_lengths,
                                   state2dindex(fluxes.zero_plane_displacement, i, j),
                                   fluxes.similarity_form,
-                                  fluxes.solver_stop_criteria)
+                                  fluxes.solver)
 end
 
 # A zero-plane displacement at or above the surface layer height leaves no room
@@ -369,26 +365,51 @@ function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
     return u★, θ★, q★, Ξθ, Ξq
 end
 
-# Transfer coefficients Ξ = ϰ / Π at Obukhov length `L`, with the roughness lengths evaluated at
-# `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
-@inline function similarity_transfer_coefficients(flux_formulation::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ψ = flux_formulation.stability_functions
-    ℓ = flux_formulation.roughness_lengths
-    ℓu₀ = roughness_length(ℓ.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
+# Roughness lengths at `u★` and `U`, with the surface temperature `Tⁱⁿ` setting the viscosity.
+@inline similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ) =
+    roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
+
+@inline function similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓ   = fluxes.roughness_lengths
     ℓq₀ = roughness_length(ℓ.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
     ℓθ₀ = roughness_length(ℓ.temperature, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
+    return ℓθ₀, ℓq₀
+end
 
-    # Tall roughness elements displace the similarity profiles upward by `d`.
-    Δhᵈ = Δh - flux_formulation.zero_plane_displacement
-    L   = bounded_obukhov_length(ψ.momentum, Δhᵈ, L)
+# The height of the similarity profiles above the zero-plane displacement, by which tall roughness elements
+# displace them upward, and the Obukhov length bounded at that height.
+@inline function displaced_obukhov_length(fluxes, Δh, L)
+    Δhᵈ = Δh - fluxes.zero_plane_displacement
+    return Δhᵈ, bounded_obukhov_length(fluxes.stability_functions.momentum, Δhᵈ, L)
+end
 
-    ϰ = flux_formulation.von_karman_constant
-    form = flux_formulation.similarity_form
-    Ξu = ϰ / similarity_profile(form, ψ.momentum, Δhᵈ, ℓu₀, L)
-    Ξθ = ϰ / similarity_profile(form, ψ.temperature, Δhᵈ, ℓθ₀, L)
-    Ξq = ϰ / similarity_profile(form, ψ.water_vapor, Δhᵈ, ℓq₀, L)
+# Transfer coefficient Ξ = ϰ / Π of the profile with stability function `ψ` and roughness length `ℓ₀`.
+@inline similarity_transfer_coefficient(fluxes, ψ, Δhᵈ, ℓ₀, L) =
+    fluxes.von_karman_constant / similarity_profile(fluxes.similarity_form, ψ, Δhᵈ, ℓ₀, L)
 
+# Transfer coefficients Ξ = ϰ / Π at Obukhov length `L`, with the roughness lengths evaluated at
+# `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
+@inline function similarity_transfer_coefficients(fluxes::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    ψ = fluxes.stability_functions
+    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
+    Ξu = similarity_transfer_coefficient(fluxes, ψ.momentum, Δhᵈ, ℓu₀, L)
+    Ξθ = similarity_transfer_coefficient(fluxes, ψ.temperature, Δhᵈ, ℓθ₀, L)
+    Ξq = similarity_transfer_coefficient(fluxes, ψ.water_vapor, Δhᵈ, ℓq₀, L)
     return Ξu, Ξθ, Ξq
+end
+
+# The momentum and the scalar transfer coefficients apart, for the friction-velocity root search.
+@inline function momentum_transfer_coefficient(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
+    return similarity_transfer_coefficient(fluxes, fluxes.stability_functions.momentum, Δhᵈ, ℓu₀, L)
+end
+
+@inline function scalar_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    _, Ξθ, Ξq = similarity_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
+    return Ξθ, Ξq
 end
 
 """
