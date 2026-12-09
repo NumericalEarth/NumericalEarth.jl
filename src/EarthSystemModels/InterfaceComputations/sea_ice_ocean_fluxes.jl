@@ -139,8 +139,6 @@ end
     Jˢ = fluxes.salt
     Jʷ = fluxes.freshwater
     Jᴴ = fluxes.freshwater_heat_content
-    τˣ = fluxes.x_momentum
-    τʸ = fluxes.y_momentum
     T★ = interface_temperature
     S★ = interface_salinity
     Tᵒᶜ = ocean_temperature
@@ -204,8 +202,9 @@ end
     ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
-    # Compute friction velocity
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, τˣ, τʸ, ρᵒᶜ)
+    sea_ice_fields = (; u = sea_ice_u_velocity, v = sea_ice_v_velocity, h = ice_thickness, ℵ = ice_concentration)
+    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, Nz, grid,
+                               sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
 
     # =============================================
     # Part 3: Interface heat flux (formulation-specific)

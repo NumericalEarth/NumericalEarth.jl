@@ -51,6 +51,7 @@ function TiledLandInterface(grid, atmosphere, land;
     ground_conductance(temperature_formulation(bare)) == ground_conductance(vegetated) ||
         throw(ArgumentError("the bare and vegetated tiles must share the ground conductance Λᵍʳⁿᵈ"))
     validate_surface_storage(land, vegetated)
+    validate_massless_skin(temperature_formulation(bare), nothing, bare_fluxes)
 
     vegetated_interface = build_atmosphere_land_interface(grid, vegetated_fluxes, vegetated, velocity_difference)
     bare_interface      = build_atmosphere_land_interface(grid, bare_fluxes, bare, velocity_difference)
@@ -167,4 +168,5 @@ end
 
 land_surface_fluxes(interface::TiledLandInterface, bulk_temperature) =
     land_surface_fluxes(interface.temperature, interface, bulk_temperature)
-radiative_surface(interface::TiledLandInterface, albedo, emissivity) = radiative_surface(interface.temperature, albedo, emissivity)
+radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
+    radiative_surface(interface.temperature, direct_albedo, diffuse_albedo, emissivity)
