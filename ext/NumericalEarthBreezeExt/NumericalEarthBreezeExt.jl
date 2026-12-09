@@ -13,6 +13,8 @@ using NumericalEarth: NumericalEarth
 using NumericalEarth.EarthSystemModels: sea_ice_concentration
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger, computed_fluxes
 
+Oceananigans.OutputReaders.extract_field_time_series(::Oceananigans.Solvers.DiscreteTransform) = ()
+
 include("coupled_radiation.jl")
 include("breeze_atmosphere_interface.jl")
 include("breeze_atmosphere_simulation.jl")

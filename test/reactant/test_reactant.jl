@@ -134,6 +134,8 @@ end
     end
 
     reactant_model = build_atmosphere_land_model(ReactantState())
+    mismatched_atmosphere = PrescribedAtmosphere(make_land_grid(CPU()), Float32[0, 1])
+    @test_throws ArgumentError NumericalEarth.EarthSystemModels.validate_time_axes((mismatched_atmosphere,), reactant_model.clock)
     compiled_run = Reactant.@compile raise=true raise_first=true sync=true run_reactant(reactant_model, Δt, N)
     T_reactant = Reactant.to_number(compiled_run(reactant_model, Δt, N))
 

@@ -1,6 +1,9 @@
 const SpeedySimulation = SpeedyWeather.Simulation
 const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
 
+# SpeedyWeather models contain no FieldTimeSeries objects.
+Oceananigans.OutputReaders.extract_field_time_series(::SpeedyWeather.PrimitiveWetModel) = ()
+
 Base.summary(::SpeedySimulation) = "SpeedyWeather.Simulation"
 
 # Take one time-step or more depending on the global timestep
