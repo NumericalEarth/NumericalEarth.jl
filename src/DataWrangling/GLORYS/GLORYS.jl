@@ -42,7 +42,7 @@ DataWrangling.all_dates(::GLORYSMonthly, var) = range(DateTime("1993-01-01"), st
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily})   = (metadatum.dates, metadatum.dates + Day(1))
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSMonthly}) = DataWrangling.calendar_month_window(metadatum)
 
-# The seafloor GLORYS was run over: its static sea floor depth, `deptho`
+# The bathymetry of the GLORYS model itself: its static sea floor depth, `deptho`
 DataWrangling.matching_bathymetry(::GLORYSDataset; region = nothing, dir = download_GLORYS_cache) = Metadatum(:depth; dataset = GLORYSStatic(), region, dir)
 
 copernicusmarine_dataset_id(::GLORYSStatic)  = "cmems_mod_glo_phy_my_0.083deg_static"
