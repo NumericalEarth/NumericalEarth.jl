@@ -72,9 +72,8 @@ surface_state(component) = NamedTuple()
 $(SIGNATURES)
 
 What `component` receives at its `top` and `bottom`, by name: a name alone is received at cell centers and `name =>
-location` at that location, both applied at once by `apply_boundaries!`; `name => field` is computed into that field of
-the component from its partners' values, before the couplings compute, for a value it reads during its step. An empty
-`NamedTuple` for a component that receives nothing.
+location` at that location, all applied at once by `apply_boundaries!`. An empty `NamedTuple` for a component that
+receives nothing.
 """
 boundaries(component) = NamedTuple()
 

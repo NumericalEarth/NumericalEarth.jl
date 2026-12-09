@@ -127,17 +127,6 @@ grid); called once, when its coupling is built.
 """
 validate_formulation(formulation, roles, grid) = nothing
 
-struct BeforeStep end
-struct AfterStep end
-
-"""
-    coupling_stage(formulation)
-
-When a coupling of `formulation` is computed: `BeforeStep()` when it is implicit in the time step (the land's interface
-solve), `AfterStep()` otherwise.
-"""
-coupling_stage(formulation) = AfterStep()
-
 """
     local_interface_formulation(formulation, i, j, grid, time)
 

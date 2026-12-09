@@ -1,8 +1,6 @@
 using NumericalEarth
-using Breeze
 using PythonCall, CondaPkg
 using SpeedyWeather, ConservativeRegridding
-using Terrarium
 using CUDA
 using Documenter
 using DocumenterCitations
@@ -51,14 +49,9 @@ examples = [
     # Example("Near-global ocean simulation", "near_global_ocean_simulation"; build_always=false, gpu=true),
     Example("Global climate simulation", "global_climate_simulation"; build_always=false, gpu=true),
     # Example("Veros ocean simulation", "veros_ocean_forced_simulation"; build_always=false, gpu=false),
-    Example("Breeze over four oceans", "breeze_over_four_oceans"; build_always=false, gpu=false),
     Example("ERA5 and GloFAS reanalysis data", "exploring_era5_reanalysis_data"; build_always=true, gpu=false,
             credentials=["CDSAPI_KEY"]),
-    Example("Breeze over slab land", "breeze_over_slab_land"; build_always=true, gpu=false),
     # Example("Differentiable ERA5-forced slab land", "era5_forced_slab_land"; build_always=false, gpu=false),
-    Example("ERA5-forced Terrarium land", "era5_forced_terrarium_land"; build_always=false, gpu=false),
-    Example("ERA5 downscaling with Breeze", "breeze_downscaling_era5"; build_always=true, gpu=true,
-            credentials=["CDSAPI_KEY"]),
     # The MODIS examples need NASA Earthdata credentials (EARTHDATA_USERNAME / EARTHDATA_PASSWORD),
     # which the docs workflow does not have yet.
     # Example("MODIS leaf area index", "modis_leaf_area_index"; build_always=false, gpu=false),
@@ -140,9 +133,7 @@ filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), developer_examp
 # Extensions whose docstrings are rendered; their trigger packages are loaded above.
 # The CDSAPI and CopernicusClimateDataStore extensions are left out: they define the same
 # `Downloads.download` methods, so loading both overwrites one and duplicates its docstrings.
-extension_names = (:NumericalEarthBreezeExt,
-                   :NumericalEarthSpeedyWeatherExt,
-                   :NumericalEarthTerrariumExt,
+extension_names = (:NumericalEarthSpeedyWeatherExt,
                    :NumericalEarthVerosExt)
 
 # `@autodocs` blocks evaluate `Modules = [...]` in `Main`, so bind each extension there by name.

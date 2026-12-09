@@ -80,10 +80,6 @@ interface_flux_names(f::AtmosphereSurfaceFluxes) =
 surface_flux_names(surface, interface_state)       = ()
 surface_flux_names(::LandSurface, interface_state) = land_flux_names(temperature_formulation(interface_state))
 
-# The land's interface solve is implicit in the time step.
-coupling_stage(f::AtmosphereSurfaceFluxes) = coupling_stage(f.surface)
-coupling_stage(::LandSurface)              = BeforeStep()
-
 # What a surface adds to the outputs: the land's energy and water and its canopy's partition.
 surface_output_names(surface, interface_state)       = ()
 surface_output_names(::LandSurface, interface_state) = land_output_names(temperature_formulation(interface_state))

@@ -12,7 +12,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations, RegriddedOperation
 using Oceananigans.Fields: Fields, AbstractField, Field, instantiated_location, interpolate, location
-using Oceananigans.Utils: KernelParameters, launch!, StaticStridesOffsetArray
+using Oceananigans.Utils: KernelParameters, getvalue, launch!, StaticStridesOffsetArray
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
 using Oceananigans.Units: Time
@@ -118,9 +118,14 @@ function horizontal_view(field::Field, k)
     return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
 end
 
-# Upstream: the value at a cell of each entry of a NamedTuple.
+# Upstream: the value at a cell of each entry of a Tuple or NamedTuple, unrolled so the entries may differ in type.
+@inline Oceananigans.Utils.getvalue(::Tuple{}, i, j, k, grid, args...) = ()
+
+@inline Oceananigans.Utils.getvalue(values::Tuple, i, j, k, grid, args...) =
+    (getvalue(first(values), i, j, k, grid, args...), getvalue(Base.tail(values), i, j, k, grid, args...)...)
+
 @inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) =
-    NamedTuple{keys(values)}(Oceananigans.Utils.getvalue.(Tuple(values), i, j, k, (grid,), map(tuple, args)...))
+    NamedTuple{keys(values)}(getvalue(Tuple(values), i, j, k, grid, args...))
 
 Base.summary(operation::RegriddedOperation) = string("RegriddedOperation from a field on ", summary(operation.source.grid))
 AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"

@@ -83,18 +83,14 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
 """
     land_model(grid; kwargs...)
 
-Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land` component of an
-`EarthSystemModel`. Land models provide the methods: loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl)
-adds one that builds a Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land` component of an `EarthSystemModel`.
 """
 function land_model end
 
 """
     land_simulation(grid; kwargs...)
 
-Return an Oceananigans `Simulation` of a land model on `grid`, ready to pass as the `land` component of an
-`EarthSystemModel`. Land models provide the methods: loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl)
-adds one that builds a Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+Return an Oceananigans `Simulation` of a land model on `grid`, ready to pass as the `land` component of an `EarthSystemModel`.
 """
 function land_simulation end
 

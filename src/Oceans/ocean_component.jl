@@ -85,9 +85,6 @@ ocean_constants(ocean) = (reference_density     = reference_density(ocean),
                           heat_capacity         = heat_capacity(ocean),
                           latent_heat_of_fusion = default_latent_heat_of_fusion)
 
-surface_height_state(::Nothing,     grid) = NamedTuple()
-surface_height_state(free_surface, grid)  = (; surface_height = horizontal_view(free_surface.displacement, size(grid, 3) + 1))
-
 frazil_state(::Nothing, grid) = (; frazil_heat = ZeroField(eltype(grid)))
 frazil_state(frazil, grid)    = (; frazil_heat = frazil.heat, liquidus = frazil.liquidus)
 
@@ -113,14 +110,14 @@ function EarthSystemModels.surface_state(ocean::OceananigansModelSimulations)
     ℵ = KernelFunctionOperation{Center, Center, Nothing}(wet_column, grid)
 
     state = (temperature              = θ,
-             conservative_temperature = horizontal_view(model.tracers.T,     kᴺ),
-             salinity                 = horizontal_view(model.tracers.S,     kᴺ),
-             x_velocity               = horizontal_view(model.velocities.u, kᴺ),
-             y_velocity               = horizontal_view(model.velocities.v, kᴺ))
+             conservative_temperature = horizontal_view(model.tracers.T,           kᴺ),
+             salinity                 = horizontal_view(model.tracers.S,           kᴺ),
+             x_velocity               = horizontal_view(model.velocities.u,        kᴺ),
+             y_velocity               = horizontal_view(model.velocities.v,        kᴺ),
+             sea_surface_height       = horizontal_view(free_surface.displacement, kᴺ + 1),
+             vertical_diffusivity     = κ)
 
     return merge(state,
-                 surface_height_state(model.free_surface, grid),
-                 (; vertical_diffusivity = κ),
                  ocean_constants(ocean),
                  (; temperature_units = DegreesCelsius()),
                  frazil_state(frazil(ocean), grid),

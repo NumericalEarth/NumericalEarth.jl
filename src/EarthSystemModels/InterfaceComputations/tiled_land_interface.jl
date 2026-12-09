@@ -72,7 +72,6 @@ function validate_formulation(interface::TiledLandInterface, roles, grid)
     end
     return nothing
 end
-coupling_stage(::TiledLandInterface)                = BeforeStep()
 
 ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated.interface_state)
 

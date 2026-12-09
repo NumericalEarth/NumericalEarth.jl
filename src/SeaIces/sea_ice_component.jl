@@ -22,7 +22,7 @@ top_thermodynamics(model) = isnothing(model.snow_thermodynamics) ? model.ice_the
 #####
 
 # The ice's stress on the ocean per ice area, the explicit part `τ = −λ uⁱ` of its drag, and the implicit coefficient
-# `λ = ρ Cᴰ |uᵒ − uⁱ|`, from the ocean velocity it receives at this coupling point.
+# `λ = ρ Cᴰ |uᵒ − uⁱ|`, from the ocean velocity it used in its last step.
 @inline x_ice_stress(i, j, k, grid, τ, clock, fields)         = - implicit_τx_coefficient(i, j, k, grid, τ, clock, fields) * @inbounds fields.u[i, j, k]
 @inline y_ice_stress(i, j, k, grid, τ, clock, fields)         = - implicit_τy_coefficient(i, j, k, grid, τ, clock, fields) * @inbounds fields.v[i, j, k]
 @inline x_ice_stress_squared(i, j, k, grid, τ, clock, fields) = x_ice_stress(i, j, k, grid, τ, clock, fields)^2
@@ -37,8 +37,7 @@ top_thermodynamics(model) = isnothing(model.snow_thermodynamics) ? model.ice_the
 ice_ocean_stress(::Nothing, model) = NamedTuple()
 
 function ice_ocean_stress(dynamics, model)
-    τₒ     = dynamics.external_momentum_stresses.bottom
-    τ      = SemiImplicitStress(τₒ.uₑ₀, τₒ.vₑ₀, τₒ.uₑ₀, τₒ.vₑ₀, τₒ.ρₑ, τₒ.Cᴰ)
+    τ      = dynamics.external_momentum_stresses.bottom
     grid   = model.grid
     ℵ      = model.ice_concentration
     fields = (u = model.velocities.u,
@@ -47,10 +46,11 @@ function ice_ocean_stress(dynamics, model)
               ℵ = ℵ)
     args   = (τ, model.clock, fields)
 
-    return (x_momentum             = KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, x_ice_stress,            args...),
-            y_momentum             = KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, y_ice_stress,            args...),
-            x_momentum_coefficient = KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, implicit_τx_coefficient, args...),
-            y_momentum_coefficient = KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, implicit_τy_coefficient, args...),
+    # Fields, computed at the coupling point before the ice receives the next ocean velocity.
+    return (x_momentum             = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, x_ice_stress,            args...)),
+            y_momentum             = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, y_ice_stress,            args...)),
+            x_momentum_coefficient = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, implicit_τx_coefficient, args...)),
+            y_momentum_coefficient = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, implicit_τy_coefficient, args...)),
             ice_momentum_squared   = KernelFunctionOperation{Center, Center, Nothing}(ice_momentum_squared, grid, args...))
 end
 
@@ -79,24 +79,16 @@ end
 ##### What the ice receives
 #####
 
-# The ocean the dynamics read, filled into their source fields; without the ocean's surface tilt, no surface height.
-ocean_below(::Nothing) = ()
+# The ocean surface the ice dynamics read during their step: its velocity, for the drag, and its height, for the tilt.
+ocean_surface(::Nothing) = ()
+ocean_surface(dynamics)  = (:surface_layer_x_velocity => (Face(), Center(), nothing),
+                            :surface_layer_y_velocity => (Center(), Face(), nothing),
+                            :sea_surface_height)
 
-function ocean_below(dynamics)
-    τₒ = dynamics.external_momentum_stresses.bottom
-    return (:surface_layer_x_velocity => τₒ.uₑ₀,
-            :surface_layer_y_velocity => τₒ.vₑ₀,
-            surface_height_source(dynamics.free_surface.η₀)...)
-end
-
-surface_height_source(::ZeroField) = ()
-surface_height_source(η₀)          = (:surface_height => η₀,)
-
-# The ocean salinity the ice's bottom reads, when the ice reads it from a field.
+# The ocean salinity the ice's bottom reads, when it reads it from a field.
 ocean_salinity(bottom_heat_boundary_condition)              = ()
-ocean_salinity(bottom::IceWaterThermalEquilibrium{<:Field}) = (:salinity => bottom.salinity,)
+ocean_salinity(bottom::IceWaterThermalEquilibrium{<:Field}) = (:salinity,)
 
-# Its top fluxes are applied at once; what it reads of the ocean during its step is filled at the coupling point.
 function EarthSystemModels.boundaries(sea_ice::SeaIceSimulation)
     model = sea_ice.model
 
@@ -112,7 +104,7 @@ function EarthSystemModels.boundaries(sea_ice::SeaIceSimulation)
 
     bottom = (:bottom_heat,
               ocean_salinity(model.ice_thermodynamics.heat_boundary_conditions.bottom)...,
-              ocean_below(model.dynamics)...)
+              ocean_surface(model.dynamics)...)
 
     return (; top, bottom)
 end
@@ -130,9 +122,24 @@ function EarthSystemModels.apply_boundaries!(sea_ice::SeaIceSimulation, boundari
                stress      = top_stress(model.dynamics))
 
     launch!(architecture(grid), grid, :xy, _assemble_sea_ice_fluxes!, storage, boundaries.top, boundaries.bottom, model.ice_concentration, grid)
+    set_ocean_surface!(model.dynamics, boundaries.bottom)
+    set_ocean_salinity!(model.ice_thermodynamics.heat_boundary_conditions.bottom, boundaries.bottom)
 
     return nothing
 end
+
+set_ocean_surface!(::Nothing, bottom) = nothing
+
+function set_ocean_surface!(dynamics, bottom)
+    τₒ = dynamics.external_momentum_stresses.bottom
+    set!(τₒ.uₑ₀, bottom.surface_layer_x_velocity)
+    set!(τₒ.vₑ₀, bottom.surface_layer_y_velocity)
+    set!(dynamics.free_surface.η₀, bottom.sea_surface_height)
+    return nothing
+end
+
+set_ocean_salinity!(bottom_heat_boundary_condition, bottom) = nothing
+set_ocean_salinity!(condition::IceWaterThermalEquilibrium{<:Field}, bottom) = set!(condition.salinity, bottom.salinity)
 
 # The top stress arrives as a cell mean; the ice takes it per ice area.
 @inline per_ice_area(τ̄, ℵ) = ifelse(ℵ > 0, τ̄ / ℵ, zero(τ̄))

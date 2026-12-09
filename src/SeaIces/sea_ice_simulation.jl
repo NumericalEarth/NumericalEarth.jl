@@ -183,8 +183,7 @@ function sea_ice_dynamics(grid, ocean=nothing;
                           coriolis = default_coriolis(ocean),
                           free_drift = nothing,
                           ocean_reference_density = ocean_reference_density(ocean),
-                          solver = SplitExplicitSolver(grid; substeps=150),
-                          with_ocean_surface_tilt = true)
+                          solver = SplitExplicitSolver(grid; substeps=150))
 
     FT = eltype(grid)
     sea_ice_ocean_drag_coefficient = convert(FT, sea_ice_ocean_drag_coefficient)
@@ -193,7 +192,7 @@ function sea_ice_dynamics(grid, ocean=nothing;
     # The velocity and surface height of the ocean below, received at each coupling point.
     uₑ = Field{Face, Center, Nothing}(grid; boundary_conditions = vector_component_boundary_conditions(grid, (Face(), Center(), nothing)))
     vₑ = Field{Center, Face, Nothing}(grid; boundary_conditions = vector_component_boundary_conditions(grid, (Center(), Face(), nothing)))
-    η  = with_ocean_surface_tilt ? Field{Center, Center, Nothing}(grid) : ZeroField(FT)
+    η  = Field{Center, Center, Nothing}(grid)
 
     τo = SemiImplicitStress(; uₑ, vₑ, Cᴰ=sea_ice_ocean_drag_coefficient, ρₑ)
 

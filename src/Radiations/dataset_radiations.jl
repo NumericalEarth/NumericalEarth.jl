@@ -30,7 +30,6 @@ function prescribed_radiation(dataset, architecture = CPU();
                               time_indexing = Cyclical(),
                               ocean_surface = SurfaceRadiationProperties(0.05, default_water_emissivity),
                               sea_ice_surface = SurfaceRadiationProperties(0.7, 1.0),
-                              snow_surface = nothing,
                               land_surface = nothing,
                               stefan_boltzmann_constant = default_stefan_boltzmann_constant,
                               region = nothing,
@@ -52,7 +51,6 @@ function prescribed_radiation(dataset, architecture = CPU();
     return PrescribedRadiation(ℐꜜˢʷ, ℐꜜˡʷ;
                                ocean_surface,
                                sea_ice_surface,
-                               snow_surface,
                                land_surface,
                                stefan_boltzmann_constant)
 end

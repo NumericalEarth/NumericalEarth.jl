@@ -90,11 +90,11 @@ $(SIGNATURES)
 An Earth system model of `components`, a `NamedTuple` such as `(; atmosphere, radiation, sea_ice, ocean)`. The
 components couple where a formulation exists for them (`default_formulation`): every surface (a component presenting
 an `area_fraction`) with the surface it lies on, and with the components spanning the cell together. `couplings` replaces
-formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean =
-AtmosphereSurfaceFluxes(...))`), a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean =
-(; drag_reference_depth = 6))`).
+formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
+a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`).
 """
 function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), clock = default_earth_system_clock(components))
+    
     #####
     ##### The couplings between the components, what each presents and the grid it presents on
     #####
@@ -141,7 +141,12 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         values = merge(values, (; name => onto_exchange_grid(states[name], grids[name], grid, onto, name in participants)))
     end
 
-    values = capped_area_fractions(values, parents)
+    # The ocean's fraction is exact: the land covers what the ocean leaves.
+    if haskey(values, :ocean) && haskey(values, :land)
+        land_fraction = min(values.land.area_fraction, 1 - values.ocean.area_fraction)
+        values = merge(values, (; land = merge(values.land, (; area_fraction = land_fraction))))
+    end
+    
     for component_values in values, value in component_values
         value isa AbstractField && compute_at!(value, nothing)
     end
@@ -203,7 +208,10 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     end
 
     model = EarthSystemModel(architecture(grid), clock, components, exchange, couplings, received)
-    reconcile_state!(model)
+
+    # The initial coupling point: no step taken yet, so Δt = 0 and the land's interface is solved at equilibrium.
+    model.clock.last_Δt = 0
+    update_state!(model)
 
     return model
 end
@@ -279,21 +287,6 @@ merge_distinct() = NamedTuple()
 ##### Area fractions on the exchange grid
 #####
 
-# Each surface on the cell takes at most what the surfaces before it leave, the surfaces others lie on first.
-function capped_area_fractions(values, parents)
-    on_cell = Tuple(name for name in keys(values) if is_surface(values[name]) && !haskey(parents, name))
-    ordered = (Tuple(surface for surface in on_cell if surface in parents)..., Tuple(surface for surface in on_cell if !(surface in parents))...)
-    isempty(ordered) && return values
-
-    covered = values[first(ordered)].area_fraction
-    for surface in ordered[2:end]
-        fraction = min(values[surface].area_fraction, 1 - covered)
-        covered  = covered + fraction
-        values   = merge(values, (; surface => merge(values[surface], (; area_fraction = fraction))))
-    end
-    return values
-end
-
 # The fractions from the cell down to `surface`: of the cell, then of each surface on the way.
 whole_area(surface, parents, values) = haskey(parents, surface) ? (whole_area(parents[surface], parents, values)..., values[surface].area_fraction) :
                                                                    (values[surface].area_fraction,)
@@ -352,8 +345,6 @@ function component_boundaries(receiver, declared, adjacent, area, back, grids, s
             is_flux         = Tuple(name in interface_flux_names(couplings[coupling].formulation) for coupling in from_couplings)
             length(from_couplings) > 1 && !all(is_flux) &&
                 throw(ArgumentError("$receiver receives $name, a state, from $(length(from_couplings)) couplings"))
-            targets[name] isa AbstractField && !isempty(from_couplings) &&
-                throw(ArgumentError("$receiver computes $name into its own field before the couplings, which cannot feed it"))
 
             outputs   = Tuple(flux ? weighted_flux(exchange.fluxes[coupling][name], coupling_areas[coupling], area) : exchange.fluxes[coupling][name]
                               for (coupling, flux) in zip(from_couplings, is_flux))
@@ -386,14 +377,7 @@ function component_boundaries(receiver, declared, adjacent, area, back, grids, s
             if isempty(terms)
                 boundary = ZeroField()
             else
-                location   = target isa AbstractField ? instantiated_location(target) : target
-                expression = reduce(+, (interpolate_operation(location, term) for term in terms))
-                if target isa AbstractField
-                    boundary = Field(interpolate_identity(location, expression); data = target.data,
-                                     boundary_conditions = target.boundary_conditions)
-                else
-                    boundary = expression
-                end
+                boundary = reduce(+, (interpolate_operation(target, term) for term in terms))
             end
             side_boundaries = merge(side_boundaries, (; name => boundary))
         end

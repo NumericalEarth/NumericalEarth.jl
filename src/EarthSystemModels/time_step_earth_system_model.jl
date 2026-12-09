@@ -5,32 +5,16 @@
 using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 
 function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
-    
     maybe_prepare_first_time_step!(model, Δt, callbacks)
-    
-    # Compute "implicit" fluxes
-    couple!(model, BeforeStep(), Δt)
 
     # Time-step the components 
     # TODO: for multi-GPU just switch the device!
-    foreach_element(model.components) do component
+    foreach_element(values(model.components)) do component
         time_step!(component, Δt)
     end
-    
+
     tick!(model.clock, Δt)
-    
-    # Couple "explicit" fluxes
-    update_state!(model) # -> couple!(model, AfterStep(), Δt)
-    return nothing
-end
-
-Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, args...) = couple!(model, AfterStep(), model.clock.last_Δt)
-
-# The initial coupling point: the couplings implicit in the time step are solved at equilibrium (`Δt = 0`), then the
-# others.
-function Oceananigans.TimeSteppers.reconcile_state!(model::EarthSystemModel)
-    couple!(model, BeforeStep(), 0)
-    update_state!(model)
+    update_state!(model, callbacks)
     return nothing
 end
 
@@ -39,38 +23,51 @@ Oceananigans.initialize!(model::EarthSystemModel) = nothing
 """
 $(SIGNATURES)
 
-The coupling point `stage` of `model`, for the components the couplings of `stage` involve (and, after the step, the
-components no coupling involves): the boundaries computed into a component's own memory, from its partners, are computed
-first; the values move onto the exchange grid; the couplings compute their fluxes; the other boundaries are computed;
-all are applied. Everything is computed at `nothing`, which recomputes it whatever the clock's time: the points after a
-step and before the next one share it.
+The coupling point of `model`, with the time step its clock last took: the values move onto the exchange grid, the
+couplings compute their fluxes, the boundaries are computed, and every component applies its own; then the `callbacks`
+at `UpdateStateCallsite` run.
 """
-function couple!(model::EarthSystemModel, stage, Δt)
-    stage_couplings = Tuple(name for name in keys(model.couplings) if coupling_stage(model.couplings[name].formulation) isa typeof(stage))
-    partnered       = Tuple(component for coupling in model.couplings for role in coupling.partners for component in role)
-    coupled         = Tuple(unique(component for name in stage_couplings for role in model.couplings[name].partners for component in role))
-    uncoupled       = Tuple(name for name in keys(model.components) if !(name in partnered))
-    involved        = stage isa AfterStep ? (coupled..., uncoupled...) : coupled
+function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = [])
+    Δt = model.clock.last_Δt
 
-    for name in involved, side in model.boundaries[name], boundary in side
-        boundary isa Field && compute_at!(boundary, nothing)
+    foreach_name(model.components) do _, name
+        compute_values!(model, name)
     end
 
-    for name in involved, value in model.exchange.values[name]
-        value isa AbstractField && compute_at!(value, nothing)
+    foreach_name(model.couplings) do _, name
+        compute_fluxes!(model, name, Δt)
     end
 
-    for name in stage_couplings
-        compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
+    # Every boundary is computed before any component applies its own: applying changes what a component presents.
+    foreach_name(model.components) do _, name
+        compute_boundaries!(model, name)
     end
 
-    for name in involved, side in model.boundaries[name], boundary in side
-        boundary isa Field || compute_at!(boundary, nothing)
+    foreach_name(model.components) do _, name
+        apply_boundaries!(model, name)
     end
 
-    for name in involved
-        apply_boundaries!(model.components[name], model.boundaries[name])
+    for callback in callbacks
+        callback.callsite isa UpdateStateCallsite && callback(model)
     end
 
     return nothing
 end
+
+function compute_boundaries!(model, ::Val{name}) where name
+    foreach_element(values(model.boundaries[name])) do side
+        foreach_element(values(side)) do boundary
+            compute_at!(boundary, nothing)
+        end
+    end
+end
+
+function compute_values!(model, ::Val{name}) where name
+    foreach_element(values(model.exchange.values[name])) do value
+        value isa AbstractField && compute_at!(value, nothing)
+    end
+end
+
+compute_fluxes!(model, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
+
+apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name = apply_boundaries!(model.components[name], model.boundaries[name])
