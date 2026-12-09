@@ -82,8 +82,9 @@ function roll_bands!(exchanger)
     return nothing
 end
 
-function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width, time, parent_bottom_height = nothing)
-    sources = map(side_sources -> child_frame_sources(grid, side_sources), parent_ocean_sources(parent, sides))
+function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width, time, parent_bottom_height = nothing,
+                                tracers = NamedTuple())
+    sources = map(side_sources -> child_frame_sources(grid, merge(side_sources, tracers)), parent_ocean_sources(parent, sides))
     times = ParentTimes(time, time)
 
     function side_bands(side)
