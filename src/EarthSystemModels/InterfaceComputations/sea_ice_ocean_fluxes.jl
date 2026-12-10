@@ -231,6 +231,7 @@ end
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Jᵛ = sublimation_mass_flux[i, j, 1]
+        # Eᵢ and Eₛ include the sublimated mass; add Jᵛ back in to keep it out of the ocean (unless the snow and ice run out)
         Jʷ[i, j, 1] = - (Eᵢ + Eₛ + Jᵛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
         Eᵢᵒ = - q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
