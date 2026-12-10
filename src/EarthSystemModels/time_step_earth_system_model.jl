@@ -7,8 +7,6 @@ using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
     maybe_prepare_first_time_step!(model, Δt, callbacks)
 
-    # Time-step the components 
-    # TODO: for multi-GPU just switch the device!
     foreach_element(values(model.components)) do component
         time_step!(component, Δt)
     end
@@ -48,23 +46,23 @@ function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callba
     end
 
     for callback in callbacks
-        callback.callsite isa UpdateStateCallsite && callback(model)
+        if callback.callsite isa UpdateStateCallsite
+            callback(model)
+        end
     end
 
     return nothing
 end
 
 function compute_boundaries!(model, ::Val{name}) where name
-    foreach_element(values(model.boundaries[name])) do side
-        foreach_element(values(side)) do boundary
-            compute_at!(boundary, nothing)
-        end
+    if haskey(model.boundaries[name], :regridding_state)
+        regrid_boundaries!(model.boundaries[name], model.exchange.grid)
     end
 end
 
 function compute_values!(model, ::Val{name}) where name
-    foreach_element(values(model.exchange.values[name])) do value
-        value isa AbstractField && compute_at!(value, nothing)
+    if haskey(model.exchange.values[name], :interpolation_indices)
+        interpolate_values!(model.exchange.values[name], model.exchange.grid)
     end
 end
 

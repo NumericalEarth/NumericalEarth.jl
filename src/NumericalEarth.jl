@@ -79,6 +79,7 @@ export
     PrescribedLand,
     ECCOPrescribedRadiation,
     JRA55PrescribedRadiation,
+    SpeedyRadiation,
     JRA55PrescribedAtmosphere,
     JRA55PrescribedLand,
     GloFASPrescribedLand,

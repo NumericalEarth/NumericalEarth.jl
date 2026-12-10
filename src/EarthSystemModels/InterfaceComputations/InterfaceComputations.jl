@@ -104,6 +104,13 @@ The names of the outputs of `interface_fluxes` for `formulation`.
 function interface_outputs end
 
 """
+    interface_inputs(formulation)
+
+The names `interface_fluxes` reads for `formulation`, by role: `(upper = (...), lower = (...), base = (...))`.
+"""
+function interface_inputs end
+
+"""
     interface_flux_names(formulation)
 
 The outputs of `formulation` that are fluxes, weighted by area where a component receives them; its other outputs are

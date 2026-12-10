@@ -55,9 +55,6 @@ function prescribed_radiation(dataset, architecture = CPU();
                                stefan_boltzmann_constant)
 end
 
-ERA5PrescribedRadiation(arch::Distributed; kw...) =
-    ERA5PrescribedRadiation(child_architecture(arch); kw...)
-
 """
 $(SIGNATURES)
 
@@ -66,21 +63,20 @@ accumulated over the previous hour (J m⁻²); the load-time `conversion_units` 
 interval to recover the mean flux (W m⁻²). Remaining keyword arguments go to
 [`prescribed_radiation`](@ref).
 """
-ERA5PrescribedRadiation(architecture = CPU(); dataset = ERA5HourlySingleLevel(),
-                        time_indices_in_memory = 24, kw...) =
+ERA5PrescribedRadiation(architecture = CPU(); dataset = ERA5HourlySingleLevel(), time_indices_in_memory = 24, kw...) = 
     prescribed_radiation(dataset, architecture; time_indices_in_memory, kw...)
 
-JRA55PrescribedRadiation(arch::Distributed; kw...) =
-    JRA55PrescribedRadiation(child_architecture(arch); kw...)
+ERA5PrescribedRadiation(arch::Distributed; kw...) = ERA5PrescribedRadiation(child_architecture(arch); kw...)
 
 """
 $(SIGNATURES)
 
 JRA55 downwelling radiation. Remaining keyword arguments go to [`prescribed_radiation`](@ref).
 """
-JRA55PrescribedRadiation(architecture = CPU(); dataset = RepeatYearJRA55(),
-                         time_indices_in_memory = 10, kw...) =
+JRA55PrescribedRadiation(architecture = CPU(); dataset = RepeatYearJRA55(), time_indices_in_memory = 10, kw...) =
     prescribed_radiation(dataset, architecture; time_indices_in_memory, kw...)
+
+JRA55PrescribedRadiation(arch::Distributed; kw...) = JRA55PrescribedRadiation(child_architecture(arch); kw...)
 
 """
 $(SIGNATURES)

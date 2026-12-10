@@ -1,8 +1,3 @@
-# Currently `freshwater_flux` is the only state held here because river runoff
-# and iceberg calving are the only land→ocean couplings we use. Atmosphere--land
-# coupling would require additional fields (e.g. albedo, skin temperature); see
-# https://github.com/NumericalEarth/NumericalEarth.jl/issues/30 for the related
-# discussion of moving surface albedo to a radiation component.
 mutable struct PrescribedLand{G, T, F, TI, R, D} <: AbstractPrescribedComponent
     grid :: G
     clock :: Clock{T}
@@ -48,8 +43,14 @@ function PrescribedLand(freshwater_flux; clock=nothing, river_routing=nothing)
         clock = Clock{eltype(first_flux)}(time=0)
     end
 
-    discharge = isnothing(river_routing) ? nothing :
-                map(_ -> Field{Center, Center, Nothing}(first(river_routing).grid), discharge_components(freshwater_flux))
+    if isnothing(river_routing)
+        discharge = nothing
+    else
+        discharge = NamedTuple()
+        for name in keys(discharge_components(freshwater_flux))
+            discharge = merge(discharge, (; name => Field{Center, Center, Nothing}(first(river_routing).grid)))
+        end
+    end
     land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing, discharge)
     update_state!(land)
     return land
@@ -72,7 +73,9 @@ Base.merge(land::PrescribedLand, other::PrescribedLand) =
     for fts in ftses
         update_field_time_series!(fts, time)
     end
-    isnothing(land.discharge) || route_discharge!(land)
+    if !isnothing(land.discharge)
+        route_discharge!(land)
+    end
     return nothing
 end
 
@@ -89,16 +92,42 @@ Grids.grid(land::PrescribedLand) = land.grid
 #####
 
 function discharge_components(freshwater_flux)
-    names  = keys(freshwater_flux)
-    rivers = filter(name -> name !== :icebergs, names)
-    return merge(isempty(rivers)    ? NamedTuple() : (; runoff   = rivers),
-                 :icebergs in names ? (; icebergs = (:icebergs,)) : NamedTuple())
+    rivers = ()
+    for name in keys(freshwater_flux)
+        if name !== :icebergs
+            rivers = (rivers..., name)
+        end
+    end
+
+    components = NamedTuple()
+    if !isempty(rivers)
+        components = merge(components, (; runoff = rivers))
+    end
+    if haskey(freshwater_flux, :icebergs)
+        components = merge(components, (; icebergs = (:icebergs,)))
+    end
+    return components
 end
 
-EarthSystemModels.surface_state(land::PrescribedLand) =
-    map(discharge_components(land.freshwater_flux)) do components
-        reduce(+, map(name -> TimeSeriesInterpolation(land.freshwater_flux[name], land.grid; land.clock), components))
+function EarthSystemModels.surface_state(land::PrescribedLand)
+    state = NamedTuple()
+    for (name, components) in pairs(discharge_components(land.freshwater_flux))
+        discharge = nothing
+        for component in components
+            interpolation = TimeSeriesInterpolation(land.freshwater_flux[component], land.grid; land.clock)
+            if isnothing(discharge)
+                discharge = interpolation
+            else
+                discharge = discharge + interpolation
+            end
+        end
+        state = merge(state, (; name => discharge))
     end
+    return merge(state, (; area_fraction = 1))
+end
+
+EarthSystemModels.default_formulation(atmosphere, radiation, land::PrescribedLand) = NoFluxes()
+EarthSystemModels.default_formulation(land::PrescribedLand, ocean) = NoFluxes()
 
 EarthSystemModels.adopt_clock(land::PrescribedLand, clock) = EarthSystemModels.reclock(land, clock)
 

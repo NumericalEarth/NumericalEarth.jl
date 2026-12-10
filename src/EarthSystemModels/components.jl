@@ -62,9 +62,8 @@ The model of `component`: the model a `Simulation` wraps, the component itself o
 
 What `component` presents for its partners, by name: values, two-dimensional fields on its own grid at any horizontal
 location (views and lazy operations of its storage), and constants, anything else (numbers, parameter objects). A
-component that occupies part of the surface presents its share as `area_fraction` (`ℵ`): of the cell, or of the surface
-it lies on; a component without one spans the cell. The fluxes it gives a partner are per unit of the area it lies
-within.
+surface (the ocean, the sea ice, the land) presents its share as `area_fraction` (`ℵ`): of the surface it lies on (the
+sea ice, of the ocean), of the cell otherwise. The fluxes it gives a partner are per unit of the area it lies within.
 """
 surface_state(component) = NamedTuple()
 
@@ -92,22 +91,10 @@ apply_boundaries!(component, boundaries) = nothing
 """
 $(SIGNATURES)
 
-The formulation of the coupling of `upper` lying on `lower`: a surface with the surface it lies on, or the components
-spanning the cell (a `NamedTuple`) with a surface. `nothing` where they do not couple.
+The formulation of a coupling of `earth_system_partners` between `partners`: its declared upper partners in order
+(`nothing` for an absent one), then its lower partner. `nothing` where no formulation couples them.
 """
-default_formulation(upper, lower) = nothing
-
-# Whether the components spanning the cell include an atmosphere, one with thermodynamics parameters.
-includes_atmosphere(spanning) = any(haskey(surface_state(component), :thermodynamics_parameters) for component in spanning)
-
-# The radiative properties the first of the components spanning the cell covering `surface` gives it, `nothing` for none.
-function spanning_radiative_properties(spanning, surface)
-    for component in spanning
-        properties = surface_radiative_properties(component, surface)
-        isnothing(properties) || return properties
-    end
-    return nothing
-end
+default_formulation(partners...) = nothing
 
 """
 $(SIGNATURES)
@@ -131,9 +118,12 @@ adopt_clock(component, clock) = component
 adopt_clock(::Nothing, clock) = nothing
 
 function adopt_clock(simulation::Simulation, clock)
-    same_time_type(simulation.model.clock.time, clock.time) && return simulation
-    throw(ArgumentError(string("the simulation clock tracks time as ", typeof(simulation.model.clock.time),
-                               " but the EarthSystemModel clock uses ", typeof(clock.time))))
+    if same_time_type(simulation.model.clock.time, clock.time)
+        return simulation
+    else
+        throw(ArgumentError(string("the simulation clock tracks time as ", typeof(simulation.model.clock.time),
+                                   " but the EarthSystemModel clock uses ", typeof(clock.time))))
+    end
 end
 
 same_time_type(::TT, ::ST) where {TT, ST} = ST === TT
@@ -149,7 +139,9 @@ default_clock(architecture, FT) = Clock{Float64}(; time = 0, kernel_time_type = 
 
 # Return a clock matching `clock`'s time type (or nothing if clocks are the same)
 function matching_clock(old::Clock, clock)
-    same_time_type(old.time, clock.time) && return nothing
+    if same_time_type(old.time, clock.time)
+        return nothing
+    end
     TT = typeof(clock.time)
     return Clock{TT}(time = convert(TT, old.time),
                      last_Δt = old.last_Δt,
@@ -164,7 +156,9 @@ warn_clock_coercion(component, new_clock) = @warn string(summary(component), " t
 
 function reclock(component, clock)
     new_clock = matching_clock(component.clock, clock)
-    isnothing(new_clock) && return component
+    if isnothing(new_clock)
+        return component
+    end
     warn_clock_coercion(component, new_clock)
     return setproperties(component; clock = new_clock)
 end

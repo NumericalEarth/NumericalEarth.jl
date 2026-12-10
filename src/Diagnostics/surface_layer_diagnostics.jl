@@ -59,7 +59,7 @@ function surface_layer_diagnostics(model::EarthSystemModel, name::Symbol = :atmo
         validate_surface_layer_profile(formulation, z)
     end
 
-    inputs    = partner_values(coupling.partners, model.exchange.values)
+    inputs    = partner_values(coupling.partners, model.exchange.values, coupling.formulation)
     grid      = model.exchange.grid
     FT        = eltype(grid)
     subgrid   = Val(include_subgrid_velocities)

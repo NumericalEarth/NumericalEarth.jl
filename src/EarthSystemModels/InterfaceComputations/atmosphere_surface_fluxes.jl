@@ -66,6 +66,45 @@ function validate_formulation(f::AtmosphereSurfaceFluxes, roles, grid)
     return nothing
 end
 
+const upper_inputs = (:thermodynamics_parameters,
+                      :surface_layer_height,
+                      :boundary_layer_height,
+                      :x_velocity,
+                      :y_velocity,
+                      :temperature,
+                      :pressure,
+                      :specific_humidity,
+                      :gravitational_acceleration,
+                      :stefan_boltzmann_constant,
+                      :downwelling_shortwave,
+                      :downwelling_longwave)
+
+interface_inputs(::AtmosphereSurfaceFluxes{<:WaterSurface}) =
+    (upper = upper_inputs,
+     lower = (:temperature,
+              :temperature_units,
+              :salinity,
+              :x_velocity,
+              :y_velocity,
+              :heat_capacity,
+              :reference_density,
+              :vertical_diffusivity))
+
+interface_inputs(::AtmosphereSurfaceFluxes{<:IceSurface}) =
+    (upper = upper_inputs,
+     lower = (:temperature,
+              :temperature_units,
+              :area_fraction,
+              :liquidus,
+              :ice_thickness,
+              :snow_thickness,
+              :ice_consolidation_thickness,
+              :heat_capacity,
+              :reference_density),
+     base  = (:temperature,
+              :temperature_units,
+              :salinity))
+
 interface_outputs(f::AtmosphereSurfaceFluxes) =
     (:sensible_heat, :latent_heat, :water_vapor, :x_momentum, :y_momentum,
      :friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature, :interface_specific_humidity,

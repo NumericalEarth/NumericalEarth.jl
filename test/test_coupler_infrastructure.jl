@@ -2,11 +2,10 @@ include("runtests_setup.jl")
 
 using ConservativeRegridding
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: compute_at!
 using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
 using NumericalEarth: UnstructuredSurfaceGrid
-using NumericalEarth.EarthSystemModels: exchange_grid, turned
+using NumericalEarth.EarthSystemModels: exchange_grid, turned, onto_exchange_grid, interpolate_values!
 
 surface_grid(arch, FT = Float64; size = (12, 8), longitude = (0, 360), latitude = (-60, 60)) =
     LatitudeLongitudeGrid(arch, FT; size, longitude, latitude, topology = (Periodic, Bounded, Flat))
@@ -28,19 +27,18 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
         @test exchange isa UnstructuredSurfaceGrid
 
         for (grid, regridder) in zip(grids, regridders)
-            F         = surface_field(grid, (λ, φ) -> 2 + cosd(λ) * cosd(φ))
-            on_grid   = RegriddedOperation(Field{Center, Center, Nothing}(exchange), regridder.onto, F)
-            compute_at!(on_grid, nothing)
-            moved     = Field{Center, Center, Nothing}(grid)
-            back      = RegriddedOperation(moved, regridder.back, on_grid.destination)
-            compute_at!(back, nothing)
+            F       = surface_field(grid, (λ, φ) -> 2 + cosd(λ) * cosd(φ))
+            on_grid = onto_exchange_grid((; F), grid, exchange, regridder.interpolation_indices)
+            interpolate_values!(on_grid, exchange)
+            regridded = Field{Center, Center, Nothing}(grid)
+            ConservativeRegridding.regrid!(regridded, regridder.to_grid, on_grid.F)
 
-            # The halos a move back writes are those the halo filling writes.
+            # The halos the regridding writes are those the halo filling writes.
             filled = Field{Center, Center, Nothing}(grid)
-            interior(filled) .= interior(moved)
+            interior(filled) .= interior(regridded)
             fill_halo_regions!(filled)
-            @test interior(moved) ≈ interior(F)
-            @test parent(moved) ≈ parent(filled)
+            @test interior(regridded) ≈ interior(F)
+            @test parent(regridded) ≈ parent(filled)
         end
     end
 

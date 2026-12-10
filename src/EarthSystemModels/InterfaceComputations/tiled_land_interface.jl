@@ -64,6 +64,7 @@ const bare_state_names      = map(name -> Symbol(:bare_, name), profile_state_na
 
 @inline tile_states(::Val{names}, outputs) where names = NamedTuple{names}(values(NamedTuple{profile_state_names}(outputs)))
 
+interface_inputs(interface::TiledLandInterface)     = interface_inputs(interface.vegetated)
 interface_outputs(interface::TiledLandInterface)    = (interface_outputs(interface.vegetated)..., vegetated_state_names..., bare_state_names...)
 interface_flux_names(interface::TiledLandInterface) = interface_flux_names(interface.vegetated)
 function validate_formulation(interface::TiledLandInterface, roles, grid)

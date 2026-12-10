@@ -8,7 +8,7 @@ using Oceananigans.Simulations: Callback, IterationInterval, TimeStepCallsite
 using Oceananigans.Units: Time
 
 using ..EarthSystemModels: AtmosphereSurfaceFluxes, SeaIceOceanFluxes, WaterSurface, SimilarityTheoryFluxes, BulkTemperature,
-                           DegreesCelsius, includes_atmosphere, spanning_radiative_properties, surface_state,
+                           DegreesCelsius, surface_radiative_properties, surface_state,
                            default_latent_heat_of_fusion
 using ..EarthSystemModels.InterfaceComputations: ImpureSaturationSpecificHumidity, RelativeVelocity
 
@@ -71,7 +71,13 @@ end
     @inbounds 𝒬ᶠʳᶻ[i, j, 1] = δ𝒬ᶠʳᶻ
 end
 
-frazil(ocean) = haskey(ocean.callbacks, :frazil) ? ocean.callbacks[:frazil].func : nothing
+function frazil(ocean)
+    if haskey(ocean.callbacks, :frazil)
+        return ocean.callbacks[:frazil].func
+    else
+        return nothing
+    end
+end
 
 # The frazil heat is read at the coupling point after the ocean's step, so a restart carries it.
 Oceananigans.prognostic_state(frazil::Frazil)                 = (; heat = Oceananigans.prognostic_state(frazil.heat))
@@ -110,11 +116,11 @@ function EarthSystemModels.surface_state(ocean::OceananigansModelSimulations)
     ℵ = KernelFunctionOperation{Center, Center, Nothing}(wet_column, grid)
 
     state = (temperature              = θ,
-             conservative_temperature = horizontal_view(model.tracers.T,           kᴺ),
-             salinity                 = horizontal_view(model.tracers.S,           kᴺ),
-             x_velocity               = horizontal_view(model.velocities.u,        kᴺ),
-             y_velocity               = horizontal_view(model.velocities.v,        kᴺ),
-             sea_surface_height       = horizontal_view(free_surface.displacement, kᴺ + 1),
+             conservative_temperature = horizontal_view(model.tracers.T,                 kᴺ),
+             salinity                 = horizontal_view(model.tracers.S,                 kᴺ),
+             x_velocity               = horizontal_view(model.velocities.u,              kᴺ),
+             y_velocity               = horizontal_view(model.velocities.v,              kᴺ),
+             sea_surface_height       = horizontal_view(model.free_surface.displacement, kᴺ + 1),
              vertical_diffusivity     = κ)
 
     return merge(state,
@@ -126,10 +132,11 @@ end
 
 # The velocity the ice's drag reads: the ocean's top level, or its thickness-weighted mean over the top
 # `drag_reference_depth` meters of the wet column (the top cell where the column holds no water).
-function InterfaceComputations.derived_state(f::SeaIceOceanFluxes, ocean::OceananigansModelSimulations)
+function InterfaceComputations.derived_state(formulation::SeaIceOceanFluxes, ocean::OceananigansModelSimulations)
     grid = ocean.model.grid
-    u, v = ocean.model.velocities.u, ocean.model.velocities.v
-    return surface_layer_velocities(u, v, grid, f.drag_reference_depth)
+    u    = ocean.model.velocities.u
+    v    = ocean.model.velocities.v
+    return surface_layer_velocities(u, v, grid, formulation.drag_reference_depth)
 end
 
 surface_layer_velocities(u, v, grid, ::Nothing) =
@@ -163,13 +170,9 @@ end
 
 # An ocean receives at its top, and applies everything at once into its boundary-condition storage.
 EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
-    (; top = (:sensible_heat,
-              :latent_heat,
+    (; top = (:heat => (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :interface_heat),
               :water_vapor,
-              :upwelling_longwave,
-              :absorbed_longwave,
               :transmitted_shortwave,
-              :interface_heat,
               :freshwater,
               :salt,
               :meltwater_heat,
@@ -193,7 +196,9 @@ function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations
     compute_absorption_coefficient!(penetrating, Time(model.clock.time))
     assemble_ocean_fluxes!(storage, boundaries.top, grid, model.tracers.T, penetrating, ocean_constants(ocean))
 
-    grid isa MutableGridOfSomeKind && fill_halo_regions!(storage.η)
+    if grid isa MutableGridOfSomeKind
+        fill_halo_regions!(storage.η)
+    end
     set_barotropic_potential!(forcing_barotropic_potential(ocean), boundaries.top.pressure, reference_density(ocean))
     return nothing
 end
@@ -213,9 +218,14 @@ function EarthSystemModels.apply_boundaries!(ocean::SlabOcean, boundaries)
     return nothing
 end
 
-assemble_ocean_fluxes!(storage, top, grid, Θ, penetrating, constants) =
-    launch!(architecture(grid), grid, :xy, _assemble_ocean_fluxes!, storage, top, grid, Θ, penetrating,
-            map(Base.Fix1(convert, eltype(grid)), constants))
+function assemble_ocean_fluxes!(storage, top, grid, Θ, penetrating, constants)
+    FT = eltype(grid)
+    grid_constants = (reference_density     = convert(FT, constants.reference_density),
+                      heat_capacity         = convert(FT, constants.heat_capacity),
+                      latent_heat_of_fusion = convert(FT, constants.latent_heat_of_fusion))
+    launch!(architecture(grid), grid, :xy, _assemble_ocean_fluxes!, storage, top, grid, Θ, penetrating, grid_constants)
+    return nothing
+end
 
 # The atmosphere's pressure forces the ocean as a barotropic potential `p / ρᵒᶜ`.
 set_barotropic_potential!(::Nothing, p, ρᵒᶜ) = nothing
@@ -237,17 +247,13 @@ end
     ℒᶠ    = constants.latent_heat_of_fusion
 
     @inbounds begin
-        𝒬ᵀ   = top.sensible_heat[i, j, 1]
-        𝒬ᵛ   = top.latent_heat[i, j, 1]
+        𝒬    = top.heat[i, j, 1]
         Jᵛ   = top.water_vapor[i, j, 1]
         Jʳⁿ  = top.rainfall[i, j, 1]
         Jˢⁿ  = top.snowfall[i, j, 1]
         Pˢⁿ  = top.intercepted_snowfall[i, j, 1]
         Jˡⁿ  = top.runoff[i, j, 1]
         Jⁱᵇ  = top.icebergs[i, j, 1]
-        𝒬ⁱⁿ  = top.interface_heat[i, j, 1]
-        ℐꜛˡʷ = top.upwelling_longwave[i, j, 1]
-        ℐₐˡʷ = top.absorbed_longwave[i, j, 1]
         ℐₜˢʷ = top.transmitted_shortwave[i, j, 1]
         Tᵒᶜ  = Θ[i, j, kᴺ]
     end
@@ -257,14 +263,12 @@ end
     Jʷao = (Jʳⁿ + Jˡⁿ + Jⁱᵇ + Jˢⁿ - Pˢⁿ) * ρᵒᶜ⁻¹ - Jᵛ * ρᵒᶜ⁻¹
     Jʷio = @inbounds top.freshwater[i, j, 1] / ρᵒᶜ
 
-    Qss   = shortwave_radiative_forcing(i, j, grid, penetrating, ℐₜˢʷ, constants)
-    ΣQao  = (𝒬ᵀ + 𝒬ᵛ) + ℒᶠ * (Jˢⁿ - Pˢⁿ + Jⁱᵇ)
-    ΣQrad = ℐꜛˡʷ + ℐₐˡʷ + Qss
+    Qss = shortwave_radiative_forcing(i, j, grid, penetrating, ℐₜˢʷ, constants)
 
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
     @inbounds begin
-        Jᵀ = ΣQao * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹ + 𝒬ⁱⁿ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹ + ΣQrad * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
+        Jᵀ = (𝒬 + ℒᶠ * (Jˢⁿ - Pˢⁿ + Jⁱᵇ) + Qss) * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
         Jˢ = top.salt[i, j, 1]
         Jᴴ = Tᵒᶜ * Jʷao - top.meltwater_heat[i, j, 1] * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
         τˣ = top.x_momentum[i, j, 1] * ρᵒᶜ⁻¹
@@ -298,18 +302,16 @@ end
 end
 
 #####
-##### An ocean's coupling with the components spanning the cell
+##### An ocean's coupling with the atmosphere
 #####
 
 default_ocean_specific_humidity(FT) = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Liquid(), convert(FT, 0.98))
 
 const OceanComponents = Union{OceananigansModelSimulations, SlabOcean, PrescribedOcean}
 
-function EarthSystemModels.default_formulation(spanning::NamedTuple, ocean::OceanComponents)
-    includes_atmosphere(spanning) || return nothing
-
+function EarthSystemModels.default_formulation(atmosphere, radiation, ocean::OceanComponents)
     FT                   = eltype(Grids.grid(ocean))
-    radiative_properties = spanning_radiative_properties(spanning, WaterSurface())
+    radiative_properties = surface_radiative_properties(radiation, WaterSurface())
     interface_state      = (temperature       = BulkTemperature(),
                             specific_humidity = default_ocean_specific_humidity(FT))
 

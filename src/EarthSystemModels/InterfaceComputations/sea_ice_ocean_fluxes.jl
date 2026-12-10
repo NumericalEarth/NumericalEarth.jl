@@ -26,6 +26,26 @@ Adapt.@adapt_structure SeaIceOceanFluxes
 
 Base.summary(f::SeaIceOceanFluxes) = string("SeaIceOceanFluxes with ", summary(f.heat_flux))
 
+interface_inputs(::SeaIceOceanFluxes) =
+    (upper = (:salinity,
+              :ice_thickness,
+              :ice_consolidation_thickness,
+              :area_fraction,
+              :internal_temperature,
+              :temperature_units,
+              :liquidus,
+              :reference_latent_heat,
+              :ice_mass_flux,
+              :snow_mass_flux,
+              :ice_momentum_squared),
+     lower = (:reference_density,
+              :heat_capacity,
+              :conservative_temperature,
+              :temperature_units,
+              :salinity,
+              :frazil_heat,
+              :liquidus))
+
 interface_outputs(::SeaIceOceanFluxes) =
     (:interface_heat,
      :bottom_heat,

@@ -11,194 +11,215 @@ operations require) share it, and its regridders. A single grid is its own excha
 ConservativeRegridding into an `UnstructuredSurfaceGrid` covering their union, the cells of their halos included.
 """
 function exchange_grid(grids::Tuple)
-    distinct = AbstractGrid[]
-    shared   = Int[]
+    distinct_grids = []
     for grid in grids
-        k = findfirst(==(grid), distinct)
-        if isnothing(k)
-            push!(distinct, grid)
-            k = length(distinct)
+        if !(grid in distinct_grids)
+            push!(distinct_grids, grid)
         end
-        push!(shared, k)
     end
-    length(distinct) == 1 && return first(distinct), Tuple(nothing for grid in grids)
 
-    layouts                      = map(parent_cells, Tuple(distinct))
-    exchange, parents, halo_grid = intersected_exchange_grid(Tuple(distinct), layouts)
-    regridders = Tuple(exchange_regridders(layouts[k], exchange, parents[k], halo_grid, k) for k in eachindex(layouts))
-    return exchange, Tuple(regridders[k] for k in shared)
+    if length(distinct_grids) == 1
+        return first(distinct_grids), Tuple(nothing for grid in grids)
+    end
+
+    exchange, distinct_regridders = intersected_exchange_grid(Tuple(distinct_grids))
+    regridders = ()
+    for grid in grids
+        n          = findfirst(==(grid), distinct_grids)
+        regridders = (regridders..., distinct_regridders[n])
+    end
+    return exchange, regridders
 end
 
 """
 $(SIGNATURES)
 
 The cells of the parent array of `grid`, halos included, in column-major order: `filled_from`, the interior cell each
-holds a copy of after the halo filling (`0` for a cell the filling leaves alone or computes, as at a pole), and
-`interior`, the parent index of each interior cell, numbered in the same order.
+holds a copy of after the halo filling (`0` for a cell the filling leaves alone or computes, as at a pole),
+`interior`, the parent index of each interior cell, numbered in the same order, and `interior_size`.
 """
 function parent_cells(grid)
-    index = Field{Center, Center, Nothing}(on_architecture(CPU(), grid), Float64)
-    interior(index) .= reshape(1:length(interior(index)), size(interior(index)))
-    interior_cells = findall(>(0), vec(parent(index)))
-    fill_halo_regions!(index)
-    filled_from = [isinteger(c) && 1 ≤ c ≤ length(interior_cells) ? Int(c) : 0 for c in vec(parent(index))]
-    return (; filled_from, interior = interior_cells)
-end
+    numbers = Field{Center, Center, Nothing}(on_architecture(CPU(), grid), Float64)
+    interior(numbers) .= reshape(1:length(interior(numbers)), size(interior(numbers)))
+    numbers_before_filling = copy(vec(parent(numbers)))
+    fill_halo_regions!(numbers)
+    numbers_after_filling = vec(parent(numbers))
 
-parent_cells(grid::UnstructuredSurfaceGrid) = (filled_from = collect(1:grid.Nx), interior = collect(1:grid.Nx))
-
-# Onto the exchange grid an element takes the value of the interior cell it lies in, or of the one the halo cell it
-# lies in is filled from (zero outside the grid); back, a cell takes the area mean of its elements, but for the copies
-# made for the halos of the other grids.
-function exchange_regridders(layout, exchange, cells, halo_grid, k)
-    N        = length(cells)
-    M        = length(layout.filled_from)
-    areas    = Array(exchange.Az)
-    inside   = findall(>(0), cells)
-    elements = [n for n in inside if halo_grid[n] == 0 || halo_grid[n] == k]
-    copied   = layout.interior[layout.filled_from[cells[inside]]]
-    onto     = sparse(inside, copied, ones(length(inside)), N, M)
-    back     = sparse(cells[elements], elements, areas[elements], M, N)
-    covered  = vec(sum(back; dims = 2))
-    return (onto = Regridder(onto, ones(N), covered, zeros(N), zeros(M)),
-            back = Regridder(back, replace(covered, 0 => 1), areas, zeros(M), zeros(N)))
+    interior_cells = findall(>(0), numbers_before_filling)
+    filled_from    = zeros(Int, length(numbers_after_filling))
+    for (cell, number) in enumerate(numbers_after_filling)
+        if isinteger(number) && 1 ≤ number ≤ length(interior_cells)
+            filled_from[cell] = Int(number)
+        end
+    end
+    return (; filled_from, interior = interior_cells, interior_size = size(interior(numbers))[1:2])
 end
 
 #####
 ##### Intersections and regridders, by ConservativeRegridding
 #####
 
-horizontal_cells(grid::ImmersedBoundaryGrid) = grid.underlying_grid
-horizontal_cells(grid) = grid
-
-# The cells of a grid on the CPU, as ConservativeRegridding reads them: an unstructured grid's polygons, otherwise the
-# grid's vertices on the unit sphere in `Float64`, each cell a polygon of its own (the redundant half of a fold row too).
+cpu_cells(grid) = grid
 cpu_cells(grid::UnstructuredSurfaceGrid) = grid.polygons
-cpu_cells(grid) = GeometryOps.UnitSphereFromGeographic().(convert.(Tuple{Float64, Float64},
-                      oceananigans_extension().compute_cell_matrix(horizontal_cells(on_architecture(CPU(), grid)))))
-
-# Normalized by the area of each target cell the source covers, the regridder gives the mean over the covered part; a
-# halo cell of the target takes the row of the interior cell it is filled from, and none when it is filled from none.
-function conservative_regridder(target, source)
-    sphere    = GOCore.Spherical(; radius = Float64(horizontal_cells(source).radius))
-    regridder = Regridder(sphere, cpu_cells(target), cpu_cells(source))
-    covered   = vec(sum(regridder.intersections; dims = 2))
-    coverage  = minimum(covered[c] / regridder.dst_areas[c] for c in eachindex(covered) if regridder.dst_areas[c] > 0)
-    coverage > 1 - 1e-6 || throw(ArgumentError("a provider must cover the grid it is moved to, found a cell covered to $coverage"))
-
-    filled_from = parent_cells(target).filled_from
-    cells       = findall(>(0), filled_from)
-    rows        = sparse(cells, filled_from[cells], ones(length(cells)), length(filled_from), length(covered))
-    return Regridder(rows * regridder.intersections, replace(rows * covered, 0 => 1), regridder.src_areas,
-                     zeros(length(filled_from)), regridder.src_temp)
+function cpu_cells(grid::AbstractGrid)
+    cpu_grid  = underlying_grid(on_architecture(CPU(), grid))
+    extension = Base.get_extension(ConservativeRegridding, :ConservativeRegriddingOceananigansExt)
+    vertices  = convert.(Tuple{Float64, Float64}, extension.compute_cell_matrix(cpu_grid))
+    return GeometryOps.UnitSphereFromGeographic().(vertices)
 end
 
-# A column, its `x` and `y` a longitude and a latitude, takes the value of the cell of `source` containing it, the limit
-# of the conservative mean as its area vanishes.
-function conservative_regridder(target::AbstractGrid{<:Any, Flat, Flat}, source)
-    cells   = horizontal_cells(on_architecture(CPU(), source))
-    point   = (ξnode(1, 1, 1, target, Center(), Center(), Center()), ηnode(1, 1, 1, target, Center(), Center(), Center()), nothing)
-    indices = FractionalIndices(point, cells, Face(), Face(), nothing)
-    Nx, Ny  = size(cells, 1), size(cells, 2)
-    cell    = floor(Int, indices.i) + (floor(Int, indices.j) - 1) * Nx
-    return Regridder(sparse([1], [cell], [1.0], 1, Nx * Ny), [1.0], ones(Nx * Ny), zeros(1), zeros(Nx * Ny))
+#####
+##### The pieces of the exchange grid
+#####
+
+function intersected_exchange_grid(grids::Tuple)
+    oceananigans_grids = ()
+    radii              = ()
+    for grid in grids
+        if grid isa AbstractGrid
+            oceananigans_grids = (oceananigans_grids..., grid)
+            radii              = (radii..., Float64(underlying_grid(grid).radius))
+        end
+    end
+    all(==(first(radii)), radii) || throw(ArgumentError("the grids of an exchange grid must lie on one sphere, found radii $radii"))
+    sphere  = GOCore.Spherical(; radius = first(radii))
+    layouts = map(parent_cells, grids)
+
+    first_grid_cells = [[c] for c in eachindex(first(layouts).interior)]
+    pieces = overlay(sphere, cpu_cells(grids[1]), first_grid_cells, cpu_cells(grids[2]))
+    for grid in grids[3:end]
+        pieces = overlay(sphere, [piece.polygon for piece in pieces], [piece.interior_cells for piece in pieces], cpu_cells(grid))
+    end
+
+    # The second half of a fold row repeats the first half: its pieces are left out.
+    kept_pieces = []
+    for piece in pieces
+        repeated = false
+        for (c, layout) in zip(piece.interior_cells, layouts)
+            if c > 0
+                parent_cell = layout.interior[c]
+                if layout.filled_from[parent_cell] != c
+                    repeated = true
+                end
+            end
+        end
+        if !repeated
+            push!(kept_pieces, piece)
+        end
+    end
+    
+    pieces = kept_pieces
+
+    reference   = first(oceananigans_grids)
+    FT          = eltype(reference)
+    longitudes  = FT[]
+    latitudes   = FT[]
+    piece_areas = FT[]
+    for piece in pieces
+        longitude, latitude = center(piece.polygon)
+        push!(longitudes, longitude)
+        push!(latitudes, latitude)
+        push!(piece_areas, piece.area)
+    end
+    polygons = [piece.polygon for piece in pieces]
+    exchange = UnstructuredSurfaceGrid(architecture(reference), longitudes, latitudes, piece_areas, polygons; radius = sphere.radius)
+
+    areas      = Array(exchange.Az)
+    regridders = ()
+    for k in eachindex(grids)
+        regridders = (regridders..., exchange_regridders(pieces, areas, layouts[k], k, architecture(exchange)))
+    end
+    return exchange, regridders
 end
 
 """
 $(SIGNATURES)
 
-The pieces covering the union of `cells` (a grid's, or polygons with their `parents` in the grids before) and the cells
-of `grid`: their intersections, then what each side leaves uncovered, as a piece of its own. Returns the pieces'
-polygons, their areas, and for each grid the cell each piece lies in, `0` in a grid it is outside of.
+The pieces covering the union of `cells` and `new_cells`: their intersections, then what each side leaves uncovered, as a
+piece of its own. A piece is `(; polygon, area, interior_cells)`: `interior_cells` lists, for each grid so far, the
+interior cell the piece lies in (`0` outside the grid); `interior_cells[r]` lists them for `cells[r]`.
 """
-function overlay(manifold, cells, parents, grid)
-    regridder = Regridder(manifold, cells, grid; intersection_operator = IntersectionGridOperator(manifold))
-    rows, columns, pieces = findnz(regridder.intersections)
-    areas = [GeometryOps.area(manifold, piece) for piece in pieces]
+function overlay(sphere, cells, interior_cells, new_cells)
+    regridder      = Regridder(sphere, cells, new_cells; intersection_operator = IntersectionGridOperator(sphere))
+    cells_tree     = Trees.treeify(sphere, cells)
+    new_cells_tree = Trees.treeify(sphere, new_cells)
+    rows, columns, polygons = findnz(regridder.intersections)
 
-    uncovered_rows    = uncovered(rows, areas, regridder.dst_areas)
-    uncovered_columns = uncovered(columns, areas, regridder.src_areas)
-    rows_tree         = cells isa AbstractVector ? cells : Trees.treeify(manifold, cells)
-    columns_tree      = Trees.treeify(manifold, grid)
-
-    polygons = vcat(pieces,
-                    [as_piece(cells isa AbstractVector ? cells[r] : Trees.getcell(rows_tree, r)) for (r, _) in uncovered_rows],
-                    [as_piece(Trees.getcell(columns_tree, c)) for (c, _) in uncovered_columns])
-    areas    = vcat(areas, last.(uncovered_rows), last.(uncovered_columns))
-    parents  = isnothing(parents) ? [collect(eachindex(regridder.dst_areas))] : parents
-    parents  = [[vcat(row_parents[rows], row_parents[first.(uncovered_rows)], zeros(Int, length(uncovered_columns))) for row_parents in parents]...,
-                vcat(columns, zeros(Int, length(uncovered_rows)), first.(uncovered_columns))]
-    return polygons, areas, parents
-end
-
-# A cell as a piece: a polygon whose ring is a `Vector` of points, as the intersections are.
-as_piece(cell) = GI.Polygon([GI.LinearRing(collect(GI.getpoint(GI.getexterior(cell))))])
-
-# The cells the pieces `indices` leave partly uncovered, with the area they leave.
-function uncovered(indices, piece_areas, cell_areas)
-    covered = zeros(eltype(cell_areas), length(cell_areas))
-    for (piece, c) in enumerate(indices)
-        covered[c] += piece_areas[piece]
+    pieces            = []
+    cells_covered     = zeros(length(regridder.dst_areas))
+    new_cells_covered = zeros(length(regridder.src_areas))
+    for i in eachindex(polygons)
+        r    = rows[i]
+        c    = columns[i]
+        area = GeometryOps.area(sphere, polygons[i])
+        push!(pieces, (polygon = polygons[i], area = area, interior_cells = vcat(interior_cells[r], c)))
+        cells_covered[r]     += area
+        new_cells_covered[c] += area
     end
-    return [(c, cell_areas[c] - covered[c]) for c in eachindex(cell_areas) if cell_areas[c] - covered[c] > 1e-10 * cell_areas[c]]
+
+    for r in eachindex(cells_covered)
+        left = regridder.dst_areas[r] - cells_covered[r]
+        if left > 1e-10 * regridder.dst_areas[r]
+            ring = GI.LinearRing(collect(GI.getpoint(GI.getexterior(Trees.getcell(cells_tree, r)))))
+            push!(pieces, (polygon = GI.Polygon([ring]), area = left, interior_cells = vcat(interior_cells[r], 0)))
+        end
+    end
+
+    outside = zeros(Int, length(first(interior_cells)))
+    for c in eachindex(new_cells_covered)
+        left = regridder.src_areas[c] - new_cells_covered[c]
+        if left > 1e-10 * regridder.src_areas[c]
+            ring = GI.LinearRing(collect(GI.getpoint(GI.getexterior(Trees.getcell(new_cells_tree, c)))))
+            push!(pieces, (polygon = GI.Polygon([ring]), area = left, interior_cells = vcat(outside, c)))
+        end
+    end
+
+    return pieces
 end
 
 function center(polygon)
     points = collect(GI.getpoint(GI.getexterior(polygon)))
-    x, y, z = sum(first(points) == last(points) ? points[1:end-1] : points)
+    if first(points) == last(points)
+        corners = points[1:end-1]
+    else
+        corners = points
+    end
+    x, y, z = sum(corners)
     return atand(y, x), atand(z, hypot(x, y))
 end
 
-function intersected_exchange_grid(grids::Tuple, layouts)
-    radii = Tuple(Float64(horizontal_cells(grid).radius) for grid in grids)
-    all(==(first(radii)), radii) || throw(ArgumentError("the grids of an exchange grid must lie on one sphere, found radii $radii"))
-    sphere = GOCore.Spherical(; radius = first(radii))
-    cells  = map(cpu_cells, grids)
+# `interpolation_indices[n]` is the `(i, j)` on the grid that piece `n` lies in, `(0, 0)` outside the grid. To the grid,
+# every cell of the parent array, halos included, takes the area mean of the pieces in the interior cell it holds.
+function exchange_regridders(pieces, areas, layout, k, architecture)
+    N = length(pieces)
+    M = length(layout.filled_from)
 
-    polygons, areas, interior_parents = overlay(sphere, cells[1], nothing, cells[2])
-    for grid_cells in cells[3:end]
-        polygons, areas, interior_parents = overlay(sphere, polygons, interior_parents, grid_cells)
-    end
-
-    # An element in a cell its grid fills from another (the redundant half of a fold row) belongs to that grid's halos.
-    parents   = [[c > 0 ? layouts[k].interior[c] : 0 for c in interior_parents[k]] for k in eachindex(grids)]
-    halo_grid = zeros(Int, length(polygons))
-    for (k, layout) in enumerate(layouts), n in eachindex(polygons)
-        c = interior_parents[k][n]
-        if c > 0 && layout.filled_from[layout.interior[c]] != c
-            halo_grid[n] = k
+    interior_indices      = CartesianIndices(layout.interior_size)
+    interpolation_indices = fill((0, 0), N)
+    pieces_in_cell        = [Int[] for c in eachindex(layout.interior)]
+    for (n, piece) in enumerate(pieces)
+        c = piece.interior_cells[k]
+        if c > 0
+            interpolation_indices[n] = Tuple(interior_indices[c])
+            push!(pieces_in_cell[c], n)
         end
     end
 
-    # Each cell of a grid's halos enters with copies of the elements in the interior cell it is filled from.
-    originals = length(polygons)
-    for (k, layout) in enumerate(layouts)
-        in_interior = falses(length(layout.filled_from))
-        in_interior[layout.interior] .= true
-        halo_cells = [Int[] for c in layout.interior]
-        for (cell, c) in enumerate(layout.filled_from)
-            if c > 0 && !in_interior[cell]
-                push!(halo_cells[c], cell)
-            end
-        end
-
-        for n in 1:originals
-            c = interior_parents[k][n]
-            if c > 0 && (halo_grid[n] == 0 || halo_grid[n] == k)
-                for cell in halo_cells[c]
-                    push!(polygons, polygons[n])
-                    push!(areas, areas[n])
-                    push!(halo_grid, k)
-                    for other in eachindex(parents)
-                        push!(parents[other], other == k ? cell : parents[other][n])
-                    end
-                end
+    back_cells, back_pieces, back_areas = Int[], Int[], eltype(areas)[]
+    for cell in 1:M
+        c = layout.filled_from[cell]
+        if c > 0
+            for n in pieces_in_cell[c]
+                push!(back_cells, cell)
+                push!(back_pieces, n)
+                push!(back_areas, areas[n])
             end
         end
     end
 
-    FT       = eltype(first(grids))
-    centers  = map(center, polygons)
-    exchange = UnstructuredSurfaceGrid(architecture(first(grids)), FT.(first.(centers)), FT.(last.(centers)), FT.(areas), polygons)
-    return exchange, Tuple(parents), halo_grid
+    to_grid           = sparse(back_cells, back_pieces, back_areas, M, N)
+    covered           = vec(sum(to_grid; dims = 2))
+    destination_areas = replace(covered, 0 => 1)
+    return (interpolation_indices = on_architecture(architecture, interpolation_indices),
+            to_grid               = on_architecture(architecture, Regridder(to_grid, destination_areas, areas, zeros(M), zeros(N))))
 end

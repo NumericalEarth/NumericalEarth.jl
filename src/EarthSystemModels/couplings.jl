@@ -23,10 +23,23 @@ Base.show(io::IO, coupling::Coupling) = print(io, summary(coupling))
 """
 $(SIGNATURES)
 
-The values on the exchange grid of the components of each role of `partners`, from the `values` of every component. The
-components of a role present distinct names.
+The values on the exchange grid each role of `partners` gives `formulation`: the names `interface_inputs(formulation)`
+lists for the role, as the components of the role present them. The components of a role present distinct names.
 """
-partner_values(partners, values) = NamedTuple{keys(partners)}(Tuple(merge_distinct((values[name] for name in role)...) for role in partners))
+function partner_values(partners, values, formulation)
+    inputs      = interface_inputs(formulation)
+    role_values = NamedTuple()
+    for (role, components) in pairs(partners)
+        role_inputs = NamedTuple()
+        for component in components, name in get(inputs, role, ())
+            if haskey(values[component], name)
+                role_inputs = merge_distinct(role_inputs, (; name => values[component][name]))
+            end
+        end
+        role_values = merge(role_values, (; role => role_inputs))
+    end
+    return role_values
+end
 
 """
 $(SIGNATURES)
@@ -41,11 +54,23 @@ function compute_fluxes!(coupling::Coupling, values, fluxes, clock, Δt)
         update_field_time_series!(fts, Time(clock.time))
     end
 
-    inputs = partner_values(coupling.partners, values)
+    inputs = partner_values(coupling.partners, values, coupling.formulation)
     launch!(architecture(grid), grid, coupling.active_cells, _compute_fluxes!,
             fluxes, coupling.formulation, inputs, grid, clock.time, convert(eltype(grid), Δt))
     return nothing
 end
+
+"""
+    NoFluxes()
+
+The formulation of a coupling that computes nothing: its partners deliver their states only.
+"""
+struct NoFluxes end
+
+InterfaceComputations.interface_inputs(::NoFluxes)  = NamedTuple()
+InterfaceComputations.interface_outputs(::NoFluxes) = ()
+
+compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock, Δt) = nothing
 
 @kernel function _compute_fluxes!(fluxes, formulation, inputs, grid, time, Δt)
     i, j  = @index(Global, NTuple)

@@ -9,7 +9,8 @@ export PrescribedRadiation,
        default_water_emissivity,
        ERA5PrescribedRadiation,
        JRA55PrescribedRadiation,
-       ECCOPrescribedRadiation
+       ECCOPrescribedRadiation,
+       SpeedyRadiation
 
 # CODATA 2018 value of the Stefan–Boltzmann constant, in W m⁻² K⁻⁴.
 const default_stefan_boltzmann_constant = 5.670374419e-8
@@ -38,6 +39,7 @@ include("surface_radiation_properties.jl")
 include("latitude_dependent_albedo.jl")
 include("tabulated_albedo.jl")
 include("sea_ice_albedo.jl")
+include("speedy_radiation.jl")
 include("prescribed_radiation.jl")
 include("dataset_radiations.jl")
 include("prescribed_radiation_component.jl")

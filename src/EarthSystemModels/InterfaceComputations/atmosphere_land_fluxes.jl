@@ -193,6 +193,19 @@ land_state_accessors(q::FractionalHumidity)         = land_state_accessors(q.eff
 # A land whose surface storage does not match the formulation's interface state throws.
 validate_surface_storage(land, interface_state) = nothing
 
+interface_inputs(::AtmosphereSurfaceFluxes{<:LandSurface}) =
+    (upper = upper_inputs,
+     lower = (:temperature,
+              :temperature_units,
+              :saturation,
+              :canopy_water_storage,
+              :canopy_water_capacity,
+              :skin_heat_capacity,
+              :canopy_air_depth,
+              :field_capacity_saturation,
+              :wilting_point_saturation,
+              :effective_vapor_diffusivity))
+
 function derived_state(f::AtmosphereSurfaceFluxes{<:LandSurface}, land)
     validate_surface_storage(land, f.interface_state)
     return map(accessor -> accessor(land), land_state_accessors(f))

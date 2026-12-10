@@ -343,7 +343,7 @@ end
 #####
 
 # A routed land presents its discharge scattered onto the grid its routing targets.
-EarthSystemModels.surface_state(land::RoutedPrescribedLand) = land.discharge
+EarthSystemModels.surface_state(land::RoutedPrescribedLand) = merge(land.discharge, (; area_fraction = 1))
 
 function route_discharge!(land)
     time      = Time(land.clock.time)
@@ -358,7 +358,9 @@ function route_discharge!(land)
 end
 
 function scatter_freshwater_flux!(flux, discharge, routing, time)
-    isempty(routing.target_i) && return nothing
+    if isempty(routing.target_i)
+        return nothing
+    end
 
     launch!(architecture(flux.grid), flux.grid, (length(routing.target_i),), _scatter_river_discharge!,
             flux.data, discharge, time,

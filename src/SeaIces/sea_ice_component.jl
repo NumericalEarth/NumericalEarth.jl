@@ -8,14 +8,20 @@ using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
 using ..EarthSystemModels: AtmosphereSurfaceFluxes, IceSurface, SeaIceOceanFluxes, ThreeEquationHeatFlux, DegreesCelsius,
-                           includes_atmosphere, spanning_radiative_properties, convert_from_kelvin, store!
+                           surface_radiative_properties, convert_from_kelvin, store!
 using ..EarthSystemModels.InterfaceComputations: ImpureSaturationSpecificHumidity, RelativeVelocity, SkinTemperature,
                                                  atmosphere_sea_ice_similarity_theory
 using ..Oceans: OceananigansModelSimulations
 
 const SeaIceSimulation = Simulation{<:SeaIceModel}
 
-top_thermodynamics(model) = isnothing(model.snow_thermodynamics) ? model.ice_thermodynamics : model.snow_thermodynamics
+function top_thermodynamics(model)
+    if isnothing(model.snow_thermodynamics)
+        return model.ice_thermodynamics
+    else
+        return model.snow_thermodynamics
+    end
+end
 
 #####
 ##### What the ice presents
@@ -57,12 +63,19 @@ end
 function EarthSystemModels.surface_state(sea_ice::SeaIceSimulation)
     model  = sea_ice.model
     phases = model.phase_transitions
+
+    if isnothing(model.snow_thickness)
+        snow_thickness = ZeroField(eltype(model.grid))
+    else
+        snow_thickness = model.snow_thickness
+    end
+
     state  = (temperature                 = top_thermodynamics(model).top_surface_temperature,
               internal_temperature        = model.ice_thermodynamics.top_surface_temperature,
               salinity                    = model.tracers.S,
               ice_thickness               = model.ice_thickness,
               ice_consolidation_thickness = model.ice_consolidation_thickness,
-              snow_thickness              = something(model.snow_thickness, ZeroField(eltype(model.grid))),
+              snow_thickness              = snow_thickness,
               liquidus                    = phases.liquidus,
               reference_latent_heat       = phases.reference_latent_heat,
               reference_density           = phases.density,
@@ -92,11 +105,7 @@ ocean_salinity(bottom::IceWaterThermalEquilibrium{<:Field}) = (:salinity,)
 function EarthSystemModels.boundaries(sea_ice::SeaIceSimulation)
     model = sea_ice.model
 
-    top = (:sensible_heat,
-           :latent_heat,
-           :upwelling_longwave,
-           :absorbed_longwave,
-           :transmitted_shortwave,
+    top = (:heat => (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave),
            :interface_temperature,
            :snowfall,
            :x_momentum => (Face(), Center(), nothing),
@@ -154,10 +163,7 @@ set_ocean_salinity!(condition::IceWaterThermalEquilibrium{<:Field}, bottom) = se
     inactive = inactive_node(i, j, size(grid, 3), grid, Center(), Center(), Center())
 
     @inbounds begin
-        ΣQt = (top.sensible_heat[i, j, 1]      + top.latent_heat[i, j, 1]) +
-              (top.upwelling_longwave[i, j, 1] + top.absorbed_longwave[i, j, 1] + top.transmitted_shortwave[i, j, 1])
-
-        storage.top_heat[i, j, 1]    = ifelse(inactive, zero(grid), ΣQt)
+        storage.top_heat[i, j, 1]    = ifelse(inactive, zero(grid), top.heat[i, j, 1])
         storage.snowfall[i, j, 1]    = ifelse(inactive, zero(grid), top.snowfall[i, j, 1])
         storage.bottom_heat[i, j, 1] = ifelse(inactive, zero(grid), bottom.bottom_heat[i, j, 1])
     end
@@ -175,17 +181,19 @@ end
 #####
 
 function default_ice_temperature(model)
-    ice_flux      = model.ice_thermodynamics.internal_heat_flux
-    snow          = model.snow_thermodynamics
-    internal_flux = isnothing(snow) ? ice_flux : IceSnowConductiveFlux(snow.internal_heat_flux, ice_flux)
+    ice_flux = model.ice_thermodynamics.internal_heat_flux
+    snow     = model.snow_thermodynamics
+    if isnothing(snow)
+        internal_flux = ice_flux
+    else
+        internal_flux = IceSnowConductiveFlux(snow.internal_heat_flux, ice_flux)
+    end
     return SkinTemperature(internal_flux)
 end
 
-function EarthSystemModels.default_formulation(spanning::NamedTuple, sea_ice::SeaIceSimulation)
-    includes_atmosphere(spanning) || return nothing
-
+function EarthSystemModels.default_formulation(atmosphere, radiation, sea_ice::SeaIceSimulation)
     FT                   = eltype(sea_ice.model.grid)
-    radiative_properties = spanning_radiative_properties(spanning, IceSurface())
+    radiative_properties = surface_radiative_properties(radiation, IceSurface())
     interface_state      = (temperature       = default_ice_temperature(sea_ice.model),
                             specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice()))
 

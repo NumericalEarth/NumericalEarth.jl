@@ -28,6 +28,7 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AtmosphereSurfaceFluxes,
     SeaIceOceanFluxes,
+    NoFluxes,
     WaterSurface,
     IceSurface,
     LandSurface,
@@ -51,9 +52,10 @@ export
     TotalWaterNormalization
 
 using Accessors: setproperties
-using ConservativeRegridding: ConservativeRegridding, Regridder, IntersectionGridOperator
+using ConservativeRegridding: ConservativeRegridding, Regridder, IntersectionGridOperator, regrid!
 using ConservativeRegridding.SparseArrays: sparse, findnz
 using Adapt: Adapt
+using OffsetArrays: OffsetArray
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using Dates: Dates
 using KernelAbstractions: @kernel, @index
@@ -62,20 +64,20 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 using Oceananigans: Oceananigans, AbstractModel, UpdateStateCallsite, initialize!, instantiated_location,
                     prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture, on_architecture, AbstractArchitecture, CPU, ReactantState
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, labeled_indices
+using Oceananigans.ImmersedBoundaries: labeled_indices, underlying_grid
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.Units: Time
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
-using Oceananigans.AbstractOperations: KernelFunctionOperation, RegriddedOperation, interpolate_operation, _compute!
-using Oceananigans.Fields: AbstractField, Center, Face, Field, FractionalIndices, ZeroField, compute_at!, interior
+using Oceananigans.AbstractOperations: KernelFunctionOperation, interpolate_operation, _compute!
+using Oceananigans.Fields: AbstractField, Center, Face, Field, FractionalIndices, ZeroField, interior, interpolate, set!
 using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
 using Oceananigans.Simulations: reset_clock!, Simulation
 using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!
 using Oceananigans.Grids: AbstractGrid, Flat, horizontally_extended_interior_kernel_parameters, x_domain, y_domain, ξnode, ηnode
 using Oceananigans.Utils: KernelParameters, contiguousrange, foreach_element, foreach_name, getvalue, launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
 
-using ..NumericalEarth: UnstructuredSurfaceGrid, intrinsic_frame_is_extrinsic, oceananigans_extension, GeometryOps, GI, GOCore, Trees
+using ..NumericalEarth: UnstructuredSurfaceGrid, intrinsic_frame_is_extrinsic, GeometryOps, GI, GOCore, Trees
 
 # Reactant does not support `stop_time`; it must stay `nothing` there.
 default_stop_time(grid, clock) = default_stop_time(architecture(grid), clock)
@@ -96,9 +98,15 @@ const default_latent_heat_of_fusion = 334e3 # J kg⁻¹
 include("InterfaceComputations/InterfaceComputations.jl")
 
 using .InterfaceComputations
-using .InterfaceComputations: interface_fluxes, interface_outputs, interface_flux_names, local_interface_formulation, derived_state,
+using .InterfaceComputations: interface_fluxes, 
+                              interface_inputs, 
+                              interface_outputs, 
+                              interface_flux_names, 
+                              local_interface_formulation, 
+                              derived_state,
                               validate_formulation,
-                              WaterSurface, LandSurface
+                              WaterSurface, 
+                              LandSurface
 
 include("exchange_grid.jl")
 include("moving_values.jl")

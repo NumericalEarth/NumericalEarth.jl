@@ -28,13 +28,28 @@
 ##### Helpers — assemble the flux-accumulator NamedTuple from closure declarations
 #####
 
-@inline merge_unique(a::NTuple, b::NTuple) = (a..., (s for s in b if !(s in a))...)
+function merge_unique(a::NTuple, b::NTuple)
+    merged = a
+    for name in b
+        if !(name in a)
+            merged = (merged..., name)
+        end
+    end
+    return merged
+end
 
 # Generic field-tuple builder. Each closure declares its own keys via
 # `keyfn(closure)` and constructs each field via `initfn(closure, name, grid)`.
 function build_closure_fields(keyfn, initfn, grid, energy, hydrology)
-    keys = merge_unique(keyfn(energy), keyfn(hydrology))
-    fields = Tuple(name in keyfn(energy) ? initfn(energy, name, grid) : initfn(hydrology, name, grid) for name in keys)
+    keys   = merge_unique(keyfn(energy), keyfn(hydrology))
+    fields = ()
+    for name in keys
+        if name in keyfn(energy)
+            fields = (fields..., initfn(energy, name, grid))
+        else
+            fields = (fields..., initfn(hydrology, name, grid))
+        end
+    end
     return NamedTuple{keys}(fields)
 end
 
@@ -336,13 +351,6 @@ EarthSystemModels.surface_state(land::SlabLand) =
           storage_state(land.surface_storage),
           (; area_fraction = land.area_fraction))
 
-const slab_land_flux_names = (:surface_energy_flux,
-                              :precipitation,
-                              :evaporation,
-                              :vapor_flux,
-                              :canopy_evaporation,
-                              :liquid_water_precipitation_flux)
-
 EarthSystemModels.boundaries(::SlabLand) = (; top = (:surface_energy, :surface_vapor, :canopy_evaporation, :rainfall))
 
 """
@@ -354,7 +362,12 @@ Fill the flux accumulators the land closures declare from what the land receives
 `canopy_evaporation`, and `liquid_water_precipitation_flux` (rainfall, positive downward).
 """
 function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
-    J = NamedTuple{slab_land_flux_names}(get.(Ref(land.fluxes), slab_land_flux_names, nothing))
+    J = (surface_energy_flux             = get(land.fluxes, :surface_energy_flux, nothing),
+         precipitation                   = get(land.fluxes, :precipitation, nothing),
+         evaporation                     = get(land.fluxes, :evaporation, nothing),
+         vapor_flux                      = get(land.fluxes, :vapor_flux, nothing),
+         canopy_evaporation              = get(land.fluxes, :canopy_evaporation, nothing),
+         liquid_water_precipitation_flux = get(land.fluxes, :liquid_water_precipitation_flux, nothing))
     launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries.top)
     return nothing
 end
@@ -377,11 +390,11 @@ end
     store!(J.liquid_water_precipitation_flux, i, j, rain)
 end
 
-function EarthSystemModels.default_formulation(spanning::NamedTuple, land::SlabLand)
-    includes_atmosphere(spanning) || return nothing
-
+function EarthSystemModels.default_formulation(atmosphere, radiation, land::SlabLand)
     turbulent_fluxes     = default_atmosphere_land_fluxes(eltype(land.grid))
-    radiative_properties = spanning_radiative_properties(spanning, LandSurface())
+    radiative_properties = surface_radiative_properties(radiation, LandSurface())
 
     return AtmosphereSurfaceFluxes(LandSurface(), turbulent_fluxes, default_al_interface_state(), RelativeVelocity(), radiative_properties)
 end
+
+EarthSystemModels.default_formulation(land::SlabLand, ocean) = NoFluxes()

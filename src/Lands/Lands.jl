@@ -71,7 +71,7 @@ using Base: ForwardOrdering
 
 using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, DegreesKelvin, store!, AtmosphereSurfaceFluxes,
-                           LandSurface, includes_atmosphere, spanning_radiative_properties
+                           LandSurface, NoFluxes, surface_radiative_properties
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  CanopyInterface, EnergyBalanceTemperature,
                                                  ConstantTortuosity, PowerLawTortuosity,

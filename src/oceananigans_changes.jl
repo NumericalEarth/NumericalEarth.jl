@@ -6,11 +6,11 @@ using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
-using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
+using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Center, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
 using Oceananigans.Utils: SIGNATURES
-using Oceananigans.AbstractOperations: AbstractOperations, RegriddedOperation
+using Oceananigans.AbstractOperations: AbstractOperations
 using Oceananigans.Fields: Fields, AbstractField, Field, instantiated_location, interpolate, location
 using Oceananigans.Utils: KernelParameters, getvalue, launch!, StaticStridesOffsetArray
 using Oceananigans.TimeSteppers: Clock
@@ -44,9 +44,9 @@ intrinsic_frame_is_extrinsic(grid::ImmersedBoundaryGrid)     = intrinsic_frame_i
 """
 $(SIGNATURES)
 
-A surface grid of `length(λ)` cells without neighbors or halos, stored in one row: cell `i` is the polygon
-`polygons[i]`, centered at longitude `λ[i]` and latitude `φ[i]`, with the area `Az[i]`. It carries fields and pointwise
-kernels; it has no horizontal operators.
+A surface grid of `length(λ)` cells without neighbors or halos, stored in one row, on a sphere of `radius`: cell `i` is
+the polygon `polygons[i]`, centered at longitude `λ[i]` and latitude `φ[i]`, with the area `Az[i]`. It carries fields and
+pointwise kernels; it has no horizontal operators.
 """
 struct UnstructuredSurfaceGrid{FT, Arch, V, P} <: AbstractGrid{FT, Bounded, Bounded, Flat, Arch, Nothing}
     architecture :: Arch
@@ -59,20 +59,29 @@ struct UnstructuredSurfaceGrid{FT, Arch, V, P} <: AbstractGrid{FT, Bounded, Boun
     λ  :: V
     φ  :: V
     Az :: V
+    radius :: FT
     polygons :: P
 end
 
-function UnstructuredSurfaceGrid(architecture, λ, φ, Az, polygons)
-    λ, φ, Az       = on_architecture.(Ref(architecture), (λ, φ, Az))
-    FT, Arch, V, P = eltype(λ), typeof(architecture), typeof(λ), typeof(polygons)
-    return UnstructuredSurfaceGrid{FT, Arch, V, P}(architecture, length(λ), 1, 1, 0, 0, 0, λ, φ, Az, polygons)
+function UnstructuredSurfaceGrid(architecture, λ, φ, Az, polygons; radius)
+    λ    = on_architecture(architecture, λ)
+    φ    = on_architecture(architecture, φ)
+    Az   = on_architecture(architecture, Az)
+    FT   = eltype(λ)
+    Arch = typeof(architecture)
+    V    = typeof(λ)
+    P    = typeof(polygons)
+    return UnstructuredSurfaceGrid{FT, Arch, V, P}(architecture, length(λ), 1, 1, 0, 0, 0, λ, φ, Az, convert(FT, radius), polygons)
 end
 
 function Adapt.adapt_structure(to, grid::UnstructuredSurfaceGrid)
-    λ, φ, Az = Adapt.adapt.(Ref(to), (grid.λ, grid.φ, grid.Az))
-    FT, V    = eltype(grid), typeof(λ)
+    λ  = Adapt.adapt(to, grid.λ)
+    φ  = Adapt.adapt(to, grid.φ)
+    Az = Adapt.adapt(to, grid.Az)
+    FT = eltype(grid)
+    V  = typeof(λ)
     return UnstructuredSurfaceGrid{FT, Nothing, V, Nothing}(nothing, grid.Nx, grid.Ny, grid.Nz, grid.Hx, grid.Hy, grid.Hz,
-                                                            λ, φ, Az, nothing)
+                                                            λ, φ, Az, grid.radius, nothing)
 end
 
 @inline Grids.ξnode(i, j, k, grid::UnstructuredSurfaceGrid, ℓx, ℓy, ℓz) = @inbounds grid.λ[i]
@@ -112,7 +121,9 @@ The level `k` of `field` as a two-dimensional field (located at `nothing` in `z`
 """
 function horizontal_view(field::Field, k)
     LX, LY, _                    = location(field)
-    offset_x, offset_y, offset_z = first.(axes(field.data)) .- 1
+    offset_x                     = first(axes(field.data, 1)) - 1
+    offset_y                     = first(axes(field.data, 2)) - 1
+    offset_z                     = first(axes(field.data, 3)) - 1
     level                        = view(parent(field.data), :, :, k - offset_z:k - offset_z)
     data                         = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
     return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
@@ -127,7 +138,6 @@ end
 @inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) =
     NamedTuple{keys(values)}(getvalue(Tuple(values), i, j, k, grid, args...))
 
-Base.summary(operation::RegriddedOperation) = string("RegriddedOperation from a field on ", summary(operation.source.grid))
 AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"
 
 # Upstream: a time series reduced along a horizontal dimension has one value along it, as a reduced field does.
