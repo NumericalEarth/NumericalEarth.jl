@@ -15,6 +15,7 @@ using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: ConstantField
 using Oceananigans.Utils: launch!
+using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 using KernelAbstractions: @kernel, @index
 
 @kernel function _compute_friction_velocity!(u★, friction_velocity, grid, τₛ, clock, fields, ρᵒᶜ)
@@ -477,6 +478,44 @@ end
                 @test all(isfinite.(𝒬ᶠʳᶻ_cpu))
             end
         end
+    end
+end
+
+@testset "Frazil heat from a supercooled initial ocean reaches the sea ice" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing first-step frazil heat on $A"
+
+        grid = RectilinearGrid(arch; size = (1, 1, 2), x = (0, 1), y = (0, 1), z = (-20, 0),
+                               topology = (Periodic, Periodic, Bounded))
+
+        ocean = ocean_simulation(grid; momentum_advection = nothing, closure = nothing,
+                                 tracer_advection = nothing, coriolis = nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+
+        # Supercool the ocean after construction, which skips the constructor's clamp to freezing
+        set!(ocean.model, T = -2.5, S = 35)
+        set!(sea_ice.model, h = 1, ℵ = 1)
+
+        Δz = 10
+        Tⁱ = Array(interior(ocean.model.tracers.T))
+        maybe_prepare_first_time_step!(coupled_model, 60, [])
+        Tᶠ = Array(interior(ocean.model.tracers.T))
+
+        ocean_properties = coupled_model.interfaces.ocean_properties
+        ρᵒᶜ = ocean_properties.reference_density
+        cᵒᶜ = ocean_properties.heat_capacity
+        ocean_heat_gain = ρᵒᶜ * cᵒᶜ * sum(Tᶠ .- Tⁱ) * Δz
+
+        𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
+        frazil_heat_loss = -first(Array(interior(𝒬ᶠʳᶻ))) * sea_ice.Δt
+
+        @test ocean_heat_gain > 0
+        @test frazil_heat_loss ≈ ocean_heat_gain
     end
 end
 
