@@ -68,5 +68,15 @@ using NumericalEarth.Oceans: PrescribedOcean, SlabOcean
         time_step!(model, 60)
         @test model.clock.iteration == 1
         @test typeof(model.components.atmosphere.clock.time) === Float64
+
+        # A prescribed component follows the model clock, which starts at the time of its `Simulation`.
+        fresh_model = EarthSystemModel((; atmosphere = model.components.atmosphere, ocean = ocean_simulation(grid, closure=nothing)))
+        @test fresh_model.clock.time == 0
+        @test fresh_model.components.atmosphere.clock.time == 0
+        @test model.components.atmosphere.clock.time == 60
+
+        spun_up_model = EarthSystemModel((; atmosphere = PrescribedAtmosphere(grid), ocean))
+        @test spun_up_model.clock.time == 60
+        @test spun_up_model.components.atmosphere.clock.time == 60
     end
 end

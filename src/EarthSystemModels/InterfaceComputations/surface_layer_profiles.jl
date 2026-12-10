@@ -2,7 +2,7 @@
 ##### Similarity profiles above an interface, at one point, from the scales its solve stored
 #####
 
-# The stored scales, the Monin–Obukhov length and the resolved roughness lengths.
+# The stored scales, the Monin–Obukhov length as bounded at the surface-layer height, and the resolved roughness lengths.
 @inline function stored_similarity_scales(ℱ, upper, stored)
     ℂᵃᵗ = upper.thermodynamics_parameters
     Tⁱⁿ = stored.interface_temperature
@@ -11,7 +11,8 @@
     θ★  = stored.temperature_scale
     q★  = stored.water_vapor_scale
     b★  = buoyancy_scale(θ★, q★, ℂᵃᵗ, Tⁱⁿ, qⁱⁿ, upper.gravitational_acceleration)
-    L★  = monin_obukhov_length(u★, b★, ℱ.von_karman_constant)
+    Δhᵈ = upper.surface_layer_height - ℱ.zero_plane_displacement
+    L★  = bounded_obukhov_length(ℱ.stability_functions.momentum, Δhᵈ, monin_obukhov_length(u★, b★, ℱ.von_karman_constant))
 
     # The admissible roughness formulations do not read the bulk velocity.
     U   = zero(u★)

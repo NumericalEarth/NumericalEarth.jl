@@ -63,6 +63,9 @@ Base.summary(f::AtmosphereSurfaceFluxes) = string("AtmosphereSurfaceFluxes over 
 function validate_formulation(f::AtmosphereSurfaceFluxes, roles, grid)
     validate_flux_formulation(f.turbulent_fluxes, grid)
     validate_zero_plane_displacement(f.turbulent_fluxes, roles.upper.surface_layer_height)
+    if !haskey(roles.lower, :skin_heat_capacity) # A skin without heat capacity is massless
+        validate_massless_skin(temperature_formulation(f.interface_state), f.turbulent_fluxes)
+    end
     return nothing
 end
 

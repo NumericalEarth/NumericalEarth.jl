@@ -83,9 +83,35 @@ end
 
 remove_default_stop_callbacks!(component) = nothing
 
-default_earth_system_clock(components::NamedTuple) = default_earth_system_clock(get(components, :atmosphere, nothing))
-default_earth_system_clock(atmosphere::Simulation) = zero(component_model(atmosphere).clock)
-default_earth_system_clock(atmosphere)             = Clock{Float64}(time = 0)
+"""
+$(TYPEDSIGNATURES)
+
+The default clock of a model of `components`: in the time type of the clock of a `Simulation` atmosphere, which its grid
+fixes (`Float64` otherwise, since `adopt_clock` coerces a prescribed component's clock), at the time of the first
+`Simulation` among `components` (zero when there is none), since a `Simulation`'s state is at its clock's time. On
+`ReactantState` the clock of a `Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a
+compiled step can advance it.
+"""
+function default_earth_system_clock(components::NamedTuple)
+    atmosphere = get(components, :atmosphere, nothing)
+    if atmosphere isa Simulation
+        clock = zero(component_model(atmosphere).clock)
+    else
+        clock = Clock{Float64}(time = 0)
+    end
+
+    for component in components
+        if component isa Simulation
+            # Assigned only on a difference, so that a device clock's time is not aliased to the simulation's.
+            if component.model.clock.time != clock.time
+                clock.time = component.model.clock.time
+            end
+            return clock
+        end
+    end
+
+    return clock
+end
 
 #####
 ##### Construction

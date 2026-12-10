@@ -2,7 +2,7 @@
 ##### A ClimaSeaIce sea ice as a component of an Earth system model
 #####
 
-using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient
+using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, x_momentum_stress, y_momentum_stress
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
@@ -28,11 +28,12 @@ end
 #####
 
 # The ice's stress on the ocean per ice area, the explicit part `τ = −λ uⁱ` of its drag, and the implicit coefficient
-# `λ = ρ Cᴰ |uᵒ − uⁱ|`, from the ocean velocity it used in its last step.
+# `λ = ρ Cᴰ |uᵒ − uⁱ|`, from the ocean velocity it used in its last step. The friction velocity under the ice reads the
+# square of the whole stress `λ (uᵒ − uⁱ)`.
 @inline x_ice_stress(i, j, k, grid, τ, clock, fields)         = - implicit_τx_coefficient(i, j, k, grid, τ, clock, fields) * @inbounds fields.u[i, j, k]
 @inline y_ice_stress(i, j, k, grid, τ, clock, fields)         = - implicit_τy_coefficient(i, j, k, grid, τ, clock, fields) * @inbounds fields.v[i, j, k]
-@inline x_ice_stress_squared(i, j, k, grid, τ, clock, fields) = x_ice_stress(i, j, k, grid, τ, clock, fields)^2
-@inline y_ice_stress_squared(i, j, k, grid, τ, clock, fields) = y_ice_stress(i, j, k, grid, τ, clock, fields)^2
+@inline x_ice_stress_squared(i, j, k, grid, τ, clock, fields) = x_momentum_stress(i, j, k, grid, τ, clock, fields)^2
+@inline y_ice_stress_squared(i, j, k, grid, τ, clock, fields) = y_momentum_stress(i, j, k, grid, τ, clock, fields)^2
 
 @inline ice_momentum_squared(i, j, k, grid, args...) = ℑxᶜᵃᵃ(i, j, k, grid, x_ice_stress_squared, args...) +
                                                        ℑyᵃᶜᵃ(i, j, k, grid, y_ice_stress_squared, args...)

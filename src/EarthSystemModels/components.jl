@@ -116,18 +116,23 @@ surface_radiative_properties(radiation, surface) = nothing
 """
 $(SIGNATURES)
 
-`component` with its time tracked in the time type of `clock`: unchanged by default; an error for a `Simulation` whose
-clock has another time type; for a prescribed component with an Oceananigans `Clock`, the component with a clock of that
-type, and a warning (`reclock`).
+`component` with its clock at the time of `clock` and its time tracked in the time type of `clock`: unchanged by
+default; an error for a `Simulation` whose clock is at another time or has another time type; for a prescribed component
+with an Oceananigans `Clock`, the component with a clock at that time and of that type, and a warning when the type
+changes (`reclock`).
 """
 adopt_clock(component, clock) = component
 adopt_clock(::Nothing, clock) = nothing
 
 function adopt_clock(simulation::Simulation, clock)
-    if same_time_type(simulation.model.clock.time, clock.time)
+    time = simulation.model.clock.time
+    if time != clock.time
+        throw(ArgumentError(string("the simulation clock is at t = ", time, " but the EarthSystemModel clock starts at t = ",
+                                   clock.time)))
+    elseif same_time_type(time, clock.time)
         return simulation
     else
-        throw(ArgumentError(string("the simulation clock tracks time as ", typeof(simulation.model.clock.time),
+        throw(ArgumentError(string("the simulation clock tracks time as ", typeof(time),
                                    " but the EarthSystemModel clock uses ", typeof(clock.time))))
     end
 end
@@ -143,22 +148,27 @@ before the grid exists (`Clock(grid)` otherwise): `Float64` time, and a device c
 """
 default_clock(architecture, FT) = Clock{Float64}(; time = 0, kernel_time_type = FT)
 
-# Return a clock matching `clock`'s time type (or nothing if clocks are the same)
+# Return a clock at `clock`'s time with its time type (or nothing if `old` already is)
 function matching_clock(old::Clock, clock)
-    if same_time_type(old.time, clock.time)
+    if same_time_type(old.time, clock.time) && old.time == clock.time
         return nothing
     end
     TT = typeof(clock.time)
-    return Clock{TT}(time = convert(TT, old.time),
+    return Clock{TT}(time = clock.time,
                      last_Δt = old.last_Δt,
                      last_stage_Δt = old.last_stage_Δt,
                      iteration = old.iteration,
                      stage = old.stage)
 end
 
-warn_clock_coercion(component, new_clock) = @warn string(summary(component), " tracks time as ",  typeof(component.clock.time),
-                                                         " but the EarthSystemModel clock uses ", typeof(new_clock.time),
-                                                         "; coercing the component clock to keep components synchronized.")
+function warn_clock_coercion(component, new_clock)
+    if !same_time_type(component.clock.time, new_clock.time)
+        @warn string(summary(component), " tracks time as ",  typeof(component.clock.time),
+                     " but the EarthSystemModel clock uses ", typeof(new_clock.time),
+                     "; coercing the component clock to keep components synchronized.")
+    end
+    return nothing
+end
 
 function reclock(component, clock)
     new_clock = matching_clock(component.clock, clock)

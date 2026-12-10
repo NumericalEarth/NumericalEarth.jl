@@ -42,6 +42,7 @@ function TiledLandInterface(FT = Oceananigans.defaults.FloatType;
 
     ground_conductance(temperature_formulation(bare)) == ground_conductance(vegetated) ||
         throw(ArgumentError("the bare and vegetated tiles must share the ground conductance Λᵍʳⁿᵈ"))
+    validate_massless_skin(temperature_formulation(bare), bare_fluxes)
 
     vegetated_tile = AtmosphereSurfaceFluxes(LandSurface(), vegetated_fluxes, vegetated, velocity_difference, radiative_properties;
                                              altitude_correction)
