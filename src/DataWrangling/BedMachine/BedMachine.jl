@@ -3,7 +3,7 @@ module BedMachine
 export BedMachineAntarctica
 
 using Downloads: Downloads
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 using Oceananigans.DistributedComputations: @root
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, Dataset, metadata_path,
