@@ -56,6 +56,7 @@ end
         ℵi = ice_concentration[i, j, 1]
         𝒬ᵀ   = atmosphere_sea_ice_fluxes.sensible_heat[i, j, 1]   # sensible heat flux
         𝒬ᵛ   = atmosphere_sea_ice_fluxes.latent_heat[i, j, 1]     # latent heat flux
+        Jᵛ   = atmosphere_sea_ice_fluxes.water_vapor[i, j, 1]     # water vapor flux
         𝒬ᶠʳᶻ = sea_ice_ocean_fluxes.frazil_heat[i, j, 1]          # frazil heat flux
         𝒬ⁱⁿ  = sea_ice_ocean_fluxes.interface_heat[i, j, 1]       # interfacial heat flux
         Jˢⁿ  = snowfall_flux[i, j, 1]
@@ -75,6 +76,7 @@ end
 
     @inbounds top_fluxes.heat[i, j, 1]     = ifelse(inactive, zero(grid), ΣQt)
     @inbounds top_fluxes.snowfall[i, j, 1] = ifelse(inactive, zero(grid), Jˢⁿ)
+    @inbounds top_fluxes.sublimation[i, j, 1] = ifelse(inactive, zero(grid), Jᵛ)
     @inbounds top_fluxes.u[i, j, 1]        = ifelse(inactive, zero(grid), ℑxᶠᵃᵃ(i, j, 1, grid, ρτˣ))
     @inbounds top_fluxes.v[i, j, 1]        = ifelse(inactive, zero(grid), ℑyᵃᶠᵃ(i, j, 1, grid, ρτʸ))
     @inbounds bottom_heat_flux[i, j, 1]    = ifelse(inactive, zero(grid), ΣQb)
