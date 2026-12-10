@@ -6,23 +6,76 @@ mutable struct EarthSystemModel{A, C, P, X, K, B} <: AbstractModel{Nothing, A}
     architecture :: A
     clock        :: C
     components   :: P   # NamedTuple of components
-    exchange     :: X   # (; grid, values, fluxes): the exchange grid, each component's values and each coupling's fluxes on it
+    exchange     :: X   # (; grid, regridders, values, fluxes): the exchange grid, each component's regridder from it, each
+                        # component's values and each coupling's outputs on it
     couplings    :: K   # NamedTuple of `Coupling`s
-    boundaries   :: B   # per component, what it receives at its `top` and `bottom`
+    boundaries   :: B   # per component, what it receives on its own grid, by origin like the exchange
 end
 
 Base.summary(model::EarthSystemModel) = string("EarthSystemModel{", nameof(typeof(architecture(model))), "}",
                                                "(time = ", prettytime(model.clock.time), ", iteration = ", model.clock.iteration, ")")
 
 function Base.show(io::IO, model::EarthSystemModel)
+    values = NamedTuple()
+    for (name, component_values) in pairs(model.exchange.values)
+        names = ()
+        for value_name in keys(component_values)
+            if value_name !== :interpolation_indices && value_name !== :interpolation_state
+                names = (names..., value_name)
+            end
+        end
+        values = merge(values, (; name => join(names, ", ")))
+    end
+
+    fluxes = NamedTuple()
+    for (name, outputs) in pairs(model.exchange.fluxes)
+        fluxes = merge(fluxes, (; name => join(keys(outputs), ", ")))
+    end
+
+    regridders = NamedTuple()
+    for (name, regridder) in pairs(model.exchange.regridders)
+        if isnothing(regridder)
+            regridders = merge(regridders, (; name => "nothing"))
+        else
+            regridders = merge(regridders, (; name => "from the exchange grid to its grid"))
+        end
+    end
+
+    boundaries = NamedTuple()
+    for (name, component_boundaries) in pairs(model.boundaries)
+        listed_origins = NamedTuple()
+        for (origin, fields) in pairs(component_boundaries)
+            reached   = ()
+            unreached = ()
+            for (field_name, boundary) in pairs(fields)
+                if boundary isa ZeroField
+                    unreached = (unreached..., field_name)
+                else
+                    reached = (reached..., field_name)
+                end
+            end
+            if isempty(reached) # Its coupling or component is absent
+                listed = "nothing reaches"
+            elseif isempty(unreached) # Everything it reads reaches it
+                listed = join(reached, ", ")
+            else # Some of its names reach it
+                listed = string(join(reached, ", "), "; nothing reaches ", join(unreached, ", "))
+            end
+            listed_origins = merge(listed_origins, (; origin => listed))
+        end
+        boundaries = merge(boundaries, (; name => listed_origins))
+    end
+
     print(io, summary(model))
-    print_branches(io, (; components = map(component_model, model.components), exchange = model.exchange, couplings = model.couplings,
-                          boundaries = model.boundaries), "")
+    print_branches(io, (components = map(component_model, model.components),
+                        exchange   = (grid = model.exchange.grid, regridders, values, fluxes),
+                        couplings  = model.couplings,
+                        boundaries), "")
     return nothing
 end
 
-# Each entry of `tree` on a branch of its own: a `NamedTuple` or a tuple as the branches below it, a number as itself,
-# anything else by its summary.
+# Each entry of `tree` on a branch of its own: a `NamedTuple` or a tuple as the branches below it, a number or a string as
+# itself, anything else by its summary.
 function print_branches(io, @nospecialize(tree::Union{NamedTuple, Tuple}), indent)
     for (n, name) in enumerate(keys(tree))
         branch = tree[name]
@@ -39,7 +92,7 @@ function print_branches(io, @nospecialize(tree::Union{NamedTuple, Tuple}), inden
             print(io, ": (;)")
         elseif branch isa Tuple
             print(io, ": ()")
-        elseif branch isa Number
+        elseif branch isa Union{Number, AbstractString}
             print(io, ": ", branch)
         else
             print(io, ": ", summary(branch))
@@ -121,7 +174,7 @@ end
 $(SIGNATURES)
 
 An Earth system model of `components`, a `NamedTuple` whose keys are the roles of `earth_system_partners`, such as
-`(; atmosphere, radiation, sea_ice, ocean)`; a component given as `nothing` is absent. The components couple as
+`(; atmosphere, radiation, sea_ice, ocean)`; an absent component is left out. The components couple as
 `earth_system_partners` declares, each coupling by the `default_formulation` of its partners. `couplings` replaces
 formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
 a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`).
@@ -132,29 +185,20 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     ##### The couplings between the components, what each presents and the grid it presents on
     #####
 
-    present_components = NamedTuple()
-    for name in keys(components)
-        if !isnothing(components[name])
-            remove_default_stop_callbacks!(components[name])
-            present_components = merge(present_components, (; name => adopt_clock(components[name], clock)))
-        end
+    adopted = NamedTuple()
+    for (name, component) in pairs(components)
+        remove_default_stop_callbacks!(component)
+        adopted = merge(adopted, (; name => adopt_clock(component, clock)))
     end
+    components = adopted
 
-    names     = keys(present_components)
-    presented = map(surface_state, present_components)
-
-    formulations, partners, parents = discover_couplings(present_components, couplings)
-
-    # A component presents its surface state and what the couplings acting on it derive from it.
-    states = NamedTuple()
-    for name in names
-        derived = ()
-        for (coupling, roles) in pairs(partners)
-            if roles.lower === (name,)
-                derived = (derived..., derived_state(formulations[coupling], present_components[name]))
-            end
-        end
-        states  = merge(states, (; name => merge_distinct(presented[name], derived...)))
+    names = keys(components)
+    formulations, partners, parents = discover_couplings(components, couplings)
+    states = map(surface_state, components) # All the values the coupler needs from the components 
+    for (coupling, roles) in pairs(partners)
+        lower   = only(roles.lower)
+        derived = derived_state(formulations[coupling], components[lower])
+        states  = merge(states, (; lower => merge_distinct(states[lower], derived)))
     end
 
     # A component's grid is the grid of its first value with a location.
@@ -171,7 +215,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     surfaces = ()
     for roles in earth_system_partners
         surface = only(roles.lower)
-        if haskey(present_components, surface) && !(surface in surfaces)
+        if haskey(components, surface) && !(surface in surfaces)
             haskey(states[surface], :area_fraction) || throw(ArgumentError("the $surface presents no area_fraction"))
             surfaces = (surfaces..., surface)
         end
@@ -186,7 +230,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     ##### every component's values on it
     #####
 
-    declared     = map(boundaries, present_components)
+    declared = map(boundaries, components)
     computed_over = ()
     for (coupling, roles) in pairs(partners)
         if !isempty(interface_outputs(formulations[coupling]))
@@ -204,7 +248,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     grid, regridders = exchange_grid(Tuple(grids[name] for name in participants))
     regridders       = NamedTuple{participants}(regridders)
 
-    values = NamedTuple()
+    values               = NamedTuple()
+    component_regridders = NamedTuple()
     for name in names
         sharing = nothing
         for participant in participants
@@ -215,15 +260,19 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
 
         if grids[name] == grid # A component on the exchange grid's own grid: its values are read in place
             interpolation_indices = nothing
+            regridder             = nothing
 
         elseif !isnothing(sharing) # A component on a participant's grid: each piece takes the value of the participant's cell it lies in
             interpolation_indices = regridders[sharing].interpolation_indices
+            regridder             = regridders[sharing].to_grid
 
         else # A component on a grid no participant has: its values are interpolated bilinearly at each cell of the exchange grid
             interpolation_indices = fractional_indices(grid, grids[name])
+            regridder             = nothing
         end
 
-        values = merge(values, (; name => component_values(states[name], grids[name], grid, interpolation_indices)))
+        values               = merge(values, (; name => component_values(states[name], grids[name], grid, interpolation_indices)))
+        component_regridders = merge(component_regridders, (; name => regridder))
         interpolate_values!(values[name], grid)
     end
 
@@ -257,14 +306,13 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
 
     #####
     ##### The couplings: active where the surface their lower partner lies within is present, with a field for each
-    ##### output, and the area each acts on (a coupling between two surfaces the whole lower surface, an atmosphere
-    ##### coupling the part no other surface lies on)
+    ##### output, and the fraction of each piece they act on (a coupling between two surfaces the whole lower surface, an
+    ##### atmosphere coupling the part no other surface lies on)
     #####
 
-    whole_areas    = NamedTuple{surfaces}(Tuple(whole_area(surface, parents, fractions) for surface in surfaces))
     active_cells   = NamedTuple()
     fluxes         = NamedTuple()
-    coupling_areas = NamedTuple()
+    area_fractions = NamedTuple()
 
     for name in keys(partners)
         formulation = formulations[name]
@@ -273,70 +321,65 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         outputs     = interface_outputs(formulation)
         validate_formulation(formulation, partner_values(roles, values, formulation), grid)
 
+        area_fraction = fractions[lower]
+        if haskey(parents, lower)
+            area_fraction = fractions[parents[lower]] * area_fraction
+        end
+
         lying_fractions = ()
         for (surface, parent) in pairs(parents)
             if parent === lower
                 lying_fractions = (lying_fractions..., fractions[surface])
             end
         end
-        if first(roles.upper) in surfaces || isempty(lying_fractions)
-            acting_area = whole_areas[lower]
-        else
-            acting_area = (whole_areas[lower]..., 1 - reduce(+, lying_fractions))
+        if !(first(roles.upper) in surfaces) && !isempty(lying_fractions)
+            area_fraction = area_fraction * (1 - reduce(+, lying_fractions))
         end
 
         is_present = Field{Center, Center, Nothing}(grid, Bool)
-        launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_present_cells!, is_present, first(whole_areas[lower]), grid)
+        launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_present_cells!, is_present,
+                fractions[get(parents, lower, lower)], grid)
         cells, _   = labeled_indices(grid, view(is_present.data, :, :, 1), (true,))
 
         active_cells   = merge(active_cells, (; name => cells))
         fluxes         = merge(fluxes, (; name => NamedTuple{outputs}(Tuple(Field(cell_centers, grid) for output in outputs))))
-        coupling_areas = merge(coupling_areas, (; name => acting_area))
+        area_fractions = merge(area_fractions, (; name => area_fraction))
     end
 
-    exchange        = (; grid, values, fluxes)
-    model_couplings = map(Coupling, formulations, partners, active_cells)
+    exchange        = (; grid, regridders = component_regridders, values, fluxes)
+    model_couplings = map(Coupling, formulations, partners, active_cells, area_fractions)
 
     #####
-    ##### What each component receives at its top (from the upper partners of its couplings) and at its bottom (from
-    ##### the surface it lies on)
+    ##### What each component receives, by origin like the exchange: the outputs of a coupling, the values of a component
     #####
 
-    received = NamedTuple()
+    exchanged = merge(fluxes, values)
+    received  = NamedTuple()
     for receiver in names
-        if receiver in surfaces
-            top = ()
-            for roles in partners
-                if roles.lower === (receiver,)
-                    top = (top..., roles.upper...)
+        receiver_boundaries = NamedTuple()
+        for (origin, field_names) in pairs(declared[receiver])
+            fields = NamedTuple()
+            for field_name in field_names
+                if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its coupling or component is absent
+                    boundary = ZeroField()
+
+                elseif haskey(grids, origin) && grids[origin] == grids[receiver] # A value of a component on the receiver's grid
+                    boundary = states[origin][field_name]
+
+                elseif isnothing(component_regridders[receiver]) # The receiver is on the exchange grid
+                    boundary = exchanged[origin][field_name]
+
+                else # Regridded from the exchange grid at every coupling point
+                    boundary = Field(cell_centers, grids[receiver])
                 end
+                fields = merge(fields, (; field_name => boundary))
             end
-            bottom = ()
-            if haskey(parents, receiver)
-                bottom = (parents[receiver],)
-            end
-            adjacent = (; top, bottom)
-            if haskey(parents, receiver)
-                receiving_area = whole_areas[parents[receiver]]
-            else
-                receiving_area = whole_areas[receiver]
-            end
-        else
-            adjacent       = (top = (), bottom = ())
-            receiving_area = ()
+            receiver_boundaries = merge(receiver_boundaries, (; origin => fields))
         end
-        if isempty(declared[receiver]) || isnothing(regridders[receiver])
-            regridder = nothing
-        else
-            regridder = regridders[receiver].to_grid
-        end
-        component  = present_components[receiver]
-        boundaries = component_boundaries(receiver, declared[receiver], boundary_sums(component), adjacent, receiving_area,
-                                          regridder, grids, states, exchange, model_couplings, coupling_areas)
-        received   = merge(received, (; receiver => boundaries))
+        received = merge(received, (; receiver => receiver_boundaries))
     end
 
-    model = EarthSystemModel(architecture(grid), clock, present_components, exchange, model_couplings, received)
+    model = EarthSystemModel(architecture(grid), clock, components, exchange, model_couplings, received)
 
     # The initial coupling point: no step taken yet, so Δt = 0.
     model.clock.last_Δt = 0
@@ -441,157 +484,10 @@ function discover_couplings(components, overrides)
     return formulations, partners, parents
 end
 
-function merge_distinct(first_values, other_values...)
-    merged = first_values
-    for values in other_values
-        common = intersect(keys(merged), keys(values))
-        isempty(common) || throw(ArgumentError("$(Tuple(common)) is presented twice"))
-        merged = merge(merged, values)
-    end
-    return merged
-end
-
-merge_distinct() = NamedTuple()
-
-#####
-##### Area fractions on the exchange grid
-#####
-
-# The fractions from the cell down to `surface`: of the cell, then of each surface on the way.
-function whole_area(surface, parents, fractions)
-    if haskey(parents, surface)
-        return (whole_area(parents[surface], parents, fractions)..., fractions[surface])
-    else
-        return (fractions[surface],)
-    end
-end
-
-#####
-##### Boundaries: what a component receives
-#####
-
-"""
-$(SIGNATURES)
-
-What `receiver` receives at each side it `declared`, by name: the fluxes of the `couplings` on that side (it is the
-lower partner for its top, an upper partner for its bottom), weighted from the area each acts on to the receiver's
-`area`, and the values of the components `adjacent` to it there; a name in `sums` receives the sum of its names. The
-terms of a name share one location: the cell centers of the exchange grid, or the location at which a component on the
-receiver's grid presents the value read in place. When the exchange grid is another grid, the terms on it are summed
-there and regridded by `regridder` into a field on the receiver's grid, kept with its terms and weights in
-`regridding_state`; vectors are turned to the receiver's directions.
-"""
-function component_boundaries(receiver, declared, sums, adjacent, area, regridder, grids, states, exchange, couplings,
-                              coupling_areas)
-    own_grid         = grids[receiver]
-    sides            = NamedTuple()
-    regridding_state = NamedTuple()
-
-    for side in keys(declared)
-        side_couplings = ()
-        for (name, coupling) in pairs(couplings)
-            if side === :top
-                receiving_role = coupling.partners.lower
-            else
-                receiving_role = coupling.partners.upper
-            end
-            if receiver in receiving_role
-                side_couplings = (side_couplings..., name)
-            end
-        end
-
-        side_boundaries = NamedTuple()
-        regridded       = NamedTuple()
-        for name in declared[side]
-            fluxes    = ()
-            weights   = ()
-            same_grid = ()
-            for member in get(sums, name, (name,))
-                from_couplings = ()
-                for coupling in side_couplings
-                    if haskey(exchange.fluxes[coupling], member)
-                        from_couplings = (from_couplings..., coupling)
-                    end
-                end
-
-                is_flux = Tuple(member in interface_flux_names(couplings[coupling].formulation) for coupling in from_couplings)
-                if length(from_couplings) > 1 && !all(is_flux)
-                    throw(ArgumentError("$receiver receives $member, a state, from $(length(from_couplings)) couplings"))
-                end
-
-                for (coupling, flux) in zip(from_couplings, is_flux)
-                    output    = exchange.fluxes[coupling][member]
-                    fractions = coupling_areas[coupling][length(area)+1:end]
-                    fluxes    = (fluxes..., output)
-                    if flux && !isempty(fractions)
-                        weights = (weights..., interpolate_operation(instantiated_location(output), prod(fractions)))
-                    else
-                        weights = (weights..., 1)
-                    end
-                end
-
-                for component in adjacent[side]
-                    if haskey(states[component], member) && grids[component] == own_grid
-                        same_grid = (same_grid..., states[component][member])
-                    elseif haskey(states[component], member)
-                        fluxes  = (fluxes..., exchange.values[component][member])
-                        weights = (weights..., 1)
-                    end
-                end
-            end
-
-            if isnothing(regridder) # The receiver is on the exchange grid: its terms are summed in place
-                terms = ()
-                for (flux, weight) in zip(fluxes, weights)
-                    terms = (terms..., flux * weight)
-                end
-                terms = (terms..., same_grid...)
-
-            elseif isempty(fluxes) # Every term is on the receiver's grid
-                terms = same_grid
-
-            else # The terms on the exchange grid are summed there and regridded into a field on the receiver's grid
-                field     = Field(cell_centers, own_grid)
-                regridded = merge(regridded, (; name => (field, fluxes, weights)))
-                terms     = (field, same_grid...)
-            end
-
-            for term in terms
-                if location(term) != location(first(terms))
-                    throw(ArgumentError("$receiver receives the terms of $name at more than one location"))
-                end
-            end
-
-            if isempty(terms)
-                boundary = ZeroField()
-            else
-                boundary = reduce(+, terms)
-            end
-            side_boundaries = merge(side_boundaries, (; name => boundary))
-        end
-
-        for (name, entry) in pairs(regridded)
-            if haskey(vector_pairs, name) # The x component of a vector, regridded with its y component
-                x_field, x_fluxes, x_weights = entry
-                y_field, y_fluxes, y_weights = regridded[vector_pairs[name]]
-                vector           = ((x_field, y_field), (x_fluxes, y_fluxes), (x_weights, y_weights))
-                regridding_state = merge(regridding_state, (; name => vector))
-
-            elseif !(name in vector_pairs) # A scalar
-                regridding_state = merge(regridding_state, (; name => entry))
-            end
-        end
-
-        sides = merge(sides, (; side => side_boundaries))
-    end
-
-    if isnothing(regridder)
-        flux_sum = nothing
-    else
-        flux_sum = Field(cell_centers, exchange.grid)
-    end
-
-    return merge(sides, (; regridder, regridding_state, flux_sum))
+function merge_distinct(first_values, second_values)
+    common = intersect(keys(first_values), keys(second_values))
+    isempty(common) || throw(ArgumentError("$(Tuple(common)) is presented twice"))
+    return merge(first_values, second_values)
 end
 
 #####

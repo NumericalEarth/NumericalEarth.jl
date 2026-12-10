@@ -155,45 +155,55 @@ end
 @inline vector_at_indices(u, v, indices::FractionalIndices, grid) = (interpolate(indices, u), interpolate(indices, v))
 
 #####
-##### A receiver's boundaries, regridded from the exchange grid
+##### A component's boundaries, regridded from the exchange grid
 #####
 
 """
 $(SIGNATURES)
 
-Fill each field of a receiver's `boundaries` from the exchange `grid`, which is then a grid of pieces with no halos: its
-fluxes, weighted and summed into `flux_sum` there, regridded to the receiver's grid; a vector's two fields then turned
-to the receiver's directions.
+Compute the boundaries of the component `name`: 
+First we compute any computed fields. Then, when the component grid is not the exchange grid,
+each boundary from an origin on another grid than the component's (a coupling, or a component on another grid), 
+os regridded from the field of the same origin and name in the exchange. A vector's two boundaries then turned
+to the component's directions.
 """
-function regrid_boundaries!(boundaries, grid)
-    regridder = boundaries.regridder
-    flux_sum  = boundaries.flux_sum
-    foreach_element(Tuple(boundaries.regridding_state)) do (field, fluxes, weights)
-        regrid_boundary!(field, fluxes, weights, flux_sum, regridder, grid)
+function compute_boundaries!(model, ::Val{name}) where name
+    boundaries = model.boundaries[name]
+    regridder  = model.exchange.regridders[name]
+    compute!(boundaries)
+
+    # On the exchange grid's own grid, the boundaries are the exchange fields themselves.
+    if isnothing(regridder)
+        return nothing
     end
-    return nothing
-end
 
-function regrid_boundary!(field, fluxes, weights, flux_sum, regridder, grid)
-    launch!(architecture(grid), grid, :xy, _sum_fluxes!, flux_sum, fluxes, weights, grid)
-    regrid!(field, regridder, flux_sum)
-    return nothing
-end
+    exchanged = merge(model.exchange.fluxes, model.exchange.values)
 
-# A vector: its two components, turned to the receiver's directions.
-function regrid_boundary!((x_field, y_field)::Tuple, (x_fluxes, y_fluxes), (x_weights, y_weights), flux_sum, regridder, exchanger_grid)
-    regrid_boundary!(x_field, x_fluxes, x_weights, flux_sum, regridder, exchanger_grid)
-    regrid_boundary!(y_field, y_fluxes, y_weights, flux_sum, regridder, exchanger_grid)
-    grid = x_field.grid
-    if !intrinsic_frame_is_extrinsic(grid)
-        launch!(architecture(grid), grid, surface_kernel_parameters(grid), _turn_vector!, x_field, y_field, grid)
+    for (origin, dst) in pairs(boundaries)
+
+        if !haskey(exchanged, origin) # An absent coupling or component: nothing reaches its fields
+            continue
+        elseif haskey(model.exchange.regridders, origin) && model.exchange.regridders[origin] === regridder # A component on the exchange grid: its values are read in place
+            continue
+        end
+
+        src = exchanged[origin]
+        for (field_name, field) in pairs(dst)
+            if haskey(src, field_name)
+                regrid!(field, regridder, src[field_name])
+            end
+        end
+
+        # Rotate a vector on geographic coordinates
+        for (x, y) in pairs(vector_pairs)
+            if haskey(src, x) && haskey(dst, x) && !intrinsic_frame_is_extrinsic(dst[x].grid)
+                grid = dst[x].grid
+                launch!(architecture(grid), grid, surface_kernel_parameters(grid), _turn_vector!, dst[x], dst[y], grid)
+            end
+        end
     end
-    return nothing
-end
 
-@kernel function _sum_fluxes!(J, fluxes, weights, grid)
-    i, j = @index(Global, NTuple)
-    @inbounds J[i, j, 1] = sum(getvalue(fluxes, i, j, 1, grid) .* getvalue(weights, i, j, 1, grid))
+    return nothing
 end
 
 @kernel function _turn_vector!(u, v, grid)

@@ -69,7 +69,7 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperatu
 
         @testset "The ice receives snowfall [$A]" begin
             sea_ice = sea_ice_simulation(grid; dynamics=nothing)
-            @test :snowfall in boundaries(sea_ice).top
+            @test :snowfall in boundaries(sea_ice).atmosphere
         end
 
         @testset "Snow insulates: warmer surface temperature [$A]" begin
@@ -170,7 +170,7 @@ end
 
             # The atmosphere presents its snowfall, and the ice receives it
             @test haskey(coupled.exchange.values.atmosphere, :snowfall)
-            @test haskey(coupled.boundaries.sea_ice.top, :snowfall)
+            @test haskey(coupled.boundaries.sea_ice.atmosphere, :snowfall)
         end
 
         @testset "Snow insulation effect [$A]" begin

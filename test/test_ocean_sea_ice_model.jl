@@ -72,3 +72,20 @@ using ClimaSeaIce.Rheologies
         end
     end
 end
+
+@testset "The ice's stress on the ocean follows the ice" begin
+    for arch in test_architectures
+        grid  = LatitudeLongitudeGrid(arch; size = (8, 8, 2), longitude = (0, 8), latitude = (70, 78), z = (-100, 0))
+        ocean = ocean_simulation(grid; momentum_advection = nothing, tracer_advection = nothing, closure = nothing, warn = false)
+        set!(ocean.model; T = -1, S = 34)
+
+        sea_ice = sea_ice_simulation(grid, ocean)
+        set!(sea_ice.model, h = 1, ℵ = 1)
+        coupled_model = EarthSystemModel((; sea_ice, ocean))
+
+        # The ocean is at rest: the ice drags it once the ice moves.
+        set!(sea_ice.model.velocities.u, 0.1)
+        update_state!(coupled_model)
+        @test any(Array(interior(coupled_model.boundaries.ocean.sea_ice.x_ice_stress)) .!= 0)
+    end
+end

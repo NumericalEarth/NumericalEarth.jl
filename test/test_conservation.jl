@@ -181,9 +181,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
         ∂tM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
               ∫dA(mass_fluxes.intercepted_snowfall)
-        Jᵛ  = surface(coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor)
-        ℵ   = surface(coupled_model.components.sea_ice.model.ice_concentration)
-        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(1 .- ℵ, Jᵛ)   # rain and snow reach the ocean in full
+        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor) # rain and snow reach the ocean in full
         return (; Jˢ, Sᴺ, Jʷᴬ, Jʷ, ∂tM, Ṁ)
     end
 

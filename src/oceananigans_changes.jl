@@ -8,10 +8,11 @@ using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Center, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface, SingleColumnGrid
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations
-using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, instantiated_location, interpolate, location
+using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, ZeroField, instantiated_location, interpolate, location
 using Oceananigans.Utils: KernelParameters, _interpolate, getvalue, interpolator, launch!, StaticStridesOffsetArray
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
@@ -28,6 +29,15 @@ vector_component_boundary_conditions(grid::TripolarGridOfSomeKind, location) = F
 
 # A field without a location (`ZeroField`, `ConstantField`) has the same value at every location.
 AbstractOperations.interpolate_operation(L, x::AbstractField{Nothing, Nothing, Nothing}) = x
+
+# TODO: upstream to Oceananigans. A `ZeroField` has no grid, so it broadcasts as the zero it holds everywhere.
+Base.Broadcast.broadcastable(field::ZeroField) = zero(eltype(field))
+
+# TODO: upstream to Oceananigans. A single column keeps its split-explicit free surface, as any other grid does.
+HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid) =
+    invoke(HydrostaticFreeSurfaceModels.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any}, free_surface, velocities, grid)
+
+HydrostaticFreeSurfaceModels.free_surface_names(::SplitExplicitFreeSurface, velocities::NamedTuple, ::SingleColumnGrid) = (:η, :U, :V)
 
 AbstractOperations.@binary Base.min
 

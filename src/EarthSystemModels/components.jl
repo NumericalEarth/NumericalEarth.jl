@@ -70,23 +70,18 @@ surface_state(component) = NamedTuple()
 """
 $(SIGNATURES)
 
-What `component` receives at its `top` and `bottom`: the names, applied at once by `apply_boundaries!`. An empty
-`NamedTuple` for a component that receives nothing. A name receives itself unless `boundary_sums` makes it a sum.
+What `component` receives, by origin: for a coupling of `earth_system_partners`, the names of its outputs; for a
+component role, the names of its values: `(; atmosphere_ocean = (:sensible_heat, ...), atmosphere = (:rainfall, ...))`.
+A coupling's fluxes arrive per unit area of the exchange grid's piece. An empty `NamedTuple` for a component that
+receives nothing.
 """
 boundaries(component) = NamedTuple()
 
 """
 $(SIGNATURES)
 
-The names `component` receives as a sum of other names, each with the names it sums: `(; heat = (:sensible_heat, ...))`.
-"""
-boundary_sums(component) = NamedTuple()
-
-"""
-$(SIGNATURES)
-
-Apply what `component` received, `boundaries.top` and `boundaries.bottom` by name (a `ZeroField` where nothing
-reaches it), to its storage.
+Apply what `component` received, `boundaries` by origin as it declares them (a `ZeroField` where nothing reaches it), to
+its storage.
 """
 apply_boundaries!(component, boundaries) = nothing
 
@@ -122,7 +117,6 @@ with an Oceananigans `Clock`, the component with a clock at that time and of tha
 changes (`reclock`).
 """
 adopt_clock(component, clock) = component
-adopt_clock(::Nothing, clock) = nothing
 
 function adopt_clock(simulation::Simulation, clock)
     time = simulation.model.clock.time

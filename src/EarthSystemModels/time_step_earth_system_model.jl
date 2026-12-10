@@ -54,8 +54,6 @@ function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callba
     return nothing
 end
 
-compute_boundaries!(model, ::Val{name}) where name = regrid_boundaries!(model.boundaries[name], model.exchange.grid)
-
 compute_values!(model, ::Val{name}) where name = interpolate_values!(model.exchange.values[name], model.exchange.grid)
 
 compute_fluxes!(model, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)

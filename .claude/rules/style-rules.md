@@ -112,6 +112,9 @@ Write the obvious version, even when it is longer. A reader should understand it
   can fail, or removed by making the rule uniform.
 - A data structure has the same shape in every configuration: no key that exists only for some grids, and no behavior
   decided by whether a key is present.
+- Never cover a situation that cannot happen. Before adding a method for a case, check that the case exists.
+  - ❌ `free_surface_displacement(::Nothing, kᴺ) = ZeroField()`: every ocean model has a free surface
+  - ✅ `horizontal_view(model.free_surface.displacement, kᴺ + 1)`
 
 ## Names
 

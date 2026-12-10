@@ -32,7 +32,7 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: with_tracers, getvalue, launch!, SIGNATURES, TYPEDSIGNATURES
 
 using ..NumericalEarth: vector_component_boundary_conditions, horizontal_view
 using SeawaterPolynomials: SeawaterPolynomials

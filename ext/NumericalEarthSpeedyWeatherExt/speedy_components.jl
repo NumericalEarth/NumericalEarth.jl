@@ -8,8 +8,7 @@ function EarthSystemModels.parent_cells(grid::RingGrids.AbstractGrid)
 end
 
 # The lowest level of a Speedy variable, at the leapfrog step its surface physics reads.
-lowest_level(variable, model) =
-    RingGrids.field_view(SpeedyWeather.get_prognostic_step(variable, model.time_stepping, model.surface_heat_flux), :, model.geometry.nlayers)
+lowest_level(variable, model) = RingGrids.field_view(SpeedyWeather.get_prognostic_step(variable, model.time_stepping, model.surface_heat_flux), :, model.geometry.nlayers)
 
 function EarthSystemModels.surface_state(atmosphere::SpeedySimulation)
     vars  = atmosphere.variables
@@ -28,29 +27,41 @@ function EarthSystemModels.surface_state(atmosphere::SpeedySimulation)
             snowfall                   = vars.parameterizations.snowfall)
 end
 
-EarthSystemModels.boundaries(::SpeedySimulation) =
-    (; bottom = (:sensible_heat, :water_vapor, :x_wind_stress, :y_wind_stress, :upwelling_longwave, :absorbed_longwave, :reflected_shortwave))
+# What each surface sends Speedy.
+const speedy_boundary_names = (:sensible_heat, 
+                               :water_vapor, 
+                               :x_wind_stress, 
+                               :y_wind_stress, 
+                               :upwelling_longwave,
+                               :absorbed_longwave, 
+                               :reflected_shortwave)
 
-# Speedy takes the fluxes as they are; its albedo reflects the shortwave the surfaces reflect (any albedo reflects nothing
-# at night), and its sea-surface temperature emits, as ε σ T⁴, the longwave the surfaces send up: emitted, and reflected
-# (1 − ε) ℐꜜˡʷ = ℐꜜˡʷ + ℐₐˡʷ.
+EarthSystemModels.boundaries(::SpeedySimulation) = (atmosphere_ocean   = speedy_boundary_names,
+                                                    atmosphere_sea_ice = speedy_boundary_names,
+                                                    atmosphere_land    = speedy_boundary_names)
+
+# Speedy takes the cell mean of what its surfaces send, the sum of their fluxes per unit area of the cell; its albedo
+# reflects the shortwave the surfaces reflect (any albedo reflects nothing at night), and its sea-surface temperature
+# emits, as ε σ T⁴, the longwave the surfaces send up: emitted, and reflected (1 − ε) ℐꜜˡʷ = ℐꜜˡʷ + ℐₐˡʷ.
 function EarthSystemModels.apply_boundaries!(atmosphere::SpeedySimulation, boundaries)
-    vars   = atmosphere.variables
-    model  = atmosphere.model
-    bottom = boundaries.bottom
-    ε      = model.radiation.longwave.radiative_transfer.emissivity_ocean
-    σ      = model.atmosphere.stefan_boltzmann
+    vars    = atmosphere.variables
+    model   = atmosphere.model
+    ocean   = boundaries.atmosphere_ocean
+    sea_ice = boundaries.atmosphere_sea_ice
+    land    = boundaries.atmosphere_land
+    ε       = model.radiation.longwave.radiative_transfer.emissivity_ocean
+    σ       = model.atmosphere.stefan_boltzmann
     ℐꜜˢʷ    = vars.parameterizations.surface_shortwave_down
     ℐꜜˡʷ    = vars.parameterizations.surface_longwave_down
-    ℐᵣˢʷ    = bottom.reflected_shortwave
-    ℐꜛˡʷ    = bottom.upwelling_longwave
-    ℐₐˡʷ    = bottom.absorbed_longwave
+    ℐᵣˢʷ    = ocean.reflected_shortwave .+ sea_ice.reflected_shortwave .+ land.reflected_shortwave
+    ℐꜛˡʷ    = ocean.upwelling_longwave .+ sea_ice.upwelling_longwave .+ land.upwelling_longwave
+    ℐₐˡʷ    = ocean.absorbed_longwave .+ sea_ice.absorbed_longwave .+ land.absorbed_longwave
 
-    vars.prognostic.ocean.sensible_heat_flux    .= bottom.sensible_heat
-    vars.prognostic.ocean.surface_humidity_flux .= bottom.water_vapor
-    vars.prognostic.ocean.x_momentum_flux       .= bottom.x_wind_stress
-    vars.prognostic.ocean.y_momentum_flux       .= bottom.y_wind_stress
-    vars.parameterizations.ocean.albedo         .= ifelse.(ℐꜜˢʷ .> 0, ℐᵣˢʷ ./ ℐꜜˢʷ, 0)
+    vars.prognostic.ocean.sensible_heat_flux      .= ocean.sensible_heat .+ sea_ice.sensible_heat .+ land.sensible_heat
+    vars.prognostic.ocean.surface_humidity_flux   .= ocean.water_vapor   .+ sea_ice.water_vapor   .+ land.water_vapor
+    vars.prognostic.ocean.x_momentum_flux         .= ocean.x_wind_stress .+ sea_ice.x_wind_stress .+ land.x_wind_stress
+    vars.prognostic.ocean.y_momentum_flux         .= ocean.y_wind_stress .+ sea_ice.y_wind_stress .+ land.y_wind_stress
+    vars.parameterizations.ocean.albedo           .= ifelse.(ℐꜜˢʷ .> 0, ℐᵣˢʷ ./ ℐꜜˢʷ, 0)
     vars.prognostic.ocean.sea_surface_temperature .= ((ℐꜛˡʷ .+ ℐꜜˡʷ .+ ℐₐˡʷ) ./ (ε * σ)) .^ (1/4)
     return nothing
 end

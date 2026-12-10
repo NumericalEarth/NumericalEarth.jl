@@ -18,9 +18,8 @@ using NumericalEarth.Oceans: PrescribedOcean, SlabOcean
 
         model_clock = Clock{Float64}(time=0)
 
-        # Fallbacks: `nothing` and an unrecognized component are left untouched
+        # Fallback: an unrecognized component is left untouched
         # (the latter is the SpeedyWeather/Veros path, which tracks time internally).
-        @test adopt_clock(nothing, model_clock) === nothing
         @test adopt_clock(42, model_clock) === 42
 
         # A prescribed component with a mismatched (Float32) clock is coerced, with a warning.

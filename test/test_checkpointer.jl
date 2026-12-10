@@ -4,7 +4,7 @@ using Glob
 using Oceananigans.OutputReaders: OnDisk, InMemory
 using Oceananigans.OutputWriters: Checkpointer
 using Oceananigans.TimeSteppers: reset!
-using NumericalEarth.EarthSystemModels: components, AbstractPrescribedComponent
+using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
 
 function make_coupled_model(grid)
     @inline hi(λ, φ) = φ > 70 || φ < -70
@@ -27,7 +27,7 @@ function test_clock_time_and_iteration(simulation, expected_iteration)
     Δt = simulation.Δt
     @test simulation.model.clock.iteration == expected_iteration
     @test simulation.model.clock.time == expected_iteration * Δt
-    for component in components(simulation.model)
+    for component in simulation.model.components
         if component isa AbstractPrescribedComponent
             @test component.clock.iteration == expected_iteration
             @test component.clock.time == expected_iteration * Δt

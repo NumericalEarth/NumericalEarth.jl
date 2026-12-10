@@ -18,7 +18,7 @@ function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
     foreach(_ -> time_step!(m1, Δt), 1:spinup)
     state = deepcopy(prognostic_state(m1))
     restore_prognostic_state!(m2, state)
-    @test prognostic_state(m2).couplings == state.couplings
+    @test prognostic_state(m2).fluxes == state.fluxes
     @test prognostic_state(m2.components.land) == state.components.land
     foreach(_ -> (time_step!(m1, Δt); time_step!(m2, Δt)), 1:continuation)
     return map(m -> (scalar(land_outputs(m).latent_heat), scalar(land_outputs(m).sensible_heat)), (m1, m2))

@@ -219,12 +219,12 @@ end
         land = SlabLand(grid; hydrology = BucketHydrology(Float64; maximum_water_storage = 150.0), energy = SlabEnergy(Float64))
         fluxes = land.fluxes
 
-        # What the land receives at its top, as constant boundaries.
+        # What the land receives, as constant boundaries.
         apply(; surface_energy = 0, surface_vapor = 0, rainfall = 0) =
-            apply_boundaries!(land, (; top = (surface_energy     = ConstantField(surface_energy),
-                                              surface_vapor      = ConstantField(surface_vapor),
-                                              canopy_evaporation = ZeroField(),
-                                              rainfall           = ConstantField(rainfall))))
+            apply_boundaries!(land, (atmosphere_land = (surface_energy     = ConstantField(surface_energy),
+                                                        surface_vapor      = ConstantField(surface_vapor),
+                                                        canopy_evaporation = ZeroField()),
+                                     atmosphere      = (; rainfall = ConstantField(rainfall))))
         value(field) = only(Array(interior(field)))
 
         # Evaporation in model convention is positive upward => vapor flux > 0

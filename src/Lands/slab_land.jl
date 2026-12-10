@@ -351,15 +351,17 @@ EarthSystemModels.surface_state(land::SlabLand) =
           storage_state(land.surface_storage),
           (; area_fraction = land.area_fraction))
 
-EarthSystemModels.boundaries(::SlabLand) = (; top = (:surface_energy, :surface_vapor, :canopy_evaporation, :rainfall))
+EarthSystemModels.boundaries(::SlabLand) = (atmosphere_land = (:surface_energy, :surface_vapor, :canopy_evaporation),
+                                             atmosphere      = (:rainfall,))
 
 """
 $(SIGNATURES)
 
-Fill the flux accumulators the land closures declare from what the land receives at its top: `surface_energy_flux`
-(positive upward, out of the slab), `precipitation` (rainfall and condensation, positive into the slab), `evaporation`
-(the positive part of the upward vapor flux), `vapor_flux` (the vapor drawn from the land water store, positive upward),
-`canopy_evaporation`, and `liquid_water_precipitation_flux` (rainfall, positive downward).
+Fill the flux accumulators the land closures declare from what the land receives: `surface_energy_flux` (positive
+upward, out of the slab), `precipitation` (rainfall and condensation, positive into the slab), `evaporation` (the
+positive part of the upward vapor flux), `vapor_flux` (the vapor drawn from the land water store, positive upward),
+`canopy_evaporation`, and `liquid_water_precipitation_flux` (rainfall, positive downward). The coupling's fluxes, per
+unit area of the cell, are divided by the land's `area_fraction`; this is exact where the ocean does not clip it.
 """
 function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
     J = (surface_energy_flux             = get(land.fluxes, :surface_energy_flux, nothing),
@@ -368,18 +370,22 @@ function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
          vapor_flux                      = get(land.fluxes, :vapor_flux, nothing),
          canopy_evaporation              = get(land.fluxes, :canopy_evaporation, nothing),
          liquid_water_precipitation_flux = get(land.fluxes, :liquid_water_precipitation_flux, nothing))
-    launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries.top)
+    launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries, land.area_fraction)
     return nothing
 end
 
-@kernel function _assemble_slab_land_fluxes!(J, top)
+@kernel function _assemble_slab_land_fluxes!(J, received, area_fraction)
     i, j = @index(Global, NTuple)
 
+    atmosphere_land = received.atmosphere_land
+
     @inbounds begin
-        𝒬    = top.surface_energy[i, j, 1]
-        Jᵛ   = top.surface_vapor[i, j, 1]
-        Jʷᵉᵗ = top.canopy_evaporation[i, j, 1]
-        rain = top.rainfall[i, j, 1]
+        ℵ    = area_fraction[i, j, 1]
+        ℵ⁻¹  = ifelse(ℵ > 0, 1 / ℵ, zero(ℵ))
+        𝒬    = atmosphere_land.surface_energy[i, j, 1] * ℵ⁻¹
+        Jᵛ   = atmosphere_land.surface_vapor[i, j, 1] * ℵ⁻¹
+        Jʷᵉᵗ = atmosphere_land.canopy_evaporation[i, j, 1] * ℵ⁻¹
+        rain = received.atmosphere.rainfall[i, j, 1]
     end
 
     store!(J.surface_energy_flux,             i, j, 𝒬)

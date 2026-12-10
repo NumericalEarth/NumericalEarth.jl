@@ -13,10 +13,10 @@ ocean = NumericalEarth.Oceans.ocean_simulation(oceananigans_grid; momentum_advec
 Oceananigans.set!(ocean.model, T=Metadatum(:temperature; dataset=SyntheticOcean()), S=Metadatum(:salinity; dataset=SyntheticOcean()))
 
 atmos = NumericalEarth.atmosphere_simulation(spectral_grid)
-earth_model = EarthSystemModel(; atmosphere=atmos, sea_ice=default_sea_ice(), ocean)
+earth_model = EarthSystemModel((; atmosphere = atmos, ocean))
 
-Qca = atmos.variables.parameterizations.ocean.sensible_heat_flux.data
-Mva = atmos.variables.parameterizations.ocean.surface_humidity_flux.data
+Qca = atmos.variables.prognostic.ocean.sensible_heat_flux.data
+Mva = atmos.variables.prognostic.ocean.surface_humidity_flux.data
 
 @test !(all(Qca .== 0.0))
 @test !(all(Mva .== 0.0))
@@ -30,7 +30,7 @@ Mva = atmos.variables.parameterizations.ocean.surface_humidity_flux.data
     Oceananigans.set!(sea_ice.model, h=1, ℵ=1)
 
     atmos = NumericalEarth.atmosphere_simulation(spectral_grid)
-    EarthSystemModel(; atmosphere=atmos, sea_ice, ocean)
+    EarthSystemModel((; atmosphere = atmos, sea_ice, ocean))
 
     @test maximum(atmos.variables.prognostic.ocean.sea_surface_temperature.data) < 273.15
 end

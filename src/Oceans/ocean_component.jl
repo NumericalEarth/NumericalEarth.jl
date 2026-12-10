@@ -168,30 +168,38 @@ end
 ##### What the ocean receives
 #####
 
-# An ocean receives at its top, and applies everything at once into its boundary-condition storage.
+# An ocean receives the fluxes of the atmosphere and the ice above it, the atmosphere's precipitation and pressure, the
+# ice's stress and the land's discharge, and applies them at once into its boundary-condition storage.
 EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
-    (; top = (:heat,
-              :water_vapor,
-              :transmitted_shortwave,
-              :freshwater,
-              :salt,
-              :meltwater_heat,
-              :rainfall,
-              :snowfall,
-              :intercepted_snowfall,
-              :runoff,
-              :icebergs,
-              :pressure,
-              :x_wind_stress,
-              :y_wind_stress,
-              :x_ice_stress,
-              :y_ice_stress,
-              :x_ice_stress_coefficient,
-              :y_ice_stress_coefficient))
+    (atmosphere_ocean = (:sensible_heat,
+                         :latent_heat,
+                         :upwelling_longwave,
+                         :absorbed_longwave,
+                         :transmitted_shortwave,
+                         :water_vapor,
+                         :x_wind_stress,
+                         :y_wind_stress),
+     sea_ice_ocean    = (:interface_heat,
+                         :freshwater,
+                         :salt,
+                         :meltwater_heat),
+     atmosphere       = (:rainfall,
+                         :snowfall,
+                         :pressure),
+     sea_ice          = (:intercepted_snowfall,
+                         :x_ice_stress,
+                         :y_ice_stress,
+                         :x_ice_stress_coefficient,
+                         :y_ice_stress_coefficient),
+     land             = (:runoff,
+                         :icebergs))
 
-EarthSystemModels.boundary_sums(::Union{OceananigansModelSimulations, SlabOcean}) =
-    (; heat = (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :interface_heat))
+"""
+$(SIGNATURES)
 
+Assemble the ocean's surface fluxes from its `boundaries`. An Oceananigans ocean covers each cell it is active on, so
+the couplings' fluxes, per unit area of the cell, are per unit area of the ocean.
+"""
 function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations, boundaries)
     model  = ocean.model
     grid   = model.grid
@@ -215,17 +223,17 @@ function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations
     penetrating = get_radiative_forcing(ocean)
 
     compute_absorption_coefficient!(penetrating, Time(model.clock.time))
-    assemble_ocean_fluxes!(fluxes, boundaries.top, grid, model.tracers.T, penetrating, ocean_constants(ocean))
+    assemble_ocean_fluxes!(fluxes, boundaries, one(eltype(grid)), grid, model.tracers.T, penetrating, ocean_constants(ocean))
 
     if grid isa MutableGridOfSomeKind
         fill_halo_regions!(fluxes.η)
     end
 
-    set_barotropic_potential!(forcing_barotropic_potential(ocean), boundaries.top.pressure, reference_density(ocean))
+    set_barotropic_potential!(forcing_barotropic_potential(ocean), boundaries.atmosphere.pressure, reference_density(ocean))
     return nothing
 end
 
-# A slab ocean keeps only its temperature flux.
+# A slab ocean keeps only its temperature flux, per unit of the area it covers.
 function EarthSystemModels.apply_boundaries!(ocean::SlabOcean, boundaries)
     storage = (u                       = nothing,
                v                       = nothing,
@@ -236,16 +244,16 @@ function EarthSystemModels.apply_boundaries!(ocean::SlabOcean, boundaries)
                η                       = nothing,
                freshwater_heat_content = nothing)
 
-    assemble_ocean_fluxes!(storage, boundaries.top, ocean.grid, ocean.temperature, nothing, ocean_constants(ocean))
+    assemble_ocean_fluxes!(storage, boundaries, ocean.area_fraction, ocean.grid, ocean.temperature, nothing, ocean_constants(ocean))
     return nothing
 end
 
-function assemble_ocean_fluxes!(storage, top, grid, Θ, penetrating, constants)
+function assemble_ocean_fluxes!(storage, received, area_fraction, grid, Θ, penetrating, constants)
     FT = eltype(grid)
     grid_constants = (reference_density     = convert(FT, constants.reference_density),
                       heat_capacity         = convert(FT, constants.heat_capacity),
                       latent_heat_of_fusion = convert(FT, constants.latent_heat_of_fusion))
-    launch!(architecture(grid), grid, :xy, _assemble_ocean_fluxes!, storage, top, grid, Θ, penetrating, grid_constants)
+    launch!(architecture(grid), grid, :xy, _assemble_ocean_fluxes!, storage, received, area_fraction, grid, Θ, penetrating, grid_constants)
     return nothing
 end
 
@@ -260,7 +268,7 @@ end
 
 # The ocean converts the fluxes it receives to its kinematic fluxes, adding the fusion heat of the snow and icebergs it
 # melts.
-@kernel function _assemble_ocean_fluxes!(J, top, grid, Θ, penetrating, constants)
+@kernel function _assemble_ocean_fluxes!(J, received, area_fraction, grid, Θ, penetrating, constants)
     i, j  = @index(Global, NTuple)
     kᴺ    = size(grid, 3)
     ρᵒᶜ   = constants.reference_density
@@ -268,22 +276,34 @@ end
     cᵒᶜ⁻¹ = 1 / constants.heat_capacity
     ℒᶠ    = constants.latent_heat_of_fusion
 
+    atmosphere_ocean = received.atmosphere_ocean
+    sea_ice_ocean    = received.sea_ice_ocean
+    atmosphere       = received.atmosphere
+    sea_ice          = received.sea_ice
+    land             = received.land
+
+    # The couplings' fluxes arrive per unit area of the cell, and the ocean takes them per unit of its own area.
+    ℵ   = getvalue(area_fraction, i, j, 1, grid)
+    ℵ⁻¹ = ifelse(ℵ > 0, 1 / ℵ, zero(ℵ))
+
     @inbounds begin
-        𝒬    = top.heat[i, j, 1]
-        Jᵛ   = top.water_vapor[i, j, 1]
-        Jʳⁿ  = top.rainfall[i, j, 1]
-        Jˢⁿ  = top.snowfall[i, j, 1]
-        Pˢⁿ  = top.intercepted_snowfall[i, j, 1]
-        Jˡⁿ  = top.runoff[i, j, 1]
-        Jⁱᵇ  = top.icebergs[i, j, 1]
-        ℐₜˢʷ = top.transmitted_shortwave[i, j, 1]
+        𝒬    = (atmosphere_ocean.sensible_heat[i, j, 1] + atmosphere_ocean.latent_heat[i, j, 1] +
+                atmosphere_ocean.upwelling_longwave[i, j, 1] + atmosphere_ocean.absorbed_longwave[i, j, 1] +
+                sea_ice_ocean.interface_heat[i, j, 1]) * ℵ⁻¹
+        Jᵛ   = atmosphere_ocean.water_vapor[i, j, 1] * ℵ⁻¹
+        ℐₜˢʷ = atmosphere_ocean.transmitted_shortwave[i, j, 1] * ℵ⁻¹
+        Jʳⁿ  = atmosphere.rainfall[i, j, 1]
+        Jˢⁿ  = atmosphere.snowfall[i, j, 1]
+        Pˢⁿ  = sea_ice.intercepted_snowfall[i, j, 1]
+        Jˡⁿ  = land.runoff[i, j, 1]
+        Jⁱᵇ  = land.icebergs[i, j, 1]
         Tᵒᶜ  = Θ[i, j, kᴺ]
     end
 
     # Freshwater positive into the ocean: rain, runoff, icebergs and the snow the ice does not intercept, less
     # evaporation, and the ice and snow mass the ice loses to the ocean.
     Jʷao = (Jʳⁿ + Jˡⁿ + Jⁱᵇ + Jˢⁿ - Pˢⁿ) * ρᵒᶜ⁻¹ - Jᵛ * ρᵒᶜ⁻¹
-    Jʷio = @inbounds top.freshwater[i, j, 1] / ρᵒᶜ
+    Jʷio = @inbounds sea_ice_ocean.freshwater[i, j, 1] * ℵ⁻¹ / ρᵒᶜ
 
     Qss = shortwave_radiative_forcing(i, j, grid, penetrating, ℐₜˢʷ, constants)
 
@@ -291,12 +311,12 @@ end
 
     @inbounds begin
         Jᵀ = (𝒬 + ℒᶠ * (Jˢⁿ - Pˢⁿ + Jⁱᵇ) + Qss) * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
-        Jˢ = top.salt[i, j, 1]
-        Jᴴ = Tᵒᶜ * Jʷao - top.meltwater_heat[i, j, 1] * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
-        τˣ = (ℑxᶠᵃᵃ(i, j, 1, grid, top.x_wind_stress) + top.x_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
-        τʸ = (ℑyᵃᶠᵃ(i, j, 1, grid, top.y_wind_stress) + top.y_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
-        λˣ = top.x_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
-        λʸ = top.y_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
+        Jˢ = sea_ice_ocean.salt[i, j, 1] * ℵ⁻¹
+        Jᴴ = Tᵒᶜ * Jʷao - sea_ice_ocean.meltwater_heat[i, j, 1] * ℵ⁻¹ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
+        τˣ = (ℑxᶠᵃᵃ(i, j, 1, grid, atmosphere_ocean.x_wind_stress) * ℵ⁻¹ + sea_ice.x_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
+        τʸ = (ℑyᵃᶠᵃ(i, j, 1, grid, atmosphere_ocean.y_wind_stress) * ℵ⁻¹ + sea_ice.y_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
+        λˣ = sea_ice.x_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
+        λʸ = sea_ice.y_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
 
         # A branch rather than one `ifelse` per store: with CUDA.jl's external NVPTX back-end
         # (NVPTX_LLVM_Backend_jll 23.1.1 and 23.1.2), the eight `ifelse`-guarded stores
