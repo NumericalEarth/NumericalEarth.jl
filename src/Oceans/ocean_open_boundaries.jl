@@ -40,23 +40,42 @@ Adapt.adapt_structure(to, U::BarotropicBoundaryTransport{Dim}) where Dim =
 Oceananigans.Architectures.on_architecture(to, U::BarotropicBoundaryTransport{Dim}) where Dim =
     BarotropicBoundaryTransport{Dim}(on_architecture(to, U.velocity), on_architecture(to, U.depth_mean), U.face, U.cell, U.along)
 
-# The boundary-normal velocity plus the depth-uniform correction that integrates it to `ū H`
-struct ConsistentBoundaryVelocity{Dim, S, M}
+# The boundary-normal velocity plus the depth-uniform correction that integrates it to the Flather exterior transport
+struct ConsistentBoundaryVelocity{Dim, S, M, T}
     series     :: S
     depth_mean :: M
+    tide       :: T
     index      :: Int
     cell       :: Int
     along      :: NTuple{2, Int}
 end
 
-ConsistentBoundaryVelocity{Dim}(series::S, depth_mean::M, index, cell, along) where {Dim, S, M} =
-    ConsistentBoundaryVelocity{Dim, S, M}(series, depth_mean, index, cell, along)
+ConsistentBoundaryVelocity{Dim}(series::S, depth_mean::M, tide::T, index, cell, along) where {Dim, S, M, T} =
+    ConsistentBoundaryVelocity{Dim, S, M, T}(series, depth_mean, tide, index, cell, along)
 
 Adapt.adapt_structure(to, b::ConsistentBoundaryVelocity{Dim}) where Dim =
-    ConsistentBoundaryVelocity{Dim}(adapt(to, b.series), adapt(to, b.depth_mean), b.index, b.cell, b.along)
+    ConsistentBoundaryVelocity{Dim}(adapt(to, b.series), adapt(to, b.depth_mean), adapt(to, b.tide), b.index, b.cell, b.along)
 
 Oceananigans.Architectures.on_architecture(to, b::ConsistentBoundaryVelocity{Dim}) where Dim =
-    ConsistentBoundaryVelocity{Dim}(on_architecture(to, b.series), on_architecture(to, b.depth_mean), b.index, b.cell, b.along)
+    ConsistentBoundaryVelocity{Dim}(on_architecture(to, b.series), on_architecture(to, b.depth_mean),
+                                    on_architecture(to, b.tide), b.index, b.cell, b.along)
+
+# A Flather exterior value made of several terms, e.g. the parent's sea level, the inverse barometer and the tide
+struct ExteriorSum{T}
+    terms :: T
+end
+
+Adapt.adapt_structure(to, e::ExteriorSum) = ExteriorSum(map(term -> adapt(to, term), e.terms))
+
+Oceananigans.Architectures.on_architecture(to, e::ExteriorSum) = ExteriorSum(map(term -> on_architecture(to, term), e.terms))
+
+@inline BoundaryConditions.getbc(e::ExteriorSum, s::Integer, k::Integer, grid::AbstractGrid, args...) =
+    sum(map(term -> BoundaryConditions.getbc(term, s, k, grid, args...), e.terms))
+
+exterior_sum(terms...) = exterior_sum_of(filter(!isnothing, terms))
+
+exterior_sum_of(terms::Tuple{Any}) = only(terms)
+exterior_sum_of(terms) = ExteriorSum(terms)
 
 # Halo fills without a clock (e.g. during `set!`) evaluate the boundary at t = 0.
 @inline boundary_time(clock) = Time(clock.time)
@@ -102,8 +121,8 @@ end
     sᵇ = clamp(s, b.along...)
     u = band_value_at(Val(Dim), b.series, b.index, sᵇ, k, t)
     Σ, H = wet_column_integral(Val(Dim), b.series, b.index, b.cell, s, sᵇ, grid, t)
-    ū = band_value_at(Val(Dim), b.depth_mean, b.index, sᵇ, 1, t)
-    correction = (ū * H - Σ) / max(H, eps(H))
+    U = exterior_transport(Val(Dim), b.depth_mean, Σ, H, b.index, sᵇ, t) + boundary_tide(b.tide, s, k, grid, clock)
+    correction = (U - Σ) / max(H, eps(H))
     return u + ifelse(H > 0, correction, zero(correction))
 end
 
@@ -122,11 +141,17 @@ end
 
 side_scheme(scheme, side) = scheme
 
+# The parent's boundary-normal velocity as is, or corrected to integrate to its depth mean and the tide
+boundary_normal_velocity(::Val, series, ::Nothing, ::Nothing, face, cell, along, value) = value
+boundary_normal_velocity(::Val{dim}, series, depth_mean, tide, face, cell, along, value) where dim =
+    ConsistentBoundaryVelocity{dim}(series, depth_mean, tide, face, cell, along)
+
 side_scheme(schemes::NamedTuple, side) = schemes[side]
 
 function ocean_open_boundary_conditions(grid, bands;
                                         depth_means,
                                         inverse_barometer,
+                                        tides = nothing,
                                         normal_velocity_scheme, tangential_velocity_scheme, tracer_scheme)
 
     sides = keys(bands)
@@ -158,16 +183,19 @@ function ocean_open_boundary_conditions(grid, bands;
         depth_mean = depth_means[side]
         along = along_bounds(grid, side_bands[normal].previous.data, boundary_location(normal), side)
 
-        normal_value = isnothing(depth_mean) ? boundary_value(side_bands[normal], normal, side) :
-                       ConsistentBoundaryVelocity{dim}(side_bands[normal], depth_mean, face, cell, along)
+        parent_sea_level = boundary_value(side_bands.η, :η, side)
+        tidal_transport, tidal_sea_level = side_tides(tides, grid, side, along, parent_sea_level.along)
+
+        normal_value = boundary_normal_velocity(Val(dim), side_bands[normal], depth_mean, tidal_transport, face, cell, along,
+                                                boundary_value(side_bands[normal], normal, side))
 
         push!(normal_bcs, side => NormalFlowBoundaryCondition(normal_value; scheme = side_scheme(normal_velocity_scheme, side)))
         push!(tangential_bcs, side => ValueBoundaryCondition(boundary_value(side_bands[tangential], tangential, side);
                                                              scheme = side_scheme(tangential_velocity_scheme, side)))
 
-        # Flather is the only route by which the parent's η reaches the child: Chapman on η only radiates.
-        transport = BarotropicBoundaryTransport{dim}(side_bands[normal], depth_mean, face, cell, along)
-        sea_level = with_inverse_barometer(boundary_value(side_bands.η, :η, side), inverse_barometer)
+        # Flather is the only route by which the parent's η, and the tide, reach the child: Chapman on η only radiates.
+        transport = exterior_sum(BarotropicBoundaryTransport{dim}(side_bands[normal], depth_mean, face, cell, along), tidal_transport)
+        sea_level = exterior_sum(parent_sea_level, side_inverse_barometer(parent_sea_level, inverse_barometer), tidal_sea_level)
         push!(transport_bcs, side => GravityWaveRadiationBoundaryCondition((transport, sea_level)))
         push!(η_bcs, side => SurfaceWaveRadiationBoundaryCondition())
 

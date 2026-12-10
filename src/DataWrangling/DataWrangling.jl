@@ -489,6 +489,9 @@ include("GHSL/GHSL.jl")
 include("CopernicusLandAlbedo/CopernicusLandAlbedo.jl")
 include("MODISLand/MODISLand.jl")
 include("WorldCover/WorldCover.jl")
+# The water depth a tidal atlas assumes at each `(longitude, latitude)` node
+function tidal_atlas_depth end
+
 include("TPXO/TPXO.jl")
 
 using .ETOPO
