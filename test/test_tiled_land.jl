@@ -73,7 +73,7 @@ end
 end
 
 @testset "TiledLandInterface" begin
-    flux_names = (:sensible_heat, :latent_heat, :water_vapor, :x_momentum, :y_momentum)
+    flux_names = (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress)
     for arch in test_architectures
         f, Λ = 0.6, 1.5 / 0.05
         model = tiled_canopy_model(arch; cover_fraction = f)

@@ -2,10 +2,10 @@ include("runtests_setup.jl")
 
 using ConservativeRegridding
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
+using Oceananigans.Operators: extrinsic_vector
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
 using NumericalEarth: UnstructuredSurfaceGrid
-using NumericalEarth.EarthSystemModels: exchange_grid, turned, onto_exchange_grid, interpolate_values!
+using NumericalEarth.EarthSystemModels: exchange_grid, component_values, interpolate_values!
 
 surface_grid(arch, FT = Float64; size = (12, 8), longitude = (0, 360), latitude = (-60, 60)) =
     LatitudeLongitudeGrid(arch, FT; size, longitude, latitude, topology = (Periodic, Bounded, Flat))
@@ -20,7 +20,7 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
         @test regridders == (nothing, nothing)
     end
 
-    @testset "Onto an exchange grid of two grids and back" begin
+    @testset "An exchange grid of two grids: values interpolated to it, a field regridded from it" begin
         grids = (surface_grid(CPU(); size = (12, 8), latitude = (-80, 80)),
                  surface_grid(CPU(); size = (7, 5), longitude = (10, 370), latitude = (-80, 80)))
         exchange, regridders = exchange_grid(grids)
@@ -28,7 +28,7 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
 
         for (grid, regridder) in zip(grids, regridders)
             F       = surface_field(grid, (λ, φ) -> 2 + cosd(λ) * cosd(φ))
-            on_grid = onto_exchange_grid((; F), grid, exchange, regridder.interpolation_indices)
+            on_grid = component_values((; F), grid, exchange, regridder.interpolation_indices)
             interpolate_values!(on_grid, exchange)
             regridded = Field{Center, Center, Nothing}(grid)
             ConservativeRegridding.regrid!(regridded, regridder.to_grid, on_grid.F)
@@ -42,13 +42,25 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
         end
     end
 
-    @testset "Vectors turned to a tripolar grid's directions and back" begin
-        grid = TripolarGrid(size = (40, 40, 1), z = (-1, 0))
-        u    = surface_field(grid, (λ, φ) -> cosd(φ))
-        v    = surface_field(grid, (λ, φ) -> sind(λ) / 2)
-        x, y = turned(grid, intrinsic_vector, u, v)
-        U, V = turned(grid, extrinsic_vector, Field(x), Field(y))
-        @test interior(Field(U)) ≈ interior(u)
-        @test interior(Field(V)) ≈ interior(v)
+    @testset "A tripolar grid's vector reaches the exchange grid in geographic directions" begin
+        tripolar             = TripolarGrid(size = (40, 40, 1), z = (-1, 0))
+        exchange, regridders = exchange_grid((tripolar, surface_grid(CPU(); latitude = (-90, 90))))
+        indices              = first(regridders).interpolation_indices
+
+        u = surface_field(tripolar, (λ, φ) -> cosd(φ))
+        v = surface_field(tripolar, (λ, φ) -> sind(λ) / 2)
+        on_exchange = component_values((; x_velocity = u, y_velocity = v), tripolar, exchange, indices)
+        interpolate_values!(on_exchange, exchange)
+
+        east  = zeros(size(exchange, 1))
+        north = zeros(size(exchange, 1))
+        for n in 1:size(exchange, 1)
+            i, j = indices[n]
+            if i > 0 # A piece outside the tripolar grid receives zero
+                east[n], north[n] = extrinsic_vector(i, j, 1, tripolar, u, v)
+            end
+        end
+        @test vec(interior(on_exchange.x_velocity)) ≈ east
+        @test vec(interior(on_exchange.y_velocity)) ≈ north
     end
 end

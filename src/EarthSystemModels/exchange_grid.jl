@@ -5,10 +5,11 @@
 """
 $(SIGNATURES)
 
-The exchange grid of the participants' `grids` and, for each, its regridders onto the exchange grid and back,
-`(; onto, back)`, or `nothing` for a grid that is the exchange grid. Participants on one grid (`==`, as Oceananigans'
-operations require) share it, and its regridders. A single grid is its own exchange grid; several are overlaid by
-ConservativeRegridding into an `UnstructuredSurfaceGrid` covering their union, the cells of their halos included.
+The exchange grid of the participants' `grids` and, for each, `(; interpolation_indices, to_grid)`: the cell of the grid
+each piece of the exchange grid lies in, and the regridder from the exchange grid to every cell of the grid, halos
+included; `nothing` for a grid that is the exchange grid. Participants on one grid (`==`, as Oceananigans' operations
+require) share it. A single grid is its own exchange grid; several are overlaid by ConservativeRegridding into an
+`UnstructuredSurfaceGrid` of pieces covering their union.
 """
 function exchange_grid(grids::Tuple)
     distinct_grids = []
@@ -63,6 +64,7 @@ cpu_cells(grid) = grid
 cpu_cells(grid::UnstructuredSurfaceGrid) = grid.polygons
 function cpu_cells(grid::AbstractGrid)
     cpu_grid  = underlying_grid(on_architecture(CPU(), grid))
+    # TODO: ConservativeRegridding's Oceananigans extension should make `compute_cell_matrix` public.
     extension = Base.get_extension(ConservativeRegridding, :ConservativeRegriddingOceananigansExt)
     vertices  = convert.(Tuple{Float64, Float64}, extension.compute_cell_matrix(cpu_grid))
     return GeometryOps.UnitSphereFromGeographic().(vertices)
@@ -205,19 +207,19 @@ function exchange_regridders(pieces, areas, layout, k, architecture)
         end
     end
 
-    back_cells, back_pieces, back_areas = Int[], Int[], eltype(areas)[]
+    rows, columns, intersections = Int[], Int[], eltype(areas)[]
     for cell in 1:M
         c = layout.filled_from[cell]
         if c > 0
             for n in pieces_in_cell[c]
-                push!(back_cells, cell)
-                push!(back_pieces, n)
-                push!(back_areas, areas[n])
+                push!(rows, cell)
+                push!(columns, n)
+                push!(intersections, areas[n])
             end
         end
     end
 
-    to_grid           = sparse(back_cells, back_pieces, back_areas, M, N)
+    to_grid           = sparse(rows, columns, intersections, M, N)
     covered           = vec(sum(to_grid; dims = 2))
     destination_areas = replace(covered, 0 => 1)
     return (interpolation_indices = on_architecture(architecture, interpolation_indices),

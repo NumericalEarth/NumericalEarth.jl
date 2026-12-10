@@ -53,11 +53,11 @@ function ice_ocean_stress(dynamics, model)
     args   = (τ, model.clock, fields)
 
     # Fields, computed at the coupling point before the ice receives the next ocean velocity.
-    return (x_momentum             = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, x_ice_stress,            args...)),
-            y_momentum             = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, y_ice_stress,            args...)),
-            x_momentum_coefficient = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, implicit_τx_coefficient, args...)),
-            y_momentum_coefficient = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, implicit_τy_coefficient, args...)),
-            ice_momentum_squared   = KernelFunctionOperation{Center, Center, Nothing}(ice_momentum_squared, grid, args...))
+    return (x_ice_stress             = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, x_ice_stress,            args...)),
+            y_ice_stress             = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, y_ice_stress,            args...)),
+            x_ice_stress_coefficient = Field(KernelFunctionOperation{Face, Center, Nothing}(per_water_area, grid, ℑxᶠᵃᵃ, ℵ, implicit_τx_coefficient, args...)),
+            y_ice_stress_coefficient = Field(KernelFunctionOperation{Center, Face, Nothing}(per_water_area, grid, ℑyᵃᶠᵃ, ℵ, implicit_τy_coefficient, args...)),
+            ice_momentum_squared     = KernelFunctionOperation{Center, Center, Nothing}(ice_momentum_squared, grid, args...))
 end
 
 function EarthSystemModels.surface_state(sea_ice::SeaIceSimulation)
@@ -94,29 +94,30 @@ end
 
 # The ocean surface the ice dynamics read during their step: its velocity, for the drag, and its height, for the tilt.
 ocean_surface(::Nothing) = ()
-ocean_surface(dynamics)  = (:surface_layer_x_velocity => (Face(), Center(), nothing),
-                            :surface_layer_y_velocity => (Center(), Face(), nothing),
-                            :sea_surface_height)
-
-# The ocean salinity the ice's bottom reads, when it reads it from a field.
-ocean_salinity(bottom_heat_boundary_condition)              = ()
-ocean_salinity(bottom::IceWaterThermalEquilibrium{<:Field}) = (:salinity,)
+ocean_surface(dynamics)  = (:surface_layer_x_velocity, :surface_layer_y_velocity, :sea_surface_height)
 
 function EarthSystemModels.boundaries(sea_ice::SeaIceSimulation)
     model = sea_ice.model
 
-    top = (:heat => (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave),
-           :interface_temperature,
-           :snowfall,
-           :x_momentum => (Face(), Center(), nothing),
-           :y_momentum => (Center(), Face(), nothing))
+    top = (:heat, 
+           :interface_temperature, 
+           :snowfall, 
+           :x_wind_stress, 
+           :y_wind_stress)
 
     bottom = (:bottom_heat,
-              ocean_salinity(model.ice_thermodynamics.heat_boundary_conditions.bottom)...,
+              :salinity,
               ocean_surface(model.dynamics)...)
 
     return (; top, bottom)
 end
+
+EarthSystemModels.boundary_sums(::SeaIceSimulation) =
+    (; heat = (:sensible_heat, 
+               :latent_heat, 
+               :upwelling_longwave, 
+               :absorbed_longwave, 
+               :transmitted_shortwave))
 
 top_stress(::Nothing) = (u = nothing, v = nothing)
 top_stress(dynamics)  = dynamics.external_momentum_stresses.top
@@ -168,8 +169,8 @@ set_ocean_salinity!(condition::IceWaterThermalEquilibrium{<:Field}, bottom) = se
         storage.bottom_heat[i, j, 1] = ifelse(inactive, zero(grid), bottom.bottom_heat[i, j, 1])
     end
 
-    τˣ = per_ice_area(@inbounds(top.x_momentum[i, j, 1]), ℑxᶠᵃᵃ(i, j, 1, grid, ℵ))
-    τʸ = per_ice_area(@inbounds(top.y_momentum[i, j, 1]), ℑyᵃᶠᵃ(i, j, 1, grid, ℵ))
+    τˣ = per_ice_area(ℑxᶠᵃᵃ(i, j, 1, grid, top.x_wind_stress), ℑxᶠᵃᵃ(i, j, 1, grid, ℵ))
+    τʸ = per_ice_area(ℑyᵃᶠᵃ(i, j, 1, grid, top.y_wind_stress), ℑyᵃᶠᵃ(i, j, 1, grid, ℵ))
 
     store!(storage.stress.u, i, j, ifelse(inactive, zero(grid), τˣ))
     store!(storage.stress.v, i, j, ifelse(inactive, zero(grid), τʸ))

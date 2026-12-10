@@ -11,4 +11,5 @@ child(simulation::NestedModelSimulation) = simulation.model.child
 
 EarthSystemModels.surface_state(nm::NestedComponent)                 = surface_state(child(nm))
 EarthSystemModels.boundaries(nm::NestedComponent)                    = boundaries(child(nm))
+EarthSystemModels.boundary_sums(nm::NestedComponent)                 = boundary_sums(child(nm))
 EarthSystemModels.apply_boundaries!(nm::NestedComponent, boundaries) = apply_boundaries!(child(nm), boundaries)

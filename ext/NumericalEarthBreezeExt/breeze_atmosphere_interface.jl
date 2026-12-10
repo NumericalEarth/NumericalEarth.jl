@@ -159,8 +159,8 @@ end
 @kernel function _assemble_net_atmosphere_fluxes!(net, surface_fluxes, grid)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        net.ρu[i, j, 1]   = ℑxᶠᵃᵃ(i, j, 1, grid, surface_fluxes.x_momentum)
-        net.ρv[i, j, 1]   = ℑyᵃᶠᵃ(i, j, 1, grid, surface_fluxes.y_momentum)
+        net.ρu[i, j, 1]   = ℑxᶠᵃᵃ(i, j, 1, grid, surface_fluxes.x_wind_stress)
+        net.ρv[i, j, 1]   = ℑyᵃᶠᵃ(i, j, 1, grid, surface_fluxes.y_wind_stress)
         net.ρE[i, j, 1]   = surface_fluxes.sensible_heat[i, j, 1] # latent heat is handled by the moisture flux
         net.ρqᵛᵉ[i, j, 1] = surface_fluxes.water_vapor[i, j, 1]
     end

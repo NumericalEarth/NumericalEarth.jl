@@ -21,9 +21,9 @@ function Base.show(io::IO, model::EarthSystemModel)
     return nothing
 end
 
-# Each entry of `tree` on a branch of its own: a `NamedTuple` as the branches below it, a number as itself, anything else
-# by its summary.
-function print_branches(io, @nospecialize(tree::NamedTuple), indent)
+# Each entry of `tree` on a branch of its own: a `NamedTuple` or a tuple as the branches below it, a number as itself,
+# anything else by its summary.
+function print_branches(io, @nospecialize(tree::Union{NamedTuple, Tuple}), indent)
     for (n, name) in enumerate(keys(tree))
         branch = tree[name]
         if n == length(tree)
@@ -33,10 +33,12 @@ function print_branches(io, @nospecialize(tree::NamedTuple), indent)
             print(io, "\n", indent, "├── ", name)
             branch_indent = indent * "│   "
         end
-        if branch isa NamedTuple && !isempty(branch)
+        if branch isa Union{NamedTuple, Tuple} && !isempty(branch)
             print_branches(io, branch, branch_indent)
         elseif branch isa NamedTuple
             print(io, ": (;)")
+        elseif branch isa Tuple
+            print(io, ": ()")
         elseif branch isa Number
             print(io, ": ", branch)
         else
@@ -195,11 +197,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
             interpolation_indices = fractional_indices(grid, grids[name])
         end
 
-        values = merge(values, (; name => onto_exchange_grid(states[name], grids[name], grid, interpolation_indices)))
-
-        if !isnothing(interpolation_indices)
-            interpolate_values!(values[name], grid)
-        end
+        values = merge(values, (; name => component_values(states[name], grids[name], grid, interpolation_indices)))
+        interpolate_values!(values[name], grid)
     end
 
     fractions = NamedTuple()
@@ -241,9 +240,6 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     fluxes         = NamedTuple()
     coupling_areas = NamedTuple()
 
-    extended_interior       = horizontally_extended_interior_kernel_parameters(underlying_grid(grid))
-    x_indices, y_indices, _ = contiguousrange(extended_interior)
-
     for name in keys(partners)
         formulation = formulations[name]
         roles       = partners[name]
@@ -263,10 +259,9 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
             acting_area = (whole_areas[lower]..., 1 - reduce(+, lying_fractions))
         end
 
-        lower_fraction = Field(cell_centers, grid)
-        launch!(architecture(grid), grid, KernelParameters(x_indices, y_indices, 1:1), _compute!, lower_fraction.data, first(whole_areas[lower]))
-        is_present = view(lower_fraction.data, :, :, 1) .> 0
-        cells, _   = labeled_indices(grid, is_present, (true,))
+        is_present = Field{Center, Center, Nothing}(grid, Bool)
+        launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_present_cells!, is_present, first(whole_areas[lower]), grid)
+        cells, _   = labeled_indices(grid, view(is_present.data, :, :, 1), (true,))
 
         active_cells   = merge(active_cells, (; name => cells))
         fluxes         = merge(fluxes, (; name => NamedTuple{outputs}(Tuple(Field(cell_centers, grid) for output in outputs))))
@@ -309,8 +304,9 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         else
             regridder = regridders[receiver].to_grid
         end
-        boundaries = component_boundaries(receiver, declared[receiver], adjacent, receiving_area, regridder, grids, states,
-                                          exchange, model_couplings, coupling_areas)
+        component  = present_components[receiver]
+        boundaries = component_boundaries(receiver, declared[receiver], boundary_sums(component), adjacent, receiving_area,
+                                          regridder, grids, states, exchange, model_couplings, coupling_areas)
         received   = merge(received, (; receiver => boundaries))
     end
 
@@ -321,6 +317,11 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     update_state!(model)
 
     return model
+end
+
+@kernel function _label_present_cells!(is_present, fraction, grid)
+    i, j = @index(Global, NTuple)
+    @inbounds is_present[i, j, 1] = getvalue(fraction, i, j, 1, grid) > 0
 end
 
 """
@@ -448,12 +449,14 @@ $(SIGNATURES)
 
 What `receiver` receives at each side it `declared`, by name: the fluxes of the `couplings` on that side (it is the
 lower partner for its top, an upper partner for its bottom), weighted from the area each acts on to the receiver's
-`area`, and the values of the components `adjacent` to it there; a name declared with names receives their sum. Terms
-on the receiver's grid are read in place. When the exchange grid is another grid, the terms on it are summed there and
-regridded by `regridder` into a field on the receiver's grid, kept with its terms and weights in `regridding_state`;
-vectors are turned to the receiver's directions.
+`area`, and the values of the components `adjacent` to it there; a name in `sums` receives the sum of its names. The
+terms of a name share one location: the cell centers of the exchange grid, or the location at which a component on the
+receiver's grid presents the value read in place. When the exchange grid is another grid, the terms on it are summed
+there and regridded by `regridder` into a field on the receiver's grid, kept with its terms and weights in
+`regridding_state`; vectors are turned to the receiver's directions.
 """
-function component_boundaries(receiver, declared, adjacent, area, regridder, grids, states, exchange, couplings, coupling_areas)
+function component_boundaries(receiver, declared, sums, adjacent, area, regridder, grids, states, exchange, couplings,
+                              coupling_areas)
     own_grid         = grids[receiver]
     sides            = NamedTuple()
     regridding_state = NamedTuple()
@@ -471,28 +474,13 @@ function component_boundaries(receiver, declared, adjacent, area, regridder, gri
             end
         end
 
-        targets = NamedTuple()
-        members = NamedTuple()
-        for entry in declared[side]
-            if entry isa Symbol # A name, at cell centers
-                targets = merge(targets, (; entry => cell_centers))
-                members = merge(members, (; entry => (entry,)))
-            elseif last(entry) isa Tuple{Vararg{Symbol}} # A sum of names, at cell centers
-                targets = merge(targets, (; first(entry) => cell_centers))
-                members = merge(members, (; first(entry) => last(entry)))
-            else # A name at a location
-                targets = merge(targets, (; first(entry) => last(entry)))
-                members = merge(members, (; first(entry) => (first(entry),)))
-            end
-        end
-
         side_boundaries = NamedTuple()
         regridded       = NamedTuple()
-        for (name, target) in pairs(targets)
+        for name in declared[side]
             fluxes    = ()
             weights   = ()
             same_grid = ()
-            for member in members[name]
+            for member in get(sums, name, (name,))
                 from_couplings = ()
                 for coupling in side_couplings
                     if haskey(exchange.fluxes[coupling], member)
@@ -529,11 +517,7 @@ function component_boundaries(receiver, declared, adjacent, area, regridder, gri
             if isnothing(regridder) # The receiver is on the exchange grid: its terms are summed in place
                 terms = ()
                 for (flux, weight) in zip(fluxes, weights)
-                    if weight isa Number
-                        terms = (terms..., flux)
-                    else
-                        terms = (terms..., flux * weight)
-                    end
+                    terms = (terms..., flux * weight)
                 end
                 terms = (terms..., same_grid...)
 
@@ -546,10 +530,16 @@ function component_boundaries(receiver, declared, adjacent, area, regridder, gri
                 terms     = (field, same_grid...)
             end
 
+            for term in terms
+                if location(term) != location(first(terms))
+                    throw(ArgumentError("$receiver receives the terms of $name at more than one location"))
+                end
+            end
+
             if isempty(terms)
                 boundary = ZeroField()
             else
-                boundary = reduce(+, (interpolate_operation(target, term) for term in terms))
+                boundary = reduce(+, terms)
             end
             side_boundaries = merge(side_boundaries, (; name => boundary))
         end
@@ -570,10 +560,12 @@ function component_boundaries(receiver, declared, adjacent, area, regridder, gri
     end
 
     if isnothing(regridder)
-        return sides
+        flux_sum = nothing
     else
-        return merge(sides, (; regridder, regridding_state))
+        flux_sum = Field(cell_centers, exchange.grid)
     end
+
+    return merge(sides, (; regridder, regridding_state, flux_sum))
 end
 
 #####

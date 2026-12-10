@@ -29,7 +29,7 @@ function EarthSystemModels.surface_state(atmosphere::SpeedySimulation)
 end
 
 EarthSystemModels.boundaries(::SpeedySimulation) =
-    (; bottom = (:sensible_heat, :water_vapor, :x_momentum, :y_momentum, :upwelling_longwave, :absorbed_longwave, :reflected_shortwave))
+    (; bottom = (:sensible_heat, :water_vapor, :x_wind_stress, :y_wind_stress, :upwelling_longwave, :absorbed_longwave, :reflected_shortwave))
 
 # Speedy takes the fluxes as they are; its albedo reflects the shortwave the surfaces reflect (any albedo reflects nothing
 # at night), and its sea-surface temperature emits, as ε σ T⁴, the longwave the surfaces send up: emitted, and reflected
@@ -48,8 +48,8 @@ function EarthSystemModels.apply_boundaries!(atmosphere::SpeedySimulation, bound
 
     vars.prognostic.ocean.sensible_heat_flux    .= bottom.sensible_heat
     vars.prognostic.ocean.surface_humidity_flux .= bottom.water_vapor
-    vars.prognostic.ocean.x_momentum_flux       .= bottom.x_momentum
-    vars.prognostic.ocean.y_momentum_flux       .= bottom.y_momentum
+    vars.prognostic.ocean.x_momentum_flux       .= bottom.x_wind_stress
+    vars.prognostic.ocean.y_momentum_flux       .= bottom.y_wind_stress
     vars.parameterizations.ocean.albedo         .= ifelse.(ℐꜜˢʷ .> 0, ℐᵣˢʷ ./ ℐꜜˢʷ, 0)
     vars.prognostic.ocean.sea_surface_temperature .= ((ℐꜛˡʷ .+ ℐꜜˡʷ .+ ℐₐˡʷ) ./ (ε * σ)) .^ (1/4)
     return nothing

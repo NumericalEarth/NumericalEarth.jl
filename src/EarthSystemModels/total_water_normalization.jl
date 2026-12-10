@@ -1,6 +1,6 @@
 using Oceananigans.AbstractOperations: Integral
 using Oceananigans.Fields: Field, ConstantField, compute!, interior, set!
-using Oceananigans.Grids: Center, static_column_depthᶜᶜᵃ, surface_kernel_parameters
+using Oceananigans.Grids: Center, static_column_depthᶜᶜᵃ
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
 

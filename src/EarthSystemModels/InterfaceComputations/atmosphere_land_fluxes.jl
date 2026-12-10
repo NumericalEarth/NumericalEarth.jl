@@ -26,20 +26,23 @@ thermal_exchange_depth(temperature::SkinTemperature{<:DiffusiveFlux}) = temperat
 # interface formulation reads it: the stored state is the coupling's previous output. `nothing` otherwise.
 @inline surface_storage(formulation, land, previous) = nothing
 
-@inline surface_storage(::EnergyBalanceTemperature, land::NamedTuple{names}, previous) where names =
-    when_presented(Val(:skin_heat_capacity in names), land) do land
-        (temperature = previous.interface_temperature, heat_capacity = land.skin_heat_capacity)
+@inline function surface_storage(::EnergyBalanceTemperature, land, previous)
+    if haskey(land, :skin_heat_capacity)
+        return (temperature = previous.interface_temperature, heat_capacity = land.skin_heat_capacity)
+    else
+        return nothing
     end
+end
 
-@inline surface_storage(::CanopyInterface, land::NamedTuple{names}, previous) where names =
-    when_presented(Val(:canopy_air_depth in names), land) do land
-        (temperature       = previous.canopy_air_temperature,
-         specific_humidity = previous.canopy_air_specific_humidity,
-         layer_depth       = land.canopy_air_depth)
+@inline function surface_storage(::CanopyInterface, land, previous)
+    if haskey(land, :canopy_air_depth)
+        return (temperature       = previous.canopy_air_temperature,
+                specific_humidity = previous.canopy_air_specific_humidity,
+                layer_depth       = land.canopy_air_depth)
+    else
+        return nothing
     end
-
-@inline when_presented(storage, ::Val{true}, land) = storage(land)
-@inline when_presented(storage, ::Val{false}, land) = nothing
+end
 
 # Initial interface values for the fixed point: the bulk land temperature and its saturation humidity, or the stored
 # state of a prognostic formulation once the model is stepping (`Δt > 0`; the initializing call has `Δt = 0`).
@@ -193,18 +196,17 @@ land_state_accessors(q::FractionalHumidity)         = land_state_accessors(q.eff
 # A land whose surface storage does not match the formulation's interface state throws.
 validate_surface_storage(land, interface_state) = nothing
 
-interface_inputs(::AtmosphereSurfaceFluxes{<:LandSurface}) =
-    (upper = upper_inputs,
-     lower = (:temperature,
-              :temperature_units,
-              :saturation,
-              :canopy_water_storage,
-              :canopy_water_capacity,
-              :skin_heat_capacity,
-              :canopy_air_depth,
-              :field_capacity_saturation,
-              :wilting_point_saturation,
-              :effective_vapor_diffusivity))
+const land_inputs = (:temperature,
+                     :temperature_units,
+                     :saturation,
+                     :canopy_water_storage,
+                     :canopy_water_capacity,
+                     :skin_heat_capacity,
+                     :canopy_air_depth)
+
+interface_inputs(f::AtmosphereSurfaceFluxes{<:LandSurface}) =
+    (upper = upper_inputs, 
+     lower = (land_inputs..., keys(land_state_accessors(f))...))
 
 function derived_state(f::AtmosphereSurfaceFluxes{<:LandSurface}, land)
     validate_surface_storage(land, f.interface_state)

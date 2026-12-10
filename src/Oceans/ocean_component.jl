@@ -170,7 +170,7 @@ end
 
 # An ocean receives at its top, and applies everything at once into its boundary-condition storage.
 EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
-    (; top = (:heat => (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :interface_heat),
+    (; top = (:heat,
               :water_vapor,
               :transmitted_shortwave,
               :freshwater,
@@ -182,23 +182,45 @@ EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
               :runoff,
               :icebergs,
               :pressure,
-              :x_momentum             => (Face(), Center(), nothing),
-              :y_momentum             => (Center(), Face(), nothing),
-              :x_momentum_coefficient => (Face(), Center(), nothing),
-              :y_momentum_coefficient => (Center(), Face(), nothing)))
+              :x_wind_stress,
+              :y_wind_stress,
+              :x_ice_stress,
+              :y_ice_stress,
+              :x_ice_stress_coefficient,
+              :y_ice_stress_coefficient))
+
+EarthSystemModels.boundary_sums(::Union{OceananigansModelSimulations, SlabOcean}) =
+    (; heat = (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :interface_heat))
 
 function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations, boundaries)
-    model       = ocean.model
-    grid        = model.grid
-    storage     = flux_storage(model)
+    model  = ocean.model
+    grid   = model.grid
+    u_top  = model.velocities.u.boundary_conditions.top.condition
+    v_top  = model.velocities.v.boundary_conditions.top.condition
+    net_ocean_surface_stress = (; u = net_flux(u_top),
+                                  v = net_flux(v_top),
+                                  u_coefficient = net_flux_coefficient(u_top),
+                                  v_coefficient = net_flux_coefficient(v_top))
+
+    tracers = model.tracers
+    net_ocean_surface_fluxes = NamedTuple(name => net_flux(tracers[name].boundary_conditions.top.condition) for name in keys(tracers))
+    freshwater_volume_flux = extract_freshwater_flux(tracers.S.boundary_conditions.top.condition)
+    heat_exchange = freshwater_exchange(tracers.T.boundary_conditions.top.condition)
+
+    fluxes = merge(net_ocean_surface_fluxes, 
+                   net_ocean_surface_stress,
+                   (; η = freshwater_volume_flux,
+                      freshwater_heat_content = heat_exchange.content_flux))
+
     penetrating = get_radiative_forcing(ocean)
 
     compute_absorption_coefficient!(penetrating, Time(model.clock.time))
-    assemble_ocean_fluxes!(storage, boundaries.top, grid, model.tracers.T, penetrating, ocean_constants(ocean))
+    assemble_ocean_fluxes!(fluxes, boundaries.top, grid, model.tracers.T, penetrating, ocean_constants(ocean))
 
     if grid isa MutableGridOfSomeKind
-        fill_halo_regions!(storage.η)
+        fill_halo_regions!(fluxes.η)
     end
+
     set_barotropic_potential!(forcing_barotropic_potential(ocean), boundaries.top.pressure, reference_density(ocean))
     return nothing
 end
@@ -271,10 +293,10 @@ end
         Jᵀ = (𝒬 + ℒᶠ * (Jˢⁿ - Pˢⁿ + Jⁱᵇ) + Qss) * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
         Jˢ = top.salt[i, j, 1]
         Jᴴ = Tᵒᶜ * Jʷao - top.meltwater_heat[i, j, 1] * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
-        τˣ = top.x_momentum[i, j, 1] * ρᵒᶜ⁻¹
-        τʸ = top.y_momentum[i, j, 1] * ρᵒᶜ⁻¹
-        λˣ = top.x_momentum_coefficient[i, j, 1] * ρᵒᶜ⁻¹
-        λʸ = top.y_momentum_coefficient[i, j, 1] * ρᵒᶜ⁻¹
+        τˣ = (ℑxᶠᵃᵃ(i, j, 1, grid, top.x_wind_stress) + top.x_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
+        τʸ = (ℑyᵃᶠᵃ(i, j, 1, grid, top.y_wind_stress) + top.y_ice_stress[i, j, 1]) * ρᵒᶜ⁻¹
+        λˣ = top.x_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
+        λʸ = top.y_ice_stress_coefficient[i, j, 1] * ρᵒᶜ⁻¹
 
         # A branch rather than one `ifelse` per store: with CUDA.jl's external NVPTX back-end
         # (NVPTX_LLVM_Backend_jll 23.1.1 and 23.1.2), the eight `ifelse`-guarded stores

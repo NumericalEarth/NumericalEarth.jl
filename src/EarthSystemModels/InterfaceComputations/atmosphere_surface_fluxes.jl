@@ -106,13 +106,13 @@ interface_inputs(::AtmosphereSurfaceFluxes{<:IceSurface}) =
               :salinity))
 
 interface_outputs(f::AtmosphereSurfaceFluxes) =
-    (:sensible_heat, :latent_heat, :water_vapor, :x_momentum, :y_momentum,
+    (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress,
      :friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature, :interface_specific_humidity,
      :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave, :reflected_shortwave,
      surface_output_names(f.surface, f.interface_state)...)
 
 interface_flux_names(f::AtmosphereSurfaceFluxes) =
-    (:sensible_heat, :latent_heat, :water_vapor, :x_momentum, :y_momentum,
+    (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress,
      :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave, :reflected_shortwave,
      surface_flux_names(f.surface, f.interface_state)...)
 
@@ -206,8 +206,8 @@ end
     fluxes = (sensible_heat               = - ρᵃᵗ * cᵖᵐ * u★ * θ★,
               latent_heat                 = - ρᵃᵗ * ℒ * u★ * q★,
               water_vapor                 = - ρᵃᵗ * u★ * q★,
-              x_momentum                  = + ρᵃᵗ * τˣ,
-              y_momentum                  = + ρᵃᵗ * τʸ,
+              x_wind_stress               = + ρᵃᵗ * τˣ,
+              y_wind_stress               = + ρᵃᵗ * τʸ,
               friction_velocity           = u★,
               temperature_scale           = θ★,
               water_vapor_scale           = q★,

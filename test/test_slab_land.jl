@@ -457,10 +457,10 @@ end
         τˣ = - ρᵃᵗ * u★^2 * uᵃᵗ / ΔU
         𝒬ᵀ = - ρᵃᵗ * cᵖᵐ * u★ * θ★
 
-        @test @allowscalar(interface_fluxes.x_momentum[1, 1, 1])        ≈ τˣ
+        @test @allowscalar(interface_fluxes.x_wind_stress[1, 1, 1])        ≈ τˣ
         @test @allowscalar(interface_fluxes.friction_velocity[1, 1, 1]) ≈ u★
         @test @allowscalar(interface_fluxes.sensible_heat[1, 1, 1])     ≈ 𝒬ᵀ
-        @test @allowscalar(abs(interface_fluxes.y_momentum[1, 1, 1]))   < eps(Float64)
+        @test @allowscalar(abs(interface_fluxes.y_wind_stress[1, 1, 1]))   < eps(Float64)
     end
 end
 

@@ -70,11 +70,17 @@ surface_state(component) = NamedTuple()
 """
 $(SIGNATURES)
 
-What `component` receives at its `top` and `bottom`, by name: a name alone is received at cell centers and `name =>
-location` at that location, all applied at once by `apply_boundaries!`. An empty `NamedTuple` for a component that
-receives nothing.
+What `component` receives at its `top` and `bottom`: the names, applied at once by `apply_boundaries!`. An empty
+`NamedTuple` for a component that receives nothing. A name receives itself unless `boundary_sums` makes it a sum.
 """
 boundaries(component) = NamedTuple()
+
+"""
+$(SIGNATURES)
+
+The names `component` receives as a sum of other names, each with the names it sums: `(; heat = (:sensible_heat, ...))`.
+"""
+boundary_sums(component) = NamedTuple()
 
 """
 $(SIGNATURES)

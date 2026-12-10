@@ -57,28 +57,30 @@ Base.show(io::IO, interface::TiledLandInterface) =
               ", bare=", summary(temperature_formulation(interface.bare.interface_state)), ")")
 
 # The similarity scales and interface state of a surface-layer profile, kept for each tile.
-const profile_state_names   = (:friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature,
+const profile_state_names   = (:friction_velocity, 
+                               :temperature_scale, 
+                               :water_vapor_scale, 
+                               :interface_temperature,
                                :interface_specific_humidity)
 const vegetated_state_names = map(name -> Symbol(:vegetated_, name), profile_state_names)
-const bare_state_names      = map(name -> Symbol(:bare_, name), profile_state_names)
+const bare_state_names      = map(name -> Symbol(:bare_, name),      profile_state_names)
 
 @inline tile_states(::Val{names}, outputs) where names = NamedTuple{names}(values(NamedTuple{profile_state_names}(outputs)))
 
-interface_inputs(interface::TiledLandInterface)     = interface_inputs(interface.vegetated)
+interface_inputs(interface::TiledLandInterface)     = (upper = upper_inputs, lower = (land_inputs..., keys(land_state_accessors(interface))...))
 interface_outputs(interface::TiledLandInterface)    = (interface_outputs(interface.vegetated)..., vegetated_state_names..., bare_state_names...)
 interface_flux_names(interface::TiledLandInterface) = interface_flux_names(interface.vegetated)
+
 function validate_formulation(interface::TiledLandInterface, roles, grid)
-    for tile in (interface.vegetated, interface.bare)
-        validate_formulation(tile, roles, grid)
-    end
+    validate_formulation(interface.vegetated, roles, grid)
+    validate_formulation(interface.bare,      roles, grid)
     return nothing
 end
 
 ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated.interface_state)
 
 # The land presents the state both tiles read.
-land_state_accessors(interface::TiledLandInterface) =
-    merge(land_state_accessors(interface.vegetated), land_state_accessors(interface.bare))
+land_state_accessors(interface::TiledLandInterface) = merge(land_state_accessors(interface.vegetated), land_state_accessors(interface.bare))
 
 function derived_state(interface::TiledLandInterface, land)
     validate_surface_storage(land, interface.vegetated.interface_state)
@@ -93,10 +95,9 @@ end
 @inline function interface_fluxes(interface::TiledLandInterface, inputs, previous, point, Δt)
     f         = clamp(interface.cover_fraction, 0, 1)
     vegetated = interface_fluxes(interface.vegetated, inputs, previous, point, Δt)
-    bare      = interface_fluxes(interface.bare, inputs, previous, point, Δt)
+    bare      = interface_fluxes(interface.bare,      inputs, previous, point, Δt)
 
-    # The bare tile is a single skin: its temperature is both its ground surface and its skin, and its turbulent fluxes
-    # are all ground fluxes.
+    # The bare tile's temperature is both its ground surface and its skin, and its turbulent fluxes are all ground fluxes.
     Tᵇ  = bare.interface_temperature
     Λ   = ground_conductance(temperature_formulation(interface.bare.interface_state))
     Tˡᵃ = convert_to_kelvin(inputs.lower.temperature_units, inputs.lower.temperature)
@@ -115,8 +116,8 @@ end
     blended = (sensible_heat               = f * vegetated.sensible_heat               + (1 - f) * bare.sensible_heat,
                latent_heat                 = f * vegetated.latent_heat                 + (1 - f) * bare.latent_heat,
                water_vapor                 = f * vegetated.water_vapor                 + (1 - f) * bare.water_vapor,
-               x_momentum                  = f * vegetated.x_momentum                  + (1 - f) * bare.x_momentum,
-               y_momentum                  = f * vegetated.y_momentum                  + (1 - f) * bare.y_momentum,
+               x_wind_stress               = f * vegetated.x_wind_stress               + (1 - f) * bare.x_wind_stress,
+               y_wind_stress               = f * vegetated.y_wind_stress               + (1 - f) * bare.y_wind_stress,
                friction_velocity           = f * vegetated.friction_velocity           + (1 - f) * bare.friction_velocity,
                temperature_scale           = f * vegetated.temperature_scale           + (1 - f) * bare.temperature_scale,
                water_vapor_scale           = f * vegetated.water_vapor_scale           + (1 - f) * bare.water_vapor_scale,

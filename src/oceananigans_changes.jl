@@ -11,8 +11,8 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations
-using Oceananigans.Fields: Fields, AbstractField, Field, instantiated_location, interpolate, location
-using Oceananigans.Utils: KernelParameters, getvalue, launch!, StaticStridesOffsetArray
+using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, instantiated_location, interpolate, location
+using Oceananigans.Utils: KernelParameters, _interpolate, getvalue, interpolator, launch!, StaticStridesOffsetArray
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
 using Oceananigans.Units: Time
@@ -87,7 +87,7 @@ end
 @inline Grids.ξnode(i, j, k, grid::UnstructuredSurfaceGrid, ℓx, ℓy, ℓz) = @inbounds grid.λ[i]
 @inline Grids.ηnode(i, j, k, grid::UnstructuredSurfaceGrid, ℓx, ℓy, ℓz) = @inbounds grid.φ[i]
 
-Grids.horizontally_extended_interior_kernel_parameters(grid::UnstructuredSurfaceGrid) = KernelParameters(1:grid.Nx, 1:1, 1:1)
+Grids.surface_kernel_parameters(grid::UnstructuredSurfaceGrid) = KernelParameters(1:grid.Nx, 1:1)
 
 Oceananigans.BoundaryConditions.FieldBoundaryConditions(::UnstructuredSurfaceGrid, location::Tuple, indices = (:, :, :); kwargs...) = nothing
 
@@ -120,29 +120,27 @@ $(SIGNATURES)
 The level `k` of `field` as a two-dimensional field (located at `nothing` in `z`) that shares the memory of `field`.
 """
 function horizontal_view(field::Field, k)
-    LX, LY, _                    = location(field)
-    offset_x                     = first(axes(field.data, 1)) - 1
-    offset_y                     = first(axes(field.data, 2)) - 1
-    offset_z                     = first(axes(field.data, 3)) - 1
-    level                        = view(parent(field.data), :, :, k - offset_z:k - offset_z)
-    data                         = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
+    LX, LY, _ = location(field)
+    offset_x  = first(axes(field.data, 1)) - 1
+    offset_y  = first(axes(field.data, 2)) - 1
+    offset_z  = first(axes(field.data, 3)) - 1
+    level     = view(parent(field.data), :, :, k - offset_z:k - offset_z)
+    data      = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
     return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
 end
 
 # Upstream: the value at a cell of each entry of a Tuple or NamedTuple, unrolled so the entries may differ in type.
 @inline Oceananigans.Utils.getvalue(::Tuple{}, i, j, k, grid, args...) = ()
-
-@inline Oceananigans.Utils.getvalue(values::Tuple, i, j, k, grid, args...) =
-    (getvalue(first(values), i, j, k, grid, args...), getvalue(Base.tail(values), i, j, k, grid, args...)...)
-
-@inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) =
-    NamedTuple{keys(values)}(getvalue(Tuple(values), i, j, k, grid, args...))
+@inline Oceananigans.Utils.getvalue(values::Tuple, i, j, k, grid, args...) = (getvalue(first(values), i, j, k, grid, args...), getvalue(Base.tail(values), i, j, k, grid, args...)...)
+@inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) = NamedTuple{keys(values)}(getvalue(Tuple(values), i, j, k, grid, args...))
 
 AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"
 
+# Upstream: interpolating at fractional indices reads neither a location nor a grid.
+@inline Fields.interpolate(indices::FractionalIndices, from_field) = _interpolate(from_field, interpolator(indices.i), interpolator(indices.j), interpolator(indices.k))
+
 # Upstream: a time series reduced along a horizontal dimension has one value along it, as a reduced field does.
-@inline Base.getindex(fts::Union{FlavorOfFTS{Nothing}, FlavorOfFTS{<:Any, Nothing}}, i::Int, j::Int, k::Int, time_index::Time) =
-    interpolating_getindex(fts, ifelse(location(fts, 1) === Nothing, 1, i), ifelse(location(fts, 2) === Nothing, 1, j), k, time_index)
+@inline Base.getindex(fts::Union{FlavorOfFTS{Nothing}, FlavorOfFTS{<:Any, Nothing}}, i::Int, j::Int, k::Int, time_index::Time) = interpolating_getindex(fts, ifelse(location(fts, 1) === Nothing, 1, i), ifelse(location(fts, 2) === Nothing, 1, j), k, time_index)
 
 # A clock at time zero with the time type of `clock`.
 Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)

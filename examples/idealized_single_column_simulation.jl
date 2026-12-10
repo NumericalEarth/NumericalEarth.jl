@@ -50,8 +50,8 @@ model = OceanOnlyModel(ocean; atmosphere, radiation, interfaces)
 
 𝒬ᵛ  = model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
 𝒬ᵀ  = model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat
-τˣ  = model.interfaces.atmosphere_ocean_interface.fluxes.x_momentum
-τʸ  = model.interfaces.atmosphere_ocean_interface.fluxes.y_momentum
+τˣ  = model.interfaces.atmosphere_ocean_interface.fluxes.x_wind_stress
+τʸ  = model.interfaces.atmosphere_ocean_interface.fluxes.y_wind_stress
 Jᵛ  = model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor
 
 # TODO: the total fluxes are defined on _interfaces_ between components:

@@ -103,8 +103,8 @@ end
                 turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
 
                 # Make sure all fluxes are (almost) zero!
-                @test turbulent_fluxes.x_momentum[1, 1, 1]    < eps(eltype(grid))
-                @test turbulent_fluxes.y_momentum[1, 1, 1]    < eps(eltype(grid))
+                @test turbulent_fluxes.x_wind_stress[1, 1, 1]    < eps(eltype(grid))
+                @test turbulent_fluxes.y_wind_stress[1, 1, 1]    < eps(eltype(grid))
                 @test turbulent_fluxes.sensible_heat[1, 1, 1] < eps(eltype(grid))
                 @test turbulent_fluxes.latent_heat[1, 1, 1]   < eps(eltype(grid))
                 @test turbulent_fluxes.water_vapor[1, 1, 1]   < eps(eltype(grid))
@@ -194,8 +194,8 @@ end
             turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
 
             # Make sure fluxes agree with the hand-calculated ones
-            @test turbulent_fluxes.x_momentum[1, 1, 1]    ≈ τˣ
-            @test turbulent_fluxes.y_momentum[1, 1, 1]    ≈ τʸ
+            @test turbulent_fluxes.x_wind_stress[1, 1, 1]    ≈ τˣ
+            @test turbulent_fluxes.y_wind_stress[1, 1, 1]    ≈ τʸ
             @test turbulent_fluxes.sensible_heat[1, 1, 1] ≈ 𝒬ᵀ
             @test turbulent_fluxes.latent_heat[1, 1, 1]   ≈ 𝒬ᵛ
             @test turbulent_fluxes.water_vapor[1, 1, 1]   ≈ Jᵛ
@@ -313,10 +313,10 @@ end
         # Test that we populate the sea-ice ocean stress, which the ice presents per water area
         earth = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
-        τˣ = surface_state(earth.components.sea_ice).x_momentum
-        τʸ = surface_state(earth.components.sea_ice).y_momentum
-        λˣ = surface_state(earth.components.sea_ice).x_momentum_coefficient
-        λʸ = surface_state(earth.components.sea_ice).y_momentum_coefficient
+        τˣ = surface_state(earth.components.sea_ice).x_ice_stress
+        τʸ = surface_state(earth.components.sea_ice).y_ice_stress
+        λˣ = surface_state(earth.components.sea_ice).x_ice_stress_coefficient
+        λʸ = surface_state(earth.components.sea_ice).y_ice_stress_coefficient
 
         # The drag is split as Fₑ + λ uᵒ with λ = ρₑ Cᴰ |Δu|; the ice is at rest, so Fₑ vanishes and
         # λ uᵒ carries the whole stress.

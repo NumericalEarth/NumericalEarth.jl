@@ -21,9 +21,9 @@ Oceananigans.initialize!(model::EarthSystemModel) = nothing
 """
 $(SIGNATURES)
 
-The coupling point of `model`, with the time step its clock last took: the values move onto the exchange grid, the
-couplings compute their fluxes, the boundaries are computed, and every component applies its own; then the `callbacks`
-at `UpdateStateCallsite` run.
+The coupling point of `model`, with the time step its clock last took: the values are interpolated to the exchange grid,
+the couplings compute their fluxes, the boundaries are regridded to the components, and every component applies its
+own; then the `callbacks` at `UpdateStateCallsite` run.
 """
 function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = [])
     Δt = model.clock.last_Δt
@@ -54,17 +54,9 @@ function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callba
     return nothing
 end
 
-function compute_boundaries!(model, ::Val{name}) where name
-    if haskey(model.boundaries[name], :regridding_state)
-        regrid_boundaries!(model.boundaries[name], model.exchange.grid)
-    end
-end
+compute_boundaries!(model, ::Val{name}) where name = regrid_boundaries!(model.boundaries[name], model.exchange.grid)
 
-function compute_values!(model, ::Val{name}) where name
-    if haskey(model.exchange.values[name], :interpolation_indices)
-        interpolate_values!(model.exchange.values[name], model.exchange.grid)
-    end
-end
+compute_values!(model, ::Val{name}) where name = interpolate_values!(model.exchange.values[name], model.exchange.grid)
 
 compute_fluxes!(model, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
 

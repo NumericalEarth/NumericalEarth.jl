@@ -123,26 +123,4 @@ end
 @inline net_flux_coefficient(condition) = nothing
 @inline net_flux_coefficient(bc::IMEXFlux) = net_flux(bc.implicit_coefficient)
 
-# The ocean's own storage of the surface fluxes its boundary conditions apply.
-function flux_storage(model::OceananigansModels)
-    u_top = model.velocities.u.boundary_conditions.top.condition
-    v_top = model.velocities.v.boundary_conditions.top.condition
-    net_ocean_surface_fluxes = (; u = net_flux(u_top),
-                                  v = net_flux(v_top),
-                                  u_coefficient = net_flux_coefficient(u_top),
-                                  v_coefficient = net_flux_coefficient(v_top))
-
-    tracers = model.tracers
-    ocean_surface_tracer_fluxes = NamedTuple(name => net_flux(tracers[name].boundary_conditions.top.condition) for name in keys(tracers))
-
-    freshwater_volume_flux = extract_freshwater_flux(tracers.S.boundary_conditions.top.condition)
-    heat_exchange = freshwater_exchange(tracers.T.boundary_conditions.top.condition)
-
-    fluxes = merge(ocean_surface_tracer_fluxes, net_ocean_surface_fluxes,
-                   (; η = freshwater_volume_flux,
-                      freshwater_heat_content = heat_exchange.content_flux))
-
-    return fluxes
-end
-
 end # module

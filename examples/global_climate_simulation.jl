@@ -152,12 +152,12 @@ sea_ice.output_writers[:fields] = JLD2Writer(sea_ice.model, sea_ice_fields;
 
 𝒬ᵀᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat
 𝒬ᵛᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
-τˣᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.x_momentum
-τʸᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.y_momentum
+τˣᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.x_wind_stress
+τʸᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.y_wind_stress
 𝒬ᵀᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.sensible_heat
 𝒬ᵛᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.latent_heat
-τˣᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.x_momentum
-τʸᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.y_momentum
+τˣᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.x_wind_stress
+τʸᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.y_wind_stress
 𝒬ⁱᵒ  = earth.model.interfaces.net_fluxes.sea_ice.bottom.heat
 Jˢⁱᵒ  = earth.model.interfaces.sea_ice_ocean_interface.fluxes.salt
 fluxes = (; 𝒬ᵀᵃᵒ, 𝒬ᵛᵃᵒ, τˣᵃᵒ, τʸᵃᵒ, 𝒬ᵀᵃⁱ, 𝒬ᵛᵃⁱ, τˣᵃⁱ, τʸᵃⁱ, 𝒬ⁱᵒ, Jˢⁱᵒ)

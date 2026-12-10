@@ -85,10 +85,10 @@ ax = Axis(fig[1, 2], title = "Latent heat flux (W m⁻²)")
 heatmap!(ax, λ, φ, interior(fluxes.latent_heat, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[2, 1], title = "Zonal wind stress (N m)", ylabel = "Latitude")
-heatmap!(ax, λ, φ, interior(fluxes.x_momentum, :, :, 1); colormap = :bwr)
+heatmap!(ax, λ, φ, interior(fluxes.x_wind_stress, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[2, 2], title = "Meridional wind stress (N m)", xlabel = "Longitude")
-heatmap!(ax, λ, φ, interior(fluxes.y_momentum, :, :, 1); colormap = :bwr)
+heatmap!(ax, λ, φ, interior(fluxes.y_wind_stress, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[3, 1], title = "Water vapor flux (kg m⁻² s⁻¹)", xlabel = "Longitude", ylabel = "Latitude")
 heatmap!(ax, λ, φ, interior(fluxes.water_vapor, :, :, 1); colormap = :bwr)

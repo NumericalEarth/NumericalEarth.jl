@@ -46,8 +46,8 @@ end
 @inline function profile_velocity_difference(ℱ, scales, inputs, stored, uˢ, vˢ, z, ::Val{true})
     Πu  = displaced_similarity_profile(ℱ, ℱ.stability_functions.momentum, z, scales.ℓu₀, scales.L★)
     U   = similarity_theory_state(zero(scales.u★), scales.u★, ℱ.von_karman_constant, Πu)
-    ρτˣ = stored.x_momentum
-    ρτʸ = stored.y_momentum
+    ρτˣ = stored.x_wind_stress
+    ρτʸ = stored.y_wind_stress
     ρτ  = sqrt(ρτˣ^2 + ρτʸ^2)
 
     return ifelse(ρτ == 0, zero(U), -U * ρτˣ / ρτ),
@@ -112,7 +112,7 @@ end
 # which both tiles share.
 @inline tile_profile_states(::Val{names}, stored) where names =
     merge(NamedTuple{profile_state_names}(values(NamedTuple{names}(stored))),
-          (x_momentum = stored.x_momentum, y_momentum = stored.y_momentum))
+          (x_wind_stress = stored.x_wind_stress, y_wind_stress = stored.y_wind_stress))
 
 # The cover blend of the tiles' profiles; a zero-area tile's profile can be `NaN` (below its roughness length), and
 # `0 * NaN = NaN`.
@@ -130,9 +130,8 @@ Throws unless the surface-layer profile of `formulation` at height `z` can be ev
 `SimilarityTheoryFluxes` whose momentum roughness does not depend on the wind, `z` above its zero-plane displacement.
 """
 function validate_surface_layer_profile(interface::TiledLandInterface, z)
-    for tile in (interface.vegetated, interface.bare)
-        validate_surface_layer_profile(tile, z)
-    end
+    validate_surface_layer_profile(interface.vegetated, z)
+    validate_surface_layer_profile(interface.bare, z)
     return nothing
 end
 
