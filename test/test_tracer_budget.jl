@@ -6,7 +6,7 @@ using Oceananigans.Diagnostics: NaNChecker, nan_detected
 using Oceananigans.Grids: MutableVerticalDiscretization, CenterFolded, FaceFolded
 using Oceananigans.Operators: volume
 using Oceananigans.Units
-using NumericalEarth.Oceans: get_radiative_forcing, flux_storage
+using NumericalEarth.Oceans: get_radiative_forcing, net_flux, extract_freshwater_flux, freshwater_exchange
 
 # Heat and freshwater have different noise floors, so they get separate tolerances.
 function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, freshwater_rtol)
@@ -23,10 +23,9 @@ function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, fres
     # The surface tracer fluxes are discrete boundary conditions (the virtual salt flux and heat
     # exchange are evaluated live), so the applied fluxes are read from the ocean's flux storage
     # rather than integrated from the boundary condition.
-    storage = flux_storage(ocean.model)
-    Jᵀ = storage.T                       # surface heat flux (turbulent + radiative)
-    Jʷ = storage.η                       # freshwater volume flux
-    Jᴴ = storage.freshwater_heat_content # Σᵢ Tᵢ Jʷᵢ (rain − evap at SST)
+    Jᵀ = net_flux(T.boundary_conditions.top.condition)                             # surface heat flux (turbulent + radiative)
+    Jʷ = extract_freshwater_flux(S.boundary_conditions.top.condition)              # freshwater volume flux
+    Jᴴ = freshwater_exchange(T.boundary_conditions.top.condition).content_flux     # Σᵢ Tᵢ Jʷᵢ (rain − evap at SST)
     heat_rate     = Integral(ρᵒᶜ * cᵒᶜ * Jᵀ,  dims=(1, 2))
     enthalpy_rate = Integral(ρᵒᶜ * cᵒᶜ * Jᴴ, dims=(1, 2))
     volume_rate   = Integral(Jʷ, dims=(1, 2))

@@ -381,9 +381,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
 
     model = EarthSystemModel(architecture(grid), clock, components, exchange, model_couplings, received)
 
-    # The initial coupling point: no step taken yet, so Δt = 0.
-    model.clock.last_Δt = 0
-    update_state!(model)
+    reconcile_state!(model)
 
     return model
 end
@@ -502,7 +500,7 @@ function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
     restore_prognostic_state!(model.clock, state.clock)
     restore_prognostic_state!(model.components, state.components)
     restore_prognostic_state!(model.exchange.fluxes, state.fluxes)
-    update_state!(model)
+    reconcile_state!(model)
     return model
 end
 

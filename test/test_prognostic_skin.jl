@@ -31,8 +31,8 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
         outputs = land_outputs(model)
         Tⁱⁿ⁻, worst = scalar(outputs.interface_temperature), 0.0
         for _ in 1:48
-            Tˡᵃ = scalar(model.components.land.temperature)
             time_step!(model, Δt)
+            Tˡᵃ   = scalar(model.components.land.temperature)
             Tⁱⁿ   = scalar(outputs.interface_temperature)
             𝒬ᵍʳⁿᵈ = Λ * (Tⁱⁿ - Tˡᵃ)
             𝒬ᵛ   = scalar(outputs.latent_heat)

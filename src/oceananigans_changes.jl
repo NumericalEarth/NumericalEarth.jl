@@ -34,10 +34,10 @@ AbstractOperations.interpolate_operation(L, x::AbstractField{Nothing, Nothing, N
 Base.Broadcast.broadcastable(field::ZeroField) = zero(eltype(field))
 
 # TODO: upstream to Oceananigans. A single column keeps its split-explicit free surface, as any other grid does.
-HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid) =
-    invoke(HydrostaticFreeSurfaceModels.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any}, free_surface, velocities, grid)
+HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid, boundary_conditions) =
+    invoke(HydrostaticFreeSurfaceModels.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any, Any}, free_surface, velocities, grid, boundary_conditions)
 
-HydrostaticFreeSurfaceModels.free_surface_names(::SplitExplicitFreeSurface, velocities::NamedTuple, ::SingleColumnGrid) = (:η, :U, :V)
+HydrostaticFreeSurfaceModels.free_surface_names(::SplitExplicitFreeSurface, ::Nothing, ::SingleColumnGrid) = (:η, :U, :V)
 
 AbstractOperations.@binary Base.min
 

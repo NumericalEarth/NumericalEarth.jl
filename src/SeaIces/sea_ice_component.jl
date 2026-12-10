@@ -142,7 +142,12 @@ function set_ocean_surface!(dynamics, ocean)
     τₒ = dynamics.external_momentum_stresses.bottom
     set!(τₒ.uₑ₀, ocean.surface_layer_x_velocity)
     set!(τₒ.vₑ₀, ocean.surface_layer_y_velocity)
-    set!(dynamics.free_surface.η₀, ocean.sea_surface_height)
+
+    # An ice without a surface tilt holds a `ZeroField` for the ocean's surface height.
+    if !(dynamics.free_surface.η₀ isa ZeroField)
+        set!(dynamics.free_surface.η₀, ocean.sea_surface_height)
+    end
+
     return nothing
 end
 

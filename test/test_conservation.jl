@@ -16,7 +16,7 @@ using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.Radiations: PrescribedRadiation
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
 using NumericalEarth.EarthSystemModels: update_state!
-using NumericalEarth.Oceans: flux_storage, frazil
+using NumericalEarth.Oceans: frazil, net_flux, extract_freshwater_flux, freshwater_exchange
 using NumericalEarth.Oceans: ocean_simulation
 using NumericalEarth.SeaIces: sea_ice_simulation
 
@@ -121,7 +121,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
     # Enthalpy the atmospheric freshwater carries into the ocean, `ρᵒᶜ cᵒᶜ ∮ Jᴴ dA` with `Jᴴ = Σᵢ Tᵢ Jʷᵢ`.
     # Only a mutable grid admits the freshwater volume, so only there does its enthalpy cross the boundary.
-    freshwater_enthalpy_rate(coupled_model) = ρᵒᶜ * cᵒᶜ * ∫dA(flux_storage(coupled_model.components.ocean.model).freshwater_heat_content)
+    freshwater_enthalpy_rate(coupled_model) = ρᵒᶜ * cᵒᶜ * ∫dA(freshwater_exchange(coupled_model.components.ocean.model.tracers.T.boundary_conditions.top.condition).content_flux)
 
     # Snowfall enthalpy actually credited to `Eᵢₛ`: ClimaSeaIce only accumulates snowfall onto the
     # ice fraction `ℵ`, not the full domain area, so this must scale with `ℵ` rather than assume ℵ≡1.
@@ -173,8 +173,9 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     # The intercepted snowfall the ocean loses (−Pₛᵃᵇˢ) and the ice gains (+Pₛᵃᵇˢ) cancel in the
     # combined ice+ocean budget, so Ṁ is the total atmospheric freshwater input to the coupled system.
     function freshwater_flux_state(coupled_model, rain_flux, snow_flux)
-        Jʷfield = flux_storage(coupled_model.components.ocean.model).η
-        Jˢ  = ∫dA(flux_storage(coupled_model.components.ocean.model).S)
+        S_top   = coupled_model.components.ocean.model.tracers.S.boundary_conditions.top.condition
+        Jʷfield = extract_freshwater_flux(S_top)
+        Jˢ  = ∫dA(net_flux(S_top))
         Jʷ  = ∫dA(Jʷfield)
         Jʷᴬ = surface(Jʷfield)
         Sᴺ  = surface_salinity(coupled_model.components.ocean)
@@ -421,7 +422,7 @@ end
 
         # The net freshwater volume flux assembled at the surface is (rain - evaporation) / ρᵒᶜ
         ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
-        Jʷ = flux_storage(coupled_model.components.ocean.model).η
+        Jʷ = extract_freshwater_flux(coupled_model.components.ocean.model.tracers.S.boundary_conditions.top.condition)
         Jᵛ = coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor
         evaporation = first(Array(interior(Jᵛ)))
         @test all(Array(interior(Jʷ)) .≈ (rainfall - evaporation) / ρᵒᶜ)

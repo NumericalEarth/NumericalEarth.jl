@@ -227,8 +227,8 @@ end
 
         # check that clock stops when intended
         @test model.components.atmosphere isa AbstractPrescribedComponent
-        @test model.land isa AbstractPrescribedComponent
-        @test model.radiation isa AbstractPrescribedComponent
+        @test model.components.land isa AbstractPrescribedComponent
+        @test model.components.radiation isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

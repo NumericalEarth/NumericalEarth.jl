@@ -2,10 +2,11 @@
 ##### The time step: components step independently between coupling points
 #####
 
-using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
-
 function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
-    maybe_prepare_first_time_step!(model, Δt, callbacks)
+    # The coupling point of the state set since construction: no step taken yet, so Δt = 0.
+    if model.clock.iteration == 0
+        update_state!(model, callbacks; Δt = 0)
+    end
 
     foreach_element(values(model.components)) do component
         time_step!(component, Δt)
@@ -21,13 +22,11 @@ Oceananigans.initialize!(model::EarthSystemModel) = nothing
 """
 $(SIGNATURES)
 
-The coupling point of `model`, with the time step its clock last took: the values are interpolated to the exchange grid,
-the couplings compute their fluxes, the boundaries are regridded to the components, and every component applies its
-own; then the `callbacks` at `UpdateStateCallsite` run.
+The coupling point of `model` after a step of `Δt`: the values are interpolated to the exchange grid, the couplings
+compute their fluxes, the boundaries are regridded to the components, and every component applies its own; then the
+`callbacks` at `UpdateStateCallsite` run.
 """
-function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = [])
-    Δt = model.clock.last_Δt
-
+function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = []; Δt = model.clock.last_Δt)
     foreach_name(model.components) do _, name
         compute_values!(model, name)
     end
@@ -54,8 +53,8 @@ function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callba
     return nothing
 end
 
-compute_values!(model, ::Val{name}) where name = interpolate_values!(model.exchange.values[name], model.exchange.grid)
+Oceananigans.TimeSteppers.reconcile_state!(model::EarthSystemModel) = update_state!(model; Δt = 0)
 
-compute_fluxes!(model, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
-
-apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name = apply_boundaries!(model.components[name], model.boundaries[name])
+compute_values!(model::EarthSystemModel, ::Val{name}) where name     = interpolate_values!(model.exchange.values[name], model.exchange.grid)
+compute_fluxes!(model::EarthSystemModel, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
+apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name   = apply_boundaries!(model.components[name], model.boundaries[name])

@@ -72,7 +72,7 @@ using Oceananigans.AbstractOperations: interpolate_operation
 using Oceananigans.Fields: AbstractField, Center, Face, Field, FractionalIndices, ZeroField, compute!, interior, interpolate, set!
 using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
 using Oceananigans.Simulations: reset_clock!, Simulation
-using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!
+using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!, reconcile_state!
 using Oceananigans.Grids: AbstractGrid, Flat, Periodic, halo_size, surface_kernel_parameters, topology, total_size, x_domain, y_domain, ξnode, ηnode
 using Oceananigans.Utils: foreach_element, foreach_name, getvalue, launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
 

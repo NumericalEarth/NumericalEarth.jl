@@ -56,7 +56,7 @@ end
         (LE1, H1), (LE2, H2) = roundtrip!(m1, m2)
         @test LE2 ≈ LE1
         @test H2 ≈ H1
-        @test prognostic_state(m2).couplings == prognostic_state(m1).couplings
+        @test prognostic_state(m2).fluxes == prognostic_state(m1).fluxes
     end
 end
 
@@ -66,6 +66,6 @@ end
                                               surface_storage = PrognosticCanopyAir()), 2)
         fluxes1, fluxes2 = roundtrip!(m1, m2)
         @test fluxes1 == fluxes2
-        @test prognostic_state(m2).couplings == prognostic_state(m1).couplings
+        @test prognostic_state(m2).fluxes == prognostic_state(m1).fluxes
     end
 end

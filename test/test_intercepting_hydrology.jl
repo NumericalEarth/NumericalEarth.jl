@@ -52,8 +52,9 @@ end
         model = interception_model(arch, Float64; cover_fraction = 0.4)
         land = model.components.land
         before = scalar(land.water_storage) + 0.4 * canopy_storage(land)
+        Jᵛ     = vapor_flux(model) # the vapor flux of the coupling point the land steps with
         time_step!(model, 60.0)
-        @test scalar(land.water_storage) + 0.4 * canopy_storage(land) - before ≈ 60 * (1e-3 - vapor_flux(model)) atol = 1e-10
+        @test scalar(land.water_storage) + 0.4 * canopy_storage(land) - before ≈ 60 * (1e-3 - Jᵛ) atol = 1e-10
         @test land.hydrology.leaf_area_index == 3.0
         @test land.hydrology.cover_fraction == 0.4
     end
@@ -76,9 +77,10 @@ end
         reconcile_state!(model)
         for n in 1:4
             before = scalar(land.water_storage) + covers[n] * canopy_storage(land)
+            Jᵛ     = vapor_flux(model) # the vapor flux of the coupling point the land steps with
             time_step!(model, 60.0)
             after = scalar(land.water_storage) + covers[n+1] * canopy_storage(land)
-            @test after - before ≈ 60 * (rain - vapor_flux(model)) atol = 1e-10
+            @test after - before ≈ 60 * (rain - Jᵛ) atol = 1e-10
             @test 0 ≤ canopy_storage(land) ≤ 0.1 * 3
         end
     end
