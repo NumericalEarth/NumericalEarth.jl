@@ -226,10 +226,10 @@ nothing #hide
 
 # ## Figure 2 — the two tiles of the f = 0.5 mosaic
 #
-# The atmosphere feels only the blended flux, but each tile keeps its own surface layer:
-# the vegetated tile transpires and carries the larger water vapor scale `q★`, the bare tile
-# is evaporation-limited, and the two tiles carry a large friction-velocity contrast from
-# their roughness difference.
+# The atmosphere feels only the blended flux, but each tile keeps its own surface layer: its
+# friction velocity `u★` and water vapor scale `q★`, whose product is the tile's moisture flux.
+# The rough vegetated tile carries about three times the bare tile's `u★`, so a similar
+# evaporation needs a much smaller `q★` over the canopy than over the bare soil.
 
 fig2 = Figure(size = (1400, 500), fontsize = 16)
 
