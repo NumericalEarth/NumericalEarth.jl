@@ -10,7 +10,9 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "ss/oceananigans-0.120"}
+ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
 NumericalEarth = {path = "../.."}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
 
 [compat]
 Breeze = "0.15.6"
