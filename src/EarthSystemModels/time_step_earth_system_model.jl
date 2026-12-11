@@ -50,22 +50,22 @@ function compute_land_fluxes!(coupled_model, Δt)
 end
 
 function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel, callbacks=[])
+    interpolate_states!(coupled_model)
+    compute_atmosphere_fluxes!(coupled_model)
+    assemble_net_fluxes!(coupled_model)
+    return nothing
+end
 
-    radiation  = coupled_model.radiation
-    atmosphere = coupled_model.atmosphere
-    land       = coupled_model.land
-    sea_ice    = coupled_model.sea_ice
-    ocean      = coupled_model.ocean
-
+function interpolate_states!(coupled_model)
     exchanger = coupled_model.interfaces.exchanger
     grid      = exchanger.grid
 
     # Phase 1: bring all component states onto the exchange grid
-    interpolate_state!(exchanger.radiation,  grid, radiation,  coupled_model)
-    interpolate_state!(exchanger.atmosphere, grid, atmosphere, coupled_model)
-    interpolate_state!(exchanger.land,       grid, land,       coupled_model)
-    interpolate_state!(exchanger.sea_ice,    grid, sea_ice,    coupled_model)
-    interpolate_state!(exchanger.ocean,      grid, ocean,      coupled_model)
+    interpolate_state!(exchanger.radiation,  grid, coupled_model.radiation,  coupled_model)
+    interpolate_state!(exchanger.atmosphere, grid, coupled_model.atmosphere, coupled_model)
+    interpolate_state!(exchanger.land,       grid, coupled_model.land,       coupled_model)
+    interpolate_state!(exchanger.sea_ice,    grid, coupled_model.sea_ice,    coupled_model)
+    interpolate_state!(exchanger.ocean,      grid, coupled_model.ocean,      coupled_model)
 
     # Phase 1.5: apply each component's optional post-regrid correction
     # (no-op when the component carries no correction).
@@ -75,9 +75,17 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     InterfaceComputations.correct_state!(exchanger.sea_ice,    grid)
     InterfaceComputations.correct_state!(exchanger.ocean,      grid)
 
-    # Phase 2: compute interface turbulent fluxes
+    return nothing
+end
+
+# Phase 2: the atmosphere interface fluxes, whose skin temperatures are solved iteratively
+function compute_atmosphere_fluxes!(coupled_model)
     compute_atmosphere_ocean_fluxes!(coupled_model)
     compute_atmosphere_sea_ice_fluxes!(coupled_model)
+    return nothing
+end
+
+function assemble_net_fluxes!(coupled_model)
     compute_sea_ice_ocean_fluxes!(coupled_model)
 
     # Phase 2.5: blend the per-surface skin temperatures over the surface partition
@@ -85,10 +93,10 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     update_surface_temperature!(coupled_model)
 
     # Phase 3: assemble net component fluxes (turbulent only)
-    update_net_fluxes!(coupled_model, radiation)
-    update_net_fluxes!(coupled_model, atmosphere)
-    update_net_fluxes!(coupled_model, sea_ice)
-    update_net_fluxes!(coupled_model, ocean)
+    update_net_fluxes!(coupled_model, coupled_model.radiation)
+    update_net_fluxes!(coupled_model, coupled_model.atmosphere)
+    update_net_fluxes!(coupled_model, coupled_model.sea_ice)
+    update_net_fluxes!(coupled_model, coupled_model.ocean)
 
     # Phase 4: add radiative contributions on top
     apply_air_sea_radiative_fluxes!(coupled_model)
