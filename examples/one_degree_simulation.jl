@@ -128,18 +128,15 @@ ocean = ocean_simulation(grid; momentum_advection, tracer_advection, free_surfac
 #
 # The sea ice has the elastic--viscous--plastic (EVP) rheology of [hunke1997elastic](@citet),
 # a snow layer over a slab of ice, and is advected by the incremental remapping of
-# [lipscomb2004modeling](@citet). The ice--ocean drag is computed against the ocean
-# velocity averaged over the top 6 m. Heat is conducted through the snow and the ice as if each were spread
+# [lipscomb2004modeling](@citet). Heat is conducted through the snow and the ice as if each were spread
 # uniformly over four sub-grid categories, which raises the effective conductivity of both by a factor
 # ``1 + 1/3 + 1/5 + 1/7``.
-
-dynamics = NumericalEarth.SeaIces.sea_ice_dynamics(grid, ocean; sea_ice_ocean_drag_reference_depth = 6)
 
 itd_shape = UniformThicknessDistribution(categories = 4)
 internal_heat_flux  = ConductiveFlux(; conductivity = 2, itd_shape)
 snow_thermodynamics = NumericalEarth.SeaIces.default_snow_thermodynamics(grid; itd_shape)
 
-sea_ice = sea_ice_simulation(grid, ocean; dynamics, internal_heat_flux, snow_thermodynamics,
+sea_ice = sea_ice_simulation(grid, ocean; internal_heat_flux, snow_thermodynamics,
                              advection = IncrementalRemapping())
 
 # ### Initial condition
@@ -160,13 +157,8 @@ set!(sea_ice.model, MetadataSet((:sea_ice_thickness, :sea_ice_concentration); da
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
 
-sea_ice_albedo = SeaIceAlbedo(sea_ice.model.ice_thickness,
-                              sea_ice.model.snow_thickness,
-                              sea_ice.model.snow_thermodynamics.top_surface_temperature)
-
 ocean_surface   = SurfaceRadiationProperties(0.06, 1)
-sea_ice_surface = SurfaceRadiationProperties(sea_ice_albedo, 1)
-radiation = JRA55PrescribedRadiation(arch; ocean_surface, sea_ice_surface)
+sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(), 1)
 
 # ### Turbulent fluxes
 #
@@ -205,17 +197,32 @@ atmosphere_sea_ice_fluxes = SimilarityTheoryFluxes(stability_functions = atmosph
                                                    temperature_roughness_length = 5e-5,
                                                    water_vapor_roughness_length = 5e-5)
 
-sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficient = 0.0057, friction_velocity = MomentumBasedFrictionVelocity())
+## the ice's conductive flux, the heat and salt transfer coefficients, and the friction velocity
+sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(internal_heat_flux, 0.0057, 0.0057 / 35, MomentumBasedFrictionVelocity())
 
 # ### Coupled simulation
 #
 # Now we are ready to build the coupled ocean--sea ice model and bring everything together into a
-# `simulation` with a 90-minute time step.
+# `simulation` with a 90-minute time step. The `couplings` replace the default formulations of each coupling
+# with the fluxes, interface states and surface radiative properties above. The ice--ocean drag is computed
+# against the ocean velocity averaged over the top 6 m.
 
-coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation,
-                                 atmosphere_ocean_fluxes, atmosphere_sea_ice_fluxes, sea_ice_ocean_heat_flux,
-                                 atmosphere_ocean_interface_specific_humidity,
-                                 atmosphere_sea_ice_interface_specific_humidity)
+atmosphere_ocean_interface_state   = (temperature       = BulkTemperature(),
+                                      specific_humidity = atmosphere_ocean_interface_specific_humidity)
+
+atmosphere_sea_ice_interface_state = (temperature       = NumericalEarth.SeaIces.default_ice_temperature(sea_ice.model),
+                                      specific_humidity = atmosphere_sea_ice_interface_specific_humidity)
+
+couplings = (atmosphere_ocean   = (turbulent_fluxes     = atmosphere_ocean_fluxes,
+                                   interface_state      = atmosphere_ocean_interface_state,
+                                   radiative_properties = ocean_surface),
+             atmosphere_sea_ice = (turbulent_fluxes     = atmosphere_sea_ice_fluxes,
+                                   interface_state      = atmosphere_sea_ice_interface_state,
+                                   radiative_properties = sea_ice_surface),
+             sea_ice_ocean      = (heat_flux            = sea_ice_ocean_heat_flux,
+                                   drag_reference_depth = 6))
+
+coupled_model = EarthSystemModel((; atmosphere, land, sea_ice, ocean); couplings)
 
 simulation = Simulation(coupled_model; Δt=90minutes, stop_time=90days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
@@ -237,7 +244,7 @@ add_callback!(simulation, TotalWaterNormalization(coupled_model), IterationInter
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.ocean
+    ocean = sim.model.components.ocean
     u, v, w = ocean.model.velocities
     T = ocean.model.tracers.T
     e = ocean.model.tracers.e

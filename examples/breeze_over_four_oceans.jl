@@ -145,19 +145,15 @@ set!(nh_ocean.model, T=Tᵢ, S=35)
 # ## Coupled models
 #
 # We disable gustiness in the similarity theory flux computation so the surface
-# wind speed is determined entirely by the resolved velocity field.
+# wind speed is determined entirely by the resolved velocity field. The flux
+# formulation is the `turbulent_fluxes` of the atmosphere–ocean coupling.
 
-atmosphere_ocean_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)
+couplings = (; atmosphere_ocean = (; turbulent_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)))
 
-prescribed_interfaces = ComponentInterfaces(prescribed_ocean_atmos, prescribed_ocean; atmosphere_ocean_fluxes)
-slab_interfaces       = ComponentInterfaces(slab_ocean_atmos, slab_ocean; atmosphere_ocean_fluxes)
-full_interfaces       = ComponentInterfaces(full_ocean_atmos, ocean; atmosphere_ocean_fluxes)
-nh_interfaces         = ComponentInterfaces(nh_ocean_atmos, nh_ocean; atmosphere_ocean_fluxes)
-
-prescribed_model = AtmosphereOceanModel(prescribed_ocean_atmos, prescribed_ocean; interfaces = prescribed_interfaces)
-slab_model       = AtmosphereOceanModel(slab_ocean_atmos, slab_ocean; interfaces = slab_interfaces)
-full_model       = AtmosphereOceanModel(full_ocean_atmos, ocean; interfaces = full_interfaces)
-nh_model         = AtmosphereOceanModel(nh_ocean_atmos, nh_ocean; interfaces = nh_interfaces)
+prescribed_model = EarthSystemModel((; atmosphere = prescribed_ocean_atmos, ocean = prescribed_ocean); couplings)
+slab_model       = EarthSystemModel((; atmosphere = slab_ocean_atmos, ocean = slab_ocean); couplings)
+full_model       = EarthSystemModel((; atmosphere = full_ocean_atmos, ocean); couplings)
+nh_model         = EarthSystemModel((; atmosphere = nh_ocean_atmos, ocean = nh_ocean); couplings)
 
 Δt = 5seconds
 stop_time = 4hours
@@ -173,7 +169,7 @@ Oceananigans.Diagnostics.erroring_NaNChecker!(nh_sim) #hide
 # ## Progress callbacks
 
 function prescribed_progress(sim)
-    atmos = sim.model.atmosphere.model
+    atmos = sim.model.components.atmosphere.model
     u, v, w = atmos.velocities
     umax = maximum(abs, u)
     wmax = maximum(abs, w)
@@ -184,11 +180,11 @@ function prescribed_progress(sim)
 end
 
 function slab_progress(sim)
-    atmos = sim.model.atmosphere.model
+    atmos = sim.model.components.atmosphere.model
     u, v, w = atmos.velocities
     umax = maximum(abs, u)
     wmax = maximum(abs, w)
-    sst = sim.model.ocean.temperature
+    sst = sim.model.components.ocean.temperature
     sst_min = minimum(sst)
     sst_max = maximum(sst)
     msg = @sprintf("[Slab] Iter: %d, t = %s, max|u|: %.2e, max|w|: %.2e, SST: (%.3f, %.3f)",
@@ -198,12 +194,12 @@ function slab_progress(sim)
 end
 
 function full_progress(sim)
-    atmos = sim.model.atmosphere.model
+    atmos = sim.model.components.atmosphere.model
     u, v, w = atmos.velocities
     umax = maximum(abs, u)
     wmax = maximum(abs, w)
-    T = sim.model.ocean.model.tracers.T
-    Nz = size(sim.model.ocean.model.grid, 3)
+    T = sim.model.components.ocean.model.tracers.T
+    Nz = size(sim.model.components.ocean.model.grid, 3)
     sst_surface = view(interior(T), :, 1, Nz)
     sst_min = minimum(sst_surface)
     sst_max = maximum(sst_surface)
@@ -214,12 +210,12 @@ function full_progress(sim)
 end
 
 function nh_progress(sim)
-    atmos = sim.model.atmosphere.model
+    atmos = sim.model.components.atmosphere.model
     u, v, w = atmos.velocities
     umax = maximum(abs, u)
     wmax = maximum(abs, w)
-    T = sim.model.ocean.model.tracers.T
-    Nz = size(sim.model.ocean.model.grid, 3)
+    T = sim.model.components.ocean.model.tracers.T
+    Nz = size(sim.model.components.ocean.model.grid, 3)
     sst_surface = view(interior(T), :, 1, Nz)
     sst_min = minimum(sst_surface)
     sst_max = maximum(sst_surface)

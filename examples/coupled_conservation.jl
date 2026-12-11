@@ -1,6 +1,6 @@
 # # Coupled conservation on a z-star grid
 #
-# In this example, we run a minimal-physics `OceanSeaIceModel` through a freeze-then-melt cycle on a
+# In this example, we run a minimal-physics `EarthSystemModel` of an ocean and sea ice through a freeze-then-melt cycle on a
 # free-surface-following (z-star) grid, and verify that three coupled budgets close to machine precision:
 # volume, salt, and energy. The setup is a small doubly periodic ocean with thermodynamics-only sea ice,
 # a snow layer on top of the ice, and a uniform prescribed atmosphere. We drive two phases: a cold phase with
@@ -34,7 +34,6 @@
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.AbstractOperations: KernelFunctionOperation
-using Oceananigans.Architectures: on_architecture
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.Operators: Azᶜᶜᶜ, volume
 
@@ -44,6 +43,7 @@ using ClimaSeaIce.SeaIceThermodynamics: latent_heat
 using NumericalEarth
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
 using NumericalEarth.EarthSystemModels: update_state!
+using NumericalEarth.Oceans: net_flux, extract_freshwater_flux, freshwater_exchange
 
 using CairoMakie
 using Printf
@@ -60,7 +60,7 @@ using Printf
 @inline ClimaSeaIce.SeaIceThermodynamics.latent_heat(pt::ClimaSeaIce.SeaIceThermodynamics.PhaseTransitions, T) =
     pt.reference_latent_heat
 
-# ## Grid, ocean, sea ice, atmosphere, and radiation
+# ## Grid, ocean, sea ice, and atmosphere
 #
 # The ocean is 100 m deep with 10 levels on a doubly periodic `RectilinearGrid` whose vertical coordinate is a
 # `MutableVerticalDiscretization`, so the levels stretch and compress with the free surface. A `SplitExplicitFreeSurface`
@@ -101,8 +101,8 @@ sea_ice = sea_ice_simulation(grid, ocean;
 
 set!(sea_ice.model, h = 1, ℵ = 1, hs = 0.1)
 
-# The atmosphere and radiation are prescribed and spatially uniform, on a single-level grid spanning the same
-# horizontal domain. We overwrite the `parent` array of their variables in place at the start of each phase.
+# The atmosphere, with its downwelling radiation, is prescribed and spatially uniform, on a single-level grid spanning
+# the same horizontal domain. We overwrite the `parent` array of its variables in place at the start of each phase.
 
 atmosphere_grid = RectilinearGrid(arch;
                                   size     = (4, 4, 1),
@@ -110,18 +110,18 @@ atmosphere_grid = RectilinearGrid(arch;
                                   topology = (Periodic, Periodic, Bounded))
 
 times = [0.0, 1e9]
-atmosphere = PrescribedAtmosphere(atmosphere_grid, times)
-radiation = PrescribedRadiation(atmosphere_grid, times)
+downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, times)
+downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, times)
+atmosphere = PrescribedAtmosphere(atmosphere_grid, times; downwelling_shortwave, downwelling_longwave)
 
-coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
 # ## Helpers
 #
-# `set_forcing!` fills every `FieldTimeSeries` of the prescribed atmosphere and
-# prescribed radiation with scalar constants so the forcing is
+# `set_forcing!` fills every `FieldTimeSeries` of the prescribed atmosphere with scalar constants so the forcing is
 # spatio-temporally uniform.
 
-function set_forcing!(atmosphere, radiation, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡʷ, Jᶜ, Jˢⁿ)
+function set_forcing!(atmosphere, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡʷ, Jᶜ, Jˢⁿ)
     fill!(parent(atmosphere.temperature),          T   )
     fill!(parent(atmosphere.specific_humidity),    q   )
     fill!(parent(atmosphere.velocities.u),         u   )
@@ -129,20 +129,20 @@ function set_forcing!(atmosphere, radiation, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡ
     fill!(parent(atmosphere.pressure),             p   )
     fill!(parent(atmosphere.precipitation_flux.rain), Jᶜ  )
     fill!(parent(atmosphere.precipitation_flux.snow), Jˢⁿ )
-    fill!(parent(radiation.downwelling_shortwave), ℐꜜˢʷ)
-    fill!(parent(radiation.downwelling_longwave),  ℐꜜˡʷ)
+    fill!(parent(atmosphere.downwelling_shortwave), ℐꜜˢʷ)
+    fill!(parent(atmosphere.downwelling_longwave),  ℐꜜˡʷ)
     return nothing
 end
 
 # Physical constants are read directly from the coupled model so the budget diagnostics stay
 # consistent with the constants the model itself is using. `Az` is the horizontal cell area.
 
-ρi  = coupled_model.sea_ice.model.sea_ice_density[1, 1, 1]
-ρs  = coupled_model.sea_ice.model.snow_density[1, 1, 1]
-Sˢⁱ = coupled_model.sea_ice.model.tracers.S[1, 1, 1]
-ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.sea_ice.model.phase_transitions, 0.0)
-ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
-cᵒᶜ = coupled_model.interfaces.ocean_properties.heat_capacity
+ρi  = coupled_model.components.sea_ice.model.sea_ice_density[1, 1, 1]
+ρs  = coupled_model.components.sea_ice.model.snow_density[1, 1, 1]
+Sˢⁱ = coupled_model.components.sea_ice.model.tracers.S[1, 1, 1]
+ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.components.sea_ice.model.phase_transitions, 0.0)
+ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+cᵒᶜ = coupled_model.exchange.values.ocean.heat_capacity
 
 Az = Azᶜᶜᶜ(1, 1, 1, grid)
 Aᵗᵒᵗ = Az * size(grid, 1) * size(grid, 2)
@@ -166,9 +166,9 @@ cell_volume = KernelFunctionOperation{Center, Center, Center}(volume, grid, Cent
 # `∫S dV` are directly comparable. Snow is fresh, so it stores no salt.
 
 function coupled_state(coupled_model)
-    h  = Array(interior(coupled_model.sea_ice.model.ice_thickness))
-    ℵ  = Array(interior(coupled_model.sea_ice.model.ice_concentration))
-    hs = Array(interior(coupled_model.sea_ice.model.snow_thickness))
+    h  = Array(interior(coupled_model.components.sea_ice.model.ice_thickness))
+    ℵ  = Array(interior(coupled_model.components.sea_ice.model.ice_concentration))
+    hs = Array(interior(coupled_model.components.sea_ice.model.snow_thickness))
 
     Eᵢₛ = -sum(@. ℵ * (ρi * ℒ₀ * h + ρs * ℒ₀ * hs)) * Az
     Mᵢₛ =  sum(@. (ρi * h + ρs * hs) * ℵ) * Az
@@ -186,20 +186,20 @@ end
 # and interface contributions internally so it never picks up a spurious ocean / ice exchange term.
 
 function net_top_heat_flux(coupled_model)
-    ΣQt  = ∫dA(coupled_model.interfaces.net_fluxes.sea_ice.top.heat)
+    ΣQt  = ∫dA(coupled_model.components.sea_ice.model.external_heat_fluxes.top)
     ΣQao = ∫dA(Field(atmosphere_ocean_heat_flux(coupled_model)))
     return -(ΣQt + ΣQao)
 end
 
 # `net_freshwater_flux` returns the atmospheric freshwater input to the coupled system in kg s⁻¹:
-# rain and snow fall in at rates `Jᶜ` and `Jˢⁿ` (kg m⁻² s⁻¹), while evaporation removes water over the
-# open-water fraction `(1 - ℵ)` at the rate given by the atmosphere-ocean water-vapor flux `Jᵛ`. The snowfall
-# intercepted by the ice cancels between the ice gain and the ocean loss, so it does not appear here.
+# rain and snow fall in at rates `Jᶜ` and `Jˢⁿ` (kg m⁻² s⁻¹), while evaporation removes water at the rate given by the
+# atmosphere-ocean water-vapor flux `Jᵛ`, which is per unit area of the cell and so weighted by the open-water fraction
+# `(1 - ℵ)`. The snowfall intercepted by the ice cancels between the ice gain and the ocean loss, so it does not appear
+# here.
 
 function net_freshwater_flux(coupled_model, Jᶜ, Jˢⁿ)
-    ℵ  = Array(interior(coupled_model.sea_ice.model.ice_concentration))
-    Jᵛ = Array(interior(coupled_model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor))
-    return (Jᶜ + Jˢⁿ) * Aᵗᵒᵗ - sum(@. (1 - ℵ) * Jᵛ) * Az
+    Jᵛ = coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor
+    return (Jᶜ + Jˢⁿ) * Aᵗᵒᵗ - ∫dA(Jᵛ)
 end
 
 # `flux_state` reads the internal exchanges the budgets need. `Jʷ` is the ocean freshwater volume flux
@@ -208,10 +208,12 @@ end
 # `∂ₜM` the rate at which sea-ice thermodynamics change the ice+snow mass.
 
 function flux_state(coupled_model)
-    Jʷ  = ∫dA(coupled_model.interfaces.net_fluxes.ocean.η)
-    Jˢ  = ∫dA(coupled_model.interfaces.net_fluxes.ocean.S)
-    𝒬ᴴ  = ρᵒᶜ * cᵒᶜ * ∫dA(coupled_model.interfaces.net_fluxes.ocean.freshwater_heat_content)
-    mass_fluxes = coupled_model.sea_ice.model.mass_fluxes
+    T   = coupled_model.components.ocean.model.tracers.T
+    S   = coupled_model.components.ocean.model.tracers.S
+    Jʷ  = ∫dA(extract_freshwater_flux(S.boundary_conditions.top.condition))
+    Jˢ  = ∫dA(net_flux(S.boundary_conditions.top.condition))
+    𝒬ᴴ  = ρᵒᶜ * cᵒᶜ * ∫dA(freshwater_exchange(T.boundary_conditions.top.condition).content_flux)
+    mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
     ∂ₜM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
           ∫dA(mass_fluxes.intercepted_snowfall)
     return (; Jʷ, Jˢ, 𝒬ᴴ, ∂ₜM)
@@ -313,12 +315,9 @@ function budget_callback(simulation)
     return nothing
 end
 
-# At `t = Δτ` the atmosphere swaps from freeze to melt. `update_state!` would zero the pending frazil flux
-# (the ocean is at `Tₘ`, no supercooling), stranding the latent energy already deposited into the ocean by
-# the last freeze step's frazil mutation. We preserve `𝒬ᶠʳᶻ` across the refresh and add it back into the
-# sea-ice bottom heat flux that the slab will read. The callback also overwrites the just-recorded flux entries
-# with the melt-phase starting values, which are the ones that drive the next step under rectangle-at-start
-# integration.
+# At `t = Δτ` the atmosphere swaps from freeze to melt and `update_state!` recomputes the fluxes under the melt
+# forcing. The callback also overwrites the just-recorded flux entries with the melt-phase starting values, which are
+# the ones that drive the next step under rectangle-at-start integration.
 #
 # Oceananigans fires every scheduled callback once at initialization to sync its schedule, so we guard against
 # the `t = 0` fire — we only want to switch at the actual phase boundary.
@@ -326,16 +325,11 @@ end
 function phase_switch_callback(simulation)
     simulation.model.clock.time < Δτ && return nothing
 
-    set_forcing!(atmosphere, radiation, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
+    set_forcing!(atmosphere, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
                  melt_phase.p, melt_phase.ℐꜜˢʷ, melt_phase.ℐꜜˡʷ, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
 
-    𝒬ᵖ   = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
-    𝒬ᶠʳᶻ = simulation.model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
-    ΣQb  = simulation.model.interfaces.net_fluxes.sea_ice.bottom.heat
-    𝒬⁻   = Array(interior(𝒬ᶠʳᶻ))
+    𝒬ᵖ = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
     update_state!(simulation.model)
-    interior(𝒬ᶠʳᶻ) .= on_architecture(arch, 𝒬⁻)
-    interior(ΣQb)  .+= on_architecture(arch, 𝒬⁻)
 
     fx = flux_state(simulation.model)
 
@@ -354,7 +348,7 @@ add_callback!(simulation, phase_switch_callback, SpecifiedTimes([Δτ]))
 # Initialize the coupler for the freeze atmosphere. Oceananigans' `run!` will re-run `update_state!` at init
 # and then fire `budget_callback` once, which serves as the `t = 0` seed entry for the history.
 
-set_forcing!(atmosphere, radiation, freeze_phase.T, freeze_phase.q, freeze_phase.u, freeze_phase.v,
+set_forcing!(atmosphere, freeze_phase.T, freeze_phase.q, freeze_phase.u, freeze_phase.v,
              freeze_phase.p, freeze_phase.ℐꜜˢʷ, freeze_phase.ℐꜜˡʷ, freeze_phase.Jᶜ, freeze_phase.Jˢⁿ)
 
 @info "Running $(simulation.stop_time / days)-day coupled freeze/melt cycle…"
@@ -420,7 +414,7 @@ nothing #hide
 
 # ### Energy
 #
-# The frazil mass gain is deposited by `compute_sea_ice_ocean_fluxes!` at the end of step `n`
+# The frazil mass gain is deposited by the ocean's `Frazil` at the end of step `n`
 # (mutating ocean `T` and writing `𝒬ᶠʳᶻ`) but the corresponding ice mass gain is consumed only during
 # step `n + 1`. At a diagnostic snapshot the ocean shows the warming while the ice has not yet grown.
 # We anticipate this one-step pending quantity by adding `𝒬ᶠʳᶻ(n) * Δt⁺` to `Eᵢₛ(n)` so the energy budget closure

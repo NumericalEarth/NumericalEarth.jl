@@ -4,7 +4,7 @@
 # atmosphere over a domain running from the U.S. Southern Great Plains to the Gulf of Mexico and the
 # open Atlantic, for the Midlatitude Continental Convective Clouds Experiment (MC3E) 20 May 2011
 # squall-line case [Fan2017](@citep). The lower boundary is part land, part ocean: an interactive
-# `SlabLand` and a prescribed-SST ocean share the surface through a fractional `SurfacePartition`,
+# `SlabLand` and a prescribed-SST ocean share each cell by the ocean's area fraction,
 # all-sky RRTMGP radiation heats the column and the surface, and the low-level jet that feeds the
 # squall line draws its moisture from the resolved Gulf.
 #
@@ -23,10 +23,9 @@
 # - Integrates the compressible equations with split-explicit acoustic substepping, 1-moment
 #   mixed-phase microphysics, Coriolis, and Rayleigh damping.
 # - Couples an interactive `SlabLand` (prognostic skin temperature + bucket hydrology) and a
-#   `PrescribedOcean` under the child through Monin–Obukhov similarity fluxes. The
-#   `SurfacePartition` — built automatically because the model has both surfaces — blends each
-#   cell's land and ocean fluxes by its ETOPO2022-derived `ocean_fraction`, so coastal cells are
-#   fractionally wet rather than binary.
+#   `PrescribedOcean` under the child through Monin–Obukhov similarity fluxes. The coupled model
+#   blends each cell's land and ocean fluxes by the ocean's ETOPO2022-derived area fraction, so
+#   coastal cells are fractionally wet rather than binary.
 # - Runs all-sky RRTMGP radiative transfer inside the child — interior heating rates on the
 #   evolving clouds, observed (CGLS 1 km) surface albedo, surface fluxes into the land energy
 #   budget, and the partition-blended skin temperature closing the longwave loop.
@@ -141,8 +140,21 @@ era5_datadir = "era5"   # where ERA5 data is saved locally
 dataset = ERA5HourlyPressureLevels()
 relax_width = 5
 
+# All-sky RRTMGP radiation, held by the child: interior heating on the evolving clouds, surface
+# fluxes into the land budget. Everything is a Breeze default — per-column sun angles from the
+# grid, climatological ozone, effective radii. The surface it sees is the coupled model's: the
+# partition-blended skin temperature, albedo and emissivity of the land and the ocean below,
+# written before every solve. Hourly solves match the ERA5 cadence.
+
+thermodynamic_constants = ThermodynamicConstants(eltype(grid))
+radiation = RadiativeTransferModel(grid, AllSkyOptics(), thermodynamic_constants;
+                                   solar_position = ApparentSolarPosition(epoch = start_date),
+                                   schedule = TimeInterval(1hour))
+
 nest = nested_atmosphere_model(grid, dataset;
                                dates,
+                               thermodynamic_constants,
+                               radiation,
                                dir = era5_datadir,
                                terrain = ETOPO2022(),
                                terrain_blend_width = relax_width,
@@ -216,24 +228,23 @@ sst = FieldTimeSeries(sea_surface_temperature, surface_grid;
                       time_indices_in_memory = length(sea_surface_temperature.dates),
                       time_indexing = Clamp())
 
-ocean = PrescribedOcean(surface_grid, sst.times; sea_surface_temperature = sst)
-
 # ## Surface partition
 #
-# What makes a cell land or ocean is its `ocean_fraction` ℵᵒᶜ: the fraction of the cell's area
+# What makes a cell land or ocean is the ocean's area fraction ℵᵒᶜ: the fraction of the cell's area
 # below sea level in ETOPO2022 — the same dataset that shapes the child's terrain, so the
 # coastline and the orography agree. Coastal cells carry genuine fractions rather than a binary
-# mask: the coupler blends each cell's land and ocean fluxes as `(1 - ℵᵒᶜ) * land_fluxes + ℵᵒᶜ * ocean_fluxes`;
-# the radiation sees the same blend of skin temperatures.
+# mask: the land covers what the ocean leaves, the coupler blends each cell's land and ocean fluxes
+# as `(1 - ℵᵒᶜ) * land_fluxes + ℵᵒᶜ * ocean_fluxes`, and the radiation sees the same blend of skin temperatures.
 
 ocean_fraction = regrid_ocean_fraction(surface_grid; dataset = ETOPO2022())
+ocean = PrescribedOcean(surface_grid, sst.times; sea_surface_temperature = sst, area_fraction = ocean_fraction)
 
 # Alongside ℵᵒᶜ in the left panel, the right panel shows the sea surface temperature the ocean part of each cell supplies.
 # ERA5's sea surface temperature is undefined over land and is inpainted there from the nearest water;
 # masking to ℵᵒᶜ > 1/2 shows the water the partition actually weights — the Gulf, the Florida Straits and the western Atlantic.
 
 Tᵒᶜ = Field{Center, Center, Nothing}(surface_grid)
-set!(Tᵒᶜ, ocean.sea_surface_temperature[1])
+set!(Tᵒᶜ, sst[1])
 interior(Tᵒᶜ) .= ifelse.(interior(ocean_fraction) .> 1/2, interior(Tᵒᶜ) .- 273.15, NaN)
 
 fig_partition = Figure(size = (1320, 560))
@@ -252,36 +263,32 @@ save("gulf_ocean_fraction.png", fig_partition)
 
 fig_partition
 
-# ## RRTMGP radiation
+# ## Surface optics
 #
-# All-sky RRTMGP: interior heating on the evolving clouds, surface fluxes into the land
-# budget. The surface albedo is observed, not constant — passing the dataset materializes
-# the CGLS 1 km blue-sky albedo at the ten-day date nearest `epoch`, with water pixels
-# (NaN in the land product) defaulting to open water — the Gulf gets its open-water albedo the
-# same way. Everything else is a Breeze default — per-column sun angles from the grid,
-# climatological ozone, emissivity, effective radii. No surface temperature either: the coupled
-# model below binds the partition-blended skin temperature, re-read every solve. Hourly solves
-# match the ERA5 cadence.
+# The land's albedo is observed, not constant: the CGLS 1 km blue-sky albedo at the ten-day date
+# of `start_date`, set on the surface grid. The land product is undefined over water, where the
+# land covers nothing, so the coastal gaps are inpainted from the nearest land. Water reflects 6%,
+# and both surfaces emit with Breeze's default emissivity, 0.98.
 
-radiation = RadiativeTransferModel(grid, AllSkyOptics(), nest.child.thermodynamic_constants;
-                                   solar_position = ApparentSolarPosition(epoch = start_date),
-                                   surface_albedo = CopernicusAlbedo(),
-                                   schedule = TimeInterval(1hour))
+land_albedo = Field{Center, Center, Nothing}(surface_grid)
+set!(land_albedo, Metadatum(:albedo; dataset = CopernicusAlbedo(), date = DateTime(2011, 5, 20), region = era5_region))
+
+couplings = (atmosphere_land  = (; radiative_properties = SurfaceRadiationProperties(land_albedo, 0.98)),
+             atmosphere_ocean = (; radiative_properties = SurfaceRadiationProperties(0.06, 0.98)))
 
 # ## Coupled model
 #
-# `EarthSystemModel` wires nest, land, ocean, and radiation together. Because the model has both
-# a land and an ocean component, the `SurfacePartition` activates automatically: each coupled
-# step computes Monin–Obukhov fluxes over both surfaces from the child's lowest-cell state,
-# blends them by the cell's `ocean_fraction`, and writes the blend into the child's bottom flux
-# boundary conditions; the land's accumulators receive their per-land-area fluxes. The RTM is
-# bound to the partition-weighted skin temperature — SST over the Gulf, the live land skin
-# temperature inland. The adaptive outer Δt is bounded by the advective CFL (acoustic modes are
-# substepped).
+# `EarthSystemModel` wires the nest, the land and the ocean together: each coupled step computes
+# Monin–Obukhov fluxes over both surfaces from the child's lowest-cell state, blends them by the
+# ocean's area fraction, and writes the blend into the child's bottom flux boundary conditions;
+# the land receives its per-land-area fluxes. The child's radiative transfer model sees the
+# partition-weighted skin temperature — SST over the Gulf, the live land skin temperature inland.
+# The land, the ocean and the child share their horizontal cells, so the coupler reads them in place.
+# The adaptive outer Δt is bounded by the advective CFL (acoustic modes are substepped).
 
 Δt = 10
 atmosphere = Simulation(nest; Δt, verbose = false)   ## the coupled model manages Δt and the stop time
-model = EarthSystemModel(; atmosphere, land, ocean, radiation, ocean_fraction)
+model = EarthSystemModel((; atmosphere, land, ocean); couplings)
 
 simulation = Simulation(model; Δt, stop_time=duration)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
@@ -325,13 +332,13 @@ simulation.output_writers[:section] = slice_writer((:, j_section, :), section_fi
 land_filename = name * "_land.jld2"
 land_fields = (Tˡᵃ = land.temperature,
                𝒮 = land.saturation,
-               Tⁱⁿ = surface_temperature(model.interfaces))
+               Tⁱⁿ = child.radiation.surface_radiation.surface_temperature)
 simulation.output_writers[:land] = JLD2Writer(model, land_fields; schedule,
                                               filename = land_filename,
                                               overwrite_files = true)
 
 function progress(sim)
-    child = sim.model.atmosphere.model.child
+    child = sim.model.components.atmosphere.model.child
     u, v, w = child.velocities
     ρ  = child.dynamics.total_density
     qᵛ = specific_humidity(child)

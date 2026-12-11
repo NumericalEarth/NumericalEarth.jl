@@ -33,28 +33,20 @@ in_rain_pulse(t) = 2day ≤ t ≤ 2.5day
 rain_pulse(t)    = ifelse(in_rain_pulse(t), rain_rate, zero(rain_rate))
 
 function forced_atmosphere(grid, times)
-    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512)
+    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512,
+                                      downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, times),
+                                      downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, times))
     for n in eachindex(times)
         set!(atmosphere.velocities.u[n],            wind_speed)
         set!(atmosphere.specific_humidity[n],       specific_humidity)
         set!(atmosphere.pressure[n],                surface_pressure)
         set!(atmosphere.temperature[n],             air_temperature(times[n]))
         set!(atmosphere.precipitation_flux.rain[n], rain_pulse(times[n]))
+        set!(atmosphere.downwelling_shortwave[n],   downwelling_shortwave(times[n]))
+        set!(atmosphere.downwelling_longwave[n],    downwelling_longwave(times[n]))
     end
     update_state!(atmosphere)
     return atmosphere
-end
-
-function forced_radiation(grid, times)
-    radiation = PrescribedRadiation(grid, times;
-                                    land_surface  = SurfaceRadiationProperties(0.2, 0.95),
-                                    ocean_surface = nothing, sea_ice_surface = nothing)
-    for n in eachindex(times)
-        set!(radiation.downwelling_shortwave[n], downwelling_shortwave(times[n]))
-        set!(radiation.downwelling_longwave[n],  downwelling_longwave(times[n]))
-    end
-    update_state!(radiation)
-    return radiation
 end
 
 # ## The vegetated tile and the roughness contrast
@@ -118,24 +110,25 @@ variably_saturated_soil() = VariablySaturatedHydrology(;
 # ## Model builder
 #
 # `TiledLandInterface` pairs the vegetated tile with a bare soil skin at the vegetation fraction,
-# with separate turbulent transport formulations for the forest and bare soil.
+# with separate turbulent transport formulations for the forest and bare soil. It is the formulation
+# of the atmosphere–land coupling, and carries the land's albedo and emissivity.
 
 function tiled_land_column(; cover_fraction, label)
     grid       = RectilinearGrid(CPU(); size = (), topology = (Flat, Flat, Flat))
     atmosphere = forced_atmosphere(grid, times)
-    radiation  = forced_radiation(grid, times)
 
     land = SlabLand(grid; energy = SlabEnergy(),
                     hydrology = variably_saturated_soil())
     set!(land; T = initial_temperature, M = initial_water_storage)
 
-    tiled = TiledLandInterface(grid, atmosphere, land; cover_fraction,
-                               vegetated        = vegetated_tile(),
-                               vegetated_fluxes = forest_fluxes(),
-                               bare_fluxes      = bare_fluxes())
+    tiled = TiledLandInterface(; cover_fraction,
+                               vegetated            = vegetated_tile(),
+                               vegetated_fluxes     = forest_fluxes(),
+                               bare_fluxes          = bare_fluxes(),
+                               radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
 
-    model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_interface = tiled)
-    interface = model.interfaces.atmosphere_land_interface
+    model = EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = tiled))
+    fluxes = model.exchange.fluxes.atmosphere_land
 
     t                           = zeros(number_of_steps)   # time (days)
     𝒬ᵀ                          = zeros(number_of_steps)   # sensible heat, blended (positive up)
@@ -143,8 +136,8 @@ function tiled_land_column(; cover_fraction, label)
     Tʳᵃᵈ                        = zeros(number_of_steps)   # land-surface (radiometric) temperature
     𝒬ᵍʳⁿᵈ                        = zeros(number_of_steps)   # skin → bulk ground heat flux (into slab)
     𝒮                           = zeros(number_of_steps)   # shared-column surface saturation
-    vegetated_latent_heat       = zeros(number_of_steps)   # vegetated-tile latent (weighted contribution)
-    bare_latent_heat            = zeros(number_of_steps)   # bare-tile latent (weighted contribution)
+    vegetated_water_vapor_scale = zeros(number_of_steps)   # vegetated-tile water vapor scale
+    bare_water_vapor_scale      = zeros(number_of_steps)   # bare-tile water vapor scale
     vegetated_friction_velocity = zeros(number_of_steps)   # vegetated-tile friction velocity
     bare_friction_velocity      = zeros(number_of_steps)   # bare-tile friction velocity
 
@@ -153,19 +146,19 @@ function tiled_land_column(; cover_fraction, label)
         time_step!(model, Δt)
         time                           = model.clock.time
         t[n]                           = time / day
-        𝒬ᵀ[n]                          = scalar(interface.fluxes.sensible_heat)
-        𝒬ᵛ[n]                          = scalar(interface.fluxes.latent_heat)
-        Tʳᵃᵈ[n]                        = scalar(interface.temperature.effective)
-        𝒬ᵍʳⁿᵈ[n]                        = scalar(interface.temperature.ground_heat_flux)
+        𝒬ᵀ[n]                          = scalar(fluxes.sensible_heat)
+        𝒬ᵛ[n]                          = scalar(fluxes.latent_heat)
+        Tʳᵃᵈ[n]                        = scalar(fluxes.effective_temperature)
+        𝒬ᵍʳⁿᵈ[n]                        = scalar(fluxes.ground_heat_flux)
         𝒮[n]                           = scalar(land.saturation)
-        vegetated_latent_heat[n]       = cover_fraction       * scalar(interface.vegetated.fluxes.latent_heat)
-        bare_latent_heat[n]            = (1 - cover_fraction) * scalar(interface.bare.fluxes.latent_heat)
-        vegetated_friction_velocity[n] = scalar(interface.vegetated.fluxes.friction_velocity)
-        bare_friction_velocity[n]      = scalar(interface.bare.fluxes.friction_velocity)
+        vegetated_water_vapor_scale[n] = scalar(fluxes.vegetated_water_vapor_scale)
+        bare_water_vapor_scale[n]      = scalar(fluxes.bare_water_vapor_scale)
+        vegetated_friction_velocity[n] = scalar(fluxes.vegetated_friction_velocity)
+        bare_friction_velocity[n]      = scalar(fluxes.bare_friction_velocity)
     end
 
     return (; label, cover_fraction, t, 𝒬ᵀ, 𝒬ᵛ, Tʳᵃᵈ, 𝒬ᵍʳⁿᵈ, 𝒮,
-              vegetated_latent_heat, bare_latent_heat, vegetated_friction_velocity, bare_friction_velocity)
+              vegetated_water_vapor_scale, bare_water_vapor_scale, vegetated_friction_velocity, bare_friction_velocity)
 end
 
 scalar(field) = first(interior(field))
@@ -231,22 +224,21 @@ nothing #hide
 
 # ![](tiled_land_fraction_sweep.png)
 
-# ## Figure 2 — the two-tile decomposition of the f = 0.5 mosaic
+# ## Figure 2 — the two tiles of the f = 0.5 mosaic
 #
-# The atmosphere feels only the blended flux, but the tiling resolves it into the
-# vegetated (transpiration-heavy) and bare (evaporation-limited) contributions —
-# `𝒬ᵛ` is `f` times the vegetated latent heat plus `1 − f` times the bare latent heat —
-# and the two tiles carry a large friction-velocity contrast from their roughness difference.
+# The atmosphere feels only the blended flux, but each tile keeps its own surface layer:
+# the vegetated tile transpires and carries the larger water vapor scale `q★`, the bare tile
+# is evaporation-limited, and the two tiles carry a large friction-velocity contrast from
+# their roughness difference.
 
 fig2 = Figure(size = (1400, 500), fontsize = 16)
 
-ax = Axis(fig2[1, 1]; title = "Latent heat: blended = vegetated + bare contributions (f = 0.5)",
-          xlabel = "t (days)", ylabel = "𝒬ᵛ (W m⁻²)")
+ax = Axis(fig2[1, 1]; title = "Per-tile water vapor scale (f = 0.5)",
+          xlabel = "t (days)", ylabel = "q★ (kg kg⁻¹)")
 mark_pulse!(ax)
-lines!(ax, mosaic.t, mosaic.𝒬ᵛ;                    color = :black,       linewidth = 2, label = "blended")
-lines!(ax, mosaic.t, mosaic.vegetated_latent_heat; color = :seagreen,    label = "vegetated, weighted by f")
-lines!(ax, mosaic.t, mosaic.bare_latent_heat;      color = :saddlebrown, label = "bare, weighted by 1 − f")
-axislegend(ax; position = :lt, labelsize = 11)
+lines!(ax, mosaic.t, mosaic.vegetated_water_vapor_scale; color = :seagreen,    label = "vegetated tile")
+lines!(ax, mosaic.t, mosaic.bare_water_vapor_scale;      color = :saddlebrown, label = "bare tile")
+axislegend(ax; position = :lb, labelsize = 11)
 
 ax = Axis(fig2[1, 2]; title = "Per-tile friction velocity (roughness contrast)",
           xlabel = "t (days)", ylabel = "u★ (m s⁻¹)")
@@ -255,7 +247,7 @@ lines!(ax, mosaic.t, mosaic.vegetated_friction_velocity; color = :seagreen,    l
 lines!(ax, mosaic.t, mosaic.bare_friction_velocity;      color = :saddlebrown, label = "bare tile (smooth)")
 axislegend(ax; position = :lt, labelsize = 11)
 
-Label(fig2[0, 1:2], "Two-tile decomposition of the mosaic", fontsize = 21)
+Label(fig2[0, 1:2], "The two tiles of the mosaic", fontsize = 21)
 
 save("tiled_land_decomposition.png", fig2)
 nothing #hide
