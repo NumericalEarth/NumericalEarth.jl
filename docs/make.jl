@@ -264,14 +264,8 @@ makedocs(; sitename = "NumericalEarth.jl",
          pages,
          modules,
          plugins = [bib],
-         doctest = true,
+         doctest = false, # doctests run in test/test_doctests.jl
          draft = false,
-         doctestfilters = [
-             r"┌ Warning:.*",  # remove standard warning lines
-             r"│ Use at own risk",
-             r"└ @ .*",        # remove the source location of warnings
-             r"(?s)(└── dir:).*" => s"\1",
-         ],
          clean = true,
          # `:linkcheck` warns rather than errors: the nightly build reaches
          # dozens of external hosts, and one of them moving a page or rate
