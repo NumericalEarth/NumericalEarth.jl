@@ -102,6 +102,11 @@ function merge_by_name(combine, user, nested)
     return NamedTuple(name => merged(name) for name in names)
 end
 
+# Forcings of one field, flattened into one tuple
+forcing_tuple(forcing) = (forcing,)
+forcing_tuple(forcings::Tuple) = forcings
+combine_forcings(a, b) = (forcing_tuple(a)..., forcing_tuple(b)...)
+
 # A strip parent knows only the boundaries, so it cannot initialize the interior.
 default_initial_state(parent) = parent
 default_initial_state(::BoundaryPrescribedComponent) = nothing
@@ -131,7 +136,10 @@ corrected to integrate to it, and the child's bottom is blended toward the paren
 cells of each open side (default: 1/3°), but no shallower than `minimum_depth`. Unless
 `parent_includes_inverse_barometer = true`, the parent's sea level is taken to lack the inverse-barometer response to the
 atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea level adds the child's own response to the
-pressure it is forced with (zero when the child has no atmospheric pressure).
+pressure it is forced with (zero when the child has no atmospheric pressure). `tides`, a [`BoundaryTides`](@ref), adds
+the barotropic tide of a tidal atlas to the Flather exterior transport and sea level of every open side; the parent then
+should not itself contain the tide. Unless `equilibrium = false` in `tides`, the child is also forced throughout by the
+equilibrium tide.
 
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
@@ -150,6 +158,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             minimum_depth = 10,
                             parent_bottom_height = nothing,
                             parent_includes_inverse_barometer = false,
+                            tides = nothing,
                             initial_state = default_initial_state(parent),
                             clock = Clock{Float64}(time = parent.clock.time, kernel_time_type = eltype(grid)),
                             boundary_conditions = NamedTuple(),
@@ -173,16 +182,18 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     inverse_barometer_sea_level = parent_includes_inverse_barometer ? nothing : Field{Center, Center, Nothing}(grid)
 
     nested_bcs = ocean_open_boundary_conditions(grid, exchanger.bands; depth_means = exchanger.depth_means,
-                                                inverse_barometer = inverse_barometer_sea_level,
+                                                inverse_barometer = inverse_barometer_sea_level, tides,
                                                 normal_velocity_scheme, tangential_velocity_scheme, tracer_scheme)
 
+    tide = tidal_body_forcing(tides, get(kw, :free_surface, nothing))
     relaxation = isnothing(relaxation_rate) ? NamedTuple() :
                  ocean_boundary_relaxation(grid, exchanger.bands; rate = relaxation_rate, width)
 
     child = hydrostatic_ocean_model(grid;
                                     clock,
                                     boundary_conditions = merge_by_name(merge_boundary_conditions, NamedTuple(boundary_conditions), nested_bcs),
-                                    forcing = merge_by_name((user, nested) -> (nested, user), NamedTuple(forcing), relaxation),
+                                    forcing = merge_by_name((user, nested) -> combine_forcings(nested, user), NamedTuple(forcing),
+                                                              merge_by_name(combine_forcings, relaxation, tide)),
                                     kw...)
 
     isnothing(initial_state) || set_from_parent!(child, initial_state, time)
