@@ -69,6 +69,10 @@ function validate_formulation(f::AtmosphereSurfaceFluxes, roles, grid)
     return nothing
 end
 
+#####
+##### Input / Output naming, depending on the type of surface the atmosphere sees
+#####
+
 const upper_inputs = (:thermodynamics_parameters,
                       :surface_layer_height,
                       :boundary_layer_height,
@@ -111,26 +115,44 @@ interface_inputs(::AtmosphereSurfaceFluxes{<:IceSurface}) =
 radiates(f::AtmosphereSurfaceFluxes) = !isnothing(f.radiative_properties)
 
 interface_outputs(f::AtmosphereSurfaceFluxes) =
-    (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress,
-     :friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature, :interface_specific_humidity,
-     :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave, :reflected_shortwave,
+    (:sensible_heat, 
+     :latent_heat, 
+     :water_vapor, 
+     :x_wind_stress, 
+     :y_wind_stress,
+     :friction_velocity, 
+     :temperature_scale, 
+     :water_vapor_scale, 
+     :interface_temperature, 
+     :interface_specific_humidity,
+     :upwelling_longwave, 
+     :absorbed_longwave, 
+     :transmitted_shortwave, 
+     :reflected_shortwave,
      surface_output_names(f.surface, f.interface_state)...)
 
 interface_flux_names(f::AtmosphereSurfaceFluxes) =
-    (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress,
-     :upwelling_longwave, :absorbed_longwave, :transmitted_shortwave, :reflected_shortwave,
+    (:sensible_heat, 
+     :latent_heat, 
+     :water_vapor, 
+     :x_wind_stress, 
+     :y_wind_stress,
+     :upwelling_longwave, 
+     :absorbed_longwave, 
+     :transmitted_shortwave, 
+     :reflected_shortwave,
      surface_flux_names(f.surface, f.interface_state)...)
 
+
+# A land surface adds more fluxes and outputs depending on its formulation
 surface_flux_names(surface, interface_state)       = ()
 surface_flux_names(::LandSurface, interface_state) = land_flux_names(temperature_formulation(interface_state))
 
-# What a surface adds to the outputs: the land's energy and water and its canopy's partition.
 surface_output_names(surface, interface_state)       = ()
 surface_output_names(::LandSurface, interface_state) = land_output_names(temperature_formulation(interface_state))
 
 @inline surface_outputs(surface, interface_state, solution, fluxes) = NamedTuple()
-@inline surface_outputs(::LandSurface, interface_state, solution, fluxes) =
-    land_outputs(temperature_formulation(interface_state), solution, fluxes)
+@inline surface_outputs(::LandSurface, interface_state, solution, fluxes) = land_outputs(temperature_formulation(interface_state), solution, fluxes)
 
 """
     surface_albedo(albedo, point, T, inputs)
@@ -147,12 +169,9 @@ The emissivity of the model `emissivity` at `point`, given the `inputs` of the c
 """
 @inline surface_emissivity(ϵ::Number, point, inputs) = ϵ
 
-# Downwelling radiation is presented positive downward; the interface state takes it positive upward.
-@inline function radiation_state(::Nothing, T, point, inputs)
-    z = zero(T)
-    return (σ = z, α = z, ϵ = z, ℐꜜˢʷ = z, ℐꜜˡʷ = z)
-end
+@inline radiation_state(::Nothing, T, point, inputs) = (σ = zero(T), α = zero(T), ϵ = zero(T), ℐꜜˢʷ = zero(T), ℐꜜˡʷ = zero(T))
 
+# Downwelling radiation is positive downward in the components; the interface state takes it positive upward.
 @inline function radiation_state(properties, T, point, inputs)
     upper = inputs.upper
     return (σ    = upper.stefan_boltzmann_constant,

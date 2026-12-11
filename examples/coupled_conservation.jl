@@ -297,19 +297,23 @@ function record!(history, coupled_model, phase_id, 𝒬, Ṁ)
     return nothing
 end
 
-# The `budget_callback` reads the current `phase_ctx` — a small mutable box holding the current phase id, the
-# snowfall enthalpy `𝒬ᵖ` to add to the net atmospheric heat flux, and the phase's rain and snowfall rates that
-# set the atmospheric freshwater input. `phase_switch_callback` is the one that updates this context at the
-# phase boundary.
+# Snow arrives frozen, so it brings `−ℒ₀` per kilogram. The snow that lands on the ice, a share `ℵ` of the snowfall,
+# brings `𝒬ᵖ = − Jˢⁿ ℒ₀ ∫ℵ dA`. The snow that falls into open water is melted by the ocean, and its fusion heat is
+# already part of the ocean's heat flux, so it is not counted again here.
+
+snowfall_enthalpy(coupled_model, Jˢⁿ) = - Jˢⁿ * ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.ice_concentration)
+
+# The `budget_callback` reads the current `phase_ctx` — a small mutable box holding the current phase id and the
+# phase's rain and snowfall rates, which set the snowfall enthalpy and the atmospheric freshwater input.
+# `phase_switch_callback` is the one that updates this context at the phase boundary.
 
 phase_ctx = Ref((; phase_id = 1,
-                   𝒬ᵖ  = - freeze_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ,
                    Jᶜ  = freeze_phase.Jᶜ,
                    Jˢⁿ = freeze_phase.Jˢⁿ))
 
 function budget_callback(simulation)
     ctx = phase_ctx[]
-    𝒬   = net_top_heat_flux(simulation.model)  + ctx.𝒬ᵖ
+    𝒬   = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model, ctx.Jˢⁿ)
     Ṁ   = net_freshwater_flux(simulation.model, ctx.Jᶜ, ctx.Jˢⁿ)
     record!(history, simulation.model, ctx.phase_id, 𝒬, Ṁ)
     return nothing
@@ -328,13 +332,12 @@ function phase_switch_callback(simulation)
     set_forcing!(atmosphere, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
                  melt_phase.p, melt_phase.ℐꜜˢʷ, melt_phase.ℐꜜˡʷ, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
 
-    𝒬ᵖ = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
     update_state!(simulation.model)
 
     fx = flux_state(simulation.model)
 
-    phase_ctx[]     = (; phase_id = 2, 𝒬ᵖ, Jᶜ = melt_phase.Jᶜ, Jˢⁿ = melt_phase.Jˢⁿ)
-    history.𝒬[end]  = net_top_heat_flux(simulation.model)  + 𝒬ᵖ
+    phase_ctx[]     = (; phase_id = 2, Jᶜ = melt_phase.Jᶜ, Jˢⁿ = melt_phase.Jˢⁿ)
+    history.𝒬[end]  = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model, melt_phase.Jˢⁿ)
     history.Ṁ[end]  = net_freshwater_flux(simulation.model, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
     history.𝒬ᴴ[end] = fx.𝒬ᴴ
     history.Jʷ[end] = fx.Jʷ
