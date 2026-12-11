@@ -6,7 +6,7 @@ module DataWrangling
 
 export Metadata, Metadatum, MetadataSet, DatewiseFilename, ECCOMetadatum, EN4Metadatum, all_dates, first_date, last_date
 export validate_dataset_coverage, metadata_filename
-export BoundingBox, Column, Linear, Nearest
+export BoundingBox, ConformalConicBox, Column, Linear, Nearest
 export WOAClimatology, WOAAnnual, WOAMonthly
 export AVISOMetadata, AVISODaily, AVISOMonthly, AVISOMetadatum
 export metadata_time_step, metadata_epoch
@@ -369,6 +369,7 @@ include("stateindex.jl")
 include("pressure_level_grid.jl")
 include("building_morphometry.jl")
 include("metadata.jl")
+include("conformal_conic_box.jl")
 include("set_region_data.jl")
 include("field_cache.jl")
 include("metadata_field.jl")
