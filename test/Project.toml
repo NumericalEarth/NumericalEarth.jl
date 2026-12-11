@@ -43,9 +43,12 @@ Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [sources]
+ClimaSeaIce = {url = "https://github.com/dkytezab/ClimaSeaIce.jl", rev = "dkzdev/oceananigans-breeze-main"}
+Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "dkzdev/oceananigans-breeze-main"}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "256e2f19f386f047b515135ff83ac0967769e81c"}
 NumericalEarth = {path = ".."}
-OceanBioME = {url = "https://github.com/OceanBioME/OceanBioME.jl", rev = "e826a8ebcbf1fdebbedf7af7b92aeacdd9b37e0a"} # TODO: remove once an OceanBioME release supports Oceananigans 0.118
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
+OceanBioME = {url = "https://github.com/dkytezab/OceanBioME.jl", rev = "dkzdev/oceananigans-breeze-main"} # TODO: remove once an OceanBioME release supports Oceananigans 0.119
+Terrarium = {url = "https://github.com/dkytezab/Terrarium.jl", rev = "dkzdev/oceananigans-breeze-main"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it and it supports Oceananigans 0.119
 
 [compat]
 ArchGDAL = "0.10"
@@ -55,7 +58,7 @@ CFTime = "0.1, 0.2"
 CUDA = "5.9.5, 6"
 ClimaSeaIce = "0.7.2"
 CondaPkg = "0.2.33"
-ConservativeRegridding = "0.2"
+ConservativeRegridding = "0.2.0 - 0.2.23" # 0.2.24 carries the Oceananigans extension that the pinned Oceananigans still has: two of them do not precompile
 CopernicusClimateDataStore = "0.2"
 CopernicusMarine = "0.2"
 Dates = "<0.0.1, 1"
