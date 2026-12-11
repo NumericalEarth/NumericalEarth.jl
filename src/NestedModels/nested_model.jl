@@ -55,6 +55,9 @@ NestedModel(parent, child::AbstractModel{TS, A}, exchanger=nothing, child_callba
 exchange_state!(exchanger, time) = nothing
 exchange_state!(exchangers::NamedTuple, time) = foreach(exchanger -> exchange_state!(exchanger, time), exchangers)
 
+# After a checkpoint restore the exchanger re-brackets at the restored `time`; no-op by default.
+restart_exchange!(exchanger, time) = nothing
+
 # Fill an exchanger's derived state before the first step; a strip parent carries one exchanger per side.
 initialize_exchanger!(exchanger) = nothing
 initialize_exchanger!(exchangers::NamedTuple) = foreach(initialize_exchanger!, exchangers)
@@ -72,6 +75,7 @@ end
 Oceananigans.fields(nm::NestedModel)                     = fields(nm.child)
 Oceananigans.prognostic_fields(nm::NestedModel)          = prognostic_fields(nm.child)
 Oceananigans.Architectures.architecture(nm::NestedModel) = architecture(nm.child)
+Base.eltype(nm::NestedModel)                             = eltype(nm.child)
 Oceananigans.Simulations.iteration(nm::NestedModel)      = iteration(nm.child)
 
 # Adaptive Δt: the wizard's `AdvectiveCFL` queries the simulation model, which is the
@@ -135,9 +139,16 @@ function copy_clock!(clock, source)
     return nothing
 end
 
-# Checkpointing: only the child has prognostic state.
+# Checkpointing: only the child has prognostic state; the parent is rebuilt at the restored time.
 Oceananigans.prognostic_state(nm::NestedModel) = prognostic_state(nm.child)
-Oceananigans.restore_prognostic_state!(nm::NestedModel, state) = restore_prognostic_state!(nm.child, state)
+
+function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
+    restore_prognostic_state!(nm.child, state)
+    advance_parent!(nm.parent, nm.child.clock)
+    restart_exchange!(nm.exchanger, nm.child.clock.time)
+    return nm
+end
+
 Base.summary(nm::NestedModel) = string("NestedModel(", summary(nm.parent), " → ", summary(nm.child), ")")
 
 function Base.show(io::IO, nm::NestedModel)

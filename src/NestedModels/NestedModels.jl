@@ -24,6 +24,7 @@ function total_density end
 function reconstruct_parent_state end
 
 using Oceananigans
+using Oceananigans.Architectures: architecture
 using Oceananigans.Forcings: Relaxation
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, FieldBoundaryConditions

@@ -45,6 +45,12 @@ export
     NestedModel,
     NestedSimulation,
     nested_atmosphere_model,
+    nested_ocean_model,
+    nested_ocean_simulation,
+    nested_sea_ice_boundary_conditions,
+    nested_sea_ice_simulation,
+    parent_sea_ice,
+    set_parent_sea_ice!,
     parent_boundary_conditions,
     # Atmosphere-land interface closures
     BulkHumidity,
@@ -247,14 +253,14 @@ function visualize_nested_domain end
 
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
+include("NestedModels/NestedModels.jl")
+include("Bathymetry/Bathymetry.jl")
 include("Oceans/Oceans.jl")
 include("Atmospheres/Atmospheres.jl")
 include("Lands/Lands.jl")
 include("Radiations/Radiations.jl")
 include("SeaIces/SeaIces.jl")
-include("Bathymetry/Bathymetry.jl")
 include("Diagnostics/Diagnostics.jl")
-include("NestedModels/NestedModels.jl")   # last: wraps a parent + a child (any component) model
 
 using .DataWrangling
 using .DataWrangling: ETOPO, ECCO, GLORYS, EN4, WOA, JRA55, TPXO
@@ -269,6 +275,8 @@ using .Diagnostics
 using .EarthSystemModels: ComponentInterfaces, MomentumRoughnessLength, ScalarRoughnessLength, default_sea_ice
 using .NestedModels
 using .NestedModels: NestedModel, NestedSimulation, nested_atmosphere_model, parent_boundary_conditions
+using .Oceans: nested_ocean_model, nested_ocean_simulation
+using .SeaIces: nested_sea_ice_boundary_conditions, nested_sea_ice_simulation, parent_sea_ice, set_parent_sea_ice!
 using .DataWrangling.ETOPO
 using .DataWrangling.TPXO
 using .DataWrangling.ECCO

@@ -36,8 +36,8 @@ using Oceananigans.Architectures: AbstractArchitecture, CPU, architecture, devic
 using Oceananigans.AbstractOperations: Average
 using Oceananigans.BoundaryConditions: fill_halo_regions!, FieldBoundaryConditions
 using Oceananigans.DistributedComputations: DistributedComputations, @root, all_reduce
-using Oceananigans.Grids: AbstractGrid, Center, Flat, Bounded,
-                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnodes, φnodes,
+using Oceananigans.Grids: AbstractGrid, Center, Face, Flat, Bounded,
+                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid, λnode, φnode,
                           topology, x_domain, y_domain, z_domain
 using Oceananigans.Fields: Fields, Field, compute!, interpolate, interpolate!, interior, regrid!, set!
 using Oceananigans.Grids: node, _node
@@ -462,7 +462,6 @@ function default_inpainting(metadata)
         return NearestNeighborInpainting(5)
     end
 end
-
 
 # Datasets
 include("ETOPO/ETOPO.jl")
