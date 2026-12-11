@@ -3,7 +3,7 @@ module ITSLIVE
 export ITSLIVEAntarctica
 
 using Downloads: Downloads
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 using Oceananigans.DistributedComputations: @root
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, Dataset,
