@@ -460,7 +460,7 @@ end
                                         relaxation_width = width, base_pressure = 1e5, coriolis = nothing,
                                         parent_condensates = nothing)
         prognostic = ext.child_prognostic_state(snapshot, model.exchanger)
-        ext.initialize_nested_child!(model, nothing, first(times), ""; balancer = false, prognostic)
+        ext.initialize_nested_child!(model; balancer = false, prognostic)
         for _ in 1:4
             time_step!(model, 0.5)
         end
