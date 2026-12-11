@@ -96,7 +96,7 @@ end
     grid = Oceananigans.RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
     model = Oceananigans.HydrostaticFreeSurfaceModel(grid; free_surface = Oceananigans.ExplicitFreeSurface())
     atmosphere = Oceananigans.Simulation(model; Δt = 1, verbose = false)
-    clock = NumericalEarth.EarthSystemModels.default_earth_system_clock(atmosphere)
+    clock = NumericalEarth.EarthSystemModels.default_earth_system_clock((; atmosphere))
     @test clock.iteration isa Reactant.ConcreteRNumber{Int}
 
     @jit Oceananigans.TimeSteppers.tick!(clock, 1.0)

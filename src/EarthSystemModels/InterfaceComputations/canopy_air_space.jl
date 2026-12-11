@@ -287,7 +287,7 @@ set!(leaf_albedo, (λ, φ) -> ifelse(λ < 11, 0.12, 0.35))
 
 surface = CanopyInterface(Float64; soil_humidity, leaf_albedo)
 
-local_interface_formulation(surface, 2, 1).leaf_albedo
+local_interface_formulation(surface, 2, 1, grid, nothing).leaf_albedo
 
 # output
 0.35
@@ -345,25 +345,24 @@ end
 ##### Per-cell localization
 #####
 
-# Collapse `Field`-valued slots to cell (i, j) before the index-free canopy solve;
-# `state2dindex` returns a `Number` slot unchanged.
-@inline local_interface_formulation(formulation, i, j) = formulation
+# Collapse `Field`-valued (and `FieldTimeSeries`-valued) slots to cell (i, j) at `time` before the index-free canopy
+# solve; `state2dindex` returns a `Number` slot unchanged.
+@inline local_interface_formulation(F::SoilConductiveFlux, i, j, grid, time) =
+    SoilConductiveFlux(state2dindex(F.conductivity, i, j, grid, time), state2dindex(F.thickness, i, j, grid, time))
 
-@inline local_interface_formulation(F::SoilConductiveFlux, i, j) =
-    SoilConductiveFlux(state2dindex(F.conductivity, i, j), state2dindex(F.thickness, i, j))
+@inline local_interface_formulation(r::GroundSurfaceResistance, i, j, grid, time) =
+    GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j, grid, time))
 
-@inline local_interface_formulation(r::GroundSurfaceResistance, i, j) =
-    GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j))
-
-@inline local_interface_formulation(c::CanopyInterface, i, j) =
-    CanopyInterface(c.soil_humidity, c.canopy_humidity, local_interface_formulation(c.ground_heat_flux, i, j),
-                        state2dindex(c.leaf_albedo, i, j),
-                        state2dindex(c.ground_albedo, i, j),
-                        state2dindex(c.maximum_canopy_emissivity, i, j),
-                        state2dindex(c.ground_emissivity, i, j),
+@inline local_interface_formulation(c::CanopyInterface, i, j, grid, time) =
+    CanopyInterface(c.soil_humidity, local_interface_formulation(c.canopy_humidity, i, j, grid, time),
+                        local_interface_formulation(c.ground_heat_flux, i, j, grid, time),
+                        state2dindex(c.leaf_albedo, i, j, grid, time),
+                        state2dindex(c.ground_albedo, i, j, grid, time),
+                        state2dindex(c.maximum_canopy_emissivity, i, j, grid, time),
+                        state2dindex(c.ground_emissivity, i, j, grid, time),
                         c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
                         c.undercanopy_transfer_velocity,
-                        local_interface_formulation(c.ground_surface_resistance, i, j),
+                        local_interface_formulation(c.ground_surface_resistance, i, j, grid, time),
                         c.inner_iterations)
 
 Base.summary(::CanopyInterface) = "CanopyInterface"
@@ -377,15 +376,8 @@ Adapt.@adapt_structure CanopyInterface
 # state carries the soil saturation, bulk temperature, and λˡᵉᵃᶠ the branches read.
 @inline interface_phase(c::CanopyInterface) = interface_phase(c.soil_humidity)
 @inline ground_conductance(c::CanopyInterface) = ground_conductance(c.ground_heat_flux)
-# The soil branch reads the saturation 𝒮, the canopy branch its stress state, and the
-# canopy water store Mᶜⁿᵖʸ with its capacity gives the wet fraction fʷᵉᵗ.
-land_state_accessors(c::CanopyInterface) =
-    merge(land_state_accessors(c.soil_humidity),
-          land_state_accessors(c.canopy_humidity),
-          (canopy_water_storage = land_canopy_water_storage, canopy_water_capacity = land_canopy_water_capacity))
-@inline canopy_leaf_area_index(c::CanopyInterface) = canopy_leaf_area_index(c.canopy_humidity)
-@inline interface_vegetation_state(i, j, grid, c::CanopyInterface, vegetation, time_interpolator) =
-    interface_vegetation_state(i, j, grid, c.canopy_humidity, vegetation, time_interpolator)
+land_state_accessors(c::CanopyInterface) = merge(land_state_accessors(c.soil_humidity), land_state_accessors(c.canopy_humidity))
+@inline interface_vegetation_state(c::CanopyInterface) = interface_vegetation_state(c.canopy_humidity)
 
 # Wetted fraction of the canopy, fʷᵉᵗ = (Mᶜⁿᵖʸ/Mᶜⁿᵖʸ⁺)^(2/3) (Deardorff 1978).
 @inline function wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)
@@ -638,36 +630,3 @@ end
 @inline interface_temperature_and_humidity(::CanopyInterface,
                                            Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt, storage) =
     (Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity)
-
-"""
-    struct CanopyInterfaceDiagnostics
-
-What a [`CanopyInterface`](@ref) stores in the interface `temperature` slot: the
-canopy-air node temperature the atmosphere sees, the leaf, ground, and effective radiating
-temperatures, and the two-source flux partition the land and the radiation read.
-"""
-struct CanopyInterfaceDiagnostics{F}
-    interface              :: F   # canopy-air node Tᵃᶜᵃⁿ (what MOST sees)
-    canopy                 :: F   # leaf temperature Tˡᵉᵃᶠ
-    ground                 :: F   # ground temperature Tᵍʳⁿᵈ
-    effective              :: F   # blackbody-equivalent radiating temperature Tʳᵃᵈ
-    effective_albedo       :: F   # broadband shortwave albedo of the canopy + ground column
-    ground_heat_flux       :: F   # ground→bulk conduction 𝒬ᵍʳⁿᵈ
-    canopy_latent_heat     :: F   # leaf latent heat 𝒬ᵛˡᵉᵃᶠ (transpiration + wet canopy)
-    ground_latent_heat     :: F   # soil evaporation 𝒬ᵛᵍʳⁿᵈ
-    canopy_sensible_heat   :: F   # leaf sensible 𝒬ᵀˡᵉᵃᶠ
-    ground_sensible_heat   :: F   # ground sensible 𝒬ᵀᵍʳⁿᵈ
-    canopy_evaporation     :: F   # wet-canopy evaporation Jʷᵉᵗ (kg m⁻² s⁻¹, up)
-    wet_canopy_latent_heat :: F   # wet-canopy latent heat ℒ·Jʷᵉᵗ (W m⁻², up)
-    land_vapor_flux        :: F   # soil evaporation + transpiration, drawn from the land water store
-    transpiration          :: F   # leaf transpiration 𝒬ᵛˡᵉᵃᶠ/ℒ − Jʷᵉᵗ, drawn from the soil
-end
-
-CanopyInterfaceDiagnostics(grid) =
-    CanopyInterfaceDiagnostics(ntuple(_ -> Field{Center, Center, Nothing}(grid),
-                                     Val(fieldcount(CanopyInterfaceDiagnostics)))...)
-
-Adapt.@adapt_structure CanopyInterfaceDiagnostics
-
-Base.summary(::CanopyInterfaceDiagnostics) = "CanopyInterfaceDiagnostics"
-Base.show(io::IO, d::CanopyInterfaceDiagnostics) = print(io, summary(d))

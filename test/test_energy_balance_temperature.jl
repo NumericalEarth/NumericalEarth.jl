@@ -12,10 +12,10 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 function skin_column(arch, temperature, FT = Float64; air_temperature = 290.0, efficiency = 1.0)
     humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency)
     model = coupled_land_model(arch, FT; air_temperature, land_temperature=300.0, air_specific_humidity=0.006, wind=5.0,
-                               water=90.0, radiation=nothing, atmosphere_land_interface_state=(; temperature, specific_humidity=humidity))
-    interface = model.interfaces.atmosphere_land_interface
-    T = scalar(interface.temperature)
-    return T, scalar(interface.fluxes.sensible_heat) + scalar(interface.fluxes.latent_heat), 1.5 / 0.05 * (300 - T)
+                               water=90.0, radiation=false, interface_state=(; temperature, specific_humidity=humidity))
+    outputs = land_outputs(model)
+    T = scalar(outputs.interface_temperature)
+    return T, scalar(outputs.sensible_heat) + scalar(outputs.latent_heat), 1.5 / 0.05 * (300 - T)
 end
 
 @testset "EnergyBalanceTemperature" begin
@@ -46,11 +46,10 @@ function column_fluxes(arch, temperature; ℓ = 0.1, ℓˢ = ℓ / 10, efficienc
     fluxes = SimilarityTheoryFluxes(Float64; stability_functions = atmosphere_land_stability_functions(Float64),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
                                     water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver_stop_criteria)
-    model = coupled_land_model(arch; atmosphere_land_fluxes = fluxes,
-                               atmosphere_land_interface_state = (; temperature, specific_humidity = humidity), kw...)
-    interface = model.interfaces.atmosphere_land_interface
-    return scalar(interface.temperature), scalar(interface.fluxes.friction_velocity),
-           scalar(interface.fluxes.sensible_heat), scalar(interface.fluxes.latent_heat)
+    model = coupled_land_model(arch; turbulent_fluxes = fluxes, interface_state = (; temperature, specific_humidity = humidity), kw...)
+    outputs = land_outputs(model)
+    return scalar(outputs.interface_temperature), scalar(outputs.friction_velocity),
+           scalar(outputs.sensible_heat), scalar(outputs.latent_heat)
 end
 
 @testset "Massless skin fluxes are the similarity fluxes at its temperature" begin
@@ -124,16 +123,18 @@ end
                                        momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
                                        water_vapor_roughness_length = ℓ / 10)
         model = tiled_land_model(arch; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = rough), column...)
-        skin = model.interfaces.atmosphere_land_interface.bare
-        radiation = model.interfaces.exchanger.radiation.state
-        T = scalar(skin.temperature)
+        # With no vegetated cover the outputs are the bare tile's; the downwelling radiation is positive downward.
+        outputs    = land_outputs(model)
+        radiation  = model.exchange.values.atmosphere
+        properties = land_coupling(model).formulation.bare.radiative_properties
+        T = scalar(outputs.bare_interface_temperature)
 
-        σ = model.radiation.stefan_boltzmann_constant
-        α = model.radiation.surface_properties.land.albedo
-        ϵ = model.radiation.surface_properties.land.emissivity
-        net_radiation = - (1 - α) * scalar(radiation.ℐꜜˢʷ) - ϵ * (scalar(radiation.ℐꜜˡʷ) + σ * T^4)
-        ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
-        turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
+        σ = radiation.stefan_boltzmann_constant
+        α = properties.albedo
+        ϵ = properties.emissivity
+        net_radiation = (1 - α) * scalar(radiation.downwelling_shortwave) + ϵ * (scalar(radiation.downwelling_longwave) - σ * T^4)
+        ground_heat_flux = conductivity / thickness * (T - scalar(model.components.land.temperature))
+        turbulent_heat_flux = scalar(outputs.sensible_heat) + scalar(outputs.latent_heat)
         @test net_radiation - ground_heat_flux - turbulent_heat_flux ≈ 0 atol=1e-2
     end
 end

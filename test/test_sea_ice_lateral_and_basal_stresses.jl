@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels: surface_layer_velocities
+using NumericalEarth.Oceans: surface_layer_velocities
 using NumericalEarth.SeaIces: LandfastBasalStress, sea_ice_dynamics, sea_ice_simulation,
                               sea_ice_velocity_boundary_conditions
 
@@ -119,7 +119,8 @@ end
     ocean = Simulation(model; Δt = 1)
 
     # A reference depth equal to the top cell thickness makes the surface layer the top cell itself
-    uˢˡ, vˢˡ = surface_layer_velocities(ocean, 25)
+    velocities = surface_layer_velocities(model.velocities.u, model.velocities.v, grid, 25)
+    uˢˡ, vˢˡ   = velocities.surface_layer_x_velocity, velocities.surface_layer_y_velocity
 
     Nx, Ny, Nz = size(grid)
     fold_rows = Ny:Ny+grid.Hy

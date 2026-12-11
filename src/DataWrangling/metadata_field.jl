@@ -358,7 +358,7 @@ function interpolate_physical!(to_field, from_field)
     to_location   = Tuple(L() for L in location(to_field))
     params        = KernelParameters(interior_indices(to_field))
 
-    launch!(arch, to_grid, params, _interpolate_physical!,
+    launch!(arch, to_grid, params, interpolation_kernel(to_grid, to_location[3]),
             to_field, to_grid, to_location, from_field, from_grid, from_location)
 
     fill_halo_regions!(to_field)
@@ -387,15 +387,16 @@ function interpolate_physical!(to_field::LocallyConnectedField, from_field)
                                      interpolation_range(to_grid, to_location[2], TY, Ny, Hy),
                                      1:Nz)
 
-    launch!(arch, to_grid, params, interpolation_kernel(to_grid),
+    launch!(arch, to_grid, params, interpolation_kernel(to_grid, to_location[3]),
             to_field, to_grid, to_location, from_field, from_grid, from_location)
 
     fill_halo_regions!(to_field)
     return to_field
 end
 
-interpolation_kernel(grid) = _interpolate!
-interpolation_kernel(::AbstractMutableGrid) = _interpolate_physical!
+interpolation_kernel(grid, ℓz) = _interpolate!
+interpolation_kernel(::AbstractMutableGrid, ℓz) = _interpolate_physical!
+interpolation_kernel(::AbstractMutableGrid, ::Nothing) = _interpolate!
 
 # Halos on physical boundaries and in z lie outside the source and are filled by `fill_halo_regions!`
 interpolation_range(grid, ℓ, topo, N, H) = 1:N

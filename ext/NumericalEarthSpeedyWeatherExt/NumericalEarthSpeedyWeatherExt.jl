@@ -1,19 +1,16 @@
 module NumericalEarthSpeedyWeatherExt
 
-using GPUArraysCore: @allowscalar
-using KernelAbstractions: KernelAbstractions, @index, @kernel
 using Oceananigans: Oceananigans
-using Oceananigans.Grids: Center
-using Oceananigans.Fields: Field, interior
 using Oceananigans.Utils: SIGNATURES
 using NumericalEarth: NumericalEarth
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
-using NumericalEarth.EarthSystemModels: EarthSystemModels
-using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
-using SpeedyWeather: SpeedyWeather
-using SpeedyWeather.RingGrids: RingGrids
+using NumericalEarth.EarthSystemModels: EarthSystemModels, DegreesKelvin, WaterSurface, IceSurface, LandSurface
+using NumericalEarth.Radiations: SurfaceRadiationProperties
+using SpeedyWeather: SpeedyWeather, RingGrids
+using Base: @propagate_inbounds
 
+include("oceananigans_changes.jl")
 include("speedy_atmosphere_simulations.jl")
-include("speedy_weather_exchanger.jl")
+include("speedy_components.jl")
 
 end # module NumericalEarthSpeedyWeatherExt

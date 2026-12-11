@@ -12,21 +12,18 @@
 # the contrast drives a low-level "sea breeze"-like circulation.
 #
 # Coupling lives entirely in the `EarthSystemModel`:
-#   * `AtmosphereLandModel(atmos, slab_land; radiation)` wires turbulent
-#     surface fluxes (sensible, latent, momentum) through Monin–Obukhov
-#     similarity theory — using land stability functions
+#   * The atmosphere holds the RRTMGP `RadiativeTransferModel`, which it
+#     solves in its own `update_state!` (honoring the model's `schedule`)
+#     and whose downwelling surface fluxes it presents to the land.
+#   * `EarthSystemModel((; atmosphere, land); couplings)` computes the
+#     turbulent surface fluxes (sensible, latent, momentum) through
+#     Monin–Obukhov similarity theory — using land stability functions
 #     (`atmosphere_land_stability_functions`, the Businger–Dyer /
-#     Large–Yeager form) rather than the ocean Edson default — and hands
-#     the RRTMGP `RadiativeTransferModel` to the coupled model.
-#   * The atmosphere is built with a skeleton `CoupledRadiation`
-#     placeholder; the coupled-model constructor materializes it to alias
-#     `radiative_transfer_model.flux_divergence` so Breeze's tendency
-#     machinery reads directly from the RTM's flux divergence.
-#   * The atmosphere's own `update_state!` drives the RRTMGP solve
-#     through the proxy (honoring the RTM's `schedule`).
-#   * Net surface SW/LW from the RTM feeds the slab's `surface_energy_flux`
-#     via `apply_air_land_radiative_fluxes!`, closing the surface
-#     energy balance.
+#     Large–Yeager form) rather than the ocean Edson default — and the
+#     land's absorbed and emitted radiation from its albedo and emissivity.
+#   * The land's net radiation and turbulent fluxes close its surface energy
+#     balance, and the radiative transfer model sees the land's emission and
+#     reflection as its lower boundary.
 
 using NumericalEarth
 using Breeze
@@ -207,8 +204,6 @@ solar_position = ApparentSolarPosition(coordinate = (0, latitude),
 
 radiation = RadiativeTransferModel(grid, AllSkyOptics(), constants;
                                    solar_position, background_atmosphere,
-                                   surface_albedo      = 0.20,
-                                   surface_emissivity  = 0.95,
                                    solar_constant      = 1361,
                                    schedule = TimeInterval(10minutes),
                                    liquid_effective_radius = ConstantRadiusParticles(10e-6),
@@ -216,10 +211,10 @@ radiation = RadiativeTransferModel(grid, AllSkyOptics(), constants;
 
 # ## Atmosphere (Simulation wrapping a Breeze `AtmosphereModel`)
 #
-# The atmosphere is built with a skeleton `CoupledRadiation` placeholder.
-# `AtmosphereLandModel` materializes it against the RTM below.
+# The atmosphere holds the radiative transfer model. Its surface temperature,
+# albedo and emissivity are the land's, written by the coupled model below.
 
-atmos = atmosphere_simulation(grid; dynamics,
+atmos = atmosphere_simulation(grid; dynamics, radiation,
                               forcing  = (; ρθ = sponge),
                               coriolis = FPlane(latitude = latitude))
 
@@ -251,9 +246,6 @@ set!(θᵣ, liquid_ice_potential_temperature(atmos.model))
 
 # ## Coupled model
 #
-# Passing `radiation` here aliases the atmosphere's
-# `CoupledRadiation.flux_divergence` to the RTM's `flux_divergence`.
-
 # The interface is a [`CanopyInterface`](@ref): a big-leaf canopy over the soil,
 # exchanging heat and vapor with the atmosphere through the canopy air space.
 # Soil evaporation beneath the canopy is solved by [`DryLayerHumidity`](@ref):
@@ -262,14 +254,16 @@ set!(θᵣ, liquid_ice_potential_temperature(atmos.model))
 # edges have `δᵛ → δᵛ_max` and the dry-layer piston velocity `wᵈ = Dᵛ_eff/δᵛ`
 # limits evaporation self-consistently. Stomata close as the soil dries below
 # the critical saturation, so the dry edges neither evaporate nor transpire.
+# The land's albedo and emissivity go with the canopy in the atmosphere–land coupling.
 # The atmosphere and land clocks are `Clock(grid)`: time accumulates in `Float64`
 # while kernels see it at the grid's `Float32`, and the coupled model's clock matches.
 canopy_humidity = CanopyConductanceHumidity(moisture_stress = CriticalSaturation(0.5))
 canopy = CanopyInterface(; soil_humidity, canopy_humidity)
+radiative_properties = SurfaceRadiationProperties(0.20, 0.95)
 
-model = AtmosphereLandModel(atmos, slab_land; radiation,
-                            atmosphere_land_interface_state = canopy,
-                            clock = Clock(grid))
+model = EarthSystemModel((; atmosphere = atmos, land = slab_land);
+                         couplings = (; atmosphere_land = (; interface_state = canopy, radiative_properties)),
+                         clock = Clock(grid))
 
 # The wizard recomputes Δt every iteration so the step always tracks the
 # current CFL — important for a convective LES on a 100 m grid, where a
@@ -287,17 +281,16 @@ wall_clock = Ref(time_ns())
 function progress(sim)
     elapsed = 1e-9 * (time_ns() - wall_clock[])
 
-    atmos_model = sim.model.atmosphere.model
+    atmos_model = sim.model.components.atmosphere.model
     Tᵃᵗ = atmos_model.temperature
     _, _, w = atmos_model.velocities
     wmax            = maximum(abs, w)
     Tᵃᵗ_min, Tᵃᵗ_max = extrema(Tᵃᵗ)
 
-    Tˡᵃ = sim.model.land.temperature
+    Tˡᵃ = sim.model.components.land.temperature
     Tˡᵃ_min, Tˡᵃ_max = extrema(Tˡᵃ)
 
-    radiative_transfer_model = sim.model.radiation
-    OLR = mean(view(radiative_transfer_model.upwelling_longwave_flux, :, 1, Nz+1))
+    OLR = mean(view(atmos_model.radiation.upwelling_longwave_flux, :, 1, Nz+1))
 
     @info @sprintf("iter %5d, t %8s, Δt %4.1fs, wall %6s, max|w| %4.2f m/s, Tᵃᵗ [%5.1f,%5.1f] K, Tˡᵃ [%5.1f,%5.1f] K, OLR %5.1f W/m²",
                    iteration(sim), prettytime(sim), sim.Δt, prettytime(elapsed),

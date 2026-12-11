@@ -7,15 +7,13 @@ using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using Oceananigans.Units: hours, days
 using SeawaterPolynomials.TEOS10: θ_from_Θ
 using NumericalEarth.DataWrangling: all_dates
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentInterfaces,
-                                                              celsius_to_kelvin,
-                                                              SimilarityScales,
+using NumericalEarth.EarthSystemModels: celsius_to_kelvin, surface_state
+using NumericalEarth.EarthSystemModels.InterfaceComputations: SimilarityScales,
                                                               surface_specific_humidity, saturation_humidity_slope,
                                                               SkinTemperature,
                                                               BulkTemperature,
                                                               DiffusiveFlux,
                                                               InteriorDiffusivity,
-                                                              assemble_interior_fields,
                                                               SkinHumidity,
                                                               FractionalHumidity,
                                                               CriticalSaturation,
@@ -80,16 +78,14 @@ end
             ρᵃᵗ = Thermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
             ℰv = Thermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
 
-            # No radiation: pass `radiation = nothing` to disable radiative
-            # contributions wholesale.
+            # No radiation: the atmosphere has none.
             for atmosphere_ocean_interface_temperature in (BulkTemperature(),
                                                            SkinTemperature(DiffusiveFlux(1e-2, 1)),
                                                            SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 1)))
                 @info " Testing zero fluxes with $(atmosphere_ocean_interface_temperature)..."
 
-                interfaces = ComponentInterfaces(atmosphere, ocean;
-                                                 atmosphere_ocean_interface_specific_humidity,
-                                                 atmosphere_ocean_interface_temperature)
+                interface_state = (temperature       = atmosphere_ocean_interface_temperature,
+                                   specific_humidity = atmosphere_ocean_interface_specific_humidity)
 
                 g = ocean.model.buoyancy.formulation.gravitational_acceleration
 
@@ -102,12 +98,12 @@ end
                 fill!(parent(ocean.model.tracers.T), Tᵒᶜ)
 
                 # Compute the turbulent fluxes (neglecting radiation)
-                coupled_model    = OceanOnlyModel(ocean; atmosphere, interfaces)
-                turbulent_fluxes = coupled_model.interfaces.atmosphere_ocean_interface.fluxes
+                coupled_model    = EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; interface_state)))
+                turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
 
                 # Make sure all fluxes are (almost) zero!
-                @test turbulent_fluxes.x_momentum[1, 1, 1]    < eps(eltype(grid))
-                @test turbulent_fluxes.y_momentum[1, 1, 1]    < eps(eltype(grid))
+                @test turbulent_fluxes.x_wind_stress[1, 1, 1]    < eps(eltype(grid))
+                @test turbulent_fluxes.y_wind_stress[1, 1, 1]    < eps(eltype(grid))
                 @test turbulent_fluxes.sensible_heat[1, 1, 1] < eps(eltype(grid))
                 @test turbulent_fluxes.latent_heat[1, 1, 1]   < eps(eltype(grid))
                 @test turbulent_fluxes.water_vapor[1, 1, 1]   < eps(eltype(grid))
@@ -132,22 +128,15 @@ end
             set!(diffusive_ocean.model, T = 15, S = 30)
 
             skin_temperature = SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 0.5))
-            interfaces = ComponentInterfaces(atmosphere, diffusive_ocean;
-                                             atmosphere_ocean_interface_temperature = skin_temperature)
-
-            coupled_model = OceanOnlyModel(diffusive_ocean; atmosphere, interfaces)
-            assessed_diffusivity = compute!(Field(interfaces.exchanger.ocean.state.κ))
+            skin_state = (temperature = skin_temperature, specific_humidity = NumericalEarth.Oceans.default_ocean_specific_humidity(Float32))
+            coupled_model = EarthSystemModel((; atmosphere, ocean = diffusive_ocean);
+                                             couplings = (; atmosphere_ocean = (; interface_state = skin_state)))
+            assessed_diffusivity = compute!(Field(coupled_model.exchange.values.ocean.vertical_diffusivity))
             @test all(Array(interior(assessed_diffusivity)) .≈ 3e-3)
 
             # The skin temperature solve runs with the assessed diffusivity
-            Tⁱⁿ = interfaces.atmosphere_ocean_interface.temperature
+            Tⁱⁿ = coupled_model.exchange.fluxes.atmosphere_ocean.interface_temperature
             @test all(isfinite, Array(interior(Tⁱⁿ)))
-
-            # The diffusivity operation is stripped from the kernel arguments
-            # unless the temperature formulation needs it
-            exchanged_state = interfaces.exchanger.ocean.state
-            @test !haskey(assemble_interior_fields(exchanged_state, BulkTemperature()), :κ)
-            @test haskey(assemble_interior_fields(exchanged_state, skin_temperature), :κ)
 
             @info " Testing neutral fluxes..."
 
@@ -169,19 +158,16 @@ end
                                                          subgrid_velocities = nothing,
                                                          stability_functions)
 
-            interfaces = ComponentInterfaces(atmosphere, ocean;
-                                             atmosphere_ocean_fluxes=similarity_theory)
-
             # mid-latitude ocean conditions
             set!(ocean.model, u = 0, v = 0, T = 15, S = 30)
 
-            coupled_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+            coupled_model = EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; turbulent_fluxes = similarity_theory)))
 
             # Now manually compute the fluxes:
             Sᵒᶜ = ocean.model.tracers.S[1, 1, 1]
             Tᵒᶜ = θ_from_Θ(Sᵒᶜ, ocean.model.tracers.T[1, 1, 1]) + celsius_to_kelvin
 
-            q_formulation = interfaces.atmosphere_ocean_interface.formulation.state.specific_humidity
+            q_formulation = coupled_model.couplings.atmosphere_ocean.formulation.interface_state.specific_humidity
             qᵒᶜ = surface_specific_humidity(q_formulation, ℂᵃᵗ, pᵃᵗ, Tᵒᶜ, Sᵒᶜ)
             g = ocean.model.buoyancy.formulation.gravitational_acceleration
 
@@ -204,11 +190,11 @@ end
             Jᵛ = - ρᵃᵗ * u★ * q★
             𝒬ᵛ = - ρᵃᵗ * u★ * q★ * ℰv
 
-            turbulent_fluxes = coupled_model.interfaces.atmosphere_ocean_interface.fluxes
+            turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
 
             # Make sure fluxes agree with the hand-calculated ones
-            @test turbulent_fluxes.x_momentum[1, 1, 1]    ≈ τˣ
-            @test turbulent_fluxes.y_momentum[1, 1, 1]    ≈ τʸ
+            @test turbulent_fluxes.x_wind_stress[1, 1, 1]    ≈ τˣ
+            @test turbulent_fluxes.y_wind_stress[1, 1, 1]    ≈ τʸ
             @test turbulent_fluxes.sensible_heat[1, 1, 1] ≈ 𝒬ᵀ
             @test turbulent_fluxes.latent_heat[1, 1, 1]   ≈ 𝒬ᵛ
             @test turbulent_fluxes.water_vapor[1, 1, 1]   ≈ Jᵛ
@@ -224,7 +210,7 @@ end
                                          bottom_drag_coefficient = 0)
 
         set!(ocean_no_land.model, T = 15, S = 30)
-        model_no_land = OceanOnlyModel(ocean_no_land; atmosphere)
+        model_no_land = EarthSystemModel((; atmosphere, ocean = ocean_no_land))
 
         ocean_with_land = ocean_simulation(grid;
                                            momentum_advection = nothing,
@@ -234,16 +220,15 @@ end
 
         set!(ocean_with_land.model, T = 15, S = 30)
         land = synthetic_prescribed_land(arch)
-        model_with_land = OceanOnlyModel(ocean_with_land; atmosphere, land)
+        model_with_land = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
 
-        # Verify land exchanger is wired up
-        @test isnothing(model_no_land.interfaces.exchanger.land)
-        @test !isnothing(model_with_land.interfaces.exchanger.land)
+        # The land's discharge is presented to the ocean
+        @test haskey(model_with_land.exchange.values.land, :runoff)
 
         # The model coerces every component clock to its own time type, so the stored
         # land is a reclocked copy of `land` sharing all other fields by reference.
-        @test model_with_land.land.freshwater_flux === land.freshwater_flux
-        @test typeof(model_with_land.land.clock.time) === typeof(model_with_land.clock.time)
+        @test model_with_land.components.land.freshwater_flux === land.freshwater_flux
+        @test typeof(model_with_land.components.land.clock.time) === typeof(model_with_land.clock.time)
 
         @test contains(sprint(show, land), "PrescribedLand")
         @test contains(sprint(show, land), "freshwater_flux")
@@ -252,10 +237,10 @@ end
         # the ocean RK step, which trips an upstream Oceananigans bug in Azᶠᶜᵃ
         # on this size=1 (Flat, Flat, Bounded) grid; see
         # https://github.com/CliMA/Oceananigans.jl/issues/5547
-        update_state!(model_no_land)        # get_land_freshwater_flux(::Nothing) path
-        update_state!(model_with_land)      # _interpolate_land_freshwater_flux! kernel
+        update_state!(model_no_land)
+        update_state!(model_with_land)
 
-        @info " Testing FreezingLimitedOceanTemperature..."
+        @info " Testing frazil without sea ice..."
 
         grid = LatitudeLongitudeGrid(arch;
                                     size = (2, 2, 10),
@@ -279,16 +264,15 @@ end
             ocean.model.tracers.T[1, 2, 10] = 1.0
             ocean.model.tracers.T[2, 1, 10] = 1.0
 
-            # Cap all fluxes except for heating ones where T < 0
-            sea_ice = FreezingLimitedOceanTemperature()
-
             # Always cooling!
             fill!(atmosphere.temperature, 273.15 - 20)
 
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
+            coupled_model = EarthSystemModel((; atmosphere, ocean))
+            time_step!(coupled_model, 60)
 
-            # Test that the temperature has snapped up to the freezing point where it lies above -2 ᵒC
-            Tₘ = melting_temperature.(Ref(sea_ice.liquidus), 35, znodes(grid, Center()))
+            # Test that the ocean's step has snapped the temperature up to the freezing point where it lies above -2 ᵒC
+            Sᵒᶜ = Array(interior(ocean.model.tracers.S, 1, 1, :))
+            Tₘ  = melting_temperature.(Ref(NumericalEarth.Oceans.frazil(ocean).liquidus), Sᵒᶜ, znodes(grid, Center()))
             @test Tₘ[end] > -2 > Tₘ[1]
             @test Array(interior(ocean.model.tracers.T, 1, 1, :)) ≈ max.(-2, Tₘ)
         end
@@ -321,18 +305,19 @@ end
 
         sea_ice = sea_ice_simulation(grid; dynamics, advection=Centered())
 
-        # Set a velocity for the ocean
+        # Set a velocity for the ocean, and ice covering every cell
         fill!(ocean.model.velocities.u, 0.1)
         fill!(ocean.model.velocities.v, 0.2)
         fill!(ocean.model.tracers.T,   -2.0)
+        set!(sea_ice.model, ℵ = 1)
 
-        # Test that we populate the sea-ice ocean stress
-        earth = OceanSeaIceModel(ocean, sea_ice; atmosphere)
+        # Test that we populate the sea-ice ocean stress, which the ice presents per water area
+        earth = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
-        τˣ = earth.interfaces.sea_ice_ocean_interface.fluxes.x_momentum
-        τʸ = earth.interfaces.sea_ice_ocean_interface.fluxes.y_momentum
-        λˣ = earth.interfaces.sea_ice_ocean_interface.fluxes.x_momentum_coefficient
-        λʸ = earth.interfaces.sea_ice_ocean_interface.fluxes.y_momentum_coefficient
+        τˣ = surface_state(earth.components.sea_ice).x_ice_stress
+        τʸ = surface_state(earth.components.sea_ice).y_ice_stress
+        λˣ = surface_state(earth.components.sea_ice).x_ice_stress_coefficient
+        λʸ = surface_state(earth.components.sea_ice).y_ice_stress_coefficient
 
         # The drag is split as Fₑ + λ uᵒ with λ = ρₑ Cᴰ |Δu|; the ice is at rest, so Fₑ vanishes and
         # λ uᵒ carries the whole stress.

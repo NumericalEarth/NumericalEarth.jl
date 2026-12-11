@@ -13,9 +13,9 @@
 # The ocean and sea ice are initialized by ocean temperature, salinity, sea ice concentration,
 # and sea ice thickness from the ECCO state estimate.
 #
-# For this example, we need `Oceananigans.HydrostaticFreeSurfaceModel` (the ocean), `ClimaSeaIce.SeaIceModel` (the sea ice) and
-# `SpeedyWeather.PrimitiveWetModel` (the atmosphere). All these are coupled and orchestrated by the `NumericalEarth.EarthSystemModel`
-# (the coupled system).
+# For this example, we need `Oceananigans.HydrostaticFreeSurfaceModel` (the ocean), `ClimaSeaIce.SeaIceModel` (the sea ice),
+# `SpeedyWeather.PrimitiveWetModel` (the atmosphere) and a `SlabLand` (the land). All these are coupled and orchestrated by the
+# `NumericalEarth.EarthSystemModel` (the coupled system).
 #
 # The ConservativeRegridding.jl package is used to regrid fields between the atmosphere and ocean--sea ice components.
 # Both the ocean--sea ice and atmosphere components run on a CUDA-enabled GPU.
@@ -91,6 +91,16 @@ sea_ice = sea_ice_simulation(grid, ocean; advection=WENO(order=5))
 
 Oceananigans.set!(sea_ice.model, ecco_set)   # h, ℵ
 
+# ## Land model configuration
+# The atmosphere feels only the surface fluxes NumericalEarth computes, so a surface lies under every atmosphere cell.
+# A `SlabLand` on a global latitude-longitude grid covers the continents and the polar cap south of the tripolar grid:
+# the coupled model gives it the share of each cell that the ocean leaves. It starts at 285 K everywhere.
+
+land_grid = LatitudeLongitudeGrid(Oceananigans.GPU(); size=(Nx, Ny), longitude=(0, 360), latitude=(-90, 90), topology=(Periodic, Bounded, Flat))
+land = SlabLand(land_grid)
+Oceananigans.set!(land; T=285)
+nothing #hide
+
 # ## Atmosphere model configuration
 # The atmosphere is provided by SpeedyWeather.jl. Here, we configure a T63L4 model with a 3-hour output interval.
 # The `atmosphere_simulation` function takes care of building an atmosphere model with appropriate
@@ -116,12 +126,12 @@ atmosphere.model.initial_conditions
 nothing #hide
 
 # We build the complete coupled `earth_model` and the coupled simulation.
-# NumericalEarth still computes turbulent (sensible heat, water vapor) fluxes
-# here using its own bulk-formula machinery and writes them back to Speedy.
-# Top-level radiation, however, is not yet wired up against SpeedyWeather's
-# upwelling-LW path, so we leave `radiation = nothing` for now.
+# NumericalEarth computes the turbulent (sensible heat, water vapor) and radiative fluxes
+# using its own bulk-formula machinery and writes them back to Speedy.
+# Speedy presents its own downwelling radiation and gives the ocean, the sea ice and the land
+# their albedo and emissivity.
 
-earth_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
+earth_model = EarthSystemModel((; atmosphere, land, sea_ice, ocean))
 
 # ## Building and running the simulation
 #
@@ -150,19 +160,21 @@ sea_ice.output_writers[:fields] = JLD2Writer(sea_ice.model, sea_ice_fields;
                                              schedule=TimeInterval(output_interval),
                                              filename="sea_ice_fields.jld2")
 
-𝒬ᵀᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat
-𝒬ᵛᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
-τˣᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.x_momentum
-τʸᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.y_momentum
-𝒬ᵀᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.sensible_heat
-𝒬ᵛᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.latent_heat
-τˣᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.x_momentum
-τʸᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.y_momentum
-𝒬ⁱᵒ  = earth.model.interfaces.net_fluxes.sea_ice.bottom.heat
-Jˢⁱᵒ  = earth.model.interfaces.sea_ice_ocean_interface.fluxes.salt
+# The fluxes the ocean and the sea ice receive from the couplings, on their own grid.
+
+𝒬ᵀᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.sensible_heat
+𝒬ᵛᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.latent_heat
+τˣᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.x_wind_stress
+τʸᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.y_wind_stress
+𝒬ᵀᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.sensible_heat
+𝒬ᵛᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.latent_heat
+τˣᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.x_wind_stress
+τʸᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.y_wind_stress
+𝒬ⁱᵒ  = sea_ice.model.external_heat_fluxes.bottom
+Jˢⁱᵒ  = earth.model.boundaries.ocean.sea_ice_ocean.salt
 fluxes = (; 𝒬ᵀᵃᵒ, 𝒬ᵛᵃᵒ, τˣᵃᵒ, τʸᵃᵒ, 𝒬ᵀᵃⁱ, 𝒬ᵛᵃⁱ, τˣᵃⁱ, τʸᵃⁱ, 𝒬ⁱᵒ, Jˢⁱᵒ)
 
-ocean.output_writers[:fluxes] = JLD2Writer(earth.model.ocean.model, fluxes;
+ocean.output_writers[:fluxes] = JLD2Writer(earth.model.components.ocean.model, fluxes;
                                            overwrite_files=true,
                                            schedule=TimeInterval(output_interval),
                                            filename="intercomponent_fluxes.jld2")
@@ -173,8 +185,8 @@ wall_time = Ref(time_ns())
 model_time = Ref(0.0)
 
 function progress(sim)
-    atmos = sim.model.atmosphere
-    ocean = sim.model.ocean
+    atmos = sim.model.components.atmosphere
+    ocean = sim.model.components.ocean
 
     ua, va     = atmos.variables.dynamics.u_mean_grid, atmos.variables.dynamics.v_mean_grid
     uo, vo, wo = ocean.model.velocities

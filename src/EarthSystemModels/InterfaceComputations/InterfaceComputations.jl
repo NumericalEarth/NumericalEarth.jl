@@ -12,8 +12,11 @@ using Oceananigans.Utils: KernelParameters, worksize
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
-    ComponentInterfaces,
-    SurfacePartition,
+    AtmosphereSurfaceFluxes,
+    SeaIceOceanFluxes,
+    WaterSurface,
+    IceSurface,
+    LandSurface,
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
@@ -40,10 +43,6 @@ export
     atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions,
     large_yeager_stability_functions,
-    compute_atmosphere_ocean_fluxes!,
-    compute_atmosphere_sea_ice_fluxes!,
-    compute_atmosphere_land_fluxes!,
-    compute_sea_ice_ocean_fluxes!,
     BulkHumidity,
     SkinHumidity,
     FractionalHumidity,
@@ -61,129 +60,94 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    AltitudeCorrection,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
-    AltitudeCorrection,
-    atmosphere_land_interface,
-    surface_layer_diagnostics,
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
     ThreeEquationHeatFlux,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth
+using ...NumericalEarth: NumericalEarth, vector_component_boundary_conditions, same_horizontal_cells
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
                            default_freshwater_density,
                            celsius_to_kelvin,
+                           DegreesCelsius,
+                           convert_to_kelvin,
+                           convert_from_kelvin,
+                           convert_to_celsius,
                            default_latent_heat_of_fusion,
-                           thermodynamics_parameters,
-                           molmass_dryair,
-                           surface_layer_height,
-                           boundary_layer_height
+                           molmass_dryair
 
 using ...DataWrangling: DataWrangling, stateindex
 
 #####
-##### Functions extended by component models
+##### The point functions of a coupling formulation
 #####
 
-net_fluxes(::Nothing) = nothing
+"""
+    interface_fluxes(formulation, inputs, previous, point, Δt)
 
-#####
-##### Radiation hooks: declared here so the turbulent flux kernels can
-##### resolve them at parse time. The `Radiations` module extends them
-##### with concrete methods for `PrescribedRadiation`.
-#####
+The outputs of `formulation` at one point, a `NamedTuple` of numbers, from `inputs` (the values of each side of the
+exchange at that point, by role, e.g. `inputs.upper.temperature`), its `previous` outputs, the `point` itself (`λ, φ, t`) and the
+time step `Δt`.
+"""
+function interface_fluxes end
 
-# `nothing` fallback (radiation is off). Concrete methods for `PrescribedRadiation` (and
-# future radiation types) are added in `Radiations`; the exchanger is for radiations whose
-# surface optics the interfaces read from it.
-@inline kernel_radiation_properties(::Nothing, ::Nothing) = nothing
+"""
+    interface_outputs(formulation)
 
-@inline function air_sea_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return (σ = z, α = z, ϵ = z, ℐꜜˢʷ = z, ℐꜜˡʷ = z)
-end
+The names of the outputs of `interface_fluxes` for `formulation`.
+"""
+function interface_outputs end
 
-@inline function air_sea_ice_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return (σ = z, α = z, ϵ = z, ℐꜜˢʷ = z, ℐꜜˡʷ = z)
-end
+"""
+$(SIGNATURES)
 
-@inline function air_land_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return AirLandRadiationState(z, z, z, z, z)
-end
+Whether the surface of `formulation` radiates: it has an albedo and an emissivity.
+"""
+radiates(formulation) = false
 
-#####
-##### Utilities
-#####
+"""
+    interface_inputs(formulation)
 
-# Optional kernel outputs: a `nothing` slot is skipped at compile time.
-@inline maybe_write!(::Nothing, i, j, value) = nothing
-@inline maybe_write!(field, i, j, value) = @inbounds field[i, j, 1] = value
-@inline maybe_accumulate!(::Nothing, i, j, value) = nothing
-@inline maybe_accumulate!(field, i, j, value) = @inbounds field[i, j, 1] += value
+The names `interface_fluxes` reads for `formulation`, by role: `(upper = (...), lower = (...), base = (...))`.
+"""
+function interface_inputs end
 
-@kernel function _compute_fractional_indices!(indices_tuple, exchange_grid, source_grid, ℓx, ℓy)
-    i, j = @index(Global, NTuple)
-    kᴺ = size(exchange_grid, 3)
-    X = _node(i, j, kᴺ + 1, exchange_grid, Center(), Center(), Face())
-    if topology(source_grid) == (Flat, Flat, Flat)
-        fractional_indices_ij = FractionalIndices(nothing, nothing, nothing)
-    else
-        fractional_indices_ij = FractionalIndices(X, source_grid, ℓx, ℓy, Center())
-    end
-    TX, TY, _ = topology(source_grid)
-    Nx, Ny, _ = size(source_grid)
-    Hx, Hy, _ = halo_size(source_grid)
-    Sx, Sy, _ = worksize(exchange_grid)
-    halo_column = (i < 1) | (i > Sx) | (j < 1) | (j > Sy)
+"""
+    interface_flux_names(formulation)
 
-    fi = indices_tuple.i
-    fj = indices_tuple.j
-    @inbounds begin
-        if !isnothing(fi)
-            fi[i, j, 1] = clamp_fractional_index(fractional_indices_ij.i, TX(), Nx, Hx, halo_column)
-        end
+The outputs of `formulation` that are fluxes, weighted by area where a component receives them; its other outputs are
+states.
+"""
+function interface_flux_names end
 
-        if !isnothing(fj)
-            fj[i, j, 1] = clamp_fractional_index(fractional_indices_ij.j, TY(), Ny, Hy, halo_column)
-        end
-    end
-end
+"""
+    derived_state(formulation, component)
 
-function interface_kernel_parameters(grid)
-    Sx, Sy, _ = worksize(grid)
-    TX, TY, _ = topology(grid)
-    single_column_grid = Sx == 1 && Sy == 1
+The values `formulation` derives from the storage of `component`, its lower partner, with its own parameters, by name (a
+land formulation's soil saturation at the suction heads of its plant stress), presented with the state of `component`.
+"""
+derived_state(formulation, component) = NamedTuple()
 
-    if single_column_grid
-        kernel_parameters = KernelParameters(1:1, 1:1)
-    else
-        # Compute fluxes into halo regions (0:N+1) for non-Flat dimensions.
-        # Flat dimensions have no halo cells, so only iterate over the interior.
-        x_range = TX === Flat ? (1:Sx) : (0:Sx+1)
-        y_range = TY === Flat ? (1:Sy) : (0:Sy+1)
-        kernel_parameters = KernelParameters(x_range, y_range)
-    end
+"""
+    validate_formulation(formulation, roles, grid)
 
-    return kernel_parameters
-end
+Throw when `formulation` cannot act on the exchange `grid` with its partners' `roles` (each role's values on the exchange
+grid); called once, when its coupling is built.
+"""
+validate_formulation(formulation, roles, grid) = nothing
 
-# Halo columns read the component's own halo, so the index is held where interpolation can
-# reach: `⌊f⌋` and `⌊f⌋ + 1` must both lie within `1 - H` and `N + H`.
-@inline clamp_fractional_index(::Nothing, topo, N, H, halo_column) = nothing
+"""
+    local_interface_formulation(formulation, i, j, grid, time)
 
-@inline function clamp_fractional_index(fractional_index, topo, N, H, halo_column)
-    FT = typeof(fractional_index)
-    lowest = convert(FT, 1 - H)
-    highest = prevfloat(convert(FT, N + H))
-    clamped = halo_column & !(topo isa Periodic)
-    return ifelse(clamped, clamp(fractional_index, lowest, highest), fractional_index)
-end
+`formulation` with its spatially varying parameters (`Field`s and `FieldTimeSeries`, such as roughness lengths, leaf
+area index or canopy albedos) replaced by their values at cell `(i, j)` and `time`.
+"""
+@inline local_interface_formulation(formulation, i, j, grid, time) = formulation
 
 # 2-D (surface) specialization of `DataWrangling.stateindex`, pinning k = 1
 @inline state2dindex(a, i, j) = stateindex(a, i, j, 1)
@@ -205,23 +169,16 @@ include("compute_interface_state.jl")
 include("similarity_theory_turbulent_fluxes.jl")
 include("coefficient_based_turbulent_fluxes.jl")
 
-# State exchanger and interfaces
-include("state_exchanger.jl")
-include("surface_partition.jl")
-
 # Sea ice-ocean heat flux formulations
 include("friction_velocity.jl")
 include("sea_ice_ocean_heat_flux_formulations.jl")
 
-include("component_interfaces.jl")
+# Formulations of the couplings
 include("atmosphere_state_correction.jl")
-include("atmosphere_interface_kernels.jl")
-include("atmosphere_ocean_fluxes.jl")
-include("atmosphere_sea_ice_fluxes.jl")
+include("atmosphere_surface_fluxes.jl")
 include("atmosphere_land_fluxes.jl")
 include("tiled_land_interface.jl")
 include("sea_ice_ocean_fluxes.jl")
-include("surface_layer_diagnostics.jl")
-include("checkpointing.jl")
+include("surface_layer_profiles.jl")
 
 end # module

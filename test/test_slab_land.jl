@@ -1,23 +1,20 @@
 include("runtests_setup.jl")
 
 using CUDA
-using Oceananigans.Fields: AbstractField
+using Oceananigans.Fields: AbstractField, ConstantField, ZeroField
 using Oceananigans
 using Oceananigans.Utils: launch!
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans: prognostic_fields, prognostic_state, restore_prognostic_state!
 using NumericalEarth.Lands: update_diagnostics!, ForceRestoreEnergy, DryLand
+using NumericalEarth.EarthSystemModels: surface_state, apply_boundaries!
 using NumericalEarth.EarthSystemModels.InterfaceComputations: default_atmosphere_land_fluxes,
                                                               atmosphere_land_stability_functions,
                                                               atmosphere_ocean_stability_functions,
                                                               EdsonMomentumStabilityFunction,
                                                               SimilarityScales,
                                                               iterate_interface_fluxes,
-                                                              land_surface_fluxes,
-                                                              RelativeVelocity,
-                                                              celsius_to_kelvin,
-                                                              land_temperature,
-                                                              land_saturation
+                                                              RelativeVelocity
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using Thermodynamics
 
@@ -82,10 +79,10 @@ using Thermodynamics
         NumericalEarth.Lands.time_step!(land.energy, land, 1)
         @test only(Array(interior(land.temperature))) > 10
 
-        # The land publishes the state the interface requests.
-        ex = NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land, land.grid; state_accessors = (T = land_temperature, 𝒮 = land_saturation))
-        @test keys(ex.state) == (:T, :𝒮)
-        @test ex.state.T === land.temperature
+        # The land presents its own temperature and saturation.
+        state = surface_state(land)
+        @test state.temperature === land.temperature
+        @test haskey(state, :saturation)
     end
 end
 
@@ -218,77 +215,36 @@ end
 
 @testset "SlabLand flux assembly sign conventions" begin
     for arch in test_architectures
-        grid = RectilinearGrid(arch;
-                               size = 1,
-                               x = (0, 1),
-                               y = (0, 1),
-                               z = (-1, 0),
-                               topology = (Flat, Flat, Bounded))
+        grid = RectilinearGrid(arch; size = 1, x = (0, 1), y = (0, 1), z = (-1, 0), topology = (Flat, Flat, Bounded))
+        land = SlabLand(grid; hydrology = BucketHydrology(Float64; maximum_water_storage = 150.0), energy = SlabEnergy(Float64))
+        fluxes = land.fluxes
 
-        Es = CenterField(grid)
-        P = CenterField(grid)
-        E = CenterField(grid)
-        Jʳⁿ = CenterField(grid)  # atmospheric rainfall flux on exchange grid
-        model = coupled_land_model(arch; grid)
-        interface = model.interfaces.atmosphere_land_interface
-        interface_fluxes = interface.fluxes
-        land_fluxes = land_surface_fluxes(interface, model.land.temperature)
+        # What the land receives, as constant boundaries.
+        apply(; surface_energy = 0, surface_vapor = 0, rainfall = 0) =
+            apply_boundaries!(land, (atmosphere_land = (surface_energy     = ConstantField(surface_energy),
+                                                        surface_vapor      = ConstantField(surface_vapor),
+                                                        canopy_evaporation = ZeroField()),
+                                     atmosphere      = (; rainfall = ConstantField(rainfall))))
+        value(field) = only(Array(interior(field)))
 
-        # Evaporation in model convention is positive upward => water-vapor flux > 0
-        fill!(parent(interface_fluxes.sensible_heat), 0)
-        fill!(parent(interface_fluxes.latent_heat),   0)
-        fill!(parent(interface_fluxes.water_vapor),   0.5)
-        fill!(parent(Jʳⁿ), 0)
-        fill!(parent(Es), 0)
-        fill!(parent(P), 0)
-        fill!(parent(E), 0)
+        # Evaporation in model convention is positive upward => vapor flux > 0
+        apply(surface_vapor = 0.5)
+        @test value(fluxes.precipitation) ≈ 0 atol = 1e-12
+        @test value(fluxes.evaporation)   ≈ 0.5 atol = 1e-12
 
-        launch!(arch, grid, :xy,
-                NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, nothing, land_fluxes, Jʳⁿ)
+        # Condensation (dew) is captured by a negative vapor flux.
+        apply(surface_vapor = -0.5)
+        @test value(fluxes.precipitation) ≈ 0.5 atol = 1e-12
+        @test value(fluxes.evaporation)   ≈ 0 atol = 1e-12
 
-        @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 0; atol=1e-12)
-        @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0.5; atol=1e-12)
+        # Rainfall is accumulated into precipitation alongside any condensation.
+        apply(surface_vapor = -0.2, rainfall = 1.5)
+        @test value(fluxes.precipitation) ≈ 1.7 atol = 1e-12
+        @test value(fluxes.evaporation)   ≈ 0 atol = 1e-12
 
-        # Condensation (dew) is captured by negative atmospheric mass flux.
-        fill!(parent(interface_fluxes.water_vapor), -0.5)
-        fill!(parent(P), 0)
-        fill!(parent(E), 0)
-
-        launch!(arch, grid, :xy,
-                NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, nothing, land_fluxes, Jʳⁿ)
-
-        @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 0.5; atol=1e-12)
-        @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0; atol=1e-12)
-
-        # Prescribed atmospheric rainfall is accumulated into precipitation
-        # alongside any condensation.
-        fill!(parent(interface_fluxes.water_vapor), -0.2)
-        fill!(parent(Jʳⁿ), 1.5)
-        fill!(parent(P), 0)
-        fill!(parent(E), 0)
-
-        launch!(arch, grid, :xy,
-                NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, nothing, land_fluxes, Jʳⁿ)
-
-        @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 1.7; atol=1e-12)
-        @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0; atol=1e-12)
-
-        # `surface_energy_flux` adds turbulent sensible + latent, positive upward
-        # (out of the slab): Es = 𝒬ᵀ + 𝒬ᵛ = 2 + (−5) = −3.
-        fill!(parent(interface_fluxes.sensible_heat),  2)
-        fill!(parent(interface_fluxes.latent_heat),   -5)
-        fill!(parent(interface_fluxes.water_vapor),    0)
-        fill!(parent(Jʳⁿ), 0)
-        fill!(parent(Es), 0)
-
-        launch!(arch, grid, :xy,
-                NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, nothing, land_fluxes, Jʳⁿ)
-
-        @test isapprox(only(Array(interior(Es))), -3; atol=1e-12)
+        # `surface_energy_flux` is the received surface energy, positive upward (out of the slab).
+        apply(surface_energy = -3)
+        @test value(fluxes.surface_energy_flux) ≈ -3 atol = 1e-12
     end
 end
 
@@ -310,38 +266,31 @@ end
                                hydrology = DryLand(),
                                energy = SlabEnergy(eltype(grid); dry_heat_capacity = 10_000))
 
-        radiation_none = PrescribedRadiation(grid; ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-        radiation_land = PrescribedRadiation(grid; land_surface = SurfaceRadiationProperties(0, 1),
-                                            ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-
-        model_no_land = AtmosphereLandModel(make_atmosphere(), make_land(); radiation = radiation_none)
-        model_with_land = AtmosphereLandModel(make_atmosphere(), make_land(); radiation = radiation_land)
-
-        for m in (model_no_land, model_with_land)
-            fill!(parent(m.atmosphere.velocities.u), 1)
-            fill!(parent(m.atmosphere.velocities.v), 0)
-            fill!(parent(m.atmosphere.temperature), 300)
-            fill!(parent(m.atmosphere.specific_humidity), 0.005)
-            fill!(parent(m.atmosphere.pressure), 101_325)
-            fill!(m.land.temperature, 300)
-            fill!(parent(m.land.fluxes.surface_energy_flux), 0)
-            fill!(m.land.water_storage, 0)
+        function make_model(radiative_properties)
+            atmosphere = make_atmosphere()
+            land       = make_land()
+            fill!(parent(atmosphere.velocities.u), 1)
+            fill!(parent(atmosphere.velocities.v), 0)
+            fill!(parent(atmosphere.temperature), 300)
+            fill!(parent(atmosphere.specific_humidity), 0.005)
+            fill!(parent(atmosphere.pressure), 101_325)
+            fill!(land.temperature, 300)
+            fill!(land.water_storage, 0)
+            return coupled_atmosphere_land(atmosphere, land; radiative_properties)
         end
 
-        update_state!(model_no_land)
-        update_state!(model_with_land)
+        model_no_land   = make_model(nothing)
+        model_with_land = make_model(SurfaceRadiationProperties(0, 1))
 
         # Land radiative fluxes are only populated when land surface properties are provided.
-        @test all(parent(model_no_land.radiation.interface_fluxes.land.upwelling_longwave) .== 0)
-        @test all(parent(model_with_land.radiation.interface_fluxes.land.upwelling_longwave) .> 0)
+        @test all(parent(land_outputs(model_no_land).upwelling_longwave) .== 0)
+        @test all(parent(land_outputs(model_with_land).upwelling_longwave) .> 0)
 
         # `surface_energy_flux` is positive upward, so the emitted longwave radiative
         # cooling term *raises* it (more energy leaving the slab) when land properties
         # are available.
-        surface_energy_without_properties = only(Array(interior(model_no_land.land.fluxes.surface_energy_flux)))
-        surface_energy_with_properties = only(Array(interior(model_with_land.land.fluxes.surface_energy_flux)))
+        surface_energy_without_properties = only(Array(interior(model_no_land.components.land.fluxes.surface_energy_flux)))
+        surface_energy_with_properties = only(Array(interior(model_with_land.components.land.fluxes.surface_energy_flux)))
         @test surface_energy_with_properties > surface_energy_without_properties
     end
 end
@@ -358,10 +307,7 @@ end
 
     # `default_atmosphere_land_fluxes` must wire the land functions explicitly
     # rather than silently inheriting the `SimilarityTheoryFluxes` ocean default.
-    grid = RectilinearGrid(size = 1, x = (0, 1), y = (0, 1), z = (-1, 0),
-                           topology = (Flat, Flat, Bounded))
-    land = SlabLand(grid)
-    fluxes = default_atmosphere_land_fluxes(land, FT)
+    fluxes = default_atmosphere_land_fluxes(FT)
     @test typeof(fluxes.stability_functions.momentum) == typeof(land_ψ.momentum)
     @test !(fluxes.stability_functions.momentum isa EdsonMomentumStabilityFunction)
 end
@@ -404,13 +350,18 @@ end
     # `time_step!(land, Δt)`, so a restored model must carry them to reproduce the uninterrupted run.
     using Oceananigans.TimeSteppers: time_step!
     using NumericalEarth.Atmospheres: PrescribedAtmosphere
-    using NumericalEarth.Radiations: PrescribedRadiation, SurfaceRadiationProperties
+    using NumericalEarth.Radiations: SurfaceRadiationProperties
     using NumericalEarth.Lands: BucketHydrology, SlabEnergy
 
     function coupled_slab_model(arch)
         grid = LatitudeLongitudeGrid(arch, Float64; size = 1, latitude = 10, longitude = 10,
                                      z = (-1, 0), topology = (Flat, Flat, Bounded))
-        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+        downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
+        downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
+        fill!(parent(downwelling_shortwave), 600.0)
+        fill!(parent(downwelling_longwave), 350.0)
+        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512,
+                                          downwelling_shortwave, downwelling_longwave)
         fill!(parent(atmosphere.temperature), 300.0)
         fill!(parent(atmosphere.specific_humidity), 0.008)
         fill!(parent(atmosphere.velocities.u), 3.0)
@@ -419,23 +370,16 @@ end
                         energy = SlabEnergy(Float64))
         set!(land; T = 298.0)
         fill!(parent(land.water_storage), 90.0)
-        radiation = PrescribedRadiation(grid; ocean_surface = nothing, sea_ice_surface = nothing,
-                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
-        fill!(parent(radiation.downwelling_shortwave), 600.0)
-        fill!(parent(radiation.downwelling_longwave), 350.0)
-        update_state!(radiation)
-        model = AtmosphereLandModel(atmosphere, land; radiation)
-        update_state!(model.land)
-        update_state!(model)
-        return model
+        update_state!(land)
+        return coupled_atmosphere_land(atmosphere, land; radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
     end
 
     for arch in test_architectures
         m1 = coupled_slab_model(arch)
         m2 = coupled_slab_model(arch)
-        radiation_fluxes = m1.radiation.interface_fluxes.land
-        @test only(Array(interior(radiation_fluxes.downwelling_shortwave))) ≈ -0.8 * 600
-        @test only(Array(interior(radiation_fluxes.downwelling_longwave))) ≈ -0.95 * 350
+        radiation_fluxes = land_outputs(m1)
+        @test only(Array(interior(radiation_fluxes.transmitted_shortwave))) ≈ -0.8 * 600
+        @test only(Array(interior(radiation_fluxes.absorbed_longwave))) ≈ -0.95 * 350
         for _ in 1:6
             time_step!(m1, 300.0)
         end
@@ -445,12 +389,10 @@ end
             time_step!(m2, 300.0)
         end
         v(f) = Array(interior(f))[1, 1, 1]
-        @test v(m2.land.temperature) ≈ v(m1.land.temperature)
-        @test v(m2.land.water_storage) ≈ v(m1.land.water_storage)
-        @test v(m2.interfaces.atmosphere_land_interface.fluxes.latent_heat) ≈
-              v(m1.interfaces.atmosphere_land_interface.fluxes.latent_heat)
-        @test v(m2.interfaces.atmosphere_land_interface.fluxes.sensible_heat) ≈
-              v(m1.interfaces.atmosphere_land_interface.fluxes.sensible_heat)
+        @test v(m2.components.land.temperature) ≈ v(m1.components.land.temperature)
+        @test v(m2.components.land.water_storage) ≈ v(m1.components.land.water_storage)
+        @test v(land_outputs(m2).latent_heat) ≈ v(land_outputs(m1).latent_heat)
+        @test v(land_outputs(m2).sensible_heat) ≈ v(land_outputs(m1).sensible_heat)
     end
 end
 
@@ -495,11 +437,10 @@ end
         T_skin = Tᵃᵗ + 2
         set!(land; T = T_skin)
 
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
-        update_state!(model)
+        model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
 
-        g = model.interfaces.properties.gravitational_acceleration
-        interface_fluxes = model.interfaces.atmosphere_land_interface.fluxes
+        g = model.exchange.values.atmosphere.gravitational_acceleration
+        interface_fluxes = land_outputs(model)
 
         # Surface velocities are zero for land, so ΔU is the full near-surface wind.
         ϰ  = fluxes.von_karman_constant
@@ -510,10 +451,10 @@ end
         τˣ = - ρᵃᵗ * u★^2 * uᵃᵗ / ΔU
         𝒬ᵀ = - ρᵃᵗ * cᵖᵐ * u★ * θ★
 
-        @test @allowscalar(interface_fluxes.x_momentum[1, 1, 1])        ≈ τˣ
+        @test @allowscalar(interface_fluxes.x_wind_stress[1, 1, 1])        ≈ τˣ
         @test @allowscalar(interface_fluxes.friction_velocity[1, 1, 1]) ≈ u★
         @test @allowscalar(interface_fluxes.sensible_heat[1, 1, 1])     ≈ 𝒬ᵀ
-        @test @allowscalar(abs(interface_fluxes.y_momentum[1, 1, 1]))   < eps(Float64)
+        @test @allowscalar(abs(interface_fluxes.y_wind_stress[1, 1, 1]))   < eps(Float64)
     end
 end
 
@@ -545,9 +486,8 @@ end
                                               stability_functions = SimilarityScales(zero_ψ, zero_ψ, zero_ψ))
             land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
             set!(land; T = 288.0)
-            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
-            update_state!(model)
-            return first(Array(interior(model.interfaces.atmosphere_land_interface.fluxes.friction_velocity)))
+            model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
+            return first(Array(interior(land_outputs(model).friction_velocity)))
         end
 
         # The similarity profile is evaluated at the displaced height h - d.
@@ -627,10 +567,9 @@ end
         land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
         set!(land; T = 288.0)
 
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
-        update_state!(model)
+        model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
 
-        u★ = Array(interior(model.interfaces.atmosphere_land_interface.fluxes.friction_velocity))
+        u★ = Array(interior(land_outputs(model).friction_velocity))
         @test u★[1, 1, 1] ≈ ϰ / log(h / grassland_roughness) * uᵃᵗ
         @test u★[2, 1, 1] ≈ ϰ / log((h - forest_displacement) / forest_roughness) * uᵃᵗ
 
@@ -644,7 +583,7 @@ end
                                                zero_plane_displacement = tall_displacement,
                                                subgrid_velocities = nothing,
                                                stability_functions = SimilarityScales(zero_ψ, zero_ψ, zero_ψ))
-        @test_throws ArgumentError AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = tall_fluxes, radiation = nothing)
+        @test_throws ArgumentError coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = tall_fluxes)
     end
 end
 
@@ -676,9 +615,8 @@ end
                                               stability_functions = atmosphere_land_stability_functions(Float64))
             land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
             set!(land; T = T_skin)
-            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
-            update_state!(model)
-            f = model.interfaces.atmosphere_land_interface.fluxes
+            model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
+            f = land_outputs(model)
             return (u★ = @allowscalar(f.friction_velocity[1, 1, 1]),
                     Q  = @allowscalar(f.sensible_heat[1, 1, 1]))
         end
@@ -701,71 +639,58 @@ end
 end
 
 @testset "Atmosphere-Land altitude correction" begin
+    # A surface 50 m above the elevation the atmosphere data assumes sees the atmosphere lifted by the lapse rate:
+    # the corrected model is the uncorrected one under the lifted temperature and pressure.
     for arch in test_architectures, FT in (Float32, Float64)
-        grid = LatitudeLongitudeGrid(arch, FT;
-                                    size = 1,
-                                    latitude = 10,
-                                    longitude = 10,
-                                    z = (-1, 0),
-                                    topology = (Flat, Flat, Bounded))
-
-        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10,
-                                              boundary_layer_height = 512)
-        land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
+        grid = LatitudeLongitudeGrid(arch, FT; size = 1, latitude = 10, longitude = 10, z = (-1, 0),
+                                     topology = (Flat, Flat, Bounded))
 
         Γ  = 6.5e-3 # K m⁻¹
-        Δz = 50     # the surface sits above the elevation the atmosphere data assumes
-        correction = AltitudeCorrection(300, 250; lapse_rate = Γ)
-        model = AtmosphereLandModel(atmosphere, land; radiation = nothing,
-                                    exchanger_correction = correction)
-
-        # The correction shares a single float type with the exchange grid, so it
-        # materializes on a `Float32` grid too.
-        materialized = model.interfaces.exchanger.atmosphere.correction
-        @test materialized.lapse_rate isa FT
-        @test materialized.gravitational_acceleration isa FT
-        @test materialized.dry_air_gas_constant isa FT
-        @test eltype(materialized.elevation_difference) == FT
-
+        Δz = 50
         Tᵃ = 300
         pᵃ = 101_325
-        qᵃ = 0.005
-        fill!(parent(model.atmosphere.velocities.u), 1)
-        fill!(parent(model.atmosphere.velocities.v), 0)
-        fill!(parent(model.atmosphere.temperature), Tᵃ)
-        fill!(parent(model.atmosphere.pressure), pᵃ)
-        fill!(parent(model.atmosphere.specific_humidity), qᵃ)
-        fill!(model.land.temperature, Tᵃ)
-
-        update_state!(model)
-
-        g  = materialized.gravitational_acceleration
-        Rᵈ = materialized.dry_air_gas_constant
+        Rᵈ = Thermodynamics.Parameters.R_d(AtmosphereThermodynamicsParameters(FT))
+        g  = NumericalEarth.Atmospheres.default_gravitational_acceleration
         T̄  = Tᵃ - Γ * Δz / 2
 
-        state = model.interfaces.exchanger.atmosphere.state
-        @test only(Array(interior(state.T))) ≈ Tᵃ - Γ * Δz
-        @test only(Array(interior(state.p))) ≈ pᵃ * exp(-g * Δz / (Rᵈ * T̄))
-        @test only(Array(interior(state.q))) ≈ qᵃ # adiabatic lifting conserves q
+        function lifted_model(T, p; altitude_correction = nothing)
+            atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+            fill!(parent(atmosphere.velocities.u), 1)
+            fill!(parent(atmosphere.temperature), T)
+            fill!(parent(atmosphere.pressure), p)
+            fill!(parent(atmosphere.specific_humidity), 0.005)
+            land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(FT))
+            fill!(land.temperature, Tᵃ)
+            return coupled_atmosphere_land(atmosphere, land; altitude_correction)
+        end
+
+        corrected = lifted_model(Tᵃ, pᵃ; altitude_correction = AltitudeCorrection(300, 250; lapse_rate = Γ))
+        lifted    = lifted_model(Tᵃ - Γ * Δz, pᵃ * exp(-g * Δz / (Rᵈ * T̄)))
+
+        for name in (:sensible_heat, :latent_heat, :friction_velocity, :interface_temperature)
+            @test only(Array(interior(land_outputs(corrected)[name]))) ≈ only(Array(interior(land_outputs(lifted)[name]))) rtol = sqrt(eps(FT))
+        end
     end
 end
 
 @testset "Prognostic ocean beside a runoff-free SlabLand" begin
-    # SlabLand's exchanger carries (; T, saturation) and no runoff, so the ocean flux assembly
-    # must treat its freshwater contribution as zero rather than look up `runoff_freshwater_flux`.
+    # The land delivers no runoff, so the ocean receives a zero discharge.
     using Oceananigans.TimeSteppers: time_step!
     using NumericalEarth.Atmospheres: PrescribedAtmosphere
 
     for arch in test_architectures
         kw = (longitude = (0, 4), latitude = (0, 4))
         ocean_grid = LatitudeLongitudeGrid(arch; size = (4, 4, 4), kw..., z = (-100, 0))
+        ocean_grid = ImmersedBoundaryGrid(ocean_grid, GridFittedBottom((λ, φ) -> λ < 2 ? -100 : 1))
         surface_grid = LatitudeLongitudeGrid(arch; size = (4, 4, 1), kw..., z = (-1, 0))
 
         ocean = ocean_simulation(ocean_grid; momentum_advection = nothing, tracer_advection = nothing,
                                  closure = nothing, coriolis = nothing, warn = false)
         set!(ocean.model; T = 15, S = 35)
 
-        land = SlabLand(surface_grid)
+        land_fraction = Field{Center, Center, Nothing}(surface_grid)
+        set!(land_fraction, (λ, φ) -> λ < 2 ? 0 : 1)
+        land = SlabLand(surface_grid; area_fraction = land_fraction)
         set!(land; T = 290)
 
         atmosphere = PrescribedAtmosphere(surface_grid; surface_layer_height = 10, boundary_layer_height = 512)
@@ -774,12 +699,12 @@ end
         fill!(parent(atmosphere.velocities.u), 8.0)
         fill!(parent(atmosphere.pressure), 101325.0)
 
-        model = EarthSystemModel(; atmosphere, land, ocean, ocean_fraction = 0.5)
+        model = EarthSystemModel((; atmosphere, land, ocean))
         time_step!(model, 60)
 
-        Jᵀ = Array(interior(model.interfaces.net_fluxes.ocean.T))
-        @test all(isfinite, Jᵀ)
-        @test all(Jᵀ .> 0)   # 15 °C water under 285 K, 8 m/s air loses heat (positive = upward)
-        @test all(isfinite, Array(interior(model.ocean.model.tracers.T)))
+        Q = Array(interior(net_ocean_heat_flux(model)))[1:2, :, 1]
+        @test all(isfinite, Q)
+        @test all(Q .> 0)   # 15 °C water under 285 K, 8 m/s air loses heat (positive = upward)
+        @test all(isfinite, Array(interior(ocean.model.tracers.T)))
     end
 end

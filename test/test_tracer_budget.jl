@@ -6,14 +6,14 @@ using Oceananigans.Diagnostics: NaNChecker, nan_detected
 using Oceananigans.Grids: MutableVerticalDiscretization, CenterFolded, FaceFolded
 using Oceananigans.Operators: volume
 using Oceananigans.Units
-using NumericalEarth.Oceans: get_radiative_forcing
+using NumericalEarth.Oceans: get_radiative_forcing, net_flux, extract_freshwater_flux, freshwater_exchange
 
 # Heat and freshwater have different noise floors, so they get separate tolerances.
 function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, freshwater_rtol)
-    ocean = coupled_model.ocean
+    ocean = coupled_model.components.ocean
     grid  = ocean.model.grid
 
-    ocean_properties = coupled_model.interfaces.ocean_properties
+    ocean_properties = coupled_model.exchange.values.ocean
     ρᵒᶜ = ocean_properties.reference_density
     cᵒᶜ = ocean_properties.heat_capacity
 
@@ -21,11 +21,11 @@ function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, fres
     S = ocean.model.tracers.S
 
     # The surface tracer fluxes are discrete boundary conditions (the virtual salt flux and heat
-    # exchange are evaluated live), so the applied fluxes are read from the assembled net-flux
-    # fields rather than integrated from the boundary condition.
-    Jᵀ  = coupled_model.interfaces.net_fluxes.ocean.T   # surface heat flux (turbulent + radiative)
-    Jʷ  = coupled_model.interfaces.net_fluxes.ocean.η   # freshwater volume flux
-    Jᴴ = coupled_model.interfaces.net_fluxes.ocean.freshwater_heat_content # Σᵢ Tᵢ Jʷᵢ (rain − evap at SST)
+    # exchange are evaluated live), so the applied fluxes are read from the ocean's flux storage
+    # rather than integrated from the boundary condition.
+    Jᵀ = net_flux(T.boundary_conditions.top.condition)                             # surface heat flux (turbulent + radiative)
+    Jʷ = extract_freshwater_flux(S.boundary_conditions.top.condition)              # freshwater volume flux
+    Jᴴ = freshwater_exchange(T.boundary_conditions.top.condition).content_flux     # Σᵢ Tᵢ Jʷᵢ (rain − evap at SST)
     heat_rate     = Integral(ρᵒᶜ * cᵒᶜ * Jᵀ,  dims=(1, 2))
     enthalpy_rate = Integral(ρᵒᶜ * cᵒᶜ * Jᴴ, dims=(1, 2))
     volume_rate   = Integral(Jʷ, dims=(1, 2))
@@ -49,7 +49,7 @@ function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, fres
     set!(VS⁻, S * volume)
     ∫S⁻ = sum(VS⁻)
 
-    sea_ice = coupled_model.sea_ice
+    sea_ice = get(coupled_model.components, :sea_ice, nothing)
     sea_ice_fields = isnothing(sea_ice) ? NamedTuple() : Oceananigans.prognostic_fields(sea_ice.model)
     nan_checker = NaNChecker(fields = merge(Oceananigans.prognostic_fields(ocean.model), sea_ice_fields))
 
@@ -111,8 +111,7 @@ end
             grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height); active_cells_map = true)
 
             time_indices_in_memory = 4
-            radiation  = synthetic_prescribed_radiation(arch; time_indices_in_memory)
-            atmosphere = synthetic_prescribed_atmosphere(arch; time_indices_in_memory)
+            atmosphere = synthetic_prescribed_atmosphere(arch; time_indices_in_memory, radiation = true)
 
             # An idealized, stably stratified initial state
             Tᵢ(λ, φ, z) = 2 + 26 * cosd(φ)^2 * exp(z / 30)
@@ -132,7 +131,7 @@ end
                 @testset "Surface-only fluxes" begin
                     ocean = ocean_simulation(deepcopy(grid); free_surface, radiative_forcing=nothing)
                     set!(ocean.model, T=Tᵢ, S=Sᵢ)
-                    coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere, radiation)
+                    coupled_model = EarthSystemModel((; atmosphere, ocean))
                     test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4; heat_rtol=1e-11, freshwater_rtol=√eps(eltype(grid)))
                 end
 
@@ -140,7 +139,7 @@ end
                 @testset "Surface fluxes + Penetrating shortwave radiation" begin
                     ocean = ocean_simulation(deepcopy(grid); free_surface)
                     set!(ocean.model, T=Tᵢ, S=Sᵢ)
-                    coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere, radiation)
+                    coupled_model = EarthSystemModel((; atmosphere, ocean))
                     test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4; heat_rtol=1e-11, freshwater_rtol=√eps(eltype(grid)))
                 end
             end
@@ -152,7 +151,7 @@ end
                 sea_ice = sea_ice_simulation(new_grid, ocean; dynamics=nothing)
                 set!(ocean.model, T=Tᵢ, S=Sᵢ)
                 set!(sea_ice.model, h=hᵢ, ℵ=ℵᵢ)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
                 tolerance = 2√eps(eltype(new_grid))
                 test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4;
                                    heat_rtol=tolerance,

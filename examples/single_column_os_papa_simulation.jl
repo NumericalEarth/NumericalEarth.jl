@@ -16,6 +16,7 @@
 
 using CopernicusMarine
 using NumericalEarth
+using NumericalEarth.Oceans: net_flux
 using Oceananigans
 using Oceananigans: prognostic_fields
 using Oceananigans.Units
@@ -67,10 +68,6 @@ atmosphere = JRA55PrescribedAtmosphere(region   = Column(λ★, φ★),
                                        end_date = DateTime(1990, 1, 31), # Last day of the simulation
                                        time_indices_in_memory = 1000)
 
-radiation = JRA55PrescribedRadiation(region   = Column(λ★, φ★),
-                                     end_date = DateTime(1990, 1, 31),
-                                     time_indices_in_memory = 1000)
-
 # This builds a representation of the atmosphere on the small grid
 
 atmosphere.grid
@@ -104,7 +101,7 @@ lines!(axq, t_days, qa)
 current_figure()
 
 # We continue constructing a simulation.
-coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+coupled_model = EarthSystemModel((; atmosphere, ocean))
 simulation = Simulation(coupled_model, Δt=ocean.Δt, stop_time=30days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 
@@ -118,18 +115,18 @@ function progress(sim)
     msg *= string(", wall time: ", prettytime(elapsed))
     wall_clock[] = time_ns()
 
-    u, v, w = sim.model.ocean.model.velocities
+    u, v, w = sim.model.components.ocean.model.velocities
     msg *= @sprintf(", max|u|: (%.2e, %.2e)", maximum(abs, u), maximum(abs, v))
 
-    T = sim.model.ocean.model.tracers.T
-    S = sim.model.ocean.model.tracers.S
-    e = sim.model.ocean.model.tracers.e
-    ρ = sim.model.interfaces.ocean_properties.reference_density
-    c = sim.model.interfaces.ocean_properties.heat_capacity
+    T = sim.model.components.ocean.model.tracers.T
+    S = sim.model.components.ocean.model.tracers.S
+    e = sim.model.components.ocean.model.tracers.e
+    ρ = sim.model.exchange.values.ocean.reference_density
+    c = sim.model.exchange.values.ocean.heat_capacity
 
-    τˣ = first(sim.model.interfaces.net_fluxes.ocean.u)
-    τʸ = first(sim.model.interfaces.net_fluxes.ocean.v)
-    Q  = first(sim.model.interfaces.net_fluxes.ocean.T) * ρ * c
+    τˣ = first(net_flux(u.boundary_conditions.top.condition))
+    τʸ = first(net_flux(v.boundary_conditions.top.condition))
+    Q  = first(net_flux(T.boundary_conditions.top.condition)) * ρ * c
 
     u★ = sqrt(sqrt(τˣ^2 + τʸ^2))
 
@@ -149,15 +146,15 @@ end
 simulation.callbacks[:progress] = Callback(progress, IterationInterval(100))
 
 # Build flux outputs
-τˣ = simulation.model.interfaces.net_fluxes.ocean.u
-τʸ = simulation.model.interfaces.net_fluxes.ocean.v
-JT = simulation.model.interfaces.net_fluxes.ocean.T
-Jˢ = simulation.model.interfaces.net_fluxes.ocean.S
-Jᵛ = simulation.model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor
-𝒬ᵀ = simulation.model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat
-𝒬ᵛ = simulation.model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
-ρᵒᶜ = simulation.model.interfaces.ocean_properties.reference_density
-cᵒᶜ = simulation.model.interfaces.ocean_properties.heat_capacity
+τˣ = net_flux(ocean.model.velocities.u.boundary_conditions.top.condition)
+τʸ = net_flux(ocean.model.velocities.v.boundary_conditions.top.condition)
+JT = net_flux(ocean.model.tracers.T.boundary_conditions.top.condition)
+Jˢ = net_flux(ocean.model.tracers.S.boundary_conditions.top.condition)
+Jᵛ = simulation.model.exchange.fluxes.atmosphere_ocean.water_vapor
+𝒬ᵀ = simulation.model.exchange.fluxes.atmosphere_ocean.sensible_heat
+𝒬ᵛ = simulation.model.exchange.fluxes.atmosphere_ocean.latent_heat
+ρᵒᶜ = simulation.model.exchange.values.ocean.reference_density
+cᵒᶜ = simulation.model.exchange.values.ocean.heat_capacity
 
 Q = ρᵒᶜ * cᵒᶜ * JT
 ρτˣ = ρᵒᶜ * τˣ
@@ -208,8 +205,8 @@ ua  = atmosphere.velocities.u
 va  = atmosphere.velocities.v
 Ta  = atmosphere.temperature
 qa  = atmosphere.specific_humidity
-ℐꜜˡʷ = radiation.downwelling_longwave
-ℐꜜˢʷ = radiation.downwelling_shortwave
+ℐꜜˡʷ = atmosphere.downwelling_longwave
+ℐꜜˢʷ = atmosphere.downwelling_shortwave
 Pr  = atmosphere.precipitation_flux.rain
 Ps  = atmosphere.precipitation_flux.snow
 
@@ -260,7 +257,7 @@ tn = @lift times[$n]
 
 colors = Makie.wong_colors()
 
-ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
+ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
 τˣ = interior(ρτˣ, 1, 1, 1, :) ./ ρᵒᶜ
 τʸ = interior(ρτʸ, 1, 1, 1, :) ./ ρᵒᶜ
 u★ = @. (τˣ^2 + τʸ^2)^(1/4)

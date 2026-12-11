@@ -5,6 +5,8 @@ using Breeze.Microphysics: DCMIP2016KesslerMicrophysics
 using Breeze.Thermodynamics: TetensFormula
 using Breeze.TerrainFollowingDiscretization: TerrainFollowingVerticalDiscretization, LinearDecay, materialize_terrain!
 using NumericalEarth
+using NumericalEarth.EarthSystemModels: surface_state
+using NumericalEarth.NestedModels: NestedModel
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.TimeSteppers: time_step!, update_state!
@@ -13,108 +15,78 @@ using Test
 NumericalEarthBreezeExt = Base.get_extension(NumericalEarth, :NumericalEarthBreezeExt)
 @test !isnothing(NumericalEarthBreezeExt)
 
-# Helper to build a fresh atmosphere + slab ocean model
-function build_test_model(arch; closure = nothing)
-    grid = RectilinearGrid(arch,
+# The surfaces lie on the atmosphere's grid, so the exchange grid is the atmosphere's and every field compares cell by
+# cell at the surface level.
+surface_level(field) = Array(interior(field))[:, :, 1]
+
+function breeze_grid(arch; topology = (Periodic, Flat, Bounded))
+    return RectilinearGrid(arch; topology,
                            size = (16, 16), halo = (5, 5),
                            x = (-10kilometers, 10kilometers),
-                           z = (0, 10kilometers),
-                           topology = (Periodic, Flat, Bounded))
+                           z = (0, 10kilometers))
+end
 
+# Breeze over a slab ocean
+function build_test_model(arch; closure = nothing)
+    grid = breeze_grid(arch)
     θ₀ = 285
 
     atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀, closure)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=1)
 
-    sst_grid = RectilinearGrid(arch,
-                               size = grid.Nx,
-                               halo = grid.Hx,
-                               x = (-10kilometers, 10kilometers),
-                               topology = (Periodic, Flat, Flat))
-
-    ocean = SlabOcean(sst_grid, depth=50, density=1025, heat_capacity=4000)
+    ocean = SlabOcean(grid, depth=50, density=1025, heat_capacity=4000)
     set!(ocean, T=θ₀)
 
-    model = AtmosphereOceanModel(atmosphere, ocean)
-
-    return model
+    return EarthSystemModel((; atmosphere, ocean))
 end
 
-# Helper to build a fresh atmosphere + slab land model with a warm surface and a
-# nonzero near-surface wind, so the MOST coupling produces a nonzero surface stress.
-function build_land_test_model(arch)
-    grid = RectilinearGrid(arch,
-                           size = (16, 16), halo = (5, 5),
-                           x = (-10kilometers, 10kilometers),
-                           z = (0, 10kilometers),
-                           topology = (Periodic, Flat, Bounded))
-
+# Breeze over a slab land with a warm surface and a nonzero near-surface wind, so the similarity theory produces a
+# nonzero surface stress.
+function build_land_test_model(arch; land_grid = breeze_grid(arch))
+    grid = breeze_grid(arch)
     θ₀ = 285
 
     atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=5)
-
-    land_grid = RectilinearGrid(arch,
-                                size = grid.Nx,
-                                halo = grid.Hx,
-                                x = (-10kilometers, 10kilometers),
-                                topology = (Periodic, Flat, Flat))
 
     land = SlabLand(land_grid)
     set!(land; T=θ₀ + 5)
 
-    model = AtmosphereLandModel(atmosphere, land)
-
-    return model
+    return EarthSystemModel((; atmosphere, land))
 end
 
-# Helper to build a fresh atmosphere over a mixed land-ocean surface: a SlabLand and a
-# PrescribedOcean share the surface grid, partitioned by `ocean_fraction`.
+# Breeze over a SlabLand and a PrescribedOcean on its grid; the land covers what the ocean leaves.
 function build_partition_test_model(arch; ocean_fraction, ocean_times=nothing, sea_surface_temperatures=nothing)
-    grid = RectilinearGrid(arch,
-                           size = (16, 16), halo = (5, 5),
-                           x = (-10kilometers, 10kilometers),
-                           z = (0, 10kilometers),
-                           topology = (Periodic, Flat, Bounded))
-
+    grid = breeze_grid(arch)
     θ₀ = 285
 
     atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=5)
 
-    surface_grid = RectilinearGrid(arch,
-                                   size = grid.Nx,
-                                   halo = grid.Hx,
-                                   x = (-10kilometers, 10kilometers),
-                                   topology = (Periodic, Flat, Flat))
-
-    land = SlabLand(surface_grid)
+    land = SlabLand(grid)
     set!(land; T=θ₀ + 5)
 
+    area_fraction = Field{Center, Center, Nothing}(grid)
+    set!(area_fraction, ocean_fraction)
+
     if isnothing(ocean_times)
-        ocean = PrescribedOcean(surface_grid)
+        ocean = PrescribedOcean(grid; area_fraction)
         set!(ocean, T=θ₀ - 5)
     else
-        ocean = PrescribedOcean(surface_grid, ocean_times)
+        ocean = PrescribedOcean(grid, ocean_times; area_fraction)
         for (n, T) in enumerate(sea_surface_temperatures)
             interior(ocean.sea_surface_temperature[n]) .= T
         end
     end
 
-    return EarthSystemModel(; atmosphere, land, ocean, ocean_fraction)
+    return EarthSystemModel((; atmosphere, land, ocean))
 end
 
-# The land setup with the child wrapped in a NestedModel (inert prescribed parent) inside
-# a Simulation — the shape a parent-driven LAM presents to AtmosphereLandModel.
+# A nested Breeze child (inert prescribed parent) inside a Simulation over a SlabLand.
 function build_nested_land_test_model(arch;
                                       microphysics = SaturationAdjustment(equilibrium = WarmPhaseEquilibrium()),
                                       thermodynamic_constants = ThermodynamicConstants())
-    grid = RectilinearGrid(arch,
-                           size = (16, 16), halo = (5, 5),
-                           x = (-10kilometers, 10kilometers),
-                           z = (0, 10kilometers),
-                           topology = (Periodic, Flat, Bounded))
-
+    grid = breeze_grid(arch)
     θ₀ = 285
 
     child = atmosphere_model(grid; potential_temperature=θ₀, microphysics, thermodynamic_constants)
@@ -129,30 +101,18 @@ function build_nested_land_test_model(arch;
     parent = PrescribedAtmosphere(parent_grid, [0.0, 1days])
     atmosphere = Simulation(NestedModel(parent, child); Δt=10)
 
-    land_grid = RectilinearGrid(arch,
-                                size = grid.Nx,
-                                halo = grid.Hx,
-                                x = (-10kilometers, 10kilometers),
-                                topology = (Periodic, Flat, Flat))
-
-    land = SlabLand(land_grid)
+    land = SlabLand(grid)
     set!(land; T=θ₀ + 5)
 
-    return AtmosphereLandModel(atmosphere, land)
+    return EarthSystemModel((; atmosphere, land))
 end
 
-@testset "AtmosphereOceanModel with Breeze" begin
+@testset "Breeze over an ocean" begin
     for arch in test_architectures
         A = typeof(arch)
 
         @testset "atmosphere_simulation on $A" begin
-            grid = RectilinearGrid(arch,
-                                   size = (16, 16), halo = (5, 5),
-                                   x = (-10kilometers, 10kilometers),
-                                   z = (0, 10kilometers),
-                                   topology = (Periodic, Flat, Bounded))
-
-            atmos = atmosphere_simulation(grid)
+            atmos = atmosphere_simulation(breeze_grid(arch))
             @test atmos isa Simulation
             @test atmos.model isa Breeze.AtmosphereModel
         end
@@ -174,15 +134,15 @@ end
         @testset "Construction on $A" begin
             model = build_test_model(arch)
 
-            @test model.ocean isa SlabOcean
-            @test model.atmosphere isa Simulation
-            @test model.atmosphere.model isa Breeze.AtmosphereModel
+            @test model.components.ocean isa SlabOcean
+            @test model.components.atmosphere isa Simulation
+            @test model.components.atmosphere.model isa Breeze.AtmosphereModel
             @test model.architecture isa typeof(arch)
         end
 
         @testset "Diffusion time scale forwards to the atmosphere on $A" begin
             model = build_test_model(arch; closure = SmagorinskyLilly())
-            atmosphere = model.atmosphere.model
+            atmosphere = model.components.atmosphere.model
             @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) ==
                   Oceananigans.Diagnostics.cell_diffusion_timescale(atmosphere)
 
@@ -194,119 +154,96 @@ end
         end
 
         @testset "Time stepping on $A" begin
-            @test begin
-                model = build_test_model(arch)
-                SST_before = Array(interior(model.ocean.temperature))
-                run!(Simulation(model, Δt=1, stop_iteration=10))
-                SST_after = Array(interior(model.ocean.temperature))
-                model.clock.iteration == 10 && !any(isnan, SST_after) && SST_after != SST_before
-            end
+            model = build_test_model(arch)
+            SST_before = Array(interior(model.components.ocean.temperature))
+            run!(Simulation(model, Δt=1, stop_iteration=10))
+            SST_after = Array(interior(model.components.ocean.temperature))
+            @test model.clock.iteration == 10
+            @test !any(isnan, SST_after)
+            @test SST_after != SST_before
         end
 
         @testset "SST responds to fluxes on $A" begin
-            @test begin
-                model = build_test_model(arch)
-                run!(Simulation(model, Δt=1, stop_iteration=50))
-                fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
-                !any(isnan, fluxes.sensible_heat) && maximum(abs, fluxes.sensible_heat) > 0
-            end
+            model = build_test_model(arch)
+            run!(Simulation(model, Δt=1, stop_iteration=50))
+            sensible_heat = Array(interior(model.exchange.fluxes.atmosphere_ocean.sensible_heat))
+            @test !any(isnan, sensible_heat)
+            @test maximum(abs, sensible_heat) > 0
         end
-    end
-end
 
-@testset "AtmosphereOceanModel with Breeze and a PrescribedOcean" begin
-    for arch in test_architectures
-        A = typeof(arch)
-
-        @testset "Exchanger halos hold the prescribed state on $A" begin
-            # Bounded in x, so nothing but the exchanger's own halo fill can put the SST in the
-            # halo columns the interface flux kernels visit (#754).
-            grid = RectilinearGrid(arch,
-                                   size = (16, 16), halo = (5, 5),
-                                   x = (-10kilometers, 10kilometers),
-                                   z = (0, 10kilometers),
-                                   topology = (Bounded, Flat, Bounded))
-
+        @testset "Bottom stress stays finite on a bounded grid on $A" begin
+            # The face-centered bottom stress averages the halo column into the first interior face, so a halo NaN
+            # would surface here at i = 1 (#754).
+            grid = breeze_grid(arch; topology = (Bounded, Flat, Bounded))
             θ₀ = 285
             atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
             set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=1)
 
-            sst_grid = RectilinearGrid(arch,
-                                       size = grid.Nx,
-                                       halo = grid.Hx,
-                                       x = (-10kilometers, 10kilometers),
-                                       topology = (Bounded, Flat, Flat))
-
-            ocean = PrescribedOcean(sst_grid)
+            ocean = PrescribedOcean(grid)
             set!(ocean, T=θ₀ + 1)
-
-            # Construction needs `biogeochemical_interface(exchanger, ::PrescribedOcean)`:
-            # PrescribedOcean has no `model` to read biogeochemistry from.
-            model = AtmosphereOceanModel(atmosphere, ocean)
-            @test model.ocean isa PrescribedOcean
-
-            T = model.interfaces.exchanger.ocean.state.T
-            Hx = sst_grid.Hx
-            @test all(Array(parent(T))[Hx:Hx+grid.Nx+1, :, :] .≈ θ₀ + 1)
+            model = EarthSystemModel((; atmosphere, ocean))
 
             for _ in 1:3
                 time_step!(model, 1)
             end
 
-            T = model.interfaces.exchanger.ocean.state.T
-            @test all(Array(parent(T))[Hx:Hx+grid.Nx+1, :, :] .≈ θ₀ + 1)
-
-            # The face-centered bottom stress averages the halo column into the first interior
-            # face, so a halo NaN would surface here at i = 1.
-            ρu_bottom = model.atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition
+            ρu_bottom = model.components.atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition
             @test all(isfinite, Array(interior(ρu_bottom)))
         end
     end
 end
 
-@testset "AtmosphereLandModel with Breeze: surface stress feedback" begin
+@testset "Breeze over a land: surface stress feedback" begin
     for arch in test_architectures
         A = typeof(arch)
 
-        @testset "MOST stress reaches the atmosphere bottom BC on $A" begin
+        @testset "Similarity-theory stress reaches the atmosphere bottom BC on $A" begin
             model = build_land_test_model(arch)
             update_state!(model)
 
-            atmos = model.atmosphere.model
-            al = model.interfaces.atmosphere_land_interface
+            atmos = model.components.atmosphere.model
+            fluxes = model.exchange.fluxes.atmosphere_land
 
             ρu_bc = atmos.momentum.ρu.boundary_conditions.bottom.condition
-            ρv_bc = atmos.momentum.ρv.boundary_conditions.bottom.condition
 
-            # The atmosphere's stored net momentum-flux fields ARE the bottom-flux BC fields.
-            @test model.interfaces.net_fluxes.atmosphere.ρu === ρu_bc
-            @test model.interfaces.net_fluxes.atmosphere.ρv === ρv_bc
-
-            # After update_state!, those BC fields receive the computed MOST land surface
-            # stress (the atmosphere-feels-drag link), interpolated onto the face-located
-            # ρu/ρv, so each interior face equals the mean of its two adjacent centers.
-            τx = Array(interior(al.fluxes.x_momentum))
-            τy = Array(interior(al.fluxes.y_momentum))
-            @test Array(interior(ρu_bc))[2:end, :, :] ≈ (τx[1:end-1, :, :] .+ τx[2:end, :, :]) ./ 2
-            @test Array(interior(ρv_bc))[:, 2:end, :] ≈ (τy[:, 1:end-1, :] .+ τy[:, 2:end, :]) ./ 2
+            # The bottom-flux BC fields receive the land surface stress, interpolated onto the face-located ρu, so
+            # each interior face equals the mean of its two adjacent centers.
+            τx = surface_level(fluxes.x_wind_stress)
+            @test surface_level(ρu_bc)[2:end, :] ≈ (τx[1:end-1, :] .+ τx[2:end, :]) ./ 2
             @test maximum(abs, interior(ρu_bc)) > 0
         end
 
-        @testset "Cloud condensate is excluded from interface specific humidity on $A" begin
+        @testset "Cloud condensate is excluded from the interface specific humidity on $A" begin
             model = build_land_test_model(arch)
-            atmosphere = model.atmosphere.model
+            atmosphere = model.components.atmosphere.model
 
-            # At 280 K, qᵗ = 0.02 produces cloud liquid under the default warm-phase
-            # saturation adjustment. The surface solver must receive vapor only.
+            # At 280 K, qᵗ = 0.02 produces cloud liquid under the default warm-phase saturation adjustment. The
+            # surface solver must receive vapor only.
             set!(atmosphere; T = 280, qᵗ = 0.02)
             update_state!(model)
 
-            qᵛ = Array(interior(specific_humidity(atmosphere), :, :, 1))
-            qˡ = Array(interior(atmosphere.microphysical_fields.qˡ, :, :, 1))
-            q_interface = Array(interior(model.interfaces.exchanger.atmosphere.state.q, :, :, 1))
+            qᵛ = surface_level(specific_humidity(atmosphere))
+            qˡ = surface_level(atmosphere.microphysical_fields.qˡ)
+            q_interface = surface_level(model.exchange.values.atmosphere.specific_humidity)
 
             @test minimum(qˡ) > 0
             @test q_interface ≈ qᵛ
+        end
+
+        @testset "A land on its own grid of the atmosphere's columns couples as on the atmosphere's grid on $A" begin
+            columns = RectilinearGrid(arch; size = 16, halo = 5, x = (-10kilometers, 10kilometers),
+                                      topology = (Periodic, Flat, Flat))
+            on_its_own_grid        = build_land_test_model(arch; land_grid = columns)
+            on_the_atmosphere_grid = build_land_test_model(arch)
+            for _ in 1:3
+                time_step!(on_its_own_grid, 1)
+                time_step!(on_the_atmosphere_grid, 1)
+            end
+
+            @test surface_level(on_its_own_grid.components.land.temperature) ==
+                  surface_level(on_the_atmosphere_grid.components.land.temperature)
+            @test interior(on_its_own_grid.components.atmosphere.model.temperature) ==
+                  interior(on_the_atmosphere_grid.components.atmosphere.model.temperature)
         end
     end
 end
@@ -315,104 +252,67 @@ end
     for arch in test_architectures
         A = typeof(arch)
 
-        @testset "Net atmosphere fluxes are partition-weighted on $A" begin
+        @testset "Atmosphere fluxes are the sums of the area-weighted surface fluxes on $A" begin
             ## West half land, east half ocean, with a fractional strip across the middle.
             ℵᵒᶜ(x) = clamp(1/2 + x / 10kilometers, 0, 1)
             model = build_partition_test_model(arch; ocean_fraction=ℵᵒᶜ)
             update_state!(model)
 
-            interfaces = model.interfaces
-            partition = interfaces.surface_partition
-            fractions = Array(interior(partition.ocean_fraction))
+            fractions = surface_level(model.exchange.values.ocean.area_fraction)
             @test minimum(fractions) == 0 && maximum(fractions) == 1
             @test any(f -> 0 < f < 1, fractions)
 
-            al = interfaces.atmosphere_land_interface.fluxes
-            ao = interfaces.atmosphere_ocean_interface.fluxes
-            net = interfaces.net_fluxes.atmosphere
+            al = model.exchange.fluxes.atmosphere_land
+            ao = model.exchange.fluxes.atmosphere_ocean
+            breeze = model.components.atmosphere.model
 
-            Qˡ = Array(interior(al.sensible_heat))
-            Qᵒ = Array(interior(ao.sensible_heat))
-            Fˡ = Array(interior(al.water_vapor))
-            Fᵒ = Array(interior(ao.water_vapor))
-            @test Array(interior(net.ρE))   ≈ fractions .* Qᵒ .+ (1 .- fractions) .* Qˡ
-            @test Array(interior(net.ρqᵛᵉ)) ≈ fractions .* Fᵒ .+ (1 .- fractions) .* Fˡ
+            Jᴱ  = Breeze.AtmosphereModels.thermodynamic_density(breeze.formulation).boundary_conditions.bottom.condition.condition
+            Jᵛ  = breeze.moisture_density.boundary_conditions.bottom.condition
+            ρτˣ = breeze.momentum.ρu.boundary_conditions.bottom.condition
 
-            ## Stresses are weighted at centers, then interpolated to the face-located ρu.
-            τˡ = Array(interior(al.x_momentum))
-            τᵒ = Array(interior(ao.x_momentum))
-            τ = fractions .* τᵒ .+ (1 .- fractions) .* τˡ
-            ρu = Array(interior(net.ρu))
-            @test ρu[2:end, :, :] ≈ (τ[1:end-1, :, :] .+ τ[2:end, :, :]) ./ 2
+            ## The couplings' fluxes are per unit area of the cell: each weighted by the share its surface covers.
+            @test surface_level(Jᴱ) ≈ surface_level(ao.sensible_heat) .+ surface_level(al.sensible_heat)
+            @test surface_level(Jᵛ) ≈ surface_level(ao.water_vapor) .+ surface_level(al.water_vapor)
+            @test all(surface_level(ao.sensible_heat)[fractions .== 0] .== 0)
+            @test all(surface_level(al.sensible_heat)[fractions .== 1] .== 0)
+
+            ## Stresses are summed at centers, then interpolated to the face-located ρu.
+            τ = surface_level(ao.x_wind_stress) .+ surface_level(al.x_wind_stress)
+            ρu = surface_level(ρτˣ)
+            @test ρu[2:end, :] ≈ (τ[1:end-1, :] .+ τ[2:end, :]) ./ 2
             @test maximum(abs, ρu) > 0
-
-            ## The blended skin temperature interpolates the warm land and the cool ocean
-            ## (PrescribedOcean temperatures are already Kelvin).
-            Tˡ = Array(interior(interfaces.atmosphere_land_interface.temperature))
-            Tᵒ = Array(interior(interfaces.atmosphere_ocean_interface.temperature))
-            Tⁱⁿ = Array(interior(partition.surface_temperature))
-            @test Tⁱⁿ ≈ fractions .* Tᵒ .+ (1 .- fractions) .* Tˡ
-            @test surface_temperature(interfaces) === partition.surface_temperature
-        end
-
-        @testset "Both surfaces without an ocean_fraction refuse to build on $A" begin
-            @test_throws ArgumentError build_partition_test_model(arch; ocean_fraction=nothing)
-        end
-
-        @testset "Atmospheres that do not feel the surface skip the blend on $A" begin
-            InterfaceComputations = NumericalEarth.EarthSystemModels.InterfaceComputations
-            SurfacePartition = InterfaceComputations.SurfacePartition
-            atmosphere_feels_surface = InterfaceComputations.atmosphere_feels_surface
-
-            grid = RectilinearGrid(arch; size = (4, 4), x = (0, 1), y = (0, 1), topology = (Periodic, Periodic, Flat))
-            prescribed = PrescribedAtmosphere(grid, [0.0])
-            @test !atmosphere_feels_surface(prescribed)
-            @test !atmosphere_feels_surface(nothing)
-
-            ## Placeholders stand in for the two interfaces: only their presence matters here.
-            ao, al = :ocean_interface, :land_interface
-
-            ## Without a fraction the partition is empty rather than an error ...
-            partition = SurfacePartition(grid, prescribed, nothing, ao, al)
-            @test isnothing(partition.ocean_fraction) && isnothing(partition.surface_temperature)
-
-            ## ... and with one, the fraction is kept but no skin temperature is blended.
-            partition = SurfacePartition(grid, prescribed, 1/4, ao, al)
-            @test all(≈(1/4), Array(interior(partition.ocean_fraction)))
-            @test isnothing(partition.surface_temperature)
-
-            ## The blend's no-op dispatch covers both, so stepping never touches them.
-            @test isnothing(InterfaceComputations.update_surface_temperature!(partition, nothing))
         end
 
         @testset "A prescribed ocean follows its time series on $A" begin
-            ## Two snapshots 100 s apart; the exchanger state should track the ocean clock
-            ## linearly between them, and hold the end values outside the record.
+            ## Two snapshots 100 s apart; the presented temperature tracks the ocean clock linearly between them.
             model = build_partition_test_model(arch; ocean_fraction=1,
                                                ocean_times = [0, 100],
                                                sea_surface_temperatures = (280, 290))
-            exchanger = model.interfaces.exchanger.ocean
+            ocean = model.components.ocean
 
             for (t, Tₑ) in ((0, 280), (25, 282.5), (50, 285), (100, 290))
-                model.ocean.clock.time = t
+                ocean.clock.time = t
                 update_state!(model)
-                @test all(≈(Tₑ), Array(interior(exchanger.state.T)))
+                T = Field(model.exchange.values.ocean.temperature)
+                compute!(T)
+                @test all(≈(Tₑ), Array(interior(T)))
             end
 
-            ## A single-time series is the degenerate case of the same path: bracketing
-            ## indices coincide, so the one snapshot holds for every clock value.
+            ## A single-time series is the degenerate case of the same path: bracketing indices coincide, so the one
+            ## snapshot holds for every clock value.
             constant = build_partition_test_model(arch; ocean_fraction=1)
-            constant_exchanger = constant.interfaces.exchanger.ocean
             for t in (0, 50, 1000)
-                constant.ocean.clock.time = t
+                constant.components.ocean.clock.time = t
                 update_state!(constant)
-                @test all(≈(280), Array(interior(constant_exchanger.state.T)))
+                T = Field(constant.exchange.values.ocean.temperature)
+                compute!(T)
+                @test all(≈(280), Array(interior(T)))
             end
         end
     end
 end
 
-@testset "AtmosphereLandModel with a nested Breeze atmosphere" begin
+@testset "Breeze over a land with a nested atmosphere" begin
     for arch in test_architectures
         A = typeof(arch)
 
@@ -420,28 +320,17 @@ end
             model = build_nested_land_test_model(arch)
 
             @test model isa EarthSystemModel
-            @test model.atmosphere isa Simulation
-            @test model.atmosphere.model isa NestedModel
-            @test !isnothing(model.interfaces.atmosphere_land_interface)
+            @test model.components.atmosphere isa Simulation
+            @test model.components.atmosphere.model isa NestedModel
 
             update_state!(model)
 
-            child = model.atmosphere.model.child
-            al = model.interfaces.atmosphere_land_interface
-
+            child = model.components.atmosphere.model.child
             ρu_bc = child.momentum.ρu.boundary_conditions.bottom.condition
-            ρv_bc = child.momentum.ρv.boundary_conditions.bottom.condition
 
-            # The net fluxes extracted through the nest ARE the child's bottom-flux BC fields.
-            @test model.interfaces.net_fluxes.atmosphere.ρu === ρu_bc
-            @test model.interfaces.net_fluxes.atmosphere.ρv === ρv_bc
-
-            # MOST land surface stress reaches the nested child's bottom BC, interpolated
-            # onto the face-located ρu/ρv (each interior face = mean of adjacent centers).
-            τx = Array(interior(al.fluxes.x_momentum))
-            τy = Array(interior(al.fluxes.y_momentum))
-            @test Array(interior(ρu_bc))[2:end, :, :] ≈ (τx[1:end-1, :, :] .+ τx[2:end, :, :]) ./ 2
-            @test Array(interior(ρv_bc))[:, 2:end, :] ≈ (τy[:, 1:end-1, :] .+ τy[:, 2:end, :]) ./ 2
+            # The land surface stress reaches the nested child's bottom BC, interpolated onto the face-located ρu.
+            τx = surface_level(model.exchange.fluxes.atmosphere_land.x_wind_stress)
+            @test surface_level(ρu_bc)[2:end, :] ≈ (τx[1:end-1, :] .+ τx[2:end, :]) ./ 2
             @test maximum(abs, interior(ρu_bc)) > 0
         end
 
@@ -449,35 +338,35 @@ end
             model = build_nested_land_test_model(arch)
             time_step!(model, 1)
 
-            nest = model.atmosphere.model
+            nest = model.components.atmosphere.model
             @test nest.child.clock.time ≈ 1
             @test nest.parent.clock.time ≈ nest.child.clock.time
-            @test model.land.clock.time ≈ nest.child.clock.time
+            @test model.components.land.clock.time ≈ nest.child.clock.time
         end
 
-        @testset "Child rain reaches the exchanger and the land bucket on $A" begin
+        @testset "Child rain reaches the land bucket on $A" begin
             # Kessler requires Tetens saturation constants (Breeze.jl#858).
             model = build_nested_land_test_model(arch;
                 microphysics = DCMIP2016KesslerMicrophysics(),
                 thermodynamic_constants = ThermodynamicConstants(saturation_vapor_pressure = TetensFormula(liquid_temperature_offset = 36)))
-            child = model.atmosphere.model.child
+            child = model.components.atmosphere.model.child
+            land  = model.components.land
             set!(child.microphysical_fields.ρqʳ, 1e-3)
             time_step!(model, 1)
 
-            Jʳⁿ = model.interfaces.exchanger.atmosphere.state.Jʳⁿ
-            @test maximum(Array(interior(Jʳⁿ))) > 0
-            rain = Array(interior(Jʳⁿ))
-            water_before = Array(interior(model.land.water_storage))
-            time_step!(model, 1)
-            precipitation = Array(interior(model.land.fluxes.precipitation))
+            # The land's next step applies the precipitation and evaporation of the coupling point after this one.
+            rain = surface_level(model.exchange.values.atmosphere.rainfall)
+            @test maximum(rain) > 0
+            precipitation = surface_level(land.fluxes.precipitation)
+            evaporation   = surface_level(land.fluxes.evaporation)
             @test all(precipitation .>= rain)
-            evaporation = Array(interior(model.land.fluxes.evaporation))
-            @test Array(interior(model.land.water_storage)) ≈ water_before .+ precipitation .- evaporation
+            water_before = surface_level(land.water_storage)
+            time_step!(model, 1)
+            @test surface_level(land.water_storage) ≈ water_before .+ precipitation .- evaporation
 
             dry = build_nested_land_test_model(arch)
             update_state!(dry)
-            Jʳⁿ_dry = dry.interfaces.exchanger.atmosphere.state.Jʳⁿ
-            @test all(iszero, Array(interior(Jʳⁿ_dry)))
+            @test all(iszero, surface_level(dry.exchange.values.atmosphere.rainfall))
         end
     end
 end
@@ -511,27 +400,21 @@ end
             atmosphere = atmosphere_simulation(grid; potential_temperature = θ₀)
             set!(atmosphere.model, θ = θ₀, u = 5)   # uniform background θ; the u = 5 shear drives a nonzero surface stress
 
-            land_grid = RectilinearGrid(arch, size = (grid.Nx, grid.Ny), halo = (grid.Hx, grid.Hy),
-                                        x = (-10kilometers, 10kilometers),
-                                        y = (-10kilometers, 10kilometers),
-                                        topology = (Periodic, Periodic, Flat))
-            land = SlabLand(land_grid)
+            land = SlabLand(grid)
             set!(land; T = θ₀ + 5)
 
-            model = AtmosphereLandModel(atmosphere, land)
+            model = EarthSystemModel((; atmosphere, land))
 
-            # A non-terrain grid has a horizontally uniform first-cell height, so the cached
-            # reference height is a scalar equal to ½·Δz(1).
-            slh = model.interfaces.properties.surface_layer_height
-            @test slh isa Number
+            # The reference height is ½·Δz(1) in every column.
+            slh = Field(surface_state(atmosphere).surface_layer_height)
+            compute!(slh)
             z1 = @allowscalar Oceananigans.zspacing(1, 1, 1, grid, Center(), Center(), Center()) / 2
-            @test slh ≈ z1
+            @test all(≈(z1), Array(interior(slh)))
 
-            # On GPU the old host read of a device Δz array threw here; now it steps clean.
             update_state!(model)
-            al = model.interfaces.atmosphere_land_interface
-            @test !any(isnan, Array(interior(al.fluxes.friction_velocity)))
-            @test maximum(abs, interior(al.fluxes.x_momentum)) > 0
+            fluxes = model.exchange.fluxes.atmosphere_land
+            @test !any(isnan, Array(interior(fluxes.friction_velocity)))
+            @test maximum(abs, interior(fluxes.x_wind_stress)) > 0
         end
     end
 end
@@ -555,25 +438,21 @@ end
             atmosphere = atmosphere_simulation(grid; potential_temperature = θ₀)
             set!(atmosphere.model, θ = θ₀, u = 5)   # uniform background θ; the u = 5 shear drives a nonzero surface stress
 
-            land_grid = RectilinearGrid(arch; size = Nx, halo = 5,
-                                        x = (-Lx/2, Lx/2), topology = (Periodic, Flat, Flat))
-            land = SlabLand(land_grid)
+            land = SlabLand(grid)
             set!(land; T = θ₀ + 5)
 
-            model = AtmosphereLandModel(atmosphere, land)
+            model = EarthSystemModel((; atmosphere, land))
 
-            # Terrain makes the first-cell height vary per column → a 2-D field, each
-            # column equal to ½·Δz(i, 1).
-            slh = model.interfaces.properties.surface_layer_height
-            @test slh isa Field
+            # Terrain makes the first-cell height vary per column, each column equal to ½·Δz(i, 1).
+            slh = Field(surface_state(atmosphere).surface_layer_height)
+            compute!(slh)
             slh_h = Array(interior(slh))[:]
             z_expected = @allowscalar [Oceananigans.zspacing(i, 1, 1, grid, Center(), Center(), Center()) / 2 for i in 1:Nx]
             @test slh_h ≈ z_expected
             @test maximum(slh_h) - minimum(slh_h) > 0     # genuinely varies over the hill
 
             update_state!(model)
-            al = model.interfaces.atmosphere_land_interface
-            @test !any(isnan, Array(interior(al.fluxes.friction_velocity)))
+            @test !any(isnan, Array(interior(model.exchange.fluxes.atmosphere_land.friction_velocity)))
         end
     end
 end
@@ -588,19 +467,16 @@ end
             atmosphere = atmosphere_simulation(grid; dynamics = AnelasticDynamics(ReferenceState(grid)))
             # Non-divergent winds that the anelastic projection keeps, over an SST varying in x and y
             set!(atmosphere.model; θ = 290, u = (x, y, z) -> 8 + 2cos(2π * y / L), v = (x, y, z) -> 3sin(2π * x / L))
-            ocean_grid = RectilinearGrid(arch; size = (Nx, Ny), halo = (5, 5), x = (0, L), y = (0, L),
-                                         topology = (Periodic, Periodic, Flat))
-            ocean = PrescribedOcean(ocean_grid)
-            set!(ocean, T = (x, y, t) -> 292 + cos(2π * x / L) + sin(2π * y / L))
-            model = AtmosphereOceanModel(atmosphere, ocean)
+            ocean = PrescribedOcean(grid)
+            set!(ocean, T = (x, y, z) -> 292 + cos(2π * x / L) + sin(2π * y / L))
+            model = EarthSystemModel((; atmosphere, ocean))
 
-            # The flux kernels compute the i = 0 / j = 0 halo stresses that the face average reads
-            fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
-            NumericalEarth.EarthSystemModels.update_net_fluxes!(model, atmosphere.model)
-            ρτˣ = Array(interior(atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition, :, :, 1))
-            ρτʸ = Array(interior(atmosphere.model.momentum.ρv.boundary_conditions.bottom.condition, :, :, 1))
-            τˣ = Array(interior(fluxes.x_momentum, :, :, 1))
-            τʸ = Array(interior(fluxes.y_momentum, :, :, 1))
+            # The coupled model's first coupling point wrote the atmosphere's bottom stresses.
+            fluxes = model.exchange.fluxes.atmosphere_ocean
+            ρτˣ = surface_level(atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition)
+            ρτʸ = surface_level(atmosphere.model.momentum.ρv.boundary_conditions.bottom.condition)
+            τˣ = surface_level(fluxes.x_wind_stress)
+            τʸ = surface_level(fluxes.y_wind_stress)
 
             # Stresses averaged onto the u/v faces west and south of each cell, wrapping periodically
             @test ρτˣ ≈ (circshift(τˣ, (1, 0)) .+ τˣ) ./ 2
@@ -632,8 +508,8 @@ end
 
             @test all(p .≈ pᵣ)
 
-            # Both anchored at the datum would also agree, so pin that the reference really is
-            # reduced to the domain bottom: 2 km of hydrostatic descent is ~22 kPa.
+            # Both anchored at the datum would also agree, so pin that the reference really is reduced to the domain
+            # bottom: 2 km of hydrostatic descent is ~22 kPa.
             @test maximum(p[:, :, 1]) < 0.9 * p₀
         end
     end

@@ -194,18 +194,14 @@ Example
 ========
 
 ```jldoctest
-using Oceananigans
 using NumericalEarth
 
-grid = RectilinearGrid(size=3, z=(-1, 0), topology=(Flat, Flat, Bounded))
-ocean = ocean_simulation(grid; timestepper = :QuasiAdamsBashforth2)
-
-ao_fluxes = CoefficientBasedFluxes(transfer_coefficients = (1e-2, 1e-3, 1e-3))
-
-interfaces = ComponentInterfaces(nothing, ocean; atmosphere_ocean_fluxes=ao_fluxes)
+CoefficientBasedFluxes(transfer_coefficients = (1e-2, 1e-3, 1e-3))
 
 # output
-ComponentInterfaces
+CoefficientBasedFluxes
+├── transfer_coefficients: Tuple{Float64, Float64, Float64}
+└── solver_stop_criteria: ConvergenceStopCriteria{Float64}
 ```
 """
 function CoefficientBasedFluxes(FT = Oceananigans.defaults.FloatType;

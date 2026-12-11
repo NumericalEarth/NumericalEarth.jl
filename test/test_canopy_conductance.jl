@@ -20,11 +20,11 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
             hydraulic_conductivity = VanGenuchtenConductivity(matching_point_conductivity = 0, pore_size_uniformity = 2))
         model = coupled_land_model(arch; hydrology, land_temperature, water = 200.0,
             air_temperature = 290.0, air_specific_humidity = 0.01, wind = 5.0,
-            atmosphere_land_interface_state = (temperature = BulkTemperature(),
+            interface_state = (temperature = BulkTemperature(),
                                                specific_humidity = CanopyConductanceHumidity(leaf_area_index = 3)))
-        land = model.land
+        land = model.components.land
         set!(land; M = 200)
-        update_state!(model)
+        reconcile_state!(model)
         vapor = scalar(land.fluxes.vapor_flux)
         time_step!(model, 60)
         @test (land_temperature - 290) * vapor > 0
@@ -70,9 +70,9 @@ end
         function latent_heat(q_formulation)
             model = coupled_land_model(arch; air_temperature = 290.0, air_specific_humidity = 0.006,
                                        wind = 5.0, land_temperature = 300.0, water = nothing,
-                                       hydrology = SaturatedSurface(), radiation = nothing,
-                                       atmosphere_land_interface_state = (temperature = BulkTemperature(), specific_humidity = q_formulation))
-            return scalar(model.interfaces.atmosphere_land_interface.fluxes.latent_heat)
+                                       hydrology = SaturatedSurface(), radiation = false,
+                                       interface_state = (temperature = BulkTemperature(), specific_humidity = q_formulation))
+            return scalar(land_outputs(model).latent_heat)
         end
         canopy_latent_heat(; kw...) = latent_heat(CanopyConductanceHumidity(FT; kw...))
 

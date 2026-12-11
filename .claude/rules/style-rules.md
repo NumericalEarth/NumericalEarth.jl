@@ -54,6 +54,13 @@ A name starting with `_` is reserved by convention for the `@kernel` form of a l
 - ✅ `compute_internal`, `validate_inputs`, `apply_boundary`
 - ✅ `_compute_tendencies!` (only because it is the `@kernel` paired with `compute_tendencies!`)
 
+### Rule 5 — `set!` keywords are the fields' symbols
+
+The keywords of a `set!` are the short symbols of what they set, from `notation.md`, as `u`, `v`, `T`, `q`, `p` are.
+
+- ❌ `set!(atmosphere; downwelling_shortwave = 300, downwelling_longwave = 350)`
+- ✅ `set!(atmosphere; ℐꜜˢʷ = 300, ℐꜜˡʷ = 350)`
+
 ## Comments
 
 Be synthetic with comments. Code should be self-documenting through clear names (see the variable naming rules above) and obvious structure — heavy commentary is a sign the code itself needs work, not more prose around it.
@@ -66,3 +73,60 @@ Be synthetic with comments. Code should be self-documenting through clear names 
 - ❌ `# loop over all cells` above `for cell in cells`
 - ✅ `# offset by -1 because Fortran indexing is preserved in the on-disk layout`
 - ✅ `# use Kahan summation here: naïve sum loses ~3 digits on long trajectories`
+- A multi-branch `if` gets one short comment on each branch, saying which case it is.
+
+## Plain Code
+
+Write the obvious version, even when it is longer. A reader should understand it on first read.
+
+- A condition on a type is resolved at compile time, so branch on it with a plain `if`, never with a `Val` helper.
+  - ❌ `when_presented(Val(:x in names), land) do land ... end`
+  - ✅ `if haskey(land, :x) ... else ... end`
+- Loops, not generators or conditionals nested in tuples.
+  - ❌ `Tuple(f(x) for x in xs if c(x))`
+  - ✅ a `for` loop that builds the tuple
+- No loop over a few named things of different types: write one call per thing.
+  - ❌ `for tile in (interface.vegetated, interface.bare); validate_formulation(tile, roles, grid); end`
+  - ✅ `validate_formulation(interface.vegetated, roles, grid)` then `validate_formulation(interface.bare, roles, grid)`
+- A change that replaces a comparison replaces it where it is: keep the loop or call around it as it was.
+  - ❌ a new index-tracking loop to swap `grid in distinct_grids` for another predicate
+  - ✅ `if !any(same_horizontal_cells.(distinct_grids, Ref(grid)))`
+- No helper for a one-liner used once or twice: write it at each site. A new name exists only for dispatch or for a
+  concept a physicist would recognize.
+- No lambdas that build values (`map(x -> ...)`): add a method to an existing function.
+- Many nested loops with a branch on the type of each element mean the data comes in several shapes: give the data one
+  shape instead of parsing it.
+- Write the kernel a step needs; do not assemble the step from lazy operations (`KernelFunctionOperation`,
+  `RegriddedOperation`) whose machinery a reader has to know.
+
+## No Workarounds
+
+- When an API lacks what you need, add it where it belongs (a method in `src/oceananigans_changes.jl` or the other patch
+  files, marked for upstream), never route around it, and say so before writing it.
+  - ❌ `contiguousrange(horizontally_extended_interior_kernel_parameters(underlying_grid(grid)))` to get a 2-D range
+  - ✅ `surface_kernel_parameters(grid)`, the 2-D range Oceananigans has
+- Never pass a placeholder for an argument because the callee happens to ignore it: call, or add, the method that takes
+  only what it uses.
+  - ❌ `interpolate(indices, source, cell_centers, nothing)`
+  - ✅ `interpolate(indices, source)`
+- Never reach into another package's internals (an extension's private function through `Base.get_extension`, a
+  struct's work arrays). When it cannot be avoided yet, mark it with a TODO for upstream.
+- A kernel's index dimensions match its kernel parameters: a 2-D kernel launches over 2-D parameters.
+- Immersed cells never take part in a kernel: launch with the grid's own kernel parameters, which follow its active map,
+  never with `underlying_grid(grid)` to get around them. A component placed on another component's immersed cells is a
+  setup error, not a case for the core.
+
+## Explicit Assumptions
+
+- Every assumption a rule makes is stated where the rule is (its docstring), checked with a one-sentence error where it
+  can fail, or removed by making the rule uniform.
+- A data structure has the same shape in every configuration: no key that exists only for some grids, and no behavior
+  decided by whether a key is present.
+- Never cover a situation that cannot happen. Before adding a method for a case, check that the case exists.
+  - ❌ `free_surface_displacement(::Nothing, kᴺ) = ZeroField()`: every ocean model has a free surface
+  - ✅ `horizontal_view(model.free_surface.displacement, kᴺ + 1)`
+
+## Names
+
+- No invented terminology: use the names the code or Oceananigans already has. Not "provider", not "cell" for a piece of
+  the exchange grid, not "onto", "back" or "move" for interpolating and regridding.
