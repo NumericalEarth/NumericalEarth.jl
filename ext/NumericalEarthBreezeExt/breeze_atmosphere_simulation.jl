@@ -5,6 +5,8 @@ using Oceananigans.Grids: znode, Center, Face
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, DefaultBoundaryCondition
 using Oceananigans.Utils: launch!
 
+using Accessors: @set
+using Breeze.AtmosphereModels: SurfaceRadiation
 using Breeze: ThermodynamicConstants, CompressibleDynamics,
               SaturationAdjustment, WarmPhaseEquilibrium,
               AtmosphereModel, moisture_prognostic_name, HydrostaticallyBalancedDensity,
@@ -59,6 +61,10 @@ similarity theory), not by Breeze's own boundary conditions, so the bottom
 BCs on the prognostic momentum, energy, and moisture fields are pre-wired to
 2D coupling fields that the coupler fills each step.
 
+A `Breeze.RadiativeTransferModel` passed as `radiation` gets `Field`s for its surface temperature, emissivity and
+direct and diffuse albedos, which hold its configured values (a surface temperature it does not configure starts at
+`potential_temperature`); a coupled model writes them at each coupling point.
+
 `formulation` selects the thermodynamic formulation (for example a
 `Breeze.LiquidIcePotentialTemperatureFormulation` with non-default options); `nothing` (the default) keeps Breeze's
 default. [`nested_atmosphere_model`](@ref NumericalEarth.NestedModels.nested_atmosphere_model) forwards it here; its parent-to-child exchange supplies `ρθ`, so a nested child
@@ -87,9 +93,23 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
                                                      radiation = nothing)
 
     if radiation isa Breeze.RadiativeTransferModel
-        throw(ArgumentError("`atmosphere_simulation` does not accept a `Breeze.RadiativeTransferModel`. " *
-                            "Pass the RTM to the coupled-model constructor instead, e.g. " *
-                            "`AtmosphereLandModel(atmos, land; radiation = rtm)`."))
+        configured             = radiation.surface_radiation
+        surface_temperature    = Field{Center, Center, Nothing}(grid)
+        surface_emissivity     = Field{Center, Center, Nothing}(grid)
+        direct_surface_albedo  = Field{Center, Center, Nothing}(grid)
+        diffuse_surface_albedo = Field{Center, Center, Nothing}(grid)
+
+        if isnothing(configured.surface_temperature)
+            set!(surface_temperature, potential_temperature)
+        else
+            set!(surface_temperature, configured.surface_temperature)
+        end
+        set!(surface_emissivity,     configured.surface_emissivity)
+        set!(direct_surface_albedo,  configured.direct_surface_albedo)
+        set!(diffuse_surface_albedo, configured.diffuse_surface_albedo)
+
+        surface_radiation = SurfaceRadiation(surface_temperature, surface_emissivity, direct_surface_albedo, diffuse_surface_albedo)
+        radiation         = @set radiation.surface_radiation = surface_radiation
     end
 
     # Create 2D coupling-flux fields populated by the ESM coupler each step.

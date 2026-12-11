@@ -32,7 +32,7 @@ using Oceananigans.Units: Time
 using Oceananigans.Utils: SIGNATURES
 
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips,
-                           surface_state, boundaries, apply_boundaries!
+                           surface_state, boundaries, apply_boundaries!, surface_radiative_properties
 
 include("nested_model.jl")
 include("nested_component.jl")

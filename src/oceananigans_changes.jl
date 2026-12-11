@@ -4,15 +4,17 @@
 
 using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
+using Oceananigans: instantiated_location
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
-using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Center, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
+using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.Models: Models
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface, SingleColumnGrid
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations
-using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, ZeroField, instantiated_location, interpolate, location
+using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, ZeroField, interpolate, location
 using Oceananigans.Utils: KernelParameters, _interpolate, getvalue, interpolator, launch!, StaticStridesOffsetArray
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
@@ -34,8 +36,8 @@ AbstractOperations.interpolate_operation(L, x::AbstractField{Nothing, Nothing, N
 Base.Broadcast.broadcastable(field::ZeroField) = zero(eltype(field))
 
 # TODO: upstream to Oceananigans. A single column keeps its split-explicit free surface, as any other grid does.
-HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid, boundary_conditions) =
-    invoke(HydrostaticFreeSurfaceModels.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any, Any}, free_surface, velocities, grid, boundary_conditions)
+Models.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid, boundary_conditions) =
+    invoke(Models.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any, Any}, free_surface, velocities, grid, boundary_conditions)
 
 HydrostaticFreeSurfaceModels.free_surface_names(::SplitExplicitFreeSurface, ::Nothing, ::SingleColumnGrid) = (:η, :U, :V)
 

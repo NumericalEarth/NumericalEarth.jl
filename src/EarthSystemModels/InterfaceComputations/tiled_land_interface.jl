@@ -71,6 +71,7 @@ const bare_state_names      = map(name -> Symbol(:bare_, name),      profile_sta
 interface_inputs(interface::TiledLandInterface)     = (upper = upper_inputs, lower = (land_inputs..., keys(land_state_accessors(interface))...))
 interface_outputs(interface::TiledLandInterface)    = (interface_outputs(interface.vegetated)..., vegetated_state_names..., bare_state_names...)
 interface_flux_names(interface::TiledLandInterface) = interface_flux_names(interface.vegetated)
+radiates(interface::TiledLandInterface)             = radiates(interface.bare)
 
 function validate_formulation(interface::TiledLandInterface, roles, grid)
     validate_formulation(interface.vegetated, roles, grid)

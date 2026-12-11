@@ -104,6 +104,13 @@ The names of the outputs of `interface_fluxes` for `formulation`.
 function interface_outputs end
 
 """
+$(SIGNATURES)
+
+Whether the surface of `formulation` radiates: it has an albedo and an emissivity.
+"""
+radiates(formulation) = false
+
+"""
     interface_inputs(formulation)
 
 The names `interface_fluxes` reads for `formulation`, by role: `(upper = (...), lower = (...), base = (...))`.

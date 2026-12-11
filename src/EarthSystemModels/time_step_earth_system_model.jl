@@ -55,6 +55,16 @@ end
 
 Oceananigans.TimeSteppers.reconcile_state!(model::EarthSystemModel) = update_state!(model; Δt = 0)
 
-compute_values!(model::EarthSystemModel, ::Val{name}) where name     = interpolate_values!(model.exchange.values[name], model.exchange.grid)
+function compute_values!(model::EarthSystemModel, ::Val{name}) where name
+    values = model.exchange.values[name]
+    compute!(values)
+    interpolate_values!(values, model.exchange.grid)
+    return nothing
+end
+
 compute_fluxes!(model::EarthSystemModel, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
 apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name   = apply_boundaries!(model.components[name], model.boundaries[name])
+
+# The time step of a coupled model follows its atmosphere's.
+Oceananigans.Advection.cell_advection_timescale(model::EarthSystemModel)  = Oceananigans.Advection.cell_advection_timescale(model.components.atmosphere)
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::EarthSystemModel) = Oceananigans.Diagnostics.cell_diffusion_timescale(model.components.atmosphere)

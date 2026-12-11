@@ -286,7 +286,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         fractions = merge(fractions, (; land = min(fractions.land, 1 - fractions.ocean)))
     end
 
-    # Where the atmosphere receives, the surfaces it exchanges fluxes with tile the cell.
+    # Where the atmosphere receives, the surfaces it exchanges fluxes with tile the cell, and each radiates where it
+    # receives their radiation.
     if haskey(declared, :atmosphere) && !isempty(declared.atmosphere)
         tiling = ()
         for (coupling, roles) in pairs(partners)
@@ -296,6 +297,11 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
             computes_fluxes  = !isempty(interface_outputs(formulations[coupling]))
             if under_atmosphere && lies_on_nothing && computes_fluxes
                 tiling = (tiling..., fractions[surface])
+            end
+
+            receives_radiation = haskey(declared.atmosphere, coupling) && :absorbed_longwave in declared.atmosphere[coupling]
+            if receives_radiation && !radiates(formulations[coupling])
+                throw(ArgumentError("the $surface has no radiative properties, which the atmosphere's radiation needs"))
             end
         end
         coverage = Field{Center, Center, Nothing}(grid)

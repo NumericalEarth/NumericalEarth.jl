@@ -108,6 +108,8 @@ interface_inputs(::AtmosphereSurfaceFluxes{<:IceSurface}) =
               :temperature_units,
               :salinity))
 
+radiates(f::AtmosphereSurfaceFluxes) = !isnothing(f.radiative_properties)
+
 interface_outputs(f::AtmosphereSurfaceFluxes) =
     (:sensible_heat, :latent_heat, :water_vapor, :x_wind_stress, :y_wind_stress,
      :friction_velocity, :temperature_scale, :water_vapor_scale, :interface_temperature, :interface_specific_humidity,
