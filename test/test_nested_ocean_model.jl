@@ -534,6 +534,25 @@ end
     end
 end
 
+@testset "A nested ocean without atmospheric pressure takes the parent's sea level on $(arch)" for arch in test_architectures
+    η₀ = 0.2
+    model = nested_ocean_model(nesting_test_parent(arch; η = η₀), nesting_test_child_grid(arch); atmospheric_pressure = false)
+    child = model.child
+    grid = child.grid
+    _, Ny, _ = size(grid)
+
+    @test isnothing(forcing_barotropic_potential(model))
+    @test isempty(model.child_callbacks)
+
+    update_state!(model)
+    cpu_grid = on_architecture(CPU(), grid)
+    west = on_architecture(CPU(), child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
+    @test [getbc(west, j, 1, cpu_grid, (; time = 0.0))[2] for j in 1:Ny] ≈ fill(η₀, Ny)
+
+    time_step!(model, 600)
+    @test all(isfinite, Array(interior(child.free_surface.displacement)))
+end
+
 @testset "The atmosphere's surface pressure reaches a nested ocean's child on $(arch)" for arch in test_architectures
     model = nested_ocean_model(nesting_test_parent(arch), nesting_test_child_grid(arch))
     ocean = Simulation(model; Δt = 600)
