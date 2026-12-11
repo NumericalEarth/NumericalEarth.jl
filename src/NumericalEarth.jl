@@ -186,6 +186,7 @@ export
     river_mouth_vertical_diffusivity,
     earth_tidal_harmonics,
     earth_tidal_constituents,
+    BoundaryTides,
     sea_ice_simulation,
     default_sea_ice,
     initialize!,
