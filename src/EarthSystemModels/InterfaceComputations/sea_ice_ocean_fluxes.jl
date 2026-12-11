@@ -72,7 +72,8 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
             hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
-            liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow)
+            liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow,
+            sea_ice.model.mass_fluxes.sublimation)
 
     return nothing
 end
@@ -129,7 +130,8 @@ end
                                                 latent_heat,
                                                 Δt,
                                                 ice_ocean_mass_flux,
-                                                snow_ocean_mass_flux)
+                                                snow_ocean_mass_flux,
+                                                sublimation_mass_flux)
 
     i, j = @index(Global, NTuple)
 
@@ -228,7 +230,9 @@ end
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
-        Jʷ[i, j, 1] = - (Eᵢ + Eₛ) / ρᵒᶜ
+        Jᵛ = sublimation_mass_flux[i, j, 1]
+        # Eᵢ and Eₛ include the sublimated mass; add Jᵛ back in to keep it out of the ocean (unless the snow and ice run out)
+        Jʷ[i, j, 1] = - (Eᵢ + Eₛ + Jᵛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
         Eᵢᵒ = - q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
         Jᴴ[i, j, 1] = - Tb * Eᵢᵒ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0

@@ -126,6 +126,13 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     # ice fraction `ℵ`, not the full domain area, so this must scale with `ℵ` rather than assume ℵ≡1.
     snowfall_enthalpy_rate(coupled_model) = -ℒ₀ * ∫dA(Field(coupled_model.sea_ice.model.mass_fluxes.intercepted_snowfall))
 
+    # Enthalpy the sublimated ice and snow take out of `Eᵢₛ` over the next sea-ice step.
+    function sublimation_enthalpy_rate(coupled_model)
+        ℵ  = surface(coupled_model.sea_ice.model.ice_concentration)
+        Jᵛ = surface(coupled_model.sea_ice.model.sublimation)
+        return ℒ₀ * ∫dA(ℵ, Jᵛ)
+    end
+
     # Short phases so the test stays under a few seconds of wall time.
     Δt = 10minutes
     Δτ = 2days      # phase duration
@@ -179,10 +186,11 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         Sᴺ  = surface_salinity(coupled_model.ocean)
         mass_fluxes = coupled_model.sea_ice.model.mass_fluxes
         ∂tM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
-              ∫dA(mass_fluxes.intercepted_snowfall)
-        Jᵛ  = surface(coupled_model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor)
-        ℵ   = surface(coupled_model.sea_ice.model.ice_concentration)
-        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(1 .- ℵ, Jᵛ)   # rain and snow reach the ocean in full
+              ∫dA(mass_fluxes.intercepted_snowfall) + ∫dA(mass_fluxes.sublimation)
+        Jᵛᵃᵒ = surface(coupled_model.interfaces.atmosphere_ocean_interface.fluxes.water_vapor)
+        Jᵛᵃⁱ = surface(coupled_model.sea_ice.model.sublimation)
+        ℵ    = surface(coupled_model.sea_ice.model.ice_concentration)
+        Ṁ    = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(1 .- ℵ, Jᵛᵃᵒ) - ∫dA(ℵ, Jᵛᵃⁱ)   # rain and snow reach the ocean in full
         return (; Jˢ, Sᴺ, Jʷᴬ, Jʷ, ∂tM, Ṁ)
     end
 
@@ -237,7 +245,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         # over the upcoming interval isn't known until that step actually runs.
         fw = freshwater_flux_state(coupled_model, spec.rain_flux, spec.snow_flux)
         Qᵖ = -spec.snow_flux * ℒ₀ * ∫dA(coupled_model.sea_ice.model.ice_concentration)
-        history.Q[end]   = net_top_heat_flux(coupled_model) + Qᵖ
+        history.Q[end]   = net_top_heat_flux(coupled_model) + Qᵖ + sublimation_enthalpy_rate(coupled_model)
         history.Qᴴ[end]  = freshwater_enthalpy_rate(coupled_model)
         history.Jˢ[end]  = fw.Jˢ
         history.Sᴺ[end]  = fw.Sᴺ
@@ -248,7 +256,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
         for _ in 1:Nsteps
             time_step!(coupled_model, Δt)
-            Q = net_top_heat_flux(coupled_model) + snowfall_enthalpy_rate(coupled_model)
+            Q = net_top_heat_flux(coupled_model) + snowfall_enthalpy_rate(coupled_model) +
+                sublimation_enthalpy_rate(coupled_model)
             record!(history, coupled_model, phase_id, spec.rain_flux, spec.snow_flux, Q)
         end
     end
