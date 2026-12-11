@@ -483,6 +483,7 @@ include("SoilGrids/SoilGrids.jl")
 include("OpenLandMap/OpenLandMap.jl")
 include("ITSLIVE/ITSLIVE.jl")
 include("BedMachine/BedMachine.jl")
+include("Aq1/Aq1.jl")
 include("IBCSO/IBCSO.jl")
 include("RTopo/RTopo.jl")
 include("GEBCO/GEBCO.jl")
@@ -512,6 +513,7 @@ using .SoilGrids
 using .OpenLandMap
 using .ITSLIVE
 using .BedMachine
+using .Aq1
 using .IBCSO
 using .RTopo
 using .GEBCO
