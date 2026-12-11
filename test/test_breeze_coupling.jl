@@ -42,14 +42,14 @@ end
 
 # Breeze over a slab land with a warm surface and a nonzero near-surface wind, so the similarity theory produces a
 # nonzero surface stress.
-function build_land_test_model(arch)
+function build_land_test_model(arch; land_grid = breeze_grid(arch))
     grid = breeze_grid(arch)
     θ₀ = 285
 
     atmosphere = atmosphere_simulation(grid; potential_temperature=θ₀)
     set!(atmosphere.model, θ=atmosphere.model.dynamics.reference_state.surface_potential_temperature, u=5)
 
-    land = SlabLand(grid)
+    land = SlabLand(land_grid)
     set!(land; T=θ₀ + 5)
 
     return EarthSystemModel((; atmosphere, land))
@@ -228,6 +228,22 @@ end
 
             @test minimum(qˡ) > 0
             @test q_interface ≈ qᵛ
+        end
+
+        @testset "A land on its own grid of the atmosphere's columns couples as on the atmosphere's grid on $A" begin
+            columns = RectilinearGrid(arch; size = 16, halo = 5, x = (-10kilometers, 10kilometers),
+                                      topology = (Periodic, Flat, Flat))
+            on_its_own_grid        = build_land_test_model(arch; land_grid = columns)
+            on_the_atmosphere_grid = build_land_test_model(arch)
+            for _ in 1:3
+                time_step!(on_its_own_grid, 1)
+                time_step!(on_the_atmosphere_grid, 1)
+            end
+
+            @test surface_level(on_its_own_grid.components.land.temperature) ==
+                  surface_level(on_the_atmosphere_grid.components.land.temperature)
+            @test interior(on_its_own_grid.components.atmosphere.model.temperature) ==
+                  interior(on_the_atmosphere_grid.components.atmosphere.model.temperature)
         end
     end
 end

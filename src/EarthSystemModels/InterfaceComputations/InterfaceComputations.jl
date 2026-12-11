@@ -69,7 +69,7 @@ export
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth, vector_component_boundary_conditions
+using ...NumericalEarth: NumericalEarth, vector_component_boundary_conditions, same_horizontal_cells
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
                            default_freshwater_density,

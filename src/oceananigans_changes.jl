@@ -3,11 +3,12 @@
 #####
 
 using Adapt: Adapt
+using GPUArraysCore: @allowscalar
 using KernelAbstractions: @kernel, @index
 using Oceananigans: instantiated_location
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
-using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node
+using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Face, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node, nodes, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models: Models
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface, SingleColumnGrid
@@ -15,7 +16,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations
 using Oceananigans.Fields: Fields, AbstractField, Field, FractionalIndices, ZeroField, interpolate, location
-using Oceananigans.Utils: KernelParameters, _interpolate, getvalue, interpolator, launch!, StaticStridesOffsetArray
+using Oceananigans.Utils: KernelParameters, _interpolate, getvalue, interpolator, launch!, StaticStridesOffsetArray, unparameterized_type
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.OutputReaders: FlavorOfFTS, TimeSeriesInterpolation, interpolating_getindex
 using Oceananigans.Units: Time
@@ -125,6 +126,23 @@ end
     i, j, k = @index(Global, NTuple)
     @inbounds to_field[i, j, k] = interpolate(_node(i, j, k, to_grid, to_location...), from_field, from_location, from_grid)
 end
+
+# TODO: move to Oceananigans, next to `==(::AbstractGrid, ::AbstractGrid)`.
+"""
+$(SIGNATURES)
+
+Whether `grid₁` and `grid₂` have the same horizontal cells: grids of one type with the same horizontal topologies and
+horizontal face nodes, whatever their vertical and their halos. Their fields are indexed by the same `(i, j)`.
+"""
+function same_horizontal_cells(grid₁::AbstractGrid, grid₂::AbstractGrid)
+    grid₂ isa unparameterized_type(typeof(grid₁)) || return false
+    topology(grid₁, 1) === topology(grid₂, 1) && topology(grid₁, 2) === topology(grid₂, 2) || return false
+    x₁, y₁, _ = nodes(grid₁, (Face(), Face(), Face()))
+    x₂, y₂, _ = nodes(grid₂, (Face(), Face(), Face()))
+    return @allowscalar x₁ == x₂ && y₁ == y₂
+end
+
+same_horizontal_cells(grid₁, grid₂) = grid₁ == grid₂
 
 """
 $(SIGNATURES)

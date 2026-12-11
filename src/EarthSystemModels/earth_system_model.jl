@@ -222,7 +222,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     end
 
     for (surface, parent) in pairs(parents)
-        grids[surface] == grids[parent] || throw(ArgumentError("$surface and the $parent it lies on must share a grid"))
+        same_horizontal_cells(grids[surface], grids[parent]) ||
+            throw(ArgumentError("$surface and the $parent it lies on must share their horizontal cells"))
     end
 
     #####
@@ -253,12 +254,12 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     for name in names
         sharing = nothing
         for participant in participants
-            if grids[participant] == grids[name]
+            if same_horizontal_cells(grids[participant], grids[name])
                 sharing = participant
             end
         end
 
-        if grids[name] == grid # A component on the exchange grid's own grid: its values are read in place
+        if same_horizontal_cells(grids[name], grid) # A component on the exchange grid's cells: its values are read in place
             interpolation_indices = nothing
             regridder             = nothing
 
@@ -369,7 +370,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
                 if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its coupling or component is absent
                     boundary = ZeroField()
 
-                elseif haskey(grids, origin) && grids[origin] == grids[receiver] # A value of a component on the receiver's grid
+                elseif haskey(grids, origin) && same_horizontal_cells(grids[origin], grids[receiver]) # A value of a component on the receiver's cells
                     boundary = states[origin][field_name]
 
                 elseif isnothing(component_regridders[receiver]) # The receiver is on the exchange grid

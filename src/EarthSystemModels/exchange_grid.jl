@@ -7,14 +7,14 @@ $(SIGNATURES)
 
 The exchange grid of the participants' `grids` and, for each, `(; interpolation_indices, to_grid)`: the cell of the grid
 each piece of the exchange grid lies in, and the regridder from the exchange grid to every cell of the grid, halos
-included; `nothing` for a grid that is the exchange grid. Participants on one grid (`==`, as Oceananigans' operations
-require) share it. A single grid is its own exchange grid; several are overlaid by ConservativeRegridding into an
-`UnstructuredSurfaceGrid` of pieces covering their union.
+included; `nothing` for a grid that is the exchange grid. Participants whose grids have the same horizontal cells
+(`same_horizontal_cells`) share one. A single grid is its own exchange grid; several are overlaid by
+ConservativeRegridding into an `UnstructuredSurfaceGrid` of pieces covering their union.
 """
 function exchange_grid(grids::Tuple)
     distinct_grids = []
     for grid in grids
-        if !(grid in distinct_grids)
+        if !any(same_horizontal_cells.(distinct_grids, Ref(grid)))
             push!(distinct_grids, grid)
         end
     end
@@ -26,7 +26,7 @@ function exchange_grid(grids::Tuple)
     exchange, distinct_regridders = intersected_exchange_grid(Tuple(distinct_grids))
     regridders = ()
     for grid in grids
-        n          = findfirst(==(grid), distinct_grids)
+        n          = findfirst(same_horizontal_cells.(distinct_grids, Ref(grid)))
         regridders = (regridders..., distinct_regridders[n])
     end
     return exchange, regridders

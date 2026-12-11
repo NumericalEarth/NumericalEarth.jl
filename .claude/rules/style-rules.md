@@ -88,6 +88,9 @@ Write the obvious version, even when it is longer. A reader should understand it
 - No loop over a few named things of different types: write one call per thing.
   - ❌ `for tile in (interface.vegetated, interface.bare); validate_formulation(tile, roles, grid); end`
   - ✅ `validate_formulation(interface.vegetated, roles, grid)` then `validate_formulation(interface.bare, roles, grid)`
+- A change that replaces a comparison replaces it where it is: keep the loop or call around it as it was.
+  - ❌ a new index-tracking loop to swap `grid in distinct_grids` for another predicate
+  - ✅ `if !any(same_horizontal_cells.(distinct_grids, Ref(grid)))`
 - No helper for a one-liner used once or twice: write it at each site. A new name exists only for dispatch or for a
   concept a physicist would recognize.
 - No lambdas that build values (`map(x -> ...)`): add a method to an existing function.
