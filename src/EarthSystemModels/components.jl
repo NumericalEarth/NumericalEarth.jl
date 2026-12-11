@@ -92,17 +92,17 @@ apply_boundaries!(component, boundaries) = nothing
 """
 $(SIGNATURES)
 
-The formulation of a coupling of `earth_system_partners` between `partners`: its declared upper partners in order
-(`nothing` for an absent one), then its lower partner. `nothing` where no formulation couples them.
+The formulation of the coupling `Val(name)` of `earth_system_partners` between its `upper` and `lower` partners,
+`nothing` where no formulation couples them.
 """
-default_formulation(partners...) = nothing
+default_formulation(name, upper, lower) = nothing
 
 """
 $(SIGNATURES)
 
-The albedo and emissivity models `radiation` gives `surface`, or `nothing` where it does not cover it.
+The albedo and emissivity models `atmosphere` gives `surface` by default, `nothing` where the surface does not radiate.
 """
-surface_radiative_properties(radiation, surface) = nothing
+surface_radiative_properties(atmosphere, surface) = nothing
 
 #####
 ##### Clock type consistency across components

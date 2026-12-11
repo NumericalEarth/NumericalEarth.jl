@@ -16,11 +16,10 @@ function make_coupled_model(grid)
     set!(sea_ice.model, h=hi, ℵ=hi)
 
     arch = architecture(grid)
-    atmosphere = synthetic_prescribed_atmosphere(arch)
+    atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
     land = synthetic_prescribed_land(arch)
-    radiation = synthetic_prescribed_radiation(arch)
 
-    return EarthSystemModel((; atmosphere, land, radiation, sea_ice, ocean))
+    return EarthSystemModel((; atmosphere, land, sea_ice, ocean))
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
@@ -174,9 +173,11 @@ end
                                               velocities = (u = windowed(:u), v = windowed(:v)),
                                               temperature = windowed(:T),
                                               specific_humidity = q,
-                                              pressure = windowed(:p))
+                                              pressure = windowed(:p),
+                                              downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]),
+                                              downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]))
 
-            return EarthSystemModel((; atmosphere, radiation = PrescribedRadiation(grid), ocean))
+            return EarthSystemModel((; atmosphere, ocean))
         end
 
         # The windows of u, v, T and p start at time index 3 in the uninterrupted run and at
@@ -228,7 +229,6 @@ end
         # check that clock stops when intended
         @test model.components.atmosphere isa AbstractPrescribedComponent
         @test model.components.land isa AbstractPrescribedComponent
-        @test model.components.radiation isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

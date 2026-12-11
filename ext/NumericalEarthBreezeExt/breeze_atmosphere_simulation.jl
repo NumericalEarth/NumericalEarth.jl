@@ -59,14 +59,6 @@ similarity theory), not by Breeze's own boundary conditions, so the bottom
 BCs on the prognostic momentum, energy, and moisture fields are pre-wired to
 2D coupling fields that the coupler fills each step.
 
-Radiation is wired in by the coupled-model constructor through
-[`materialize_earth_system_radiation!`](@ref NumericalEarth.EarthSystemModels.materialize_earth_system_radiation!). The atmosphere is built with a
-skeleton `CoupledRadiation` proxy (no allocation, no tendency contribution),
-which is replaced inside `EarthSystemModel` with a materialized proxy that
-aliases `coupled_model.radiation.flux_divergence`. Passing a
-`Breeze.RadiativeTransferModel` directly as `radiation` here is rejected — use
-`AtmosphereLandModel(atmosphere, land; radiation = rtm)` instead.
-
 `formulation` selects the thermodynamic formulation (for example a
 `Breeze.LiquidIcePotentialTemperatureFormulation` with non-default options); `nothing` (the default) keeps Breeze's
 default. [`nested_atmosphere_model`](@ref NumericalEarth.NestedModels.nested_atmosphere_model) forwards it here; its parent-to-child exchange supplies `ρθ`, so a nested child
@@ -92,7 +84,7 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
                                                      formulation = nothing,
                                                      clock = Oceananigans.TimeSteppers.Clock(grid),
                                                      initialize = true,
-                                                     radiation = CoupledRadiation())
+                                                     radiation = nothing)
 
     if radiation isa Breeze.RadiativeTransferModel
         throw(ArgumentError("`atmosphere_simulation` does not accept a `Breeze.RadiativeTransferModel`. " *

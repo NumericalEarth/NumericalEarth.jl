@@ -40,9 +40,8 @@ using ClimaSeaIce.Rheologies
 
         # Set the ocean temperature and salinity; the coupled model starts the ocean above freezing
         set!(ocean.model, initial_state)
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
         # Test that ocean temperatures are above freezing
         T = on_architecture(CPU(), ocean.model.tracers.T)
@@ -65,7 +64,7 @@ using ClimaSeaIce.Rheologies
             set!(ocean_with_land.model, initial_state)
             sea_ice_with_land = sea_ice_simulation(grid, ocean_with_land; advection=WENO(order=7))
 
-            coupled_model = EarthSystemModel((; atmosphere, land, radiation, sea_ice = sea_ice_with_land, ocean = ocean_with_land))
+            coupled_model = EarthSystemModel((; atmosphere, land, sea_ice = sea_ice_with_land, ocean = ocean_with_land))
             @test haskey(coupled_model.exchange.values.land, :runoff)
             time_step!(coupled_model, 1)
             true

@@ -174,7 +174,7 @@ end
 $(SIGNATURES)
 
 An Earth system model of `components`, a `NamedTuple` whose keys are the roles of `earth_system_partners`, such as
-`(; atmosphere, radiation, sea_ice, ocean)`; an absent component is left out. The components couple as
+`(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components couple as
 `earth_system_partners` declares, each coupling by the `default_formulation` of its partners. `couplings` replaces
 formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
 a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`).
@@ -392,12 +392,12 @@ end
 end
 
 """
-The couplings of an Earth system model, by name: the roles of their partners. A coupling exists when the roles its
-name joins are present (its first upper partner and its lower one); its other upper partners join it when present.
+The couplings of an Earth system model, by name: the roles of their partners. A coupling exists when both its partners
+are present.
 """
-const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere, :radiation), lower = (:ocean,)),
-                               atmosphere_sea_ice = (upper = (:atmosphere, :radiation), lower = (:sea_ice,)),
-                               atmosphere_land    = (upper = (:atmosphere, :radiation), lower = (:land,)),
+const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere,), lower = (:ocean,)),
+                               atmosphere_sea_ice = (upper = (:atmosphere,), lower = (:sea_ice,)),
+                               atmosphere_land    = (upper = (:atmosphere,), lower = (:land,)),
                                sea_ice_ocean      = (upper = (:sea_ice,), lower = (:ocean,)),
                                land_ocean         = (upper = (:land,), lower = (:ocean,)))
 
@@ -433,30 +433,22 @@ function discover_couplings(components, overrides)
     formulations = NamedTuple()
     partners     = NamedTuple()
     for (name, roles) in pairs(earth_system_partners)
+        upper = only(roles.upper)
         lower = only(roles.lower)
-        if haskey(components, first(roles.upper)) && haskey(components, lower)
-            upper_components = ()
-            upper            = ()
-            for role in roles.upper
-                upper_components = (upper_components..., get(components, role, nothing))
-                if haskey(components, role)
-                    upper = (upper..., role)
-                end
-            end
-
+        if haskey(components, upper) && haskey(components, lower)
             if haskey(overrides, name) && !(overrides[name] isa NamedTuple)
                 formulation = overrides[name]
             else
-                formulation = default_formulation(upper_components..., components[lower])
+                formulation = default_formulation(Val(name), components[upper], components[lower])
                 if isnothing(formulation)
-                    throw(ArgumentError("no `default_formulation` couples $(roles.upper) with the $lower, and `couplings` has no $name"))
+                    throw(ArgumentError("no `default_formulation` couples the $upper with the $lower, and `couplings` has no $name"))
                 end
                 if haskey(overrides, name)
                     formulation = setproperties(formulation, overrides[name])
                 end
             end
 
-            present = (upper = upper, lower = (lower,))
+            present = (upper = roles.upper, lower = roles.lower)
             if haskey(parents, lower)
                 present = merge(present, (; base = (parents[lower],)))
             end
@@ -500,7 +492,20 @@ function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
     restore_prognostic_state!(model.clock, state.clock)
     restore_prognostic_state!(model.components, state.components)
     restore_prognostic_state!(model.exchange.fluxes, state.fluxes)
-    reconcile_state!(model)
+
+    # The coupling point of the restored fluxes, which are not computed again.
+    foreach_name(model.components) do _, name
+        compute_values!(model, name)
+    end
+
+    foreach_name(model.components) do _, name
+        compute_boundaries!(model, name)
+    end
+
+    foreach_name(model.components) do _, name
+        apply_boundaries!(model, name)
+    end
+
     return model
 end
 

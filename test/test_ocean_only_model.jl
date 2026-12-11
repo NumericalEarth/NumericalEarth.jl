@@ -17,9 +17,8 @@ using Oceananigans.OrthogonalSphericalShellGrids
         data = Int[]
         pushdata(sim) = push!(data, iteration(sim))
         add_callback!(ocean, pushdata)
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = EarthSystemModel((; atmosphere, radiation, ocean))
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        coupled_model = EarthSystemModel((; atmosphere, ocean))
         Δt = 60
         for n = 1:3
             time_step!(coupled_model, Δt)
@@ -49,12 +48,11 @@ using Oceananigans.OrthogonalSphericalShellGrids
 
         @test NumericalEarth.Oceans.get_radiative_forcing(ocean) isa NumericalEarth.Oceans.TwoColorRadiation
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         # Fluxes are computed when the model is constructed, so we just test that this works.
         @test begin
-            coupled_model = EarthSystemModel((; atmosphere, radiation, ocean))
+            coupled_model = EarthSystemModel((; atmosphere, ocean))
             time_step!(coupled_model, 1)
             true
         end
@@ -68,7 +66,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
 
         @test begin
             ocean_with_land = ocean_simulation(grid; free_surface)
-            coupled_model = EarthSystemModel((; atmosphere, land, radiation, ocean = ocean_with_land))
+            coupled_model = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
 
             @test haskey(coupled_model.exchange.values.land, :runoff)
             @test coupled_model.components.land.freshwater_flux === land.freshwater_flux

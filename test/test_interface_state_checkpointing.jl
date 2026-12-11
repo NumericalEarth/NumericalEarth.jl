@@ -29,16 +29,18 @@ end
         m1, m2 = ntuple(2) do _
             grid, _, land, _ = coupled_land_components(arch)
             times = [0.0, 1000.0]
-            atmosphere, radiation = PrescribedAtmosphere(grid, times), PrescribedRadiation(grid, times)
+            downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, times)
+            downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, times)
+            atmosphere = PrescribedAtmosphere(grid, times; downwelling_shortwave, downwelling_longwave)
             fill!(parent(atmosphere.velocities.u), 3)
             fill!(parent(atmosphere.specific_humidity), 0.008)
             for (n, time) in enumerate(times)
                 set!(atmosphere.temperature[n], 280 + 0.04time)
                 set!(atmosphere.precipitation_flux.rain[n], 1e-6time)
-                set!(radiation.downwelling_shortwave[n], 200 + 0.6time)
-                set!(radiation.downwelling_longwave[n], 300 + 0.1time)
+                set!(atmosphere.downwelling_shortwave[n], 200 + 0.6time)
+                set!(atmosphere.downwelling_longwave[n], 300 + 0.1time)
             end
-            coupled_atmosphere_land(atmosphere, land; radiation)
+            coupled_atmosphere_land(atmosphere, land)
         end
         fluxes1, fluxes2 = roundtrip!(m1, m2; spinup = 5, continuation = 1, Δt = 100.0)
         @test fluxes1 == fluxes2

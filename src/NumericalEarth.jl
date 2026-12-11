@@ -73,13 +73,9 @@ export
     ChlorophyllOptics,
     absorption_coefficient,
     equivalent_chlorophyll,
-    PrescribedRadiation,
     PrescribedAtmosphere,
     BoundaryPrescribedComponent,
     PrescribedLand,
-    ECCOPrescribedRadiation,
-    JRA55PrescribedRadiation,
-    SpeedyRadiation,
     JRA55PrescribedAtmosphere,
     JRA55PrescribedLand,
     GloFASPrescribedLand,
@@ -87,7 +83,6 @@ export
     GEUSPrescribedLand,
     GEUSSolidIceDischarge,
     ERA5PrescribedAtmosphere,
-    ERA5PrescribedRadiation,
     SurfaceRadiationProperties,
     LatitudeDependentAlbedo,
     TabulatedAlbedo,
@@ -244,10 +239,10 @@ include("conservative_regridding_changes.jl")
 
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
+include("Radiations/Radiations.jl")
 include("Oceans/Oceans.jl")
 include("Atmospheres/Atmospheres.jl")
 include("Lands/Lands.jl")
-include("Radiations/Radiations.jl")
 include("SeaIces/SeaIces.jl")
 include("Bathymetry/Bathymetry.jl")
 include("Diagnostics/Diagnostics.jl")

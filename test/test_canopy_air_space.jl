@@ -76,7 +76,7 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
 
         skin = SoilSkinTemperature(1.5, 0.05)
         model = coupled_land_model(arch; air_temperature = 290.0, air_specific_humidity = 0.006, wind = 5.0,
-                                   land_temperature = 300.0, water = 90.0, radiation = nothing,
+                                   land_temperature = 300.0, water = 90.0, radiation = false,
                                    interface_state = (temperature = skin, specific_humidity = BulkHumidity()))
         @test scalar(land_outputs(model).interface_temperature) < 300.0
     end
@@ -329,7 +329,7 @@ end
         for state in (skin_state, canopy_surface)
             model = coupled_land_model(arch; interface_state = state)
             time_step!(model, 60.0)
-            σ  = model.components.radiation.stefan_boltzmann_constant
+            σ  = model.exchange.values.atmosphere.stefan_boltzmann_constant
             Ts = radiation = land_outputs(model)
             ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts.interface_temperature)^4, α) :
                                               (σ * scalar(Ts.effective_temperature)^4, scalar(Ts.effective_albedo))

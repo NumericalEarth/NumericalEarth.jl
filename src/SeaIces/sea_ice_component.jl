@@ -201,9 +201,9 @@ function default_ice_temperature(model)
     return SkinTemperature(internal_flux)
 end
 
-function EarthSystemModels.default_formulation(atmosphere, radiation, sea_ice::SeaIceSimulation)
+function EarthSystemModels.default_formulation(::Val{:atmosphere_sea_ice}, atmosphere, sea_ice::SeaIceSimulation)
     FT                   = eltype(sea_ice.model.grid)
-    radiative_properties = surface_radiative_properties(radiation, IceSurface())
+    radiative_properties = surface_radiative_properties(atmosphere, IceSurface())
     interface_state      = (temperature       = default_ice_temperature(sea_ice.model),
                             specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice()))
 
@@ -211,7 +211,7 @@ function EarthSystemModels.default_formulation(atmosphere, radiation, sea_ice::S
                                    RelativeVelocity(), radiative_properties)
 end
 
-function EarthSystemModels.default_formulation(sea_ice::SeaIceSimulation, ocean::OceananigansModelSimulations)
+function EarthSystemModels.default_formulation(::Val{:sea_ice_ocean}, sea_ice::SeaIceSimulation, ocean::OceananigansModelSimulations)
     FT              = eltype(sea_ice.model.grid)
     conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
     heat_flux       = ThreeEquationHeatFlux(conductive_flux,

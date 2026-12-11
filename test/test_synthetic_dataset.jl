@@ -84,13 +84,12 @@ for arch in test_architectures
     end
 
     @testset "$A synthetic prescribed components" begin
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
         land = synthetic_prescribed_land(arch)
 
         @test length(atmosphere.times) == 12
         @test all(Array(interior(atmosphere.pressure[1])) .== 101325)
-        @test all(Array(interior(radiation.downwelling_longwave[1])) .== 250)
+        @test all(Array(interior(atmosphere.downwelling_longwave[1])) .== 250)
         @test all(Array(interior(land.freshwater_flux.rivers[1])) .== 1f-5)
     end
 

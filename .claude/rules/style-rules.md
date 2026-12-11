@@ -54,6 +54,13 @@ A name starting with `_` is reserved by convention for the `@kernel` form of a l
 - ✅ `compute_internal`, `validate_inputs`, `apply_boundary`
 - ✅ `_compute_tendencies!` (only because it is the `@kernel` paired with `compute_tendencies!`)
 
+### Rule 5 — `set!` keywords are the fields' symbols
+
+The keywords of a `set!` are the short symbols of what they set, from `notation.md`, as `u`, `v`, `T`, `q`, `p` are.
+
+- ❌ `set!(atmosphere; downwelling_shortwave = 300, downwelling_longwave = 350)`
+- ✅ `set!(atmosphere; ℐꜜˢʷ = 300, ℐꜜˡʷ = 350)`
+
 ## Comments
 
 Be synthetic with comments. Code should be self-documenting through clear names (see the variable naming rules above) and obvious structure — heavy commentary is a sign the code itself needs work, not more prose around it.

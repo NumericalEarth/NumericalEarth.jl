@@ -78,8 +78,7 @@ end
             ρᵃᵗ = Thermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
             ℰv = Thermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
 
-            # No radiation: pass `radiation = nothing` to disable radiative
-            # contributions wholesale.
+            # No radiation: the atmosphere has none.
             for atmosphere_ocean_interface_temperature in (BulkTemperature(),
                                                            SkinTemperature(DiffusiveFlux(1e-2, 1)),
                                                            SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 1)))
@@ -269,9 +268,11 @@ end
             fill!(atmosphere.temperature, 273.15 - 20)
 
             coupled_model = EarthSystemModel((; atmosphere, ocean))
+            time_step!(coupled_model, 60)
 
-            # Test that the temperature has snapped up to the freezing point where it lies above -2 ᵒC
-            Tₘ = melting_temperature.(Ref(NumericalEarth.Oceans.frazil(ocean).liquidus), 35, znodes(grid, Center()))
+            # Test that the ocean's step has snapped the temperature up to the freezing point where it lies above -2 ᵒC
+            Sᵒᶜ = Array(interior(ocean.model.tracers.S, 1, 1, :))
+            Tₘ  = melting_temperature.(Ref(NumericalEarth.Oceans.frazil(ocean).liquidus), Sᵒᶜ, znodes(grid, Center()))
             @test Tₘ[end] > -2 > Tₘ[1]
             @test Array(interior(ocean.model.tracers.T, 1, 1, :)) ≈ max.(-2, Tₘ)
         end

@@ -24,10 +24,10 @@ tiled_canopy_model(arch, FT = Float64; cover_fraction, wind = 3.0, interface_kw.
 
 # The outputs of one tile of a tiled model: the same components coupled by that tile's formulation alone.
 function tile_outputs(model, tile; wind = 3.0)
-    _, atmosphere, land, radiation = coupled_land_components(architecture(model); wind)
+    _, atmosphere, land, _ = coupled_land_components(architecture(model); wind)
     update_state!(land)
     formulation = getproperty(land_coupling(model).formulation, tile)
-    return land_outputs(EarthSystemModel((; atmosphere, radiation, land); couplings = (; atmosphere_land = formulation)))
+    return land_outputs(EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = formulation)))
 end
 
 @testset "Tiled surface-layer diagnostics" begin
@@ -98,12 +98,12 @@ end
         @test scalar(T.ground_latent_heat) ≈ blend(:ground_latent_heat, scalar(bare.latent_heat)) rtol = 1e-12
         @test scalar(T.canopy_latent_heat) == scalar(veg.canopy_latent_heat)
         @test scalar(T.canopy_temperature) == scalar(veg.canopy_temperature)
-        σ = model.components.radiation.stefan_boltzmann_constant
-        ϵ = model.components.radiation.surface_properties.land.emissivity
+        σ = model.exchange.values.atmosphere.stefan_boltzmann_constant
+        ϵ = land_coupling(model).formulation.bare.radiative_properties.emissivity
         ℐꜜˡʷ = 350.0
         @test σ * scalar(T.effective_temperature)^4 ≈
               f * σ * scalar(veg.effective_temperature)^4 + (1 - f) * (ϵ * σ * Tᵇ^4 + (1 - ϵ) * ℐꜜˡʷ) rtol = 1e-12
-        @test scalar(T.effective_albedo) ≈ blend(:effective_albedo, model.components.radiation.surface_properties.land.albedo)
+        @test scalar(T.effective_albedo) ≈ blend(:effective_albedo, land_coupling(model).formulation.bare.radiative_properties.albedo)
 
         @test scalar(veg.ground_temperature) < scalar(veg.canopy_temperature)
         @test scalar(veg.canopy_latent_heat) > scalar(veg.ground_latent_heat)

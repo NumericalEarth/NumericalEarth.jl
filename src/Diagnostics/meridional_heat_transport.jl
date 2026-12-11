@@ -58,9 +58,8 @@ ocean = ocean_simulation(grid;
 sea_ice = sea_ice_simulation(grid, ocean)
 
 atmosphere = PrescribedAtmosphere(grid, [0.0])
-radiation = PrescribedRadiation(grid)
 
-esm = EarthSystemModel((; atmosphere, radiation, sea_ice, ocean))
+esm = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
 mht = meridional_heat_transport(esm)
 

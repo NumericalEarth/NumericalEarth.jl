@@ -24,7 +24,10 @@ function EarthSystemModels.surface_state(atmosphere::SpeedySimulation)
             gravitational_acceleration = model.planet.gravity,
             temperature_units          = DegreesKelvin(),
             rainfall                   = vars.parameterizations.rainfall,
-            snowfall                   = vars.parameterizations.snowfall)
+            snowfall                   = vars.parameterizations.snowfall,
+            downwelling_shortwave      = vars.parameterizations.surface_shortwave_down,
+            downwelling_longwave       = vars.parameterizations.surface_longwave_down,
+            stefan_boltzmann_constant  = model.atmosphere.stefan_boltzmann)
 end
 
 # What each surface sends Speedy.
@@ -101,35 +104,24 @@ SpeedyWeather.variables(::CoupledSurface) = (
 end
 
 #####
-##### Speedy's radiation
+##### The surface optics of Speedy's radiation
 #####
 
-Base.summary(::SpeedyRadiation) = "SpeedyRadiation"
-
-Oceananigans.TimeSteppers.time_step!(::SpeedyRadiation, Δt) = nothing
-Oceananigans.Simulations.reset_clock!(::SpeedyRadiation) = nothing
-
-# Downwelling radiation is presented positive downward.
-EarthSystemModels.surface_state(radiation::SpeedyRadiation) =
-    (downwelling_shortwave     = radiation.atmosphere.variables.parameterizations.surface_shortwave_down,
-     downwelling_longwave      = radiation.atmosphere.variables.parameterizations.surface_longwave_down,
-     stefan_boltzmann_constant = radiation.atmosphere.model.atmosphere.stefan_boltzmann)
-
 # Speedy's albedos (its ocean, sea-ice and globally constant ones) and the emissivities of its longwave.
-function EarthSystemModels.surface_radiative_properties(radiation::SpeedyRadiation, ::WaterSurface)
-    model = radiation.atmosphere.model
+function EarthSystemModels.surface_radiative_properties(atmosphere::SpeedySimulation, ::WaterSurface)
+    model = atmosphere.model
     return SurfaceRadiationProperties(SpeedyWeather.OceanSeaIceAlbedo(model.spectral_grid).albedo_ocean,
                                       model.radiation.longwave.radiative_transfer.emissivity_ocean)
 end
 
-function EarthSystemModels.surface_radiative_properties(radiation::SpeedyRadiation, ::IceSurface)
-    model = radiation.atmosphere.model
+function EarthSystemModels.surface_radiative_properties(atmosphere::SpeedySimulation, ::IceSurface)
+    model = atmosphere.model
     return SurfaceRadiationProperties(SpeedyWeather.OceanSeaIceAlbedo(model.spectral_grid).albedo_ice,
                                       model.radiation.longwave.radiative_transfer.emissivity_ocean)
 end
 
-function EarthSystemModels.surface_radiative_properties(radiation::SpeedyRadiation, ::LandSurface)
-    model = radiation.atmosphere.model
+function EarthSystemModels.surface_radiative_properties(atmosphere::SpeedySimulation, ::LandSurface)
+    model = atmosphere.model
     return SurfaceRadiationProperties(SpeedyWeather.GlobalConstantAlbedo(model.spectral_grid).albedo,
                                       model.radiation.longwave.radiative_transfer.emissivity_land)
 end

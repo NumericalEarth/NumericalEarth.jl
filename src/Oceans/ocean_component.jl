@@ -351,9 +351,9 @@ default_ocean_specific_humidity(FT) = ImpureSaturationSpecificHumidity(Atmospher
 
 const OceanComponents = Union{OceananigansModelSimulations, SlabOcean, PrescribedOcean}
 
-function EarthSystemModels.default_formulation(atmosphere, radiation, ocean::OceanComponents)
+function EarthSystemModels.default_formulation(::Val{:atmosphere_ocean}, atmosphere, ocean::OceanComponents)
     FT                   = eltype(Grids.grid(ocean))
-    radiative_properties = surface_radiative_properties(radiation, WaterSurface())
+    radiative_properties = surface_radiative_properties(atmosphere, WaterSurface())
     interface_state      = (temperature       = BulkTemperature(),
                             specific_humidity = default_ocean_specific_humidity(FT))
 

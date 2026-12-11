@@ -12,7 +12,7 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 function skin_column(arch, temperature, FT = Float64; air_temperature = 290.0, efficiency = 1.0)
     humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency)
     model = coupled_land_model(arch, FT; air_temperature, land_temperature=300.0, air_specific_humidity=0.006, wind=5.0,
-                               water=90.0, radiation=nothing, interface_state=(; temperature, specific_humidity=humidity))
+                               water=90.0, radiation=false, interface_state=(; temperature, specific_humidity=humidity))
     outputs = land_outputs(model)
     T = scalar(outputs.interface_temperature)
     return T, scalar(outputs.sensible_heat) + scalar(outputs.latent_heat), 1.5 / 0.05 * (300 - T)
@@ -125,8 +125,8 @@ end
         model = tiled_land_model(arch; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = rough), column...)
         # With no vegetated cover the outputs are the bare tile's; the downwelling radiation is positive downward.
         outputs    = land_outputs(model)
-        radiation  = model.exchange.values.radiation
-        properties = surface_radiative_properties(model.components.radiation, LandSurface())
+        radiation  = model.exchange.values.atmosphere
+        properties = land_coupling(model).formulation.bare.radiative_properties
         T = scalar(outputs.bare_interface_temperature)
 
         σ = radiation.stefan_boltzmann_constant

@@ -13,7 +13,7 @@ function jarvis_latent_heat(arch, grid, leaf_area_index; time = 0)
     canopy = CanopyConductanceHumidity(Float64; leaf_area_index, conductance = JarvisConductance(Float64))
     model = coupled_land_model(arch; grid, time, air_temperature = 290.0, air_specific_humidity = 0.006,
                                wind = 5.0, land_temperature = 300.0, water = nothing,
-                               hydrology = SaturatedSurface(), radiation = nothing,
+                               hydrology = SaturatedSurface(), radiation = false,
                                interface_state = (temperature = BulkTemperature(), specific_humidity = canopy))
     return Array(interior(land_outputs(model).latent_heat))[:, 1, 1]
 end

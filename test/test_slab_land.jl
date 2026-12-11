@@ -266,13 +266,7 @@ end
                                hydrology = DryLand(),
                                energy = SlabEnergy(eltype(grid); dry_heat_capacity = 10_000))
 
-        radiation_none = PrescribedRadiation(grid; ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-        radiation_land = PrescribedRadiation(grid; land_surface = SurfaceRadiationProperties(0, 1),
-                                            ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-
-        function make_model(radiation)
+        function make_model(radiative_properties)
             atmosphere = make_atmosphere()
             land       = make_land()
             fill!(parent(atmosphere.velocities.u), 1)
@@ -282,11 +276,11 @@ end
             fill!(parent(atmosphere.pressure), 101_325)
             fill!(land.temperature, 300)
             fill!(land.water_storage, 0)
-            return coupled_atmosphere_land(atmosphere, land; radiation)
+            return coupled_atmosphere_land(atmosphere, land; radiative_properties)
         end
 
-        model_no_land   = make_model(radiation_none)
-        model_with_land = make_model(radiation_land)
+        model_no_land   = make_model(nothing)
+        model_with_land = make_model(SurfaceRadiationProperties(0, 1))
 
         # Land radiative fluxes are only populated when land surface properties are provided.
         @test all(parent(land_outputs(model_no_land).upwelling_longwave) .== 0)
@@ -356,13 +350,18 @@ end
     # `time_step!(land, Δt)`, so a restored model must carry them to reproduce the uninterrupted run.
     using Oceananigans.TimeSteppers: time_step!
     using NumericalEarth.Atmospheres: PrescribedAtmosphere
-    using NumericalEarth.Radiations: PrescribedRadiation, SurfaceRadiationProperties
+    using NumericalEarth.Radiations: SurfaceRadiationProperties
     using NumericalEarth.Lands: BucketHydrology, SlabEnergy
 
     function coupled_slab_model(arch)
         grid = LatitudeLongitudeGrid(arch, Float64; size = 1, latitude = 10, longitude = 10,
                                      z = (-1, 0), topology = (Flat, Flat, Bounded))
-        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+        downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
+        downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
+        fill!(parent(downwelling_shortwave), 600.0)
+        fill!(parent(downwelling_longwave), 350.0)
+        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512,
+                                          downwelling_shortwave, downwelling_longwave)
         fill!(parent(atmosphere.temperature), 300.0)
         fill!(parent(atmosphere.specific_humidity), 0.008)
         fill!(parent(atmosphere.velocities.u), 3.0)
@@ -371,13 +370,8 @@ end
                         energy = SlabEnergy(Float64))
         set!(land; T = 298.0)
         fill!(parent(land.water_storage), 90.0)
-        radiation = PrescribedRadiation(grid; ocean_surface = nothing, sea_ice_surface = nothing,
-                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
-        fill!(parent(radiation.downwelling_shortwave), 600.0)
-        fill!(parent(radiation.downwelling_longwave), 350.0)
-        update_state!(radiation)
         update_state!(land)
-        return coupled_atmosphere_land(atmosphere, land; radiation)
+        return coupled_atmosphere_land(atmosphere, land; radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
     end
 
     for arch in test_architectures

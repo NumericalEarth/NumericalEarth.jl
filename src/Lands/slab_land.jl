@@ -228,7 +228,7 @@ applied this step.
 
 Hydrology caches start-of-step properties before the clock is ticked; subsequent
 closures see `land.clock.time = t + Δt`. Time-dependent property providers should
-therefore evaluate at the post-step time (consistent with `Atmospheres` and `Radiations`),
+therefore evaluate at the post-step time (consistent with `Atmospheres`),
 and every `FieldTimeSeries` among them is brought into memory at that time.
 """
 function Oceananigans.TimeSteppers.time_step!(land::SlabLand, Δt)
@@ -396,11 +396,11 @@ end
     store!(J.liquid_water_precipitation_flux, i, j, rain)
 end
 
-function EarthSystemModels.default_formulation(atmosphere, radiation, land::SlabLand)
+function EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphere, land::SlabLand)
     turbulent_fluxes     = default_atmosphere_land_fluxes(eltype(land.grid))
-    radiative_properties = surface_radiative_properties(radiation, LandSurface())
+    radiative_properties = surface_radiative_properties(atmosphere, LandSurface())
 
     return AtmosphereSurfaceFluxes(LandSurface(), turbulent_fluxes, default_al_interface_state(), RelativeVelocity(), radiative_properties)
 end
 
-EarthSystemModels.default_formulation(land::SlabLand, ocean) = NoFluxes()
+EarthSystemModels.default_formulation(::Val{:land_ocean}, land::SlabLand, ocean) = NoFluxes()

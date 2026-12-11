@@ -5,7 +5,7 @@ using Oceananigans.Utils: SIGNATURES
 using NumericalEarth: NumericalEarth
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using NumericalEarth.EarthSystemModels: EarthSystemModels, DegreesKelvin, WaterSurface, IceSurface, LandSurface
-using NumericalEarth.Radiations: SpeedyRadiation, SurfaceRadiationProperties
+using NumericalEarth.Radiations: SurfaceRadiationProperties
 using SpeedyWeather: SpeedyWeather, RingGrids
 using Base: @propagate_inbounds
 

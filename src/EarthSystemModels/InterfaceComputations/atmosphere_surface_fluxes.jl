@@ -31,7 +31,7 @@ The fluxes between an atmosphere and `surface` at one point: the turbulent fluxe
 `SimilarityTheoryFluxes`) for the interface temperature and specific humidity of `interface_state` (a `NamedTuple` of
 `temperature` and `specific_humidity` formulations, or a `CanopyInterface`) and the atmosphere–surface
 `velocity_difference`, and the radiative balance of a surface of `radiative_properties` (its `albedo` and
-`emissivity` models, or `nothing` where the radiation does not cover the surface). An `AltitudeCorrection` lifts the
+`emissivity` models, or `nothing` where the surface does not radiate). An `AltitudeCorrection` lifts the
 atmosphere state the surface sees. The atmosphere's and the surface's properties are inputs.
 """
 struct AtmosphereSurfaceFluxes{S, F, I, V, R, A}

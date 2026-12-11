@@ -70,7 +70,7 @@ end
         function latent_heat(q_formulation)
             model = coupled_land_model(arch; air_temperature = 290.0, air_specific_humidity = 0.006,
                                        wind = 5.0, land_temperature = 300.0, water = nothing,
-                                       hydrology = SaturatedSurface(), radiation = nothing,
+                                       hydrology = SaturatedSurface(), radiation = false,
                                        interface_state = (temperature = BulkTemperature(), specific_humidity = q_formulation))
             return scalar(land_outputs(model).latent_heat)
         end

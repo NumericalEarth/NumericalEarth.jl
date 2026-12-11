@@ -126,8 +126,8 @@ function EarthSystemModels.surface_state(land::PrescribedLand)
     return merge(state, (; area_fraction = 1))
 end
 
-EarthSystemModels.default_formulation(atmosphere, radiation, land::PrescribedLand) = NoFluxes()
-EarthSystemModels.default_formulation(land::PrescribedLand, ocean) = NoFluxes()
+EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphere, land::PrescribedLand) = NoFluxes()
+EarthSystemModels.default_formulation(::Val{:land_ocean}, land::PrescribedLand, ocean) = NoFluxes()
 
 EarthSystemModels.adopt_clock(land::PrescribedLand, clock) = EarthSystemModels.reclock(land, clock)
 

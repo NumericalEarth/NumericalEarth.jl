@@ -1,6 +1,7 @@
 using Test
 using NumericalEarth
 using ArchGDAL
+using Breeze
 using CDSAPI
 using CopernicusClimateDataStore
 using CopernicusMarine
