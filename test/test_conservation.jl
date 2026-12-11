@@ -1,7 +1,6 @@
 include("runtests_setup.jl")
 
 using Oceananigans.Units
-using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.Fields: interior
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
@@ -15,7 +14,7 @@ using ClimaSeaIce.SeaIceThermodynamics: latent_heat
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
 using NumericalEarth.EarthSystemModels: update_state!
-using NumericalEarth.Oceans: frazil, net_flux, extract_freshwater_flux, freshwater_exchange
+using NumericalEarth.Oceans: net_flux, extract_freshwater_flux, freshwater_exchange
 using NumericalEarth.Oceans: ocean_simulation
 using NumericalEarth.SeaIces: sea_ice_simulation
 
@@ -29,8 +28,6 @@ using NumericalEarth.SeaIces: sea_ice_simulation
 end
 
 function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...)
-
-    arch = architecture(grid)
 
     ocean = ocean_simulation(grid;
                              momentum_advection      = nothing,
@@ -214,8 +211,6 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
     record!(history, coupled_model, 0, 0.0, 0.0, 0.0)
 
-    # `𝒬ᶠʳᶻ` is preserved across the phase-boundary refresh and added back into the sea-ice bottom
-    # heat flux, so the latent energy the frazil already deposited into the ocean is not stranded.
     function run_phase!(coupled_model, spec, phase_id; Nsteps, Δt, history, atmosphere)
         set_forcing!(atmosphere;
                      T_air = spec.T_air, q_air = spec.q_air,
@@ -224,12 +219,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
                      SW_down = spec.SW_down, LW_down = spec.LW_down,
                      rain_flux = spec.rain_flux, snow_flux = spec.snow_flux)
 
-        𝒬ᶠʳᶻ = frazil(coupled_model.components.ocean).heat
-        ΣQb  = coupled_model.components.sea_ice.model.external_heat_fluxes.bottom
-        𝒬⁻   = Array(interior(𝒬ᶠʳᶻ))                                         # pending frazil
         update_state!(coupled_model)
-        interior(𝒬ᶠʳᶻ) .= on_architecture(arch, 𝒬⁻)
-        interior(ΣQb)  .+= on_architecture(arch, 𝒬⁻)
 
         # The last record's fluxes apply to the upcoming interval, so recompute them under this
         # phase's forcing (the phase-boundary `update_state!` reassembled them). The snowfall

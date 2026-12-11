@@ -17,15 +17,25 @@ using Oceananigans
 using Dates
 using CairoMakie
 
-# # Computing fluxes on the ECCO2 grid
+# # Computing fluxes on a global grid
 #
-# We start by building the ECCO2 grid, using `ECCO_bottom_height` to identify the bottom height.
+# We start by building a one-degree global grid on ECCO's vertical levels, and find its bottom height
+# with `regrid_bathymetry`.
 
-grid = ECCO_immersed_grid()
+z = NumericalEarth.DataWrangling.ECCO.ECCO_z
+z = z[20:end]
 
-# We visualize the bottom height of the ECCO grid using CairoMakie.
+grid = LatitudeLongitudeGrid(; z,
+                             size = (360, 160, length(z) - 1),
+                             latitude  = (-80, 80),
+                             longitude = (0, 360))
 
-fig, ax, hm = heatmap(bottom_height_field(grid))
+bottom_height = regrid_bathymetry(grid; minimum_depth = 10, major_basins = 1)
+grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height))
+
+# We visualize the bottom height using CairoMakie.
+
+fig, ax, hm = heatmap(bottom_height)
 Colorbar(fig[1, 2], hm, height = Relative(3/4), label = "Depth (m)")
 
 save("ECCO_continents.png", fig)
