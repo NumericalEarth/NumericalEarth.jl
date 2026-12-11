@@ -39,6 +39,15 @@ function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, �
     return nothing
 end
 
+# `reconcile_state!` already runs `update_state!`; the generic method's second call would zero the frazil heat flux.
+function Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(coupled_model::EarthSystemModel, Δt, callbacks)
+    if coupled_model.clock.iteration == 0
+        coupled_model.clock.last_Δt = Δt
+        reconcile_state!(coupled_model)
+    end
+    return nothing
+end
+
 initialize_land_surface!(land) = nothing
 
 function compute_land_fluxes!(coupled_model, Δt)
