@@ -13,6 +13,8 @@ using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
     ComponentInterfaces,
+    ZeroHeatContentMeltwater,
+    InterfaceTemperatureMeltwater,
     SurfacePartition,
     SimilarityTheoryFluxes,
     FixedIterations,
