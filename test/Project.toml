@@ -44,7 +44,7 @@ ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [sources]
 NumericalEarth = {path = ".."}
-OceanBioME = {url = "https://github.com/OceanBioME/OceanBioME.jl", rev = "e826a8ebcbf1fdebbedf7af7b92aeacdd9b37e0a"} # TODO: remove once an OceanBioME release supports Oceananigans 0.118
+OceanBioME = {url = "https://github.com/OceanBioME/OceanBioME.jl", rev = "bd072bc8f955eaef5d12dcdb0fcd33a591e88a4d"} # TODO: remove once OceanBioME 0.22 is registered
 Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
 
 [compat]
@@ -71,7 +71,7 @@ MPI = "0.20"
 NCDatasets = "0.12, 0.13, 0.14"
 NaturalEarth = "0.1"
 Oceananigans = "0.117.2, 0.118, 0.119"
-OceanBioME = "0.21"
+OceanBioME = "0.21, 0.22"
 Profile = "<0.0.1, 1"
 PythonCall = "0.9.28"
 RRTMGP = "0.21.9, 0.22, 0.23, 1"
