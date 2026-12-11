@@ -267,6 +267,7 @@ history = (t     = Float64[],
            𝒬     = Float64[],
            𝒬ᴴ    = Float64[],
            𝒬ᶠʳᶻ  = Float64[],
+           𝒬ᵖ    = Float64[],
            Ṁ     = Float64[],
            Jʷ    = Float64[],
            Jˢ    = Float64[],
@@ -290,6 +291,7 @@ function record!(history, coupled_model, phase_id, 𝒬, Ṁ)
     push!(history.𝒬,     𝒬)
     push!(history.𝒬ᴴ,    fx.𝒬ᴴ)
     push!(history.𝒬ᶠʳᶻ,  𝒬f)
+    push!(history.𝒬ᵖ,    snowfall_enthalpy(coupled_model))
     push!(history.Ṁ,     Ṁ)
     push!(history.Jʷ,    fx.Jʷ)
     push!(history.Jˢ,    fx.Jˢ)
@@ -297,11 +299,11 @@ function record!(history, coupled_model, phase_id, 𝒬, Ṁ)
     return nothing
 end
 
-# Snow arrives frozen, so it brings `−ℒ₀` per kilogram. The snow that lands on the ice, a share `ℵ` of the snowfall,
-# brings `𝒬ᵖ = − Jˢⁿ ℒ₀ ∫ℵ dA`. The snow that falls into open water is melted by the ocean, and its fusion heat is
+# Snow arrives frozen, so it brings `−ℒ₀` per kilogram. The snow the ice catches, its intercepted snowfall `Pˢⁿ`,
+# brings `𝒬ᵖ = − ℒ₀ ∫Pˢⁿ dA`. The snow that falls into open water is melted by the ocean, and its fusion heat is
 # already part of the ocean's heat flux, so it is not counted again here.
 
-snowfall_enthalpy(coupled_model, Jˢⁿ) = - Jˢⁿ * ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.ice_concentration)
+snowfall_enthalpy(coupled_model) = - ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.mass_fluxes.intercepted_snowfall)
 
 # The `budget_callback` reads the current `phase_ctx` — a small mutable box holding the current phase id and the
 # phase's rain and snowfall rates, which set the snowfall enthalpy and the atmospheric freshwater input.
@@ -313,7 +315,7 @@ phase_ctx = Ref((; phase_id = 1,
 
 function budget_callback(simulation)
     ctx = phase_ctx[]
-    𝒬   = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model, ctx.Jˢⁿ)
+    𝒬   = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model)
     Ṁ   = net_freshwater_flux(simulation.model, ctx.Jᶜ, ctx.Jˢⁿ)
     record!(history, simulation.model, ctx.phase_id, 𝒬, Ṁ)
     return nothing
@@ -337,7 +339,7 @@ function phase_switch_callback(simulation)
     fx = flux_state(simulation.model)
 
     phase_ctx[]     = (; phase_id = 2, Jᶜ = melt_phase.Jᶜ, Jˢⁿ = melt_phase.Jˢⁿ)
-    history.𝒬[end]  = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model, melt_phase.Jˢⁿ)
+    history.𝒬[end]  = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model)
     history.Ṁ[end]  = net_freshwater_flux(simulation.model, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
     history.𝒬ᴴ[end] = fx.𝒬ᴴ
     history.Jʷ[end] = fx.Jʷ
@@ -421,10 +423,11 @@ nothing #hide
 # (mutating ocean `T` and writing `𝒬ᶠʳᶻ`) but the corresponding ice mass gain is consumed only during
 # step `n + 1`. At a diagnostic snapshot the ocean shows the warming while the ice has not yet grown.
 # We anticipate this one-step pending quantity by adding `𝒬ᶠʳᶻ(n) * Δt⁺` to `Eᵢₛ(n)` so the energy budget closure
-# is not polluted by bookkeeping lag. The freshwater brings its own enthalpy `𝒬ᴴ` across the surface with its
-# volume, so it is an energy input alongside the surface heat flux.
+# is not polluted by bookkeeping lag. The snow the ice caught during step `n` carries the same lag as its mass: the
+# ocean learns of it only at the end of step `n`, so we roll it back by `𝒬ᵖ(n) * Δt⁺`. The freshwater brings its
+# own enthalpy `𝒬ᴴ` across the surface with its volume, so it is an energy input alongside the surface heat flux.
 
-δE  = history.𝒬ᶠʳᶻ .* Δt⁺
+δE  = history.𝒬ᶠʳᶻ .* Δt⁺ .- history.𝒬ᵖ .* Δt⁺
 Ẽᵢₛ = history.Eᵢₛ .+ δE
 ΔE  = (Ẽᵢₛ .+ history.ℋᵒᶜ) .- (Ẽᵢₛ[1] + history.ℋᵒᶜ[1])
 ∫𝒬  = accumulate_rate(history.𝒬) .+ accumulate_rate(history.𝒬ᴴ)
