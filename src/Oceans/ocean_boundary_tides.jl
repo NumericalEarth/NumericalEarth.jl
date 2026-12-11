@@ -5,6 +5,7 @@
 using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: tidal_atlas_constants, tidal_ramp
+using Oceananigans.Forcings: tidal_forcing
 using Oceananigans.Grids: λnode, φnode, static_column_depthᶜᶜᵃ
 
 using ..DataWrangling: tidal_atlas_depth
@@ -15,7 +16,9 @@ $(TYPEDEF)
 The barotropic tide of `harmonics` (a `TidalHarmonics`, e.g. from [`earth_tidal_harmonics`](@ref)) with the harmonic
 constants of the tidal atlas `atlas` (e.g. `TPXO10Atlas()`), which [`nested_ocean_model`](@ref) adds to the parent's
 transport and sea level in the Flather condition of each open side, and to the boundary-normal velocity so that it
-integrates to that transport. The harmonics' time `0` must be the child's time `0`.
+integrates to that transport. With `equilibrium = true` (the default) the child is also forced throughout by the
+equilibrium tide of `harmonics`, as Oceananigans' `tidal_forcing`, so that the tide entering at the boundaries is
+sustained by the same astronomical forcing inside. The harmonics' time `0` must be the child's time `0`.
 
 With `scale_transport_to_depth = true` (the default) the atlas's transport is multiplied by the ratio of the child's
 resting depth to the atlas's depth at each boundary point, so the tide enters with the atlas's depth-mean velocity, as
@@ -31,12 +34,14 @@ struct BoundaryTides{H, A, K}
     atlas :: A
     "whether the atlas's transport is scaled from the atlas's depth to the child's"
     scale_transport_to_depth :: Bool
+    "whether the child is forced throughout by the equilibrium tide of `harmonics`"
+    equilibrium :: Bool
     "keyword arguments for `tidal_atlas_constants` and `tidal_atlas_depth`"
     atlas_kw :: K
 end
 
-BoundaryTides(harmonics, atlas; scale_transport_to_depth = true, atlas_kw...) =
-    BoundaryTides(harmonics, atlas, scale_transport_to_depth, NamedTuple(atlas_kw))
+BoundaryTides(harmonics, atlas; scale_transport_to_depth = true, equilibrium = true, atlas_kw...) =
+    BoundaryTides(harmonics, atlas, scale_transport_to_depth, equilibrium, NamedTuple(atlas_kw))
 
 # The tide along one open side: complex constants at each boundary point `along[1]:along[2]`, one column per constituent
 struct TidalBoundaryValue{H, C}
@@ -130,3 +135,14 @@ function side_tides(tides::BoundaryTides, grid, side, transport_along, sea_level
 
     return U, η
 end
+
+# The equilibrium tide pulls against the child's free-surface pressure gradient, so it takes the free surface's g
+free_surface_gravitational_acceleration(::Nothing) = Oceananigans.defaults.gravitational_acceleration
+free_surface_gravitational_acceleration(free_surface) = free_surface.gravitational_acceleration
+
+tidal_body_forcing(::Nothing, free_surface) = NamedTuple()
+tidal_body_forcing(tides::BoundaryTides, free_surface) = tidal_body_forcing(Val(tides.equilibrium), tides.harmonics, free_surface)
+tidal_body_forcing(::Val{false}, harmonics, free_surface) = NamedTuple()
+
+tidal_body_forcing(::Val{true}, harmonics, free_surface) =
+    tidal_forcing(harmonics; gravitational_acceleration = free_surface_gravitational_acceleration(free_surface))

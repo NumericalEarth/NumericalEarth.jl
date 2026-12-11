@@ -2,7 +2,10 @@ include("runtests_setup.jl")
 
 using NCDatasets: NCDataset, defDim, defVar
 using NumericalEarth.TPXO: TPXO10Atlas
-using Oceananigans.BoundaryConditions: getbc
+using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Oceananigans.BoundaryConditions: getbc, equilibrium_tide, tidal_ramp
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: SplitExplicitFreeSurface
+using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.Units: days
 
 # A TPXO-like atlas, in its own layout and units, of uniform depth `H` with a uniform elevation `η̂`, eastward transport
@@ -99,4 +102,42 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
     end
 
     @test all(isfinite, Array(interior(tidal.child.free_surface.displacement)))
+end
+
+@inline forcing_difference(i, j, k, grid, F, Fᵒ, clock, fields, fieldsᵒ) =
+    F(i, j, k, grid, clock, fields) - Fᵒ(i, j, k, grid, clock, fieldsᵒ)
+
+@inline x_equilibrium_pull(i, j, k, grid, clock, harmonics, g) =
+    g * ∂xᶠᶜᶜ(i, j, k, grid, equilibrium_tide, clock, harmonics) * tidal_ramp(harmonics, clock.time)
+
+@inline y_equilibrium_pull(i, j, k, grid, clock, harmonics, g) =
+    g * ∂yᶜᶠᶜ(i, j, k, grid, equilibrium_tide, clock, harmonics) * tidal_ramp(harmonics, clock.time)
+
+@testset "Boundary tides force the child with the equilibrium tide on $(arch)" for arch in test_architectures
+    harmonics = earth_tidal_harmonics(DateTime(2019, 4, 1); constituents = (:M2, :K1))
+    dir = write_uniform_atlas(mktempdir(), harmonics)
+    g = 9.7
+
+    function nested(tides)
+        model = nested_ocean_model(tides_test_parent(arch), tides_test_child_grid(arch); tides,
+                                   parent_includes_inverse_barometer = true,
+                                   free_surface = SplitExplicitFreeSurface(; substeps = 10, gravitational_acceleration = g))
+        model.child.clock.time = 5000
+        return model.child
+    end
+
+    tidal = nested(BoundaryTides(harmonics, TPXO10Atlas(); dir))
+    boundary_only = nested(BoundaryTides(harmonics, TPXO10Atlas(); equilibrium = false, dir))
+    grid = tidal.grid
+
+    for (name, loc, pull) in ((:u, (Face, Center, Center), x_equilibrium_pull),
+                              (:v, (Center, Face, Center), y_equilibrium_pull))
+        F, Fᵒ = getproperty(tidal.forcing, name), getproperty(boundary_only.forcing, name)
+        added = Field(KernelFunctionOperation{loc...}(forcing_difference, grid, F, Fᵒ, tidal.clock,
+                                                      Oceananigans.fields(tidal), Oceananigans.fields(boundary_only)))
+        expected = Field(KernelFunctionOperation{loc...}(pull, grid, tidal.clock, harmonics, g))
+        added, expected = Array(interior(added)), Array(interior(expected))
+        @test maximum(abs, expected) > 0
+        @test isapprox(added, expected; rtol = 1e-10)
+    end
 end
