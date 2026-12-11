@@ -710,8 +710,8 @@ end
                                         halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
     condensates = (qᶜˡ = nothing, qᶜⁱ = nothing)
-    resident = nested_atmosphere_model(parent, child_grid; parent_condensates = condensates)
-    moving = nested_atmosphere_model(parent, child_grid; parent_condensates = condensates, time_indices_in_memory = 3)
+    resident = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = condensates)
+    moving = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = condensates, time_indices_in_memory = 3)
     @test length(times) > 3
     @test length(resident.exchanger.prognostic.ρᵈ.backend) == length(times)
     @test length(moving.exchanger.prognostic.ρᵈ.backend) == 3
@@ -733,8 +733,8 @@ end
                                         halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
     condensates = (qᶜˡ = nothing, qᶜⁱ = nothing)
-    lockstep = nested_atmosphere_model(parent, child_grid; parent_condensates = condensates)
-    minutely = nested_atmosphere_model(parent, child_grid; parent_condensates = condensates, parent_Δt = 60)
+    lockstep = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = condensates)
+    minutely = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = condensates, parent_Δt = 60)
     @test isnothing(lockstep.parent_Δt)
     @test minutely.parent_Δt == 60
 end
@@ -768,7 +768,7 @@ end
     @test default[tke_name].bounds.maximum_value == Inf
     @test !haskey(ext.default_nested_scalar_advection(microphysics), tke_name)   # no closure, no TKE entry
 
-    nested = nested_atmosphere_model(parent, child_grid; closure,
+    nested = nested_atmosphere_model(parent, child_grid; initialize = false, closure,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
     child_tke_advection = nested.child.advection[tke_name]
     @test child_tke_advection isa WENO
@@ -792,11 +792,11 @@ end
                                        longitude = (-1, 1), latitude = (-1, 1), z = (0, 1000),
                                        halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
-    default = nested_atmosphere_model(parent, child_grid; parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
+    default = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
     breeze_damping = Breeze.SplitExplicitTimeDiscretization().damping
     @test typeof(default.child.dynamics.time_discretization.damping) == typeof(breeze_damping)
 
-    nested = nested_atmosphere_model(parent, child_grid;
+    nested = nested_atmosphere_model(parent, child_grid; initialize = false,
                                      time_discretization_kwargs = (; damping = Breeze.NoDivergenceDamping()),
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
 
@@ -822,7 +822,7 @@ end
                                        longitude = (-1, 1), latitude = (-1, 1), z = (0, 8000),
                                        halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
-    nested = nested_atmosphere_model(parent, child_grid; relaxation_rate = 1/300, relaxation_width = 3,
+    nested = nested_atmosphere_model(parent, child_grid; initialize = false, relaxation_rate = 1/300, relaxation_width = 3,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
     child = nested.child
     @test !(child.forcing.ρw isa Oceananigans.Forcings.Relaxation)
@@ -851,7 +851,7 @@ end
                                        longitude = (-1, 1), latitude = (-1, 1), z = (0, 1000),
                                        halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
-    nested = nested_atmosphere_model(parent, child_grid;
+    nested = nested_atmosphere_model(parent, child_grid; initialize = false,
                                      relaxation_rate = 1/300,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing),
                                      forcing = (θ = Relaxation(rate = 1/600, target = 300.0),))
@@ -863,7 +863,7 @@ end
 
     # The relaxation is explicit: no solver would integrate the decay of an implicit one.
     implicit = Oceananigans.TurbulenceClosures.VerticallyImplicitTimeDiscretization()
-    @test_throws ArgumentError nested_atmosphere_model(parent, child_grid; relaxation_rate = 1/300,
+    @test_throws ArgumentError nested_atmosphere_model(parent, child_grid; initialize = false, relaxation_rate = 1/300,
                                                        parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing),
                                                        relaxation_time_discretization = implicit)
 end
@@ -1168,7 +1168,6 @@ end
                 relaxation_rate = 1/300, relaxation_width = 3, base_pressure = 1e5,
                 coriolis = nothing, terrain = nothing, parent_condensates = nothing,
                 time_indices_in_memory = 3)
-    ext.initialize_nested_child!(model; balancer = false)
 
     sim = Simulation(model; Δt = 0.5, stop_time = 10.0)
     conjure_time_step_wizard!(sim, IterationInterval(1); cfl = 0.3, max_Δt = 2.0)
@@ -1207,7 +1206,6 @@ end
 
     model = nested_atmosphere_model(parent, child_grid; terrain, terrain_smoothing_passes = 0,
                                     base_pressure = 1e5, coriolis = nothing, parent_condensates = nothing)
-    ext.initialize_nested_child!(model; balancer = false)
 
     expected_u = XFaceField(child_grid); set!(expected_u, (λ, φ, z) -> parent_u(z))
     expected_v = YFaceField(child_grid); set!(expected_v, (λ, φ, z) -> parent_v(z))
@@ -1354,7 +1352,7 @@ end
     # The relaxation adds no tendency in the west strip, while the south strip reaches the seam corner.
     snapshot = parent_atmosphere((-2, 2), (34.6, 38.6), times[1:1])
     prognostic = ext.child_prognostic_state(snapshot, nested.exchanger)
-    ext.initialize_nested_child!(nested, nothing, first(times), ""; balancer = false, prognostic)
+    ext.initialize_nested_child!(nested; balancer = false, prognostic)
     set!(nested.child, θ = 300)
 
     Gρθ = nested.child.timestepper.Gⁿ.ρθ

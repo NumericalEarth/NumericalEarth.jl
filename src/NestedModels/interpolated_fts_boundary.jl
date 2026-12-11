@@ -20,6 +20,7 @@
 # path lands upstream in Oceananigans (parallel to PR #5575 for `Relaxation`).
 
 using Adapt: Adapt, adapt
+using GPUArraysCore: @allowscalar
 
 using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
 using Oceananigans.BoundaryConditions: LeftBoundary, RightBoundary
@@ -152,7 +153,7 @@ function boundary_coordinate_extent(coordinate, grid, dim, SideType, ::Type{LX},
     j = dim == 2 ? (SideType === LeftBoundary ? (1:1) : (Ny:Ny)) : 1:Ny
     line = Field(operation; indices = (i, j, 1:1), compute = false)
     Oceananigans.AbstractOperations.compute_computed_field!(line)
-    return extrema(interior(line))
+    return @allowscalar extrema(interior(line))
 end
 
 function validate_axis_bracket(label, (src_lo, src_hi), (sim_lo, sim_hi), enforce)
@@ -168,10 +169,11 @@ function validate_bracket(source, grid, dim, SideType, ::Type{LX}, ::Type{LY}, e
     source_loc  = Oceananigans.instantiated_location(source)
     source_grid = source.grid
 
-    validate_axis_bracket("x", extrema(ξnodes(source_grid, source_loc...)),
+    # On ReactantState these are views of device arrays, which only reduce element by element on the host
+    validate_axis_bracket("x", @allowscalar(extrema(ξnodes(source_grid, source_loc...))),
                           boundary_coordinate_extent(ξnode, grid, dim, SideType, LX, LY), enforce)
 
-    validate_axis_bracket("y", extrema(ηnodes(source_grid, source_loc...)),
+    validate_axis_bracket("y", @allowscalar(extrema(ηnodes(source_grid, source_loc...))),
                           boundary_coordinate_extent(ηnode, grid, dim, SideType, LX, LY), enforce)
 
     return nothing

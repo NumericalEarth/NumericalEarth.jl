@@ -59,6 +59,16 @@ using Oceananigans.OrthogonalSphericalShellGrids
             true
         end
 
+        @info "Testing OceanOnlyModel without atmospheric pressure on $A..."
+        ocean_without_pressure = ocean_simulation(grid; free_surface, atmospheric_pressure=false)
+        @test isnothing(NumericalEarth.Oceans.forcing_barotropic_potential(ocean_without_pressure))
+
+        @test begin
+            coupled_model = OceanOnlyModel(ocean_without_pressure; atmosphere, radiation)
+            time_step!(coupled_model, 1)
+            true
+        end
+
         #####
         ##### Ocean with prescribed atmosphere and land
         #####
