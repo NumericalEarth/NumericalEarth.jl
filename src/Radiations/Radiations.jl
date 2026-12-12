@@ -20,7 +20,7 @@ using Oceananigans.Grids: on_architecture
 using Oceananigans.Units: Time
 using Oceananigans.Utils: prettysummary, interpolator, SIGNATURES
 
-using ..DataWrangling: DataWrangling, stateindex
+using ..DataWrangling: DataWrangling
 using ..EarthSystemModels: DegreesCelsius, convert_from_kelvin
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, state2dindex
 

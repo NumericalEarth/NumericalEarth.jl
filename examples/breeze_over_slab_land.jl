@@ -199,11 +199,18 @@ sponge = Forcing(stratospheric_relaxation; discrete_form = true,
 end
 
 background_atmosphere = BackgroundAtmosphere(O₃ = tropical_ozone)
+
+# The land's albedo and emissivity start the radiation's surface; the coupled model then writes the land's
+# emission and reflection into it at every coupling point.
+land_albedo     = 0.20
+land_emissivity = 0.95
 solar_position = ApparentSolarPosition(coordinate = (0, latitude),
                                        epoch = DateTime(2024, 3, 20, 0, 0, 0))
 
 radiation = RadiativeTransferModel(grid, AllSkyOptics(), constants;
                                    solar_position, background_atmosphere,
+                                   surface_albedo      = land_albedo,
+                                   surface_emissivity  = land_emissivity,
                                    solar_constant      = 1361,
                                    schedule = TimeInterval(10minutes),
                                    liquid_effective_radius = ConstantRadiusParticles(10e-6),
@@ -259,7 +266,7 @@ set!(θᵣ, liquid_ice_potential_temperature(atmos.model))
 # while kernels see it at the grid's `Float32`, and the coupled model's clock matches.
 canopy_humidity = CanopyConductanceHumidity(moisture_stress = CriticalSaturation(0.5))
 canopy = CanopyInterface(; soil_humidity, canopy_humidity)
-radiative_properties = SurfaceRadiationProperties(0.20, 0.95)
+radiative_properties = SurfaceRadiationProperties(land_albedo, land_emissivity)
 
 model = EarthSystemModel((; atmosphere = atmos, land = slab_land);
                          couplings = (; atmosphere_land = (; interface_state = canopy, radiative_properties)),

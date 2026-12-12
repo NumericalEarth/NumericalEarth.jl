@@ -197,8 +197,7 @@ atmosphere_sea_ice_fluxes = SimilarityTheoryFluxes(stability_functions = atmosph
                                                    temperature_roughness_length = 5e-5,
                                                    water_vapor_roughness_length = 5e-5)
 
-## the ice's conductive flux, the heat and salt transfer coefficients, and the friction velocity
-sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(internal_heat_flux, 0.0057, 0.0057 / 35, MomentumBasedFrictionVelocity())
+sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficient = 0.0057, friction_velocity = MomentumBasedFrictionVelocity())
 
 # ### Coupled simulation
 #

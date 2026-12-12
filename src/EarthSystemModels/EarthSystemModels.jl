@@ -56,23 +56,22 @@ using ConservativeRegridding: ConservativeRegridding, Regridder, IntersectionGri
 using ConservativeRegridding.SparseArrays: sparse, findnz
 using Adapt: Adapt
 using OffsetArrays: OffsetArray
-using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using Dates: Dates
 using KernelAbstractions: @kernel, @index
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
-using Oceananigans: Oceananigans, AbstractModel, UpdateStateCallsite, initialize!, prognostic_state, restore_prognostic_state!
+using Oceananigans: Oceananigans, AbstractModel, UpdateStateCallsite, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture, on_architecture, AbstractArchitecture, CPU, ReactantState
 using Oceananigans.ImmersedBoundaries: labeled_indices, underlying_grid
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.Units: Time
-using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
+using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
-using Oceananigans.AbstractOperations: interpolate_operation
-using Oceananigans.Fields: AbstractField, Center, Face, Field, FractionalIndices, ZeroField, compute!, interior, interpolate, set!
+using Oceananigans.AbstractOperations: KernelFunctionOperation, interpolate_operation
+using Oceananigans.Fields: AbstractField, Center, Field, FractionalIndices, ZeroField, compute!, interior, interpolate, set!
 using Oceananigans.Operators: extrinsic_vector, intrinsic_vector
 using Oceananigans.Simulations: reset_clock!, Simulation
-using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!, reconcile_state!
+using Oceananigans.TimeSteppers: Clock, maybe_prepare_first_time_step!, reset!, tick!, time_step!, update_state!, reconcile_state!
 using Oceananigans.Grids: AbstractGrid, Flat, Periodic, halo_size, surface_kernel_parameters, topology, total_size, x_domain, y_domain, ξnode, ηnode
 using Oceananigans.Utils: foreach_element, foreach_name, getvalue, launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
 

@@ -65,7 +65,6 @@ export
     AltitudeCorrection,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
-    atmosphere_land_interface,
     SlabOcean,
     PrescribedOcean,
     Frazil,

@@ -8,7 +8,7 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans: instantiated_location
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
-using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Face, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node, nodes, topology
+using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Face, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node, halo_size, nodes, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models: Models
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface, SingleColumnGrid
@@ -131,12 +131,17 @@ end
 """
 $(SIGNATURES)
 
-Whether `grid₁` and `grid₂` have the same horizontal cells: grids of one type with the same horizontal topologies and
-horizontal face nodes, whatever their vertical and their halos. Their fields are indexed by the same `(i, j)`.
+Whether `grid₁` and `grid₂` have the same horizontal cells: grids of one type with the same horizontal topologies, halos
+and face nodes, whatever their vertical. Their fields are indexed by the same `(i, j)`, halos included. Immersed grids
+have the same horizontal cells only when they are `==`.
 """
 function same_horizontal_cells(grid₁::AbstractGrid, grid₂::AbstractGrid)
     grid₂ isa unparameterized_type(typeof(grid₁)) || return false
+    if grid₁ isa ImmersedBoundaryGrid
+        return grid₁ == grid₂
+    end
     topology(grid₁, 1) === topology(grid₂, 1) && topology(grid₁, 2) === topology(grid₂, 2) || return false
+    halo_size(grid₁)[1:2] == halo_size(grid₂)[1:2] || return false
     x₁, y₁, _ = nodes(grid₁, (Face(), Face(), Face()))
     x₂, y₂, _ = nodes(grid₂, (Face(), Face(), Face()))
     return @allowscalar x₁ == x₂ && y₁ == y₂

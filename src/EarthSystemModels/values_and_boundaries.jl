@@ -164,7 +164,7 @@ $(SIGNATURES)
 Compute the boundaries of the component `name`: 
 First we compute any computed fields. Then, when the component grid is not the exchange grid,
 each boundary from an origin on another grid than the component's (a coupling, or a component on another grid), 
-os regridded from the field of the same origin and name in the exchange. A vector's two boundaries then turned
+is regridded from the field of the same origin and name in the exchange. A vector's two boundaries are then turned
 to the component's directions.
 """
 function compute_boundaries!(model, ::Val{name}) where name

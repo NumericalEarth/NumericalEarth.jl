@@ -56,7 +56,8 @@ function build_land_test_model(arch; land_grid = breeze_grid(arch))
 end
 
 # Breeze over a SlabLand and a PrescribedOcean on its grid; the land covers what the ocean leaves.
-function build_partition_test_model(arch; ocean_fraction, ocean_times=nothing, sea_surface_temperatures=nothing)
+function build_partition_test_model(arch; ocean_fraction, ocean_times=nothing, sea_surface_temperatures=nothing,
+                                    ocean_grid = breeze_grid(arch))
     grid = breeze_grid(arch)
     θ₀ = 285
 
@@ -66,14 +67,14 @@ function build_partition_test_model(arch; ocean_fraction, ocean_times=nothing, s
     land = SlabLand(grid)
     set!(land; T=θ₀ + 5)
 
-    area_fraction = Field{Center, Center, Nothing}(grid)
+    area_fraction = Field{Center, Center, Nothing}(ocean_grid)
     set!(area_fraction, ocean_fraction)
 
     if isnothing(ocean_times)
-        ocean = PrescribedOcean(grid; area_fraction)
+        ocean = PrescribedOcean(ocean_grid; area_fraction)
         set!(ocean, T=θ₀ - 5)
     else
-        ocean = PrescribedOcean(grid, ocean_times; area_fraction)
+        ocean = PrescribedOcean(ocean_grid, ocean_times; area_fraction)
         for (n, T) in enumerate(sea_surface_temperatures)
             interior(ocean.sea_surface_temperature[n]) .= T
         end
@@ -281,6 +282,23 @@ end
             ρu = surface_level(ρτˣ)
             @test ρu[2:end, :] ≈ (τ[1:end-1, :] .+ τ[2:end, :]) ./ 2
             @test maximum(abs, ρu) > 0
+        end
+
+        @testset "An ocean on its own grid of the atmosphere's columns partitions as on the atmosphere's grid on $A" begin
+            ℵᵒᶜ(x, z...) = clamp(1/2 + x / 10kilometers, 0, 1)
+            columns = RectilinearGrid(arch; size = 16, halo = 5, x = (-10kilometers, 10kilometers),
+                                      topology = (Periodic, Flat, Flat))
+            on_its_own_grid        = build_partition_test_model(arch; ocean_fraction = ℵᵒᶜ, ocean_grid = columns)
+            on_the_atmosphere_grid = build_partition_test_model(arch; ocean_fraction = ℵᵒᶜ)
+            for _ in 1:3
+                time_step!(on_its_own_grid, 1)
+                time_step!(on_the_atmosphere_grid, 1)
+            end
+
+            @test surface_level(on_its_own_grid.components.land.temperature) ==
+                  surface_level(on_the_atmosphere_grid.components.land.temperature)
+            @test interior(on_its_own_grid.components.atmosphere.model.temperature) ==
+                  interior(on_the_atmosphere_grid.components.atmosphere.model.temperature)
         end
 
         @testset "A prescribed ocean follows its time series on $A" begin

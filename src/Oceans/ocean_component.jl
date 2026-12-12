@@ -4,11 +4,13 @@
 
 using Oceananigans.Grids: znode
 using Oceananigans.Operators: Δz, Δzᶜᶜᶜ
-using Oceananigans.Simulations: Callback, IterationInterval, TimeStepCallsite
+using Oceananigans: TimeStepCallsite
+using Oceananigans.Simulations: Callback
+using Oceananigans.Utils: IterationInterval
 using Oceananigans.Units: Time
 
 using ..EarthSystemModels: AtmosphereSurfaceFluxes, SeaIceOceanFluxes, WaterSurface, SimilarityTheoryFluxes, BulkTemperature,
-                           DegreesCelsius, surface_radiative_properties, surface_state,
+                           DegreesCelsius, surface_radiative_properties,
                            default_latent_heat_of_fusion
 using ..EarthSystemModels.InterfaceComputations: ImpureSaturationSpecificHumidity, RelativeVelocity
 
@@ -170,7 +172,7 @@ end
 
 # An ocean receives the fluxes of the atmosphere and the ice above it, the atmosphere's precipitation and pressure, the
 # ice's stress and the land's discharge, and applies them at once into its boundary-condition storage.
-EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
+const ocean_boundaries =
     (atmosphere_ocean = (:sensible_heat,
                          :latent_heat,
                          :upwelling_longwave,
@@ -193,6 +195,8 @@ EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) =
                          :y_ice_stress_coefficient),
      land             = (:runoff,
                          :icebergs))
+
+EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) = ocean_boundaries
 
 """
 $(SIGNATURES)
@@ -349,9 +353,7 @@ end
 
 default_ocean_specific_humidity(FT) = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Liquid(), convert(FT, 0.98))
 
-const OceanComponents = Union{OceananigansModelSimulations, SlabOcean, PrescribedOcean}
-
-function EarthSystemModels.default_formulation(::Val{:atmosphere_ocean}, atmosphere, ocean::OceanComponents)
+function EarthSystemModels.default_formulation(::Val{:atmosphere_ocean}, atmosphere, ocean)
     FT                   = eltype(Grids.grid(ocean))
     radiative_properties = surface_radiative_properties(atmosphere, WaterSurface())
     interface_state      = (temperature       = BulkTemperature(),

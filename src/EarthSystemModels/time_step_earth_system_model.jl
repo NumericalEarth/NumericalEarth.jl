@@ -2,11 +2,16 @@
 ##### The time step: components step independently between coupling points
 #####
 
-function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
+function Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(model::EarthSystemModel, Δt, callbacks)
     # The coupling point of the state set since construction: no step taken yet, so Δt = 0.
     if model.clock.iteration == 0
         update_state!(model, callbacks; Δt = 0)
     end
+    return nothing
+end
+
+function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; callbacks = [])
+    maybe_prepare_first_time_step!(model, Δt, callbacks)
 
     foreach_element(values(model.components)) do component
         time_step!(component, Δt)

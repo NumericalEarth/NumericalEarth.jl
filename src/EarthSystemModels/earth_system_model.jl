@@ -277,9 +277,11 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         interpolate_values!(values[name], grid)
     end
 
+    # Read on the exchange grid, the fractions of surfaces on different grids of the exchange grid's cells combine.
     fractions = NamedTuple()
     for surface in surfaces
-        fractions = merge(fractions, (; surface => values[surface].area_fraction))
+        ℵ         = KernelFunctionOperation{Center, Center, Nothing}(exchange_fraction, grid, values[surface].area_fraction)
+        fractions = merge(fractions, (; surface => ℵ))
     end
 
     # The ocean's fraction is exact: the land covers what the ocean leaves.
@@ -392,6 +394,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
 
     return model
 end
+
+@inline exchange_fraction(i, j, k, grid, ℵ) = getvalue(ℵ, i, j, k, grid)
 
 @kernel function _label_present_cells!(is_present, fraction, grid)
     i, j = @index(Global, NTuple)

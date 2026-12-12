@@ -75,12 +75,11 @@ ocean.set_forcing = set_forcing_tke_only
 # This includes 2-meter wind velocity, temperature, humidity, downwelling longwave and shortwave
 # radiation, as well as freshwater fluxes.
 
-atmos = JRA55PrescribedAtmosphere()
-radiation = JRA55PrescribedRadiation()
+atmosphere = JRA55PrescribedAtmosphere()
 
 # The coupled ocean--atmosphere model. We do not couple an ice model for simplicity.
 
-coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere=atmos, radiation)
+coupled_model = EarthSystemModel((; atmosphere, ocean))
 simulation = Simulation(coupled_model; Δt = 30minutes, stop_time = 60days)
 
 # We set up a progress callback that will print the current time, iteration, and maximum velocities
@@ -90,7 +89,7 @@ simulation = Simulation(coupled_model; Δt = 30minutes, stop_time = 60days)
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.ocean
+    ocean = sim.model.components.ocean
     umax = maximum(PyArray(ocean.setup.state.variables.u))
     vmax = maximum(PyArray(ocean.setup.state.variables.v))
     wmax = maximum(PyArray(ocean.setup.state.variables.w))
@@ -112,8 +111,8 @@ u = []
 v = []
 
 function save_variables(sim)
-    push!(u, deepcopy(sim.model.interfaces.exchanger.ocean.state.u))
-    push!(v, deepcopy(sim.model.interfaces.exchanger.ocean.state.v))
+    push!(u, deepcopy(sim.model.components.ocean.surface.u))
+    push!(v, deepcopy(sim.model.components.ocean.surface.v))
 end
 
 add_callback!(simulation, progress, TimeInterval(10days))

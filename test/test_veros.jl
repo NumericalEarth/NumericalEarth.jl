@@ -13,26 +13,18 @@ using PythonCall, CondaPkg
 
     ocean = VerosModule.VerosOceanSimulation("global_4deg", :GlobalFourDegreeSetup)
 
-    ρᵒᶜ = NumericalEarth.EarthSystemModels.reference_density(ocean)
-    cᵒᶜ = NumericalEarth.EarthSystemModels.heat_capacity(ocean)
-    @test ρᵒᶜ isa Real
-    @test cᵒᶜ isa Real
+    @test ocean.grid isa Oceananigans.Grids.LatitudeLongitudeGrid
 
-    T = NumericalEarth.EarthSystemModels.ocean_temperature(ocean)
-    S = NumericalEarth.EarthSystemModels.ocean_salinity(ocean)
-    @test ndims(T) == 3
-    @test ndims(S) == 3
+    # The wind over the ocean reaches Veros as its surface stress.
+    atmosphere = PrescribedAtmosphere(ocean.grid, [0.0, 1.0e8])
+    set!(atmosphere.velocities.u, 5)
+    set!(atmosphere.temperature, 290)
+    set!(atmosphere.specific_humidity, 0.01)
+    set!(atmosphere.pressure, 101325)
 
-    S_surf = NumericalEarth.EarthSystemModels.ocean_surface_salinity(ocean)
-    u_surf, v_surf = NumericalEarth.EarthSystemModels.ocean_surface_velocities(ocean)
-    @test ndims(S_surf) == 2
-    @test ndims(u_surf) == 2
-    @test ndims(v_surf) == 2
-
-    grid = VerosModule.surface_grid(ocean)
-    @test grid isa Oceananigans.Grids.LatitudeLongitudeGrid
-
-    time_step!(ocean, 60.0)
+    model = EarthSystemModel((; atmosphere, ocean))
+    time_step!(model, 60.0)
+    @test maximum(abs, PyArray(ocean.setup.state.variables.surface_taux)) > 0
 
     VerosModule.remove_outputs(:global_4deg)
 end

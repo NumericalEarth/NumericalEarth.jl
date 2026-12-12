@@ -1,14 +1,9 @@
 module InterfaceComputations
 
 using Adapt: Adapt
-using KernelAbstractions: @kernel, @index
-using Oceananigans: Oceananigans, location, prognostic_state, restore_prognostic_state!
+using Oceananigans: Oceananigans, location
 using Oceananigans.Architectures: architecture
-using Oceananigans.Fields: AbstractField, Field, Face, Center, FractionalIndices, ZeroField
-using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node
-using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
-using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: KernelParameters, worksize
+using Oceananigans.Fields: AbstractField, Center
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
@@ -69,16 +64,13 @@ export
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth, vector_component_boundary_conditions, same_horizontal_cells
+using ...NumericalEarth: NumericalEarth, same_horizontal_cells
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
-                           default_freshwater_density,
                            celsius_to_kelvin,
                            DegreesCelsius,
                            convert_to_kelvin,
-                           convert_from_kelvin,
                            convert_to_celsius,
-                           default_latent_heat_of_fusion,
                            molmass_dryair
 
 using ...DataWrangling: DataWrangling, stateindex

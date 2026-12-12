@@ -144,11 +144,13 @@ relax_width = 5
 # fluxes into the land budget. Everything is a Breeze default — per-column sun angles from the
 # grid, climatological ozone, effective radii. The surface it sees is the coupled model's: the
 # partition-blended skin temperature, albedo and emissivity of the land and the ocean below,
-# written before every solve. Hourly solves match the ERA5 cadence.
+# written before every solve. The observed CGLS 1 km blue-sky albedo starts it. Hourly solves
+# match the ERA5 cadence.
 
 thermodynamic_constants = ThermodynamicConstants(eltype(grid))
 radiation = RadiativeTransferModel(grid, AllSkyOptics(), thermodynamic_constants;
                                    solar_position = ApparentSolarPosition(epoch = start_date),
+                                   surface_albedo = CopernicusAlbedo(),
                                    schedule = TimeInterval(1hour))
 
 nest = nested_atmosphere_model(grid, dataset;

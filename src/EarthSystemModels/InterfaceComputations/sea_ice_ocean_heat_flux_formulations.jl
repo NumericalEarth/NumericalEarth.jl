@@ -69,7 +69,7 @@ end
 #####
 
 """
-    ThreeEquationHeatFlux{FT, U}
+    ThreeEquationHeatFlux{F, FT, U}
 
 Three-equation formulation for sea ice-ocean heat flux.
 
@@ -90,7 +90,7 @@ Fields
 
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
 - `salt_transfer_coefficient::FT`: turbulent salt exchange coefficient ``\\alpha_s`` (dimensionless)
-- `internal_heat_flux::FT`: diffusive flux inside the sea ice (`ConductiveFlux`)
+- `conductive_flux::F`: diffusive flux inside the sea ice (`ConductiveFlux`), or `nothing`
 - `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
 
 Example

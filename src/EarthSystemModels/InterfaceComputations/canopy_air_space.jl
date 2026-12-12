@@ -246,7 +246,7 @@ Fields:
 - `ground_heat_flux` : ground↔bulk conduction `Λᵍʳⁿᵈ = κᵀ/ℓᵀ` (a [`SoilConductiveFlux`](@ref),
   whose `κᵀ` and `ℓᵀ` may be per-cell `Field`s).
 - `leaf_albedo`, `ground_albedo` : broadband shortwave albedos. A `Number`, or a
-  `Field{Center, Center, Nothing}` of per-cell values (see [`atmosphere_land_interface`](@ref)).
+  `Field{Center, Center, Nothing}` of per-cell values.
 - `maximum_canopy_emissivity`, `ground_emissivity` : longwave emissivities (`ϵˡᵉᵃᶠ = ϵᵐᵃˣ(1 − e^{−λˡᵉᵃᶠ})`),
   each a `Number` or a per-cell `Field`.
 - `extinction`, `clumping` : Beer–Lambert extinction `K` and foliage clumping index `Ω` of the

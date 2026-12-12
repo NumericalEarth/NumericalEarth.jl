@@ -10,8 +10,8 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids
-using Oceananigans.Fields: Field, Face, Center
-using Oceananigans.Grids: Grids, grid_name, topology, Bounded, Flat, LatitudeLongitudeGrid, λnodes, φnodes,
+using Oceananigans.Fields: Face, Center
+using Oceananigans.Grids: Grids, grid_name, topology, Bounded, LatitudeLongitudeGrid, λnodes, φnodes,
                           minimum_xspacing, minimum_yspacing
 using Oceananigans.OutputReaders: FieldTimeSeries, update_field_time_series!, extract_field_time_series
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!

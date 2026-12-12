@@ -211,12 +211,18 @@ function EarthSystemModels.default_formulation(::Val{:atmosphere_sea_ice}, atmos
                                    RelativeVelocity(), radiative_properties)
 end
 
-function EarthSystemModels.default_formulation(::Val{:sea_ice_ocean}, sea_ice::SeaIceSimulation, ocean::OceananigansModelSimulations)
-    FT              = eltype(sea_ice.model.grid)
+function EarthSystemModels.ThreeEquationHeatFlux(sea_ice::SeaIceSimulation, FT::DataType = eltype(sea_ice.model.grid);
+                                                 heat_transfer_coefficient = 0.0095,
+                                                 salt_transfer_coefficient = heat_transfer_coefficient / 35,
+                                                 friction_velocity = convert(FT, 0.002))
+
     conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
-    heat_flux       = ThreeEquationHeatFlux(conductive_flux,
-                                            convert(FT, 0.0095),
-                                            convert(FT, 0.0095 / 35),
-                                            convert(FT, 0.002))
-    return SeaIceOceanFluxes(heat_flux)
+
+    return ThreeEquationHeatFlux(conductive_flux,
+                                 convert(FT, heat_transfer_coefficient),
+                                 convert(FT, salt_transfer_coefficient),
+                                 friction_velocity)
 end
+
+EarthSystemModels.default_formulation(::Val{:sea_ice_ocean}, sea_ice::SeaIceSimulation, ocean::OceananigansModelSimulations) =
+    SeaIceOceanFluxes(ThreeEquationHeatFlux(sea_ice))
