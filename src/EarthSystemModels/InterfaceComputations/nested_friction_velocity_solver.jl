@@ -3,26 +3,26 @@
 #####
 ##### A stationary surface layer satisfies the momentum relation u★ = Ξu(ζ, ℓ(u★, U)) U(u★, ζ), with the
 ##### roughness lengths ℓ and the bulk speed U, which includes gustiness, functions of u★ and ζ. The layers that
-##### satisfy it are a curve in the plane of log u★ and ξ = asinh(ζ), which is ζ near neutral and logarithmic in
-##### the free-convective and very stable limits. At a given ζ the relation is an equation for u★ with u★ on both
-##### sides, which in still air, where U is all gustiness and ℓ depends on u★, has several roots or none: u★ is
-##### not a function of ζ. So the curve is searched along the lines log u★ = x + c ξ, with unknown x:
+##### satisfy it are curves in the plane of log u★ and ξ = asinh(ζ), which is ζ near neutral and logarithmic in
+##### the free-convective and very stable limits. Neither coordinate is a function of the other along them. At a
+##### given ζ the relation has several roots u★ or none in still air, where U is all gustiness and ℓ depends on
+##### u★. At a given u★ it has two roots ζ or none toward free convection, where Ξu of the land stability
+##### functions peaks at a moderately unstable ζ. So the curves are searched along the lines log u★ = x + ξ, with
+##### unknown x:
 #####
-#####   1. Z(x) is the root of the momentum mismatch 1 − Ξu U / u★ along the line, which involves no interface
+#####   1. Z(x) is a root of the momentum mismatch log(u★ / (Ξu U)) along the line, which involves no interface
 #####      temperature or humidity, and u★ is the friction velocity of the line there.
 #####   2. The interface at u★ and the scalar transfer coefficients at Z has the temperature that closes the skin
 #####      energy budget, found by Newton iteration, or the bulk temperature.
 #####   3. Its fluxes imply the stability ζ★ = ϰ Δhᵈ b★ / u★².
 #####
-##### The interface state is the root of asinh(ζ★) − asinh(Z) in x.
+##### The interface state is a root of asinh(ζ★) − asinh(Z) in x.
 #####
-##### The first search has slant c = 0: its lines are friction velocities, along which the mismatch rises with ζ
-##### where Ξu and the gustiness both fall with ζ. Toward free convection Ξu can instead rise with ζ: with the land
-##### stability functions and little gustiness it peaks at a moderately unstable ζ. A friction velocity below the
-##### peak then has two stationary stabilities and one above it has none, and the interface may lie on the
-##### free-convective branch, which the first search does not reach. Where the first search does not converge,
-##### a second has slant c = 1, along which the mismatch rises with ζ wherever the slope of log(Ξu U) against ξ
-##### is less than one, so that each of its lines crosses the two branches once between them.
+##### The search starts on the line through the neutral layer. On each line the mismatch is searched from the
+##### stability of the last line in steps of at most 1/4 in ξ, and between lines x moves by at most 2 until two
+##### lines bracket a root, so that the search follows one curve of stationary layers. Where a search stalls,
+##### because that curve ends between the lines that bracket a root, a second takes the most unstable
+##### stationary layer of each line.
 #####
 ##### The residuals are callable structs and the state of the outer search is passed through the root finder,
 ##### so that nothing is captured or allocated.
@@ -46,12 +46,12 @@ const NestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:
 @inline depends_on_buoyancy_flux(subgrid_velocities) = true
 @inline depends_on_buoyancy_flux(sv::SubgridVelocityCorrection) = depends_on_buoyancy_flux(sv.convective)
 
-# The stability parameters between which the momentum relation changes, no wider than ±10⁶. Past the bounds of
+# The stability parameters between which the momentum relation changes, no wider than ±10⁹. Past the bounds of
 # the stability functions it changes only through a gustiness that depends on the buoyancy flux, which is
 # positive past the unstable bound.
 @inline function stability_search_limits(fluxes, FT)
     ζᵐⁱⁿ, ζᵐᵃˣ = stability_parameter_bounds(fluxes.stability_functions.momentum, FT)
-    ζʷ = convert(FT, 1e6)
+    ζʷ = convert(FT, 1e9)
     gusty = depends_on_buoyancy_flux(fluxes.subgrid_velocities)
     return ifelse(gusty, -ζʷ, max(ζᵐⁱⁿ, -ζʷ)), min(ζᵐᵃˣ, ζʷ)
 end
@@ -69,20 +69,23 @@ end
 @inline polishable(x, fx, x⁻, f⁻, slope, stop_criteria) =
     !unconverged(fx * f⁻, stop_criteria) & (slope > 0) & (abs(fx) ≤ slope * abs(x - x⁻))
 
-# Root of f, which is negative below its root and positive above it, on [xᵐⁱⁿ, xᵐᵃˣ]. `f(x, state)` returns the
-# residual and the next state, and `first_step(f(x), state)` the distance from the first trial x to the second.
-# Each further trial is the secant point of the last two. Before two trials bracket the root it moves by at most
-# `growth` times their distance. Inside a bracket [a, b], a secant point that leaves the bracket or does not
-# halve the step of two trials ago is replaced by the midpoint, as in Dekker's and Brent's methods. Returns the
-# last trial, its residual, the slope of the last secant, and the state. A limit that does not bracket the root
-# is returned with its residual. With `polish`, the search stops once the last two trials are `polishable`, and
-# returns their secant point unevaluated.
-@inline function bracketed_root(f::F, x, state, first_step::D, xᵐⁱⁿ, xᵐᵃˣ, growth, stop_criteria, polish) where {F, D}
+# A root of f on [xᵐⁱⁿ, xᵐᵃˣ] at which f rises through zero. `f(x, state)` returns the residual and the next
+# state, and `first_step(f(x), state)` the distance from the first trial x to the second. Each further trial
+# is the secant point of the last two. Before two trials bracket a root the search moves toward lower x where f
+# is positive and toward higher x where it is negative, by at most `growth` times the distance of the last two
+# trials and at most `maximum_step`, so that the root is the nearest to the first trial that the steps resolve.
+# Inside a bracket [a, b], a secant point that leaves the bracket or does not halve the step of two trials ago
+# is replaced by the midpoint, as in Dekker's and Brent's methods. Returns the last trial, its residual, the
+# slope of the last secant, and the state. A limit that does not bracket a root is returned with its residual.
+# With `polish`, the search stops once the last two trials are `polishable` and their secant point lies inside
+# the bracket and the limits, and returns that point unevaluated.
+@inline function bracketed_root(f::F, x, state, first_step::D, xᵐⁱⁿ, xᵐᵃˣ, growth, maximum_step, stop_criteria,
+                                polish) where {F, D}
     fx, state = f(x, state)
     slope = oftype(fx, NaN)
     unconverged(fx, stop_criteria) || return x, fx, slope, state
     x⁻, f⁻ = x, fx
-    x = clamp(x⁻ + first_step(f⁻, state), xᵐⁱⁿ, xᵐᵃˣ)
+    x = clamp(x⁻ + clamp(first_step(f⁻, state), -maximum_step, maximum_step), xᵐⁱⁿ, xᵐᵃˣ)
     x == x⁻ && return x, fx, slope, state
     fx, state = f(x, state)
     slope = (fx - f⁻) / (x - x⁻)
@@ -90,14 +93,16 @@ end
     b = ifelse(f⁻ > 0, x⁻, ifelse(fx > 0, x, oftype(x, Inf)))  # the smallest trial above it
     Δ⁻ = oftype(x, Inf) # the step before the last
     n = 2
-    while unconverged(fx, stop_criteria) & !(polish & polishable(x, fx, x⁻, f⁻, slope, stop_criteria)) &
+    xˢ = x - fx / slope
+    polished = polish & polishable(x, fx, x⁻, f⁻, slope, stop_criteria) & (xˢ ≥ max(a, xᵐⁱⁿ)) & (xˢ ≤ min(b, xᵐᵃˣ))
+    while unconverged(fx, stop_criteria) & !polished &
           bracketing(x⁻, x, n, stop_criteria) & (!isfinite(b - a) | bracketing(a, b, n, stop_criteria))
         Δ  = abs(x - x⁻)
-        xˢ = x - fx / slope
         bracketed = isfinite(a) & isfinite(b)
         safe = (xˢ > a) & (xˢ < b) & (abs(xˢ - x) < Δ⁻ / 2)
         d  = - sign(fx) # without a bracket the last trial is the nearest to the root
         Δˢ = ifelse(d * (xˢ - x) > 0, clamp(d * (xˢ - x), Δ / 8, growth * Δ), Δ)
+        Δˢ = min(Δˢ, maximum_step)
         xⁿ = ifelse(bracketed, ifelse(safe, xˢ, (a + b) / 2), clamp(x + d * Δˢ, xᵐⁱⁿ, xᵐᵃˣ))
         (!bracketed & (xⁿ == x)) && return x, fx, slope, state
         fⁿ, state = f(xⁿ, state)
@@ -105,27 +110,25 @@ end
         x⁻, f⁻, x, fx, Δ⁻ = x, fx, xⁿ, fⁿ, Δ
         a = ifelse((fx < 0) & (x > a), x, a)
         b = ifelse((fx > 0) & (x < b), x, b)
+        xˢ = x - fx / slope
+        polished = polish & polishable(x, fx, x⁻, f⁻, slope, stop_criteria) & (xˢ ≥ max(a, xᵐⁱⁿ)) & (xˢ ≤ min(b, xᵐᵃˣ))
         n += 1
     end
-    polished = polish & unconverged(fx, stop_criteria) & polishable(x, fx, x⁻, f⁻, slope, stop_criteria)
-    xᵖ = clamp(x - fx / slope, max(a, xᵐⁱⁿ), min(b, xᵐᵃˣ))
-    return ifelse(polished, xᵖ, x), ifelse(polished, zero(fx), fx), slope, state
+    polished &= unconverged(fx, stop_criteria)
+    return ifelse(polished, xˢ, x), ifelse(polished, zero(fx), fx), slope, state
 end
 
 #####
-##### Inner search: the stability of a stationary layer with friction velocity u★
+##### Inner search: the stability of a stationary layer on a search line
 #####
 
-# Friction velocity at stability ξ = asinh(ζ) on the search line x with slant c, between 10⁻⁸ and 10² m s⁻¹.
-@inline line_friction_velocity(x::FT, slant, ξ) where FT =
-    exp(clamp(x + slant * ξ, convert(FT, log(1e-8)), convert(FT, log(1e2))))
+# Friction velocity at stability ξ = asinh(ζ) on the search line x, between 10⁻⁸ and 10² m s⁻¹.
+@inline line_friction_velocity(x::FT, ξ) where FT = exp(clamp(x + ξ, convert(FT, log(1e-8)), convert(FT, log(1e2))))
 
-# The relative momentum mismatch m(ξ) = 1 − Ξu U / u★ of a layer with stability ζ = sinh(ξ) and the friction
-# velocity u★ of the search line there, with the buoyancy scale b★ = ζ u★² / (ϰ Δhᵈ) in the gustiness.
-# m rises with ξ.
+# The momentum mismatch m(ξ) = log(u★ / (Ξu U)) of a layer with stability ζ = sinh(ξ) and the friction velocity
+# u★ of the search line there, with the buoyancy scale b★ = ζ u★² / (ϰ Δhᵈ) in the gustiness.
 struct MomentumMismatch{FT, F, H, Z, C}
     x      :: FT
-    slant  :: FT
     Tʳ     :: FT # the temperature that sets the viscosity in the roughness lengths
     ΔU     :: FT
     Δhᵈ    :: FT
@@ -142,10 +145,10 @@ end
 
 @inline function (m::MomentumMismatch{FT})(ξ, state) where FT
     ζ  = sinh(ξ)
-    u★ = line_friction_velocity(m.x, m.slant, ξ)
+    u★ = line_friction_velocity(m.x, ξ)
     U  = bulk_speed(m, u★, ζ)
     Ξu = momentum_transfer_coefficient(m.fluxes, u★, U, m.Δhᵈ / ζ, m.Tʳ, m.z, m.ℂᵃᵗ)
-    return convert(FT, 1 - Ξu * U / u★), state
+    return convert(FT, - log(max(Ξu * U / u★, floatmin(FT)))), state
 end
 
 # The Newton step from a slope of an earlier search. dm/dξ is of order one near neutral.
@@ -155,20 +158,22 @@ end
 
 @inline (step::NewtonFirstStep)(m⁰, state) = - m⁰ / ifelse(step.slope > 0, step.slope, one(step.slope))
 
-# The stability Z at which a surface layer on the search line x is stationary, as ξ = asinh(Z): the root of the
-# momentum mismatch, searched from ξ⁰ with a first step that takes dm/dξ = `slope`. Where the mismatch has no
-# root between the limits, ξ is the Newton step past the limit, which continues the stationary stabilities
-# smoothly. Also returns Z, the friction velocity of the line and the bulk speed there, and dm/dξ.
+# The stability Z at which a surface layer on the search line x is stationary, as ξ = asinh(Z): a root of the
+# momentum mismatch, searched from ξ⁰ in steps of at most 1/4 with a first step that takes dm/dξ = `slope`.
+# Where the mismatch has no root between the limits, ξ is the Newton step past the limit, which continues the
+# stationary stabilities smoothly. Also returns Z, the friction velocity of the line and the bulk speed there,
+# and dm/dξ.
 @inline function stability_on_search_line(x, ξ⁰, slope, Tʳ, r)
     fluxes = r.ℙⁱⁿ.turbulent_fluxes
     stop_criteria = solver_stop_criteria(fluxes)
-    m = MomentumMismatch(x, r.slant, Tʳ, r.ΔU, r.Δhᵈ, fluxes, r.Ψₐ.h_bℓ, r.Ψₐ.z, r.ℙₐ.thermodynamics_parameters)
+    m = MomentumMismatch(x, Tʳ, r.ΔU, r.Δhᵈ, fluxes, r.Ψₐ.h_bℓ, r.Ψₐ.z, r.ℙₐ.thermodynamics_parameters)
 
     ξ⁰ = clamp(ξ⁰, r.ξᵐⁱⁿ, r.ξᵐᵃˣ)
-    ξ, mᶻ, last_slope, _ = bracketed_root(m, ξ⁰, nothing, NewtonFirstStep(slope), r.ξᵐⁱⁿ, r.ξᵐᵃˣ, 100, stop_criteria, true)
+    ξ, mᶻ, last_slope, _ = bracketed_root(m, ξ⁰, nothing, NewtonFirstStep(slope), r.ξᵐⁱⁿ, r.ξᵐᵃˣ, 100,
+                                          convert(typeof(x), 1//4), stop_criteria, true)
     slope = ifelse(last_slope > 0, last_slope, slope)
     ζ  = sinh(ξ)
-    u★ = line_friction_velocity(x, r.slant, ξ)
+    u★ = line_friction_velocity(x, ξ)
 
     if unconverged(mᶻ, stop_criteria) & ((ξ == r.ξᵐⁱⁿ) | (ξ == r.ξᵐᵃˣ)) # no stationary layer
         δ = ifelse(ξ == r.ξᵐⁱⁿ, 1, -1) * sqrt(sqrt(eps(ξ))) # the slope at the limit is taken from inside
@@ -266,7 +271,9 @@ end
 
 # Outer residual on the search line x: the stability the interface implies less the stability of the stationary
 # layer, both as ξ = asinh(ζ). Negative where the layer is too stable. The state of the search is the latest
-# trial: its interface state Ψ, x, ξ, and dm/dξ, and the x, ξ and temperature of the trial before it.
+# trial: its interface state Ψ, x, ξ, and dm/dξ, and the x, ξ and temperature of the trial before it. The
+# stationary layer is searched from the most unstable stability where `most_unstable`, and otherwise from the
+# stability of the latest trials.
 struct InterfaceStabilityResidual{T, P, A, I, R, PA, PI, FT}
     temperature_formulation :: T
     ℙⁱⁿ  :: P
@@ -281,7 +288,7 @@ struct InterfaceStabilityResidual{T, P, A, I, R, PA, PI, FT}
     ζᵐᵃˣ :: FT
     ξᵐⁱⁿ :: FT
     ξᵐᵃˣ :: FT
-    slant :: FT
+    most_unstable :: Bool
 end
 
 @inline function (r::InterfaceStabilityResidual)(x::FT, state) where FT
@@ -292,11 +299,14 @@ end
     Ψ, x⁻, ξ⁻, slope, x⁻⁻, ξ⁻⁻, T⁻⁻ = state
     T⁻ = Ψ.temperature
 
-    # The stability and the temperature start from the line through the last two trials.
+    # The stability and the temperature start from the line through the last two trials, where x lies within
+    # their distance of the last, and otherwise from the last trial.
     w  = ifelse(isfinite(x⁻⁻) & (x⁻ != x⁻⁻), (x - x⁻) / (x⁻ - x⁻⁻), zero(FT))
-    ξ, ζ, u★, U, slope = stability_on_search_line(x, ξ⁻ + w * (ξ⁻ - ξ⁻⁻), slope, T⁻, r)
+    w  = ifelse(abs(w) < 1, w, zero(FT))
+    ξ⁰ = ifelse(r.most_unstable, r.ξᵐⁱⁿ, ξ⁻ + w * (ξ⁻ - ξ⁻⁻))
+    ξ, ζ, u★, U, slope = stability_on_search_line(x, ξ⁰, slope, T⁻, r)
     Ξθ, Ξq = scalar_transfer_coefficients(fluxes, u★, U, r.Δhᵈ / ζ, T⁻, r.Ψₐ.z, ℂᵃᵗ)
-    T⁰ = ifelse(abs(w) < 1, T⁻ + w * (T⁻ - T⁻⁻), T⁻)
+    T⁰ = T⁻ + w * (T⁻ - T⁻⁻)
     Ψ  = rebuild_interface_state(Ψ, Ψ.fluxes, T⁰, Ψ.specific_humidity)
     Ψ  = interface_state_at_conductance(r.temperature_formulation, u★, Ξθ, Ξq, r.ℙⁱⁿ, Ψ, r.Ψₐ, r.Ψᵢ, r.Ψᵣ, r.ℙₐ, r.ℙᵢ)
 
@@ -318,7 +328,7 @@ end
     ℂᵃᵗ = r.ℙₐ.thermodynamics_parameters
     ϰ   = fluxes.von_karman_constant
     Ψ, x, ξ = state[1], state[2], state[3]
-    u★ = line_friction_velocity(x, r.slant, ξ)
+    u★ = line_friction_velocity(x, ξ)
     b★ = buoyancy_scale(Ψ.fluxes.θ★, Ψ.fluxes.q★, ℂᵃᵗ, Ψ.temperature, Ψ.specific_humidity, r.ℙₐ.gravitational_acceleration)
     U  = sqrt(r.ΔU^2 + vsgs²(fluxes.subgrid_velocities, u★, b★, r.Ψₐ.h_bℓ))
     Ξu = momentum_transfer_coefficient(fluxes, u★, U, monin_obukhov_length(u★, b★, ϰ), Ψ.temperature, r.Ψₐ.z, ℂᵃᵗ)
@@ -326,13 +336,14 @@ end
     return - sign(first_residual) * clamp(- sign(first_residual) * δ, convert(FT, 0.05), convert(FT, 3))
 end
 
-# Whether a search stopped short of its root: its residual, which is of order one or more where no root was
-# reached, is above both the tolerance and √ϵ.
-@inline stalled(fx, stop_criteria) = unconverged(fx, stop_criteria) & (abs(fx) > sqrt(eps(typeof(fx))))
+# Whether a search to a tolerance stopped short of its root: its residual, which is of order one or more where
+# no root was reached, is above both the tolerance and √ϵ.
+@inline stalled(fx, stop_criteria) =
+    converges_to_tolerance(stop_criteria) & unconverged(fx, stop_criteria) & (abs(fx) > sqrt(eps(typeof(fx))))
 
-# The interface state with temperature formulation `t`, searched over the lines of slant `slant`. Also returns
-# the residual of the search.
-@inline function interface_state_on_search_lines(slant, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+# The interface state with temperature formulation `t`, and the residual of the search for it, which moves
+# between lines by at most 2 in x until two lines bracket a root.
+@inline function interface_state_on_search_lines(most_unstable, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
     FT     = eltype(Ψⁱⁿ)
     ℂᵃᵗ    = ℙₐ.thermodynamics_parameters
     fluxes = ℙⁱⁿ.turbulent_fluxes
@@ -342,7 +353,7 @@ end
 
     ζᵐⁱⁿ, ζᵐᵃˣ = stability_search_limits(fluxes, FT)
     residual = InterfaceStabilityResidual(t, ℙⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, ΔU, Δhᵈ, ζᵐⁱⁿ, ζᵐᵃˣ, asinh(ζᵐⁱⁿ), asinh(ζᵐᵃˣ),
-                                          convert(FT, slant))
+                                          most_unstable)
     state = (Ψⁱⁿ, zero(FT), zero(FT), convert(FT, NaN), convert(FT, NaN), zero(FT), Ψⁱⁿ.temperature)
 
     # First trial: the neutral friction velocity with the roughness lengths at u★ = U / 20.
@@ -351,26 +362,43 @@ end
     u★⁰ = convert(FT, max(Ξu⁰ * U⁰, convert(FT, 1e-3)))
 
     # The lines that cross the stabilities of the search at friction velocities from 10⁻⁸ to 10² m s⁻¹.
-    xᵐⁱⁿ = convert(FT, log(1e-8)) - residual.slant * residual.ξᵐᵃˣ
-    xᵐᵃˣ = convert(FT, log(1e2))  - residual.slant * residual.ξᵐⁱⁿ
+    xᵐⁱⁿ = convert(FT, log(1e-8)) - residual.ξᵐᵃˣ
+    xᵐᵃˣ = convert(FT, log(1e2))  - residual.ξᵐⁱⁿ
 
     _, fx, _, state = bracketed_root(residual, log(u★⁰), state, ImpliedFrictionVelocityStep(residual),
-                                     xᵐⁱⁿ, xᵐᵃˣ, 4, solver_stop_criteria(fluxes), false)
+                                     xᵐⁱⁿ, xᵐᵃˣ, 4, convert(FT, 2), solver_stop_criteria(fluxes), false)
     return state[1], fx
 end
 
-# The interface state with temperature formulation `t`: searched over friction velocities and, where that search
-# stalls, over lines of unit slant, which also cross the free-convective branch of the stationary layers. The
-# state of the search with the smaller residual is returned.
+# The interface state with temperature formulation `t`: the state of the search that follows the stationary
+# layers from the neutral one. Where that stalls, the search over the most unstable stationary layers follows,
+# and the state with the smaller residual is kept. A residual above ∜ϵ, which rounding does not explain, is of
+# a search that reached no root, and the interface is solved without a search.
 @inline function nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
-    Ψ, fx = interface_state_on_search_lines(0, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+    Ψ, fx = interface_state_on_search_lines(false, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
     if stalled(fx, solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes))
-        Ψˢ, fˢ = interface_state_on_search_lines(1, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
-        Ψ = ifelse(abs(fˢ) < abs(fx), Ψˢ, Ψ)
+        Ψᵘ, fᵘ = interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+        Ψ  = ifelse(abs(fᵘ) < abs(fx), Ψᵘ, Ψ)
+        fx = ifelse(abs(fᵘ) < abs(fx), fᵘ, fx)
+        if abs(fx) > sqrt(sqrt(eps(typeof(fx))))
+            Ψ = unsearched_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+        end
     end
 
     return Ψ
+end
+
+# The interface state where neither search reaches a root: the massless land skin of the `DefaultInterfaceSolver`
+# where the fluxes admit it, and otherwise the fixed point.
+@inline function unsearched_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+    fluxes = ℙⁱⁿ.turbulent_fluxes
+    if (t isa EnergyBalanceTemperature) & (fluxes.stability_functions.momentum isa BoundedStabilityFunction) &
+       (fluxes.subgrid_velocities isa ClosedFormSubgridVelocity)
+        return massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
+    else
+        return fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, zero(eltype(Ψⁱⁿ)))
+    end
 end
 
 #####

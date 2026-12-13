@@ -61,15 +61,16 @@ end
     NestedFrictionVelocitySolver(FT = Oceananigans.defaults.FloatType; tolerance = 1e-8, maxiter = 100)
 
 Solve for the interface state by nested searches, each stopped by `stop_criteria`. The outer unknown is
-`log u★`, found by a bracketed search for the friction velocity at which the stability of the surface layer is
-the stability that the interface fluxes imply. For each trial `u★`, the stability `Z(u★)` is found by a bracketed
-search on the momentum relation, and the skin temperature by Newton iteration. In contrast, the
-`FixedPointSolver` updates all characteristic scales and the interface state together in one loop.
-Pass as the `solver` of `SimilarityTheoryFluxes`.
+`x = log u★ - asinh(ζ)`, found by a bracketed search for the `x` at which the stability of the surface layer is
+the stability that the interface fluxes imply. For each trial `x`, the stability `ζ` at which the momentum
+relation holds with `u★ = exp(x + asinh(ζ))` is found by a bracketed search, and the skin temperature by Newton
+iteration. In contrast, the `FixedPointSolver` updates all characteristic scales and the interface state
+together in one loop. Pass as the `solver` of `SimilarityTheoryFluxes`.
 
-Where that search does not converge, because a friction velocity has two stationary stabilities, as with
-`atmosphere_land_stability_functions` and little gustiness in free convection, a second search has the
-unknown `log u★ - asinh(ζ)`, for which the stationary layer is unique.
+Where that search does not converge to its tolerance, a second takes the most unstable `ζ` at which the
+momentum relation holds for each `x`. Where neither reaches a root, a massless `EnergyBalanceTemperature`
+over land is solved as by the `DefaultInterfaceSolver` if the fluxes meet its requirements, and any other
+interface by the fixed point.
 
 At each `u★`, an interface with a sea-ice `SkinTemperature` or with a massless `EnergyBalanceTemperature`
 over land has the temperature that closes its surface energy budget, and an interface with a
