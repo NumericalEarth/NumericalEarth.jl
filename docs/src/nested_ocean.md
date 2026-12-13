@@ -98,7 +98,8 @@ inverse-barometer response to the parent's, so the pressure-driven sea level isn
 boundary. Whether a dataset's sea level already has the response comes from
 `sea_level_includes_inverse_barometer(dataset)`, which is `false` by default. For a parent that does
 have it, such as the output of an outer nest forced with pressure, pass
-`parent_includes_inverse_barometer = true`. Without atmospheric pressure the added sea level is zero.
+`parent_includes_inverse_barometer = true`. A child built with `atmospheric_pressure = false` feels no
+pressure, and no inverse-barometer sea level is added.
 
 ## Sea ice
 
