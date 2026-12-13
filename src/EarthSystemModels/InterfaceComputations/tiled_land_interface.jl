@@ -83,10 +83,10 @@ function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInte
     return nothing
 end
 
-# A diagnostic tile has no state to advance, and keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
+# A tile whose fluxes the step does not change keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
 function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt)
-    has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
-    has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
+    step_changes_fluxes(interface.vegetated, coupled_model, Δt) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
+    has_prognostic_state(interface.bare)                        && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
     blend_tiles!(coupled_model, interface)
     return nothing
 end
@@ -186,6 +186,9 @@ radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, 
 
 has_prognostic_state(interface::TiledLandInterface) =
     has_prognostic_state(interface.vegetated) || has_prognostic_state(interface.bare)
+
+step_changes_fluxes(interface::TiledLandInterface, coupled_model, Δt) =
+    step_changes_fluxes(interface.vegetated, coupled_model, Δt) || has_prognostic_state(interface.bare)
 
 function set_interface_state!(interface::TiledLandInterface; vegetated = (;), bare = (;))
     set_interface_state!(interface.vegetated; vegetated...)

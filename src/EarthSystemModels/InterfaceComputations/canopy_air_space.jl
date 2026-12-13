@@ -417,13 +417,13 @@ end
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ` and its wet-canopy part `gʷᵉᵗ`: stomata in series with
 # the leaf boundary layer on the dry fraction 1 − fʷᵉᵗ, the leaf boundary layer alone on the
 # wet fraction fʷᵉᵗ. The wet path is capped so the store cannot evaporate more than it holds
-# over the last time step, Jʷᵉᵗ = gʷᵉᵗ Δq ≤ Mᶜⁿᵖʸ/last_Δt. An infinite `last_Δt`, before the first
-# step, leaves the wet path uncapped. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which
+# over a time step Δt, Jʷᵉᵗ = gʷᵉᵗ Δq ≤ Mᶜⁿᵖʸ/Δt. An infinite Δt, before the first step,
+# leaves the wet path uncapped. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which
 # both scale with it, so a leafless canopy has no leaf path.
-@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Δq, last_Δt)
+@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Δq, Δt)
     gᵈʳʸ = ifelse(gᶜⁿᵖʸ + gˡᵇˡ > 0, gᶜⁿᵖʸ * gˡᵇˡ / (gᶜⁿᵖʸ + gˡᵇˡ), zero(gᶜⁿᵖʸ))
     gʷᵉᵗ = fʷᵉᵗ * gˡᵇˡ
-    gʷᵉᵗ = ifelse(isfinite(last_Δt) & (Δq > 0), min(gʷᵉᵗ, Mᶜⁿᵖʸ / (last_Δt * Δq)), gʷᵉᵗ)
+    gʷᵉᵗ = ifelse(isfinite(Δt) & (Δq > 0), min(gʷᵉᵗ, Mᶜⁿᵖʸ / (Δt * Δq)), gʷᵉᵗ)
     return (1 - fʷᵉᵗ) * gᵈʳʸ + gʷᵉᵗ, gʷᵉᵗ
 end
 
@@ -436,7 +436,7 @@ end
     Mᶜⁿᵖʸ  = convert(FT, Ψˡᵃ.canopy_water_storage)
     Mᶜⁿᵖʸ⁺ = convert(FT, Ψˡᵃ.canopy_water_capacity)
     fʷᵉᵗ  = wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)
-    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, convert(FT, Ψˡᵃ.last_Δt))
+    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, convert(FT, Ψˡᵃ.evaporation_time_step))
     return gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ
 end
 

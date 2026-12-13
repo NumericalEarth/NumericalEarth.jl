@@ -252,12 +252,18 @@ $(TYPEDSIGNATURES)
 Advance prognostic interface state over `Δt`, and store the step-mean atmosphere–land fluxes.
 The step starts from the similarity scales and transfer coefficients that
 `compute_atmosphere_land_fluxes!` diagnosed for the current state, rather than solving for them again.
+A diagnostic interface is diagnosed again, with the wet-canopy evaporation capped over `Δt`.
 """
 function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, interface.state)
-    launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
-            interface.fluxes, interface.state, solve_inputs, convert(eltype(grid), Δt))
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, interface.state, Δt)
+    if has_prognostic_state(interface)
+        launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
+                interface.fluxes, interface.state, solve_inputs, convert(eltype(grid), Δt))
+    else
+        launch!(architecture(grid), grid, interface_kernel_parameters(grid), _compute_atmosphere_land_interface_state!,
+                interface.fluxes, interface.state, solve_inputs)
+    end
     return nothing
 end
 
@@ -269,7 +275,9 @@ Set prognostic interface state to the solution of a massless interface from the 
 initialize_atmosphere_land_state!(coupled_model, interface) =
     compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
 
-function atmosphere_land_solve_inputs(coupled_model, formulation, interface_state)
+# `evaporation_time_step` is the step over which a canopy water store caps the wet-canopy evaporation.
+function atmosphere_land_solve_inputs(coupled_model, formulation, interface_state,
+                                      evaporation_time_step = coupled_model.clock.last_Δt)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     arch = architecture(grid)
@@ -283,7 +291,7 @@ function atmosphere_land_solve_inputs(coupled_model, formulation, interface_stat
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
     land_state = merge(exchanger.land.state,
-                       (; last_Δt = clock.last_Δt,
+                       (; evaporation_time_step,
                           thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
@@ -523,6 +531,15 @@ prognostic_state_names(interface::AtmosphereInterface) =
 
 has_prognostic_state(interface) = false
 has_prognostic_state(interface::AtmosphereInterface) = !isempty(prognostic_state_names(interface))
+
+# Whether the fluxes over a step of length Δt differ from the fluxes diagnosed for the current state: through
+# prognostic interface state, or through a canopy water store that capped the wet-canopy evaporation over a
+# last step of another length.
+step_changes_fluxes(interface, coupled_model, Δt) = false
+step_changes_fluxes(interface::AtmosphereInterface, coupled_model, Δt) =
+    has_prognostic_state(interface) ||
+    (!(get(coupled_model.interfaces.exchanger.land.state, :canopy_water_capacity, ZeroField()) isa ZeroField) &&
+     Δt != coupled_model.clock.last_Δt)
 
 #####
 ##### Setting prognostic interface state

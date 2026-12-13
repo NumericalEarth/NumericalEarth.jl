@@ -4,6 +4,7 @@ using Oceananigans
 using Oceananigans: set!
 using Oceananigans.TimeSteppers: update_state!, time_step!
 using Oceananigans.OutputReaders: OnDisk, InMemory
+using NumericalEarth.EarthSystemModels: step_interface!
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity,
     CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation, SoilConductiveFlux, land_canopy_water_capacity
@@ -24,11 +25,12 @@ vapor_flux(model) = scalar(model.interfaces.atmosphere_land_interface.fluxes.wat
 land_vapor_flux(land, cover = 1) = scalar(land.fluxes.vapor_flux) + cover * scalar(land.fluxes.canopy_evaporation)
 
 function interception_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rain = 1e-3, interception = true,
-                            cover_fraction = nothing)
+                            cover_fraction = nothing, canopy_air_depth = nothing)
     hydrology = interception ? InterceptingHydrology(FT; soil = soil_hydrology(FT), leaf_area_index, capacity_per_leaf_area = capacity,
                                                     cover_fraction = something(cover_fraction, 1)) : soil_hydrology(FT)
     canopy_humidity = CanopyConductanceHumidity(FT; leaf_area_index, moisture_stress = CriticalSaturation(0.5), absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(FT))
-    surface = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT), canopy_humidity, ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
+    surface = CanopyInterface(FT; canopy_air_depth, soil_humidity = bare_soil_humidity(FT), canopy_humidity,
+                              ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
     kw = (; air_temperature = 298, air_specific_humidity = 0.010, wind = 3, rain, hydrology,
             land_temperature = 298, water = 300.0, shortwave = 400)
     isnothing(cover_fraction) && return coupled_land_model(arch, FT; atmosphere_land_interface_state = surface, kw...)
@@ -196,6 +198,47 @@ end
             @test canopy_storage(land) ≥ 0
         end
         @test canopy_storage(land) < 1e-3
+    end
+end
+
+@testset "Wet-canopy evaporation over a step does not exceed the store" begin
+    # A first step, and a step longer than the last. Without rain the throughfall is minus the evaporation
+    # that the store could not supply.
+    for arch in test_architectures, canopy_air_depth in (nothing, 10.0), steps in ((3600.0,), (60.0, 3600.0))
+        model = interception_model(arch, Float64; rain = 0.0, canopy_air_depth)
+        land = model.land
+        set!(land; canopy_water_storage = 0.02)
+        update_state!(model)
+        for Δt in steps
+            Mᶜⁿᵖʸ = canopy_storage(land)
+            time_step!(model, Δt)
+            @test Mᶜⁿᵖʸ > 0
+            @test Δt * scalar(land.diagnostics.throughfall) ≥ -1e-6 * Mᶜⁿᵖʸ
+        end
+        @test canopy_storage(land) < 1e-6
+    end
+
+    # Over the longer step the store caps the evaporation, and the latent heat and the vapor that the
+    # atmosphere receives are those of the water that the land loses.
+    for arch in test_architectures
+        model = interception_model(arch, Float64; rain = 0.0)
+        land = model.land
+        fluxes = model.interfaces.atmosphere_land_interface.fluxes
+        set!(land; canopy_water_storage = 0.02)
+        update_state!(model)
+        time_step!(model, 60.0)
+        Mᶜⁿᵖʸ = canopy_storage(land)
+        water = scalar(land.water_storage) + Mᶜⁿᵖʸ
+        ℒ = scalar(fluxes.latent_heat) / vapor_flux(model)
+        @test 3600 * scalar(land.fluxes.canopy_evaporation) > 2 * Mᶜⁿᵖʸ
+
+        step_interface!(model.interfaces, model, 3600.0)
+        @test 3600 * scalar(land.fluxes.canopy_evaporation) ≈ Mᶜⁿᵖʸ rtol = 1e-6
+        @test land_vapor_flux(land) ≈ vapor_flux(model) rtol = 1e-6
+        @test scalar(fluxes.latent_heat) ≈ ℒ * vapor_flux(model) rtol = 1e-12
+        vapor = vapor_flux(model)
+        time_step!(model, 3600.0)
+        @test scalar(land.water_storage) + canopy_storage(land) - water ≈ -3600 * vapor rtol = 1e-6
     end
 end
 

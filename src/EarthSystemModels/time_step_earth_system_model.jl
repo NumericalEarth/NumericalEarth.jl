@@ -7,7 +7,8 @@ using .InterfaceComputations: compute_atmosphere_ocean_fluxes!,
                               update_surface_temperature!,
                               step_atmosphere_land_interface!,
                               initialize_atmosphere_land_state!,
-                              has_prognostic_state
+                              has_prognostic_state,
+                              step_changes_fluxes
 
 # Hooks called from `update_state!` to apply radiative contributions on top of
 # turbulent fluxes. Concrete radiation types overload these (no-op when
@@ -47,10 +48,11 @@ $(TYPEDSIGNATURES)
 
 Advance the prognostic state of the `interfaces` over `Δt`, and assemble the step-mean land and
 atmosphere fluxes the components are stepped with. A diagnostic interface has no state to
-advance, so the components step with the fluxes assembled by `update_state!`.
+advance, so the components step with the fluxes assembled by `update_state!`, unless a canopy
+water store capped its evaporation over a last step of another length.
 """
 function step_interface!(interfaces, coupled_model, Δt)
-    if has_prognostic_state(interfaces.atmosphere_land_interface)
+    if step_changes_fluxes(interfaces.atmosphere_land_interface, coupled_model, Δt)
         step_atmosphere_land_interface!(coupled_model, interfaces.atmosphere_land_interface, Δt)
         update_net_fluxes!(coupled_model, coupled_model.land)
         update_net_fluxes!(coupled_model, coupled_model.atmosphere)
