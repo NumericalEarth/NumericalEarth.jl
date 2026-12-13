@@ -473,7 +473,7 @@ end
 end
 
 # Needs an Oceananigans release with CliMA/Oceananigans.jl#6175
-if isdefined(Oceananigans, :TopLoad)
+if isdefined(Oceananigans, :TopPressure)
 
 @testset "No sea ice or frazil under an ice shelf" begin
     for arch in test_architectures

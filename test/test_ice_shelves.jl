@@ -141,7 +141,7 @@ end
 end
 
 # Immersed-top grids need an Oceananigans release with CliMA/Oceananigans.jl#6175
-if isdefined(Oceananigans, :TopLoad)
+if isdefined(Oceananigans, :TopPressure)
 
 for arch in test_architectures
     @testset "IceShelfOceanInterface k_draft map [$(typeof(arch))]" begin
@@ -260,8 +260,8 @@ for arch in test_architectures
 
         T₀, S₀ = 1.0, 34.5
         buoyancy = SeawaterBuoyancy()
-        top_load = TopLoad(buoyancy, (; T = (x, z) -> T₀, S = (x, z) -> S₀))
-        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height = cavity_test_top_height, top_load))
+        top_pressure = TopPressure((; T = (x, z) -> T₀, S = (x, z) -> S₀))
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height = cavity_test_top_height))
 
         # Constant u★: melt starts from rest and spins up the cavity circulation
         interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
@@ -273,6 +273,7 @@ for arch in test_architectures
         model = HydrostaticFreeSurfaceModel(grid;
                                             tracers = (:T, :S),
                                             buoyancy,
+                                            top_pressure,
                                             closure,
                                             boundary_conditions,
                                             forcing)
