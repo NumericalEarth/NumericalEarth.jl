@@ -300,8 +300,9 @@ It then wraps the model into an Oceananigans's `Simulation` with the specified t
 For multi-column grids:
 - Quadratic bottom drag is automatically applied to both `u` and `v`.
 - Immersed-boundary bottom drag conditions are constructed for both velocity components.
-- Barotropic potential forcings for `u` and `v` are also added automatically, and
-  user forcing tuples (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
+- Barotropic potential forcings for `u` and `v`, which carry the atmospheric surface pressure
+  gradient, are added unless `atmospheric_pressure = false`, and user forcing tuples
+  (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
 
 ### Radiative forcing
 By default, `radiative_forcing` is `TwoColorRadiation` scheme.
@@ -340,6 +341,7 @@ override the defaults on a per-field basis.
   quadratic drag, `𝛕 = - μ 𝐮 √(ub² + |𝐮|²)`, representing tides and other motions the grid does not carry.
 - `implicit_bottom_drag`: whether the bottom and immersed quadratic drag are applied as affine fluxes
   with the drag coefficient carried in the vertical solver's diagonal. Default: `true`.
+- `atmospheric_pressure`: whether the ocean is forced by the atmospheric surface pressure gradient. Default: `true`.
 - `forcing`: Named tuple of additional forcing(s) for individual fields.
 - `additional_surface_fluxes`: Named tuple of additional top boundary flux conditions (e.g. `(; S=SurfaceFluxRestoring(...))`) for any field (`u`, `v`, or any tracer).
 - `freshwater_tracer_content`: Named tuple giving, per tracer, the concentration carried into that
@@ -390,6 +392,7 @@ function hydrostatic_ocean_model(grid;
                                  bottom_drag_coefficient = Default(0.003),
                                  bottom_drag_background_velocity = 0,
                                  implicit_bottom_drag = true,
+                                 atmospheric_pressure = true,
                                  forcing = NamedTuple(),
                                  additional_surface_fluxes = NamedTuple(),
                                  freshwater_tracer_content::NamedTuple = NamedTuple(),
@@ -458,14 +461,15 @@ function hydrostatic_ocean_model(grid;
         u_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(u_immersed_drag_coefficient, u_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
         v_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(v_immersed_drag_coefficient, v_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
 
-        # Forcing for u, v
-        barotropic_potential = Field{Center, Center, Nothing}(grid)
-        u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
-        v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
+        if atmospheric_pressure
+            barotropic_potential = Field{Center, Center, Nothing}(grid)
+            u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
+            v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
 
-        :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
-        :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
-        forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+            :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
+            :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
+            forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+        end
     end
 
     if !isnothing(radiative_forcing)

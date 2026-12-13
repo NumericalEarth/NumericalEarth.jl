@@ -131,9 +131,9 @@ corrected to integrate to it, and the child's bottom is blended toward the paren
 cells of each open side (default: 1/3°), but no shallower than `minimum_depth`. Unless
 `parent_includes_inverse_barometer = true`, the parent's sea level is taken to lack the inverse-barometer response to the
 atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea level adds the child's own response to the
-pressure it is forced with (zero when the child has no atmospheric pressure). `tides`, a [`BoundaryTides`](@ref), adds
-the barotropic tide of a tidal atlas to the Flather exterior transport and sea level of every open side; the parent then
-should not itself contain the tide.
+pressure it is forced with. With `atmospheric_pressure = false` the child feels no atmospheric pressure and that response
+is left out. `tides`, a [`BoundaryTides`](@ref), adds the barotropic tide of a tidal atlas to the Flather exterior
+transport and sea level of every open side; the parent then should not itself contain the tide.
 
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
@@ -152,6 +152,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             minimum_depth = 10,
                             parent_bottom_height = nothing,
                             parent_includes_inverse_barometer = false,
+                            atmospheric_pressure = true,
                             tides = nothing,
                             initial_state = default_initial_state(parent),
                             clock = Clock{Float64}(time = parent.clock.time, kernel_time_type = eltype(grid)),
@@ -173,7 +174,8 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     validate_band_width(grid, open_sides, width, "relaxation_width")
     exchanger = OceanBoundaryExchanger(parent, grid, open_sides; width, time, parent_bottom_height)
 
-    inverse_barometer_sea_level = parent_includes_inverse_barometer ? nothing : Field{Center, Center, Nothing}(grid)
+    add_inverse_barometer = atmospheric_pressure && !parent_includes_inverse_barometer
+    inverse_barometer_sea_level = add_inverse_barometer ? Field{Center, Center, Nothing}(grid) : nothing
 
     nested_bcs = ocean_open_boundary_conditions(grid, exchanger.bands; depth_means = exchanger.depth_means,
                                                 inverse_barometer = inverse_barometer_sea_level, tides,
@@ -184,6 +186,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
 
     child = hydrostatic_ocean_model(grid;
                                     clock,
+                                    atmospheric_pressure,
                                     boundary_conditions = merge_by_name(merge_boundary_conditions, NamedTuple(boundary_conditions), nested_bcs),
                                     forcing = merge_by_name((user, nested) -> (nested, user), NamedTuple(forcing), relaxation),
                                     kw...)
