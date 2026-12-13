@@ -208,10 +208,25 @@ end
         @test u★ ≈ u★₀ rtol=1e-6
         @test 𝒬ᵀ ≈ 𝒬ᵀ₀ rtol=1e-6
 
-        # A column with several interface states: the search returns one of them.
-        several = (; ℓ = 0.5, wind = 0.5, shortwave = 1000.0, subgrid_velocities = 0.5)
-        _, misses = soil_skin_similarity(arch, Float64, NestedFrictionVelocitySolver(Float64); several...)
-        @test all(abs.(misses) .< 1e-6)
+        # Columns with several interface states, with their skin temperature (K) and friction velocity (m s⁻¹).
+        # The search returns the first state along the stationary layers from the neutral one, which is less
+        # unstable than the state that the default solver returns.
+        several = ((; ℓ = 0.5, wind = 0.5, shortwave = 1000.0, subgrid_velocities = 0.5) =>
+                       ((300.8826071326, 0.1552527630), (300.6886535030, 0.0803555888)),
+                   (; ℓ = 1.5, wind = 0.25, shortwave = 1000.0, subgrid_velocities = nothing, water = 150.0,
+                      air_temperature = 295.0, land_temperature = 295.0) =>
+                       ((295.1907698242, 0.0952472060), (296.5633246692, 0.0312568933)))
+
+        for (column, (nested_state, default_state)) in several
+            (T, u★, _), misses = soil_skin_similarity(arch, Float64, NestedFrictionVelocitySolver(Float64); column...)
+            (T₀, u★₀, _), default_misses = soil_skin_similarity(arch, Float64, DefaultInterfaceSolver(Float64); column...)
+            @test all(abs.(misses) .< 1e-6)
+            @test all(abs.(default_misses) .< 1e-6)
+            @test T ≈ nested_state[1] rtol=1e-8
+            @test u★ ≈ nested_state[2] rtol=1e-6
+            @test T₀ ≈ default_state[1] rtol=1e-8
+            @test u★₀ ≈ default_state[2] rtol=1e-6
+        end
 
         # Both searches are type stable and do not allocate, in either precision.
         for FT in (Float64, Float32)

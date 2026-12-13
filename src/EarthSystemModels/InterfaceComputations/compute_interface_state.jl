@@ -67,6 +67,11 @@ relation holds with `u★ = exp(x + asinh(ζ))` is found by a bracketed search, 
 iteration. In contrast, the `FixedPointSolver` updates all characteristic scales and the interface state
 together in one loop. Pass as the `solver` of `SimilarityTheoryFluxes`.
 
+An interface can have several states that satisfy the similarity relations and close its energy budget, as
+over rough land in light wind with `atmosphere_land_stability_functions`. The search follows the stabilities
+at which the momentum relation holds from the neutral one, in bounded steps, and returns the first state that
+it brackets. The `DefaultInterfaceSolver` can return another, more unstable state of the same interface.
+
 Where that search does not converge to its tolerance, a second takes the most unstable `ζ` at which the
 momentum relation holds for each `x`. Where neither reaches a root, a massless `EnergyBalanceTemperature`
 over land is solved as by the `DefaultInterfaceSolver` if the fluxes meet its requirements, and any other
@@ -103,7 +108,9 @@ Solve each interface with the solver that suits its state, stopped by `stop_crit
 `EnergyBalanceTemperature` over land with `SimilarityTheoryFluxes` is solved by nested searches for the
 stability parameter at which its fluxes imply that stability, for the skin temperature that closes the
 energy budget at each stability, and then for the friction velocity, because the fixed point does not
-close its energy budget in calm air. This requires `atmosphere_land_stability_functions`, which are
+close its energy budget in calm air. Where the stability that the fluxes imply equals the stability at
+several stabilities, the search returns the one that its regula falsi between the neutral stability and a
+bound of the stability functions reaches, which need not be the nearest to neutral. This requires `atmosphere_land_stability_functions`, which are
 bounded, and subgrid velocities with a closed form for the friction velocity. Every other interface is
 solved with the `FixedPointSolver`.
 """

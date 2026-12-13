@@ -18,11 +18,19 @@
 #####
 ##### The interface state is a root of asinh(ζ★) − asinh(Z) in x.
 #####
+##### A line has one stationary layer where the mismatch rises with ξ all along it, which is where the slope of
+##### log(Ξu U) against ξ stays below one. That holds for a roughness length that does not depend on u★ with no
+##### gustiness or a constant one. With `ConvectiveGustiness`, whose U is proportional to u★ in still air, a line
+##### over a rough surface has up to three stationary layers, and so has a line over a surface whose roughness
+##### length grows with u★. Where every line has one stationary layer, the residual can still have several roots
+##### in x, as over rough land in light wind without gustiness: the interface then has several states.
+#####
 ##### The search starts on the line through the neutral layer. On each line the mismatch is searched from the
 ##### stability of the last line in steps of at most 1/4 in ξ, and between lines x moves by at most 2 until two
-##### lines bracket a root, so that the search follows one curve of stationary layers. Where a search stalls,
-##### because that curve ends between the lines that bracket a root, a second takes the most unstable
-##### stationary layer of each line.
+##### lines bracket a root, so that the search follows one curve of stationary layers. Of several interface
+##### states it returns the first along that curve from the neutral layer that its steps resolve. Where a search
+##### stalls, because that curve ends between the lines that bracket a root, a second takes the most unstable
+##### stationary layer of each line, and returns a state on those.
 #####
 ##### The residuals are callable structs and the state of the outer search is passed through the root finder,
 ##### so that nothing is captured or allocated.

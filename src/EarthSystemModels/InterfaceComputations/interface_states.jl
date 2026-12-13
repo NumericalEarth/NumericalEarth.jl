@@ -820,9 +820,10 @@ end
     return Ψⁱⁿ, ζ★
 end
 
-# The stability parameter of the massless skin with the roughness lengths at u★ʳ, Uʳ and Tʳ: the root of
-# r(ζ) = clamp(ζ★) − ζ nearest neutral, between neutral and the bound of the stability functions on the side the
-# neutral skin implies, tried first at the guess ζ⁰. Also returns whether the root is the edge of the stationary
+# The stability parameter of the massless skin with the roughness lengths at u★ʳ, Uʳ and Tʳ: a root of
+# r(ζ) = clamp(ζ★) − ζ between neutral and the bound of the stability functions on the side the neutral skin
+# implies, tried first at the guess ζ⁰. Of several roots it is the one that the regula falsi from those two
+# ends reaches. Also returns whether the root is the edge of the stationary
 # layers, which is located first where that is allowed and the neutral skin implies the unstable bound.
 @inline function massless_skin_stability(ζ⁰, edge_allowed, u★ʳ, Uʳ, Tʳ, ΔU, Δhᵈ, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     FT   = eltype(Ψⁱⁿ)
