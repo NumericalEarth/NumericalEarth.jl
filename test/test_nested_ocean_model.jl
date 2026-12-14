@@ -490,6 +490,11 @@ end
     @test any(wet)
     @test η_initial ≈ η_before .+ ηᴵᴮ .* wet
 
+    # The radiating boundary η follows the adjusted interior
+    η_data = on_architecture(CPU(), child.free_surface.displacement).data
+    @test η_data[0, 1:Ny, Nz+1] == η_data[1, 1:Ny, Nz+1]
+    @test η_data[Nx+1, 1:Ny, Nz+1] == η_data[Nx, 1:Ny, Nz+1]
+
     update_state!(model)
     @test Array(interior(child.free_surface.displacement, :, :, 1)) == η_initial
 
