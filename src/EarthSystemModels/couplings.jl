@@ -110,12 +110,12 @@ compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock, Δt) = nothing
     ℵ             = getvalue(area_fraction, i, j, 1, grid)
 
     # A flux per unit area of the piece
-    for n in 1:length(fluxes)
-        @inbounds fluxes[n][i, j, 1] = ℵ * flux_outputs[n]
+    foreach_element(map(tuple, values(fluxes), values(flux_outputs))) do (field, flux)
+        @inbounds field[i, j, 1] = ℵ * flux
     end
 
     # A state as it is
-    for n in 1:length(states)
-        @inbounds states[n][i, j, 1] = state_outputs[n]
+    foreach_element(map(tuple, values(states), values(state_outputs))) do (field, state)
+        @inbounds field[i, j, 1] = state
     end
 end
