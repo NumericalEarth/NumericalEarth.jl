@@ -94,11 +94,12 @@ Oceananigans.set!(sea_ice.model, ecco_set)   # h, ℵ
 # ## Land model configuration
 # The atmosphere feels only the surface fluxes NumericalEarth computes, so a surface lies under every atmosphere cell.
 # A `SlabLand` on a global latitude-longitude grid covers the continents and the polar cap south of the tripolar grid:
-# the coupled model gives it the share of each cell that the ocean leaves. It starts at 285 K everywhere.
+# the coupled model gives it the share of each cell that the ocean leaves. It starts from the JRA55 near-surface air
+# temperature of January 1st, the day of the year of the ECCO initial state of the ocean and the sea ice.
 
 land_grid = LatitudeLongitudeGrid(Oceananigans.GPU(); size=(Nx, Ny), longitude=(0, 360), latitude=(-90, 90), topology=(Periodic, Bounded, Flat))
 land = SlabLand(land_grid)
-Oceananigans.set!(land; T=285)
+Oceananigans.set!(land; T = Metadatum(:temperature; dataset = RepeatYearJRA55(), date = DateTime(1990, 1, 1)))
 nothing #hide
 
 # ## Atmosphere model configuration
@@ -160,6 +161,11 @@ sea_ice.output_writers[:fields] = JLD2Writer(sea_ice.model, sea_ice_fields;
                                              schedule=TimeInterval(output_interval),
                                              filename="sea_ice_fields.jld2")
 
+earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.temperature);
+                                         overwrite_files=true,
+                                         schedule=TimeInterval(output_interval),
+                                         filename="land_temperature.jld2")
+
 # The fluxes the ocean and the sea ice receive from the couplings, on their own grid.
 
 𝒬ᵀᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.sensible_heat
@@ -220,9 +226,10 @@ Oceananigans.run!(earth)
 
 # ## Visualizing the results
 # We can visualize some of the results. Here, we plot the surface speeds in the atmosphere, ocean, and sea-ice
-# as well as the 2-meter temperature in the atmosphere, the sea surface temperature, and the sensible and latent heat
-# fluxes at the atmosphere-ocean interface. SpeedyWeather outputs are stored in a NetCDF file located in the `run_0001` folder,
-# while ocean and sea-ice outputs are stored in JLD2 files that can be read by Oceananigans.jl using the `FieldTimeSeries` type.
+# as well as the 2-meter temperature in the atmosphere, the sea surface temperature, the land temperature, and the sensible
+# and latent heat fluxes at the atmosphere-ocean interface. SpeedyWeather outputs are stored in a NetCDF file located in the
+# `run_0001` folder, while ocean, sea-ice and land outputs are stored in JLD2 files that can be read by Oceananigans.jl using
+# the `FieldTimeSeries` type.
 
 SWO = Dataset("run_0001/output.nc")
 
@@ -238,6 +245,8 @@ SSV = FieldTimeSeries("ocean_surface_fields.jld2", "v")
 SIU = FieldTimeSeries("sea_ice_fields.jld2", "u")
 SIV = FieldTimeSeries("sea_ice_fields.jld2", "v")
 SIA = FieldTimeSeries("sea_ice_fields.jld2", "ℵ")
+
+LT = FieldTimeSeries("land_temperature.jld2", "T")
 
 𝒬ᵀᵃᵒ = FieldTimeSeries("intercomponent_fluxes.jld2", "𝒬ᵀᵃᵒ")
 𝒬ᵛᵃᵒ = FieldTimeSeries("intercomponent_fluxes.jld2", "𝒬ᵛᵃᵒ")
@@ -300,29 +309,37 @@ nothing #hide
 
 # ![](surface_speeds.mp4)
 
+# The land temperature is shown where the land grid's cells are mostly land.
+
+is_land = interior(regrid_ocean_fraction(LT.grid), :, :, 1) .< 1/2
+
 Tan = @lift Ta[:, :, $iter]
 Ton = @lift interior(SST[$iter], :, :, 1)
+Tln = @lift ifelse.(is_land, interior(LT[$iter], :, :, 1) .- 273.15, NaN)
 𝒬ᵀn = @lift interior(𝒬ᵀᵃᵒ[$iter], :, :, 1)
 𝒬ᵛn = @lift interior(𝒬ᵛᵃᵒ[$iter], :, :, 1)
 
-fig = Figure(size = (700, 1400))
+fig = Figure(size = (700, 1750))
 
 ax1 = Axis(fig[1, 1], title = "2m Temperature, atmosphere")
 ax2 = Axis(fig[2, 1], title = "Sea Surface Temperature")
-ax3 = Axis(fig[3, 1], title = "Sensible heat flux")
-ax4 = Axis(fig[4, 1], title = "Latent heat flux")
+ax3 = Axis(fig[3, 1], title = "Land Temperature")
+ax4 = Axis(fig[4, 1], title = "Sensible heat flux")
+ax5 = Axis(fig[5, 1], title = "Latent heat flux")
 
 hm1 = heatmap!(ax1, Tan; colormap = :plasma, nan_color=:lightgray, colorrange = (-45, 30))
 hm2 = heatmap!(ax2, Ton; colormap = :plasma, nan_color=:lightgray, colorrange = (-2, 32))
-hm3 = heatmap!(ax3, 𝒬ᵀn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
-hm4 = heatmap!(ax4, 𝒬ᵛn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
+hm3 = heatmap!(ax3, Tln; colormap = :plasma, nan_color=:lightgray, colorrange = (-45, 30))
+hm4 = heatmap!(ax4, 𝒬ᵀn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
+hm5 = heatmap!(ax5, 𝒬ᵛn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
 
 Colorbar(fig[1, 2], hm1, label="(ᵒC)")
 Colorbar(fig[2, 2], hm2, label="(ᵒC)")
-Colorbar(fig[3, 2], hm3, label="(W/m²)")
+Colorbar(fig[3, 2], hm3, label="(ᵒC)")
 Colorbar(fig[4, 2], hm4, label="(W/m²)")
+Colorbar(fig[5, 2], hm5, label="(W/m²)")
 
-for ax in (ax1, ax2, ax3, ax4)
+for ax in (ax1, ax2, ax3, ax4, ax5)
     hidedecorations!(ax)
 end
 

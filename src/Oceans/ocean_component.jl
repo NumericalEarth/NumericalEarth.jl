@@ -113,16 +113,21 @@ function EarthSystemModels.surface_state(ocean::OceananigansModelSimulations)
     temperature_index = findfirst(==(:T), keys(model.tracers))
 
     θ = KernelFunctionOperation{Center, Center, Nothing}(surface_potential_temperature, grid, model.tracers.T, model.tracers.S)
-    κ = KernelFunctionOperation{Center, Center, Nothing}(Σκzᴺ, grid, model.closure, model.closure_fields,
-                                                         Val(temperature_index), model.clock, Oceananigans.fields(model))
+    κ = KernelFunctionOperation{Center, Center, Nothing}(Σκzᴺ, grid, model.closure, model.closure_fields, Val(temperature_index), model.clock, Oceananigans.fields(model))
     ℵ = KernelFunctionOperation{Center, Center, Nothing}(wet_column, grid)
 
+    if isnothing(model.free_surface) # a rigid lid
+        η = ZeroField()
+    else
+        η = horizontal_view(model.free_surface.displacement, kᴺ + 1)
+    end
+
     state = (temperature              = θ,
-             conservative_temperature = horizontal_view(model.tracers.T,                 kᴺ),
-             salinity                 = horizontal_view(model.tracers.S,                 kᴺ),
-             x_velocity               = horizontal_view(model.velocities.u,              kᴺ),
-             y_velocity               = horizontal_view(model.velocities.v,              kᴺ),
-             sea_surface_height       = horizontal_view(model.free_surface.displacement, kᴺ + 1),
+             conservative_temperature = horizontal_view(model.tracers.T,    kᴺ),
+             salinity                 = horizontal_view(model.tracers.S,    kᴺ),
+             x_velocity               = horizontal_view(model.velocities.u, kᴺ),
+             y_velocity               = horizontal_view(model.velocities.v, kᴺ),
+             sea_surface_height       = η,
              vertical_diffusivity     = κ)
 
     return merge(state,
