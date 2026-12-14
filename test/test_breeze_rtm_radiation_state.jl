@@ -48,7 +48,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
     return EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = (; radiative_properties = land_optics)))
 end
 
-surface_level(field) = Array(interior(field))[:, :, 1]
+surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
 
 @testset "Breeze RadiativeTransferModel publishes its downwelling fluxes" begin
     for arch in test_architectures

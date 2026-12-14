@@ -702,7 +702,7 @@ end
         model = EarthSystemModel((; atmosphere, land, ocean))
         time_step!(model, 60)
 
-        Q = Array(interior(net_ocean_heat_flux(model)))[1:2, :, 1]
+        Q = Array(interior(Field(net_ocean_heat_flux(model))))[1:2, :, 1]
         @test all(isfinite, Q)
         @test all(Q .> 0)   # 15 °C water under 285 K, 8 m/s air loses heat (positive = upward)
         @test all(isfinite, Array(interior(ocean.model.tracers.T)))

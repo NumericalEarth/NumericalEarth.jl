@@ -290,8 +290,8 @@ end
                                                   closure = nothing,
                                   bottom_drag_coefficient = 0.0)
 
-        SSU = view(ocean.model.velocities.u, :, :, grid.Nz)
-        SSV = view(ocean.model.velocities.v, :, :, grid.Nz)
+        SSU = NumericalEarth.horizontal_view(ocean.model.velocities.u, grid.Nz)
+        SSV = NumericalEarth.horizontal_view(ocean.model.velocities.v, grid.Nz)
 
         τo  = SemiImplicitStress(uₑ=SSU, vₑ=SSV, Cᴰ=0.001, ρₑ=1000.0)
         τua = Field{Face, Center, Nothing}(grid)

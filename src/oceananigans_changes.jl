@@ -164,10 +164,12 @@ function horizontal_view(field::Field, k)
     return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
 end
 
-# Upstream: the value at a cell of each entry of a Tuple or NamedTuple, unrolled so the entries may differ in type.
+# Upstream: the value at a cell of each entry of a Tuple or NamedTuple, unrolled so the entries may differ in type; a
+# NamedTuple entry by entry at constant positions (`ntuple`), as a splat of more than 32 entries is a dynamic call on GPUs.
 @inline Oceananigans.Utils.getvalue(::Tuple{}, i, j, k, grid, args...) = ()
 @inline Oceananigans.Utils.getvalue(values::Tuple, i, j, k, grid, args...) = (getvalue(first(values), i, j, k, grid, args...), getvalue(Base.tail(values), i, j, k, grid, args...)...)
-@inline Oceananigans.Utils.getvalue(values::NamedTuple, i, j, k, grid, args...) = NamedTuple{keys(values)}(getvalue(Tuple(values), i, j, k, grid, args...))
+@inline Oceananigans.Utils.getvalue(values::NamedTuple{names}, i, j, k, grid, args...) where names =
+    NamedTuple{names}(ntuple(n -> getvalue(values[n], i, j, k, grid, args...), Val(length(names))))
 
 AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"
 

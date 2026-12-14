@@ -97,14 +97,20 @@ end
     @inbounds indices[i, j] = FractionalIndices(fi, fj, nothing)
 end
 
-# A halo cell's index is held where the interpolation can reach: ⌊f⌋ and ⌊f⌋ + 1 within 1 - H and N + H.
+# A halo cell's index is held where the interpolation can reach: ⌊f⌋ and ⌊f⌋ + 1 within 1 - H and N + H, in a periodic
+# direction at the interior cell the halo copies.
 @inline clamp_fractional_index(::Nothing, topology, N, H, halo) = nothing
 
 @inline function clamp_fractional_index(fractional_index, topology, N, H, halo)
     FT      = typeof(fractional_index)
     lowest  = convert(FT, 1 - H)
     highest = prevfloat(convert(FT, N + H))
-    return ifelse(halo & !(topology isa Periodic), clamp(fractional_index, lowest, highest), fractional_index)
+    return ifelse(halo, clamp(fractional_index, lowest, highest), fractional_index)
+end
+
+@inline function clamp_fractional_index(fractional_index, ::Periodic, N, H, halo)
+    FT = typeof(fractional_index)
+    return ifelse(halo, mod(fractional_index - 1, convert(FT, N)) + 1, fractional_index)
 end
 
 """
