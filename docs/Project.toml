@@ -31,6 +31,7 @@ Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 SeawaterPolynomials = "d496a93d-167e-4197-9f49-d3af4ff8fe40"
 SpeedyWeather = "9e226e20-d153-4fed-8a5b-493def4f21a9"
 Suppressor = "fd094767-a336-5f1f-9728-57cf17d0bbfb"
+Terrarium = "80418d68-07fa-499d-ae2b-c12e531f5cd8"
 WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 
 [sources]
@@ -38,6 +39,7 @@ Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "ss/oceanan
 ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
 NumericalEarth = {path = ".."}
 Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
+Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "ss/oceananigans-0.120-v0.1"}
 
 [compat]
 ArchGDAL = "0.10"
@@ -52,3 +54,4 @@ Literate = "2.2"
 Oceananigans = "0.120"
 Reactant = "0.2.278"
 SpeedyWeather = "0.23, 0.24"
+Terrarium = "0.1.10, 0.2"

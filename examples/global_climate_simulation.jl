@@ -14,14 +14,15 @@
 # and sea ice thickness from the ECCO state estimate.
 #
 # For this example, we need `Oceananigans.HydrostaticFreeSurfaceModel` (the ocean), `ClimaSeaIce.SeaIceModel` (the sea ice),
-# `SpeedyWeather.PrimitiveWetModel` (the atmosphere) and a `SlabLand` (the land). All these are coupled and orchestrated by the
-# `NumericalEarth.EarthSystemModel` (the coupled system).
+# `SpeedyWeather.PrimitiveWetModel` (the atmosphere) and a `Terrarium.LandModel` (the land). All these are coupled and
+# orchestrated by the `NumericalEarth.EarthSystemModel` (the coupled system).
 #
-# The ConservativeRegridding.jl package is used to regrid fields between the atmosphere and ocean--sea ice components.
-# Both the ocean--sea ice and atmosphere components run on a CUDA-enabled GPU.
+# The ConservativeRegridding.jl package is used to regrid fields between the atmosphere, the land and the ocean--sea ice
+# components. All the components run on a CUDA-enabled GPU.
 
-using Oceananigans, SpeedyWeather, NumericalEarth, ConservativeRegridding
+using Oceananigans, SpeedyWeather, Terrarium, NumericalEarth, ConservativeRegridding
 using CUDA
+using CopernicusClimateDataStore # activates the ERA5 downloads
 using NCDatasets, CairoMakie
 using Oceananigans.Units
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -91,17 +92,6 @@ sea_ice = sea_ice_simulation(grid, ocean; advection=WENO(order=5))
 
 Oceananigans.set!(sea_ice.model, ecco_set)   # h, ℵ
 
-# ## Land model configuration
-# The atmosphere feels only the surface fluxes NumericalEarth computes, so a surface lies under every atmosphere cell.
-# A `SlabLand` on a global latitude-longitude grid covers the continents and the polar cap south of the tripolar grid:
-# the coupled model gives it the share of each cell that the ocean leaves. It starts from the JRA55 near-surface air
-# temperature of January 1st, the day of the year of the ECCO initial state of the ocean and the sea ice.
-
-land_grid = LatitudeLongitudeGrid(Oceananigans.GPU(); size=(Nx, Ny), longitude=(0, 360), latitude=(-90, 90), topology=(Periodic, Bounded, Flat))
-land = SlabLand(land_grid)
-Oceananigans.set!(land; T = Metadatum(:temperature; dataset = RepeatYearJRA55(), date = DateTime(1990, 1, 1)))
-nothing #hide
-
 # ## Atmosphere model configuration
 # The atmosphere is provided by SpeedyWeather.jl. Here, we configure a T63L4 model with a 3-hour output interval.
 # The `atmosphere_simulation` function takes care of building an atmosphere model with appropriate
@@ -118,6 +108,23 @@ nothing #hide
 # The atmosphere model already includes some initial conditions as described above:
 
 atmosphere.model.initial_conditions
+
+# ## Land model configuration
+# The atmosphere feels only the surface fluxes NumericalEarth computes, so a surface lies under every atmosphere cell.
+# A Terrarium land on the atmosphere's rings covers the globe: the coupled model gives it the share of each cell that the
+# ocean leaves. Its soil starts half saturated, in a quasi-steady thermal state below the ERA5 skin temperature of
+# January 1st, 1992, the date of the ECCO initial state of the ocean and the sea ice.
+
+land_grid = ColumnRingGrid(Oceananigans.GPU(), Float64, ExponentialSpacing(N = 10), spectral_grid.grid)
+
+surface_temperature = zeros(land_grid.rings)
+Oceananigans.set!(surface_temperature, Metadatum(:skin_temperature; dataset = ERA5HourlySingleLevel(), date = DateTime(1992, 1, 1)))
+surface_temperature.data .-= 273.15
+
+inputs      = InputSources(InputSource(land_grid, surface_temperature; name = :initial_surface_temperature, domain = Terrarium.Ground(), units = u"°C"))
+initializer = SoilInitializer(Float64; energy = QuasiThermalSteadyState(Float64; Qgeo = 0.05), hydrology = DefaultInitializer(Float64))
+land        = land_simulation(land_grid; vegetation = nothing, initializer, inputs, initializers = (; saturation_water_ice = 0.5))
+nothing #hide
 
 # ## The coupled model
 # We are now ready to blend everything together.
@@ -161,7 +168,8 @@ sea_ice.output_writers[:fields] = JLD2Writer(sea_ice.model, sea_ice_fields;
                                              schedule=TimeInterval(output_interval),
                                              filename="sea_ice_fields.jld2")
 
-earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.temperature);
+earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.model.state.temperature);
+                                         indices=(:, :, size(land.model.state.temperature, 3)),
                                          overwrite_files=true,
                                          schedule=TimeInterval(output_interval),
                                          filename="land_temperature.jld2")
@@ -309,13 +317,17 @@ nothing #hide
 
 # ![](surface_speeds.mp4)
 
-# The land temperature is shown where the land grid's cells are mostly land.
+# The land's top soil temperature, saved on its columns, is drawn on its rings where SpeedyWeather's land-sea mask
+# is mostly land.
 
-is_land = interior(regrid_ocean_fraction(LT.grid), :, :, 1) .< 1/2
+land_rings    = SpeedyWeather.on_architecture(SpeedyWeather.CPU(), land_grid.rings)
+land_sea_mask = SpeedyWeather.EarthLandSeaMask(spectral_grid)
+SpeedyWeather.load_mask!(land_sea_mask)
+is_land = reverse(Matrix(SpeedyWeather.on_architecture(SpeedyWeather.CPU(), land_sea_mask.land_fraction)) .> 1/2, dims=2)
 
 Tan = @lift Ta[:, :, $iter]
 Ton = @lift interior(SST[$iter], :, :, 1)
-Tln = @lift ifelse.(is_land, interior(LT[$iter], :, :, 1) .- 273.15, NaN)
+Tln = @lift ifelse.(is_land, reverse(Matrix(RingGrids.Field(vec(interior(LT[$iter])), land_rings)), dims=2), NaN)
 𝒬ᵀn = @lift interior(𝒬ᵀᵃᵒ[$iter], :, :, 1)
 𝒬ᵛn = @lift interior(𝒬ᵛᵃᵒ[$iter], :, :, 1)
 

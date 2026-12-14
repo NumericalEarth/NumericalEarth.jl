@@ -9,7 +9,6 @@ using NumericalEarth.Radiations: SurfaceRadiationProperties
 using SpeedyWeather: SpeedyWeather, RingGrids
 using Base: @propagate_inbounds
 
-include("oceananigans_changes.jl")
 include("speedy_atmosphere_simulations.jl")
 include("speedy_components.jl")
 

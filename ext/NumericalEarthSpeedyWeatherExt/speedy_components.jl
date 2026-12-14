@@ -2,11 +2,6 @@
 ##### A SpeedyWeather simulation as the atmosphere of an Earth system model, and its radiation
 #####
 
-function EarthSystemModels.parent_cells(grid::RingGrids.AbstractGrid)
-    cells = collect(1:RingGrids.get_npoints(grid))
-    return (filled_from = cells, interior = copy(cells), interior_size = (length(cells), 1))
-end
-
 # The lowest level of a Speedy variable, at the leapfrog step its surface physics reads.
 lowest_level(variable, model) = RingGrids.field_view(SpeedyWeather.get_prognostic_step(variable, model.time_stepping, model.surface_heat_flux), :, model.geometry.nlayers)
 

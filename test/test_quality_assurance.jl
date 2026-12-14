@@ -10,6 +10,8 @@ using NaturalEarth, GeoInterface
 using PythonCall, CondaPkg
 using Reactant
 using SpeedyWeather, ConservativeRegridding
+using RingGrids
+using Terrarium
 using WorldOceanAtlasTools
 using Zarr
 using ExplicitImports: ExplicitImports
