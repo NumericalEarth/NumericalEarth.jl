@@ -7,7 +7,7 @@ using Oceananigans.Fields: Field, interpolate, location
 using Oceananigans.Grids: AbstractGrid, Center, Closed, Connected, Face, Open, OrthogonalSphericalShellGrid, TwoSided, halo_size,
                           inactive_cell, new_data, topology, validate_indices, λnode, φnode, rnode, ξnode, ηnode
 using Oceananigans.Operators: Δz, rotation_angle
-using Oceananigans.OutputReaders: FlavorOfFTS
+using Oceananigans.OutputReaders: FlavorOfFTS, update_field_time_series!
 using Oceananigans.Utils: KernelParameters, launch!
 using KernelAbstractions: @kernel, @index
 
@@ -119,6 +119,12 @@ parent_grid(source::ParentVelocity) = (source.eastward.grid, source.northward.gr
 parent_location(source) = Tuple(L() for L in location(source))
 parent_location(source::ParentVelocity) = (parent_location(source.eastward), parent_location(source.northward))
 
+function Oceananigans.OutputReaders.update_field_time_series!(source::ParentVelocity, time::Time)
+    update_field_time_series!(source.eastward, time)
+    update_field_time_series!(source.northward, time)
+    return nothing
+end
+
 @inline parent_levels_grid(grid) = grid
 @inline parent_levels_grid(grids::Tuple) = first(grids)
 
@@ -156,6 +162,7 @@ end
 
 # Halo points beyond a wall take the nearest interior point's value; across a rank seam they are sampled in place
 function sample_parent!(field, loc, source, time)
+    update_field_time_series!(source, Time(time))
     grid = field.grid
     ranges = axes(field.data)[1:3]
     params = KernelParameters(length.(ranges), first.(ranges) .- 1)
@@ -164,6 +171,9 @@ function sample_parent!(field, loc, source, time)
             field, grid, loc, bounds, source, parent_grid(source), parent_location(source), Time(time))
     return field
 end
+
+# A constant parent
+sample_parent!(field, loc, source::Number, time) = (fill!(Base.parent(field), source); field)
 
 @kernel function _sample_parent!(field, grid, loc, bounds, source, source_grid, source_loc, time)
     i, j, k = @index(Global, NTuple)

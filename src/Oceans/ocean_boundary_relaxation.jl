@@ -141,7 +141,7 @@ end
 
 function ocean_boundary_relaxation(grid, bands; rate, width)
     sides = keys(bands)
-    names = filter(name -> name ∈ (:u, :v, :T, :S), keys(first(bands)))
+    names = filter(name -> name !== :η, keys(first(bands)))
     masks = relaxation_masks(grid, sides, width)
 
     function relaxation_forcing(name)
