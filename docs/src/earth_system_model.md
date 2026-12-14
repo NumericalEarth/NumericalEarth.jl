@@ -161,8 +161,10 @@ The prescribed atmosphere receives nothing.
 ## Customizing the couplings
 
 The `couplings` keyword replaces formulations by the coupling's name. A formulation replaces the default; a `NamedTuple`
-replaces fields of the default. For example, constant transfer coefficients between the atmosphere and the ocean, and a
-smaller heat transfer coefficient between the sea ice and the ocean:
+replaces the fields of the default it names, and a field given as a `NamedTuple` replaces only the entries it names:
+`(; atmosphere_ocean = (; interface_state = (; specific_humidity)))` keeps the default interface temperature. For
+example, constant transfer coefficients between the atmosphere and the ocean, and a smaller heat transfer coefficient
+between the sea ice and the ocean:
 
 ```jldoctest esm
 using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux

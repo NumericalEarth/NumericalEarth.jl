@@ -203,20 +203,14 @@ sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficie
 #
 # Now we are ready to build the coupled ocean--sea ice model and bring everything together into a
 # `simulation` with a 90-minute time step. The `couplings` replace the default formulations of each coupling
-# with the fluxes, interface states and surface radiative properties above. The ice--ocean drag is computed
-# against the ocean velocity averaged over the top 6 m.
-
-atmosphere_ocean_interface_state   = (temperature       = BulkTemperature(),
-                                      specific_humidity = atmosphere_ocean_interface_specific_humidity)
-
-atmosphere_sea_ice_interface_state = (temperature       = NumericalEarth.SeaIces.default_ice_temperature(sea_ice.model),
-                                      specific_humidity = atmosphere_sea_ice_interface_specific_humidity)
+# with the fluxes, interface specific humidities and surface radiative properties above.
+# The ice--ocean drag is computed against the ocean velocity averaged over the top 6 m.
 
 couplings = (atmosphere_ocean   = (turbulent_fluxes     = atmosphere_ocean_fluxes,
-                                   interface_state      = atmosphere_ocean_interface_state,
+                                   interface_state      = (; specific_humidity = atmosphere_ocean_interface_specific_humidity),
                                    radiative_properties = ocean_surface),
              atmosphere_sea_ice = (turbulent_fluxes     = atmosphere_sea_ice_fluxes,
-                                   interface_state      = atmosphere_sea_ice_interface_state,
+                                   interface_state      = (; specific_humidity = atmosphere_sea_ice_interface_specific_humidity),
                                    radiative_properties = sea_ice_surface),
              sea_ice_ocean      = (heat_flux            = sea_ice_ocean_heat_flux,
                                    drag_reference_depth = 6))

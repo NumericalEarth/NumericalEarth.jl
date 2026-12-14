@@ -177,7 +177,9 @@ An Earth system model of `components`, a `NamedTuple` whose keys are the roles o
 `(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components couple as
 `earth_system_partners` declares, each coupling by the `default_formulation` of its partners. `couplings` replaces
 formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
-a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`).
+a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`),
+and a field given as a `NamedTuple` replaces only the entries it names (`(; atmosphere_ocean = (; interface_state =
+(; specific_humidity)))` keeps the default `temperature`).
 """
 function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), clock = default_earth_system_clock(components))
     
@@ -422,7 +424,8 @@ $(SIGNATURES)
 
 The couplings of `components` that `earth_system_partners` declares: by name, the formulation and the partners by role
 of each (the surface its lower partner lies on as `base`), and the surface each present surface lies on. A formulation
-of `overrides` replaces the default by the coupling's name, a `NamedTuple` replaces fields of it.
+of `overrides` replaces the default by the coupling's name, a `NamedTuple` replaces the fields it names, and a field
+given as a `NamedTuple` keeps the entries of the default it does not name.
 """
 function discover_couplings(components, overrides)
     roles_of_the_table = ()
@@ -455,7 +458,12 @@ function discover_couplings(components, overrides)
                     throw(ArgumentError("no `default_formulation` couples the $upper with the $lower, and `couplings` has no $name"))
                 end
                 if haskey(overrides, name)
-                    formulation = setproperties(formulation, overrides[name])
+                    for (field, value) in pairs(overrides[name])
+                        if value isa NamedTuple
+                            value = setproperties(getproperty(formulation, field), value)
+                        end
+                        formulation = setproperties(formulation, (; field => value))
+                    end
                 end
             end
 
