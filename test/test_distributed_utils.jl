@@ -284,6 +284,7 @@ end
                                    tangential_velocity_scheme = default_velocity_scheme(),
                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
         ocean = Simulation(model; Δt = 60)
+        grid = model.child.grid
 
         times = [0.0, 864000.0]
         series(LX, LY) = FieldTimeSeries{LX, LY, Nothing}(grid, times)
@@ -295,6 +296,7 @@ end
             set!(parent_ice.u[n], (λ, φ) -> 0.2 - 0.05λ)
             set!(parent_ice.v[n], (λ, φ) -> 0.1φ - 3)
         end
+        foreach(fill_halo_regions!, parent_ice)
 
         bcs = nested_sea_ice_boundary_conditions(ocean, parent_ice)
         # A distributed split-explicit solver widens the halo to 2 substeps + 3, which must fit in a rank
