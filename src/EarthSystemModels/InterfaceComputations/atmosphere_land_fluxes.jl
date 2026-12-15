@@ -279,7 +279,7 @@ over an empty canopy water store.
 function initialize_atmosphere_land_state!(coupled_model, interface)
     fields = prognostic_fields(interface)
     haskey(fields, :Mᶜⁿᵖʸ) && fill!(fields.Mᶜⁿᵖʸ, 0)
-    compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
+    haskey(fields, :T) && compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
     return nothing
 end
 
