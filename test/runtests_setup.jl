@@ -58,7 +58,7 @@ test_fields = Dict(
 ##### Test utilities
 #####
 
-scalar(field) = Array(interior(field))[1, 1, 1]
+scalar(field) = Array(interior(on_architecture(CPU(), field)))[1, 1, 1]
 
 bare_soil_humidity(FT; wet_soil_resistance = nothing) = DryLayerHumidity(FT; wet_soil_resistance,
     dry_layer_depth = StorageBasedDryLayerDepth(FT; maximum_dry_layer_depth = 0.015, dry_layer_onset_saturation = 0.5,

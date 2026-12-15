@@ -115,6 +115,11 @@ Write the obvious version, even when it is longer. A reader should understand it
 - Immersed cells never take part in a kernel: launch with the grid's own kernel parameters, which follow its active map,
   never with `underlying_grid(grid)` to get around them. A component placed on another component's immersed cells is a
   setup error, not a case for the core.
+- No Reactant in the main code: what Reactant needs lives in the Reactant extension, or upstream where the limitation
+  is. Never a branch, field or mask in `src` that exists for Reactant.
+  - ❌ `if architecture(grid) isa ReactantState; cells = surface_kernel_parameters(grid); end` in `compute_fluxes!`, and
+    an `is_present` field in `Coupling` to mask the cells it adds
+  - ✅ the `IndexMap` Reactant cannot trace made traceable where it is defined, with the coupler unchanged
 
 ## Explicit Assumptions
 

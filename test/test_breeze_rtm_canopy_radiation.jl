@@ -19,7 +19,7 @@ const surface_optics = SurfaceRadiationProperties(rtm_albedo, rtm_emissivity)
 # Explicit acoustics on 125 m cells keep Δt under Δz / c ≈ 0.35 s.
 const Δt = 0.25
 
-surface_level(field) = vec(Array(interior(field))[:, :, 1])
+surface_level(field) = vec(Array(interior(on_architecture(CPU(), field)))[:, :, 1])
 
 # A Breeze atmosphere with a radiative transfer model, a SlabLand on its grid, and a canopy. `hour` is the solar epoch
 # at longitude 0, so 12 is local noon and 0 local midnight.

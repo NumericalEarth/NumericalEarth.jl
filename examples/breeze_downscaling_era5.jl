@@ -41,6 +41,7 @@
 #   immaterial for this warm-season case.
 
 using NumericalEarth
+using NumericalEarth.DataWrangling: NearestNeighborInpainting
 using Oceananigans
 using Oceananigans.Units                  # `minutes` for the output schedule (not re-exported by Oceananigans)
 using Oceananigans.OutputReaders: Clamp   # time-indexing scheme for the prescribed SST series
@@ -273,7 +274,8 @@ fig_partition
 # and both surfaces emit with Breeze's default emissivity, 0.98.
 
 land_albedo = Field{Center, Center, Nothing}(surface_grid)
-set!(land_albedo, Metadatum(:albedo; dataset = CopernicusAlbedo(), date = DateTime(2011, 5, 20), region = era5_region))
+set!(land_albedo, Metadatum(:albedo; dataset = CopernicusAlbedo(), date = DateTime(2011, 5, 20), region = era5_region);
+     inpainting = NearestNeighborInpainting(Inf))
 
 couplings = (atmosphere_land  = (; radiative_properties = SurfaceRadiationProperties(land_albedo, 0.98)),
              atmosphere_ocean = (; radiative_properties = SurfaceRadiationProperties(0.06, 0.98)))
