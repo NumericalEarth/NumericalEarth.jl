@@ -129,7 +129,7 @@ end
 @inline initial_interface_values(::EnergyBalanceTemperature{<:Number}, state, T₀, q₀) = (state.temperature, q₀)
 
 # Store the diagnostics of the converged boundary solve.
-@inline function store_interface_diagnostics!(Ts, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+@inline function store_interface_diagnostics!(Ts, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     @inbounds begin
         Ts.temperature[i, j, 1]       = Ψⁱⁿ.temperature
         Ts.specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
@@ -137,8 +137,8 @@ end
     return Ψⁱⁿ
 end
 
-@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface{Nothing}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
-    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface{Nothing}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     @inbounds begin
         Ts.temperature[i, j, 1]       = solution.Tᵃᶜᵃⁿ
         Ts.specific_humidity[i, j, 1] = solution.qᵃᶜᵃⁿ
@@ -147,8 +147,8 @@ end
 end
 
 # A prognostic node is held fixed.
-@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
-    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     return store_canopy_solution!(Ts, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
 end
 
@@ -198,7 +198,7 @@ end
     FT = eltype(Ψⁱⁿ)
     Tⁱⁿ = Ψⁱⁿ.temperature
     C  = convert(FT, t.heat_capacity)
-    Δt⁻¹ = ifelse(Δt > 0, 1 / Δt, zero(FT))
+    Δt⁻¹ = 1 / Δt
 
     Tⁿ⁺¹ = Tⁱⁿ
     for _ in 1:3
@@ -210,7 +210,7 @@ end
 
     qⁿ⁺¹ = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), Tⁿ⁺¹, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     Ψⁿ⁺¹ = rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, Tⁿ⁺¹, qⁿ⁺¹)
-    return store_interface_diagnostics!(Ts, i, j, t, Ψⁿ⁺¹, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+    return store_interface_diagnostics!(Ts, i, j, t, Ψⁿ⁺¹, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
 end
 
 # Fallback: assume land has a `fluxes` property like SlabLand
@@ -374,7 +374,7 @@ function land_saturation end
     Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs)
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = store_interface_diagnostics!(interface_state, i, j, temperature_formulation(formulation.state),
-                                       Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, 0)
+                                       Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ)
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 

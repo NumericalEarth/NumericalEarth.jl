@@ -424,15 +424,19 @@ end
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ` and its wet-canopy part `gʷᵉᵗ`: stomata in series with
 # the leaf boundary layer on the dry fraction 1 − fʷᵉᵗ, the leaf boundary layer alone on the
-# wet fraction fʷᵉᵗ. Over a step Δt > 0 the wet path is capped so that the store evaporates
-# no more than it holds and intercepts, Jʷᵉᵗ Δt = gʷᵉᵗ Δq Δt ≤ Mᶜⁿᵖʸ + Pⁱⁿᵗ Δt. λˡᵉᵃᶠ enters
-# through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which both scale with it, so a leafless canopy has no leaf path.
+# wet fraction fʷᵉᵗ. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which both scale with it, so a
+# leafless canopy has no leaf path.
 @inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt)
     gᵈʳʸ = ifelse(gᶜⁿᵖʸ + gˡᵇˡ > 0, gᶜⁿᵖʸ * gˡᵇˡ / (gᶜⁿᵖʸ + gˡᵇˡ), zero(gᶜⁿᵖʸ))
-    gʷᵉᵗ = fʷᵉᵗ * gˡᵇˡ
-    gʷᵉᵗ = ifelse((Δt > 0) & (Δq > 0), min(gʷᵉᵗ, (Mᶜⁿᵖʸ + Pⁱⁿᵗ * Δt) / (Δt * Δq)), gʷᵉᵗ)
+    gʷᵉᵗ = limited_wet_conductance(fʷᵉᵗ * gˡᵇˡ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt)
     return (1 - fʷᵉᵗ) * gᵈʳʸ + gʷᵉᵗ, gʷᵉᵗ
 end
+
+# Over a step Δt the wet path is capped so that the store evaporates no more than it holds and
+# intercepts, Jʷᵉᵗ Δt = gʷᵉᵗ Δq Δt ≤ Mᶜⁿᵖʸ + Pⁱⁿᵗ Δt. Without a step it is not capped.
+@inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, ::Nothing) = gʷᵉᵗ
+@inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt) =
+    ifelse(Δq > 0, min(gʷᵉᵗ, (Mᶜⁿᵖʸ + Pⁱⁿᵗ * Δt) / (Δt * Δq)), gʷᵉᵗ)
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ`, its wet-canopy part `gʷᵉᵗ`, and the leaf-saturated
 # humidity `qˡᵉᵃᶠ` at the leaf temperature; the stomata and the wet cap see the node
@@ -490,12 +494,13 @@ end
 
 # Fraction of the start-of-step node value surviving in the step mean of the node
 # balance C dx/dt = Σg (x^{eq} − x): m = (τ/Δt)(1 − e^{−Δt/τ}) with τ = C/Σg. A massless
-# node (C = 0) gives 0, the equilibrium; Δt = 0 gives the limit m = 1, the stored node.
+# node (C = 0) gives 0, the equilibrium; without a step, a node with capacity is held, m = 1.
+@inline node_memory(Σg, C, ::Nothing) = ifelse(C > 0, one(Σg), zero(Σg))
 @inline function node_memory(Σg, C, Δt)
     FT = typeof(Σg)
     τ  = C / max(Σg, eps(FT))
-    m  = -(τ / max(Δt, eps(FT))) * expm1(-Δt / τ)
-    return ifelse(C > 0, ifelse(Δt > 0, m, one(FT)), zero(FT))
+    m  = -(τ / Δt) * expm1(-Δt / τ)
+    return ifelse(C > 0, m, zero(FT))
 end
 
 # Canopy-air node value: the conductance-weighted mean of its sources, blended with the
@@ -531,12 +536,12 @@ $(TYPEDSIGNATURES)
 
 Solve the leaf and ground energy balances by quasi-Newton iteration, using the analytical
 step-mean canopy-air temperature and humidity over `Δt` at fixed effective conductances
-and sources, and the wet-canopy evaporation capped over `Δt`. `Δt = 0` holds the stored
-canopy-air state fixed and leaves the evaporation uncapped. Without canopy-air storage,
+and sources, and the wet-canopy evaporation capped over `Δt`. Without `Δt` the stored
+canopy-air state is held fixed and the evaporation is not capped. Without canopy-air storage,
 the node balances its heat and vapor fluxes instantaneously.
 The leaf-conductance derivative is evaluated by a one-sided difference.
 """
-@inline function canopy_air_space_solve(c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function canopy_air_space_solve(c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt = nothing)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
     FT  = eltype(Ψⁱⁿ)
     pᵃᵗ = Ψₐ.p
@@ -678,14 +683,14 @@ end
 
 # A diagnostic node is re-solved every iterate; one shared solve returns both node values.
 @inline function interface_temperature_and_humidity(c::CanopyInterface{Nothing},
-                                                    Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt)
-    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+                                                    Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
+    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     return solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ
 end
 
 # A prognostic node is model state, frozen through the fixed point.
 @inline interface_temperature_and_humidity(::CanopyInterface,
-                                           Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt) =
+                                           Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ) =
     (Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity)
 
 """

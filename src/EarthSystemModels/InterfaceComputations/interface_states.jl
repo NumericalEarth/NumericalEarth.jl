@@ -769,7 +769,7 @@ end
 # under similarity fluxes is solved by `massless_skin_interface_state` with the `DefaultInterfaceSolver`, and by
 # `nested_friction_velocity_interface_state` with the `NestedFrictionVelocitySolver`.
 @inline land_interface_state(temperature_formulation, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
-    compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;), zero(eltype(Ψⁱⁿ)))
+    compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
 
 # The massless skin at friction velocity u★ and scalar transfer coefficients Ξθ and Ξq: the root of F(T), found by
 # Newton steps (25 K toward the root where F does not fall with T), bisecting the temperatures that bracket the

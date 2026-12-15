@@ -44,7 +44,7 @@ function canopy_arguments(FT; air_temperature = 300, air_specific_humidity = 0.0
     return Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ
 end
 
-canopy_solve(surface, FT = Float64; kw...) = canopy_air_space_solve(surface, canopy_arguments(FT; kw...)..., FT(0))
+canopy_solve(surface, FT = Float64; kw...) = canopy_air_space_solve(surface, canopy_arguments(FT; kw...)...)
 
 # Dry warm air over a bare (λˡᵉᵃᶠ = 0) ground; Ξθ = 0 decouples the node thermally to isolate the ground vapor path.
 ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006, flux_scales = (0.26, 1e-3, -1e-3, 0, 1/6),
@@ -87,7 +87,7 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
                         canopy_ground_surface(FT; ground_surface_resistance = nothing),
                         canopy_ground_surface(FT; ground_surface_resistance = nothing,
                                               soil_humidity = bare_soil_humidity(FT; wet_soil_resistance = ExponentialSoilResistance(FT))))
-            @inferred canopy_air_space_solve(surface, args..., FT(0))
+            @inferred canopy_air_space_solve(surface, args...)
         end
     end
 end
@@ -113,7 +113,7 @@ end
         (leaf_area_index, canopy_water_storage) in ((3, 0), (3, 0.2), (0.5, 0), (6, 0))
         c = canopy_ground_surface(FT; capacity_per_leaf_area = 0.1)
         args = canopy_arguments(FT; leaf_area_index, canopy_water_storage)
-        Rˡᵉᵃᶠ, Rᵍʳⁿᵈ = canopy_residuals(c, canopy_air_space_solve(c, args..., FT(0)), args[3], args[4])
+        Rˡᵉᵃᶠ, Rᵍʳⁿᵈ = canopy_residuals(c, canopy_air_space_solve(c, args...), args[3], args[4])
         @test abs(Rˡᵉᵃᶠ) < tolerance
         @test abs(Rᵍʳⁿᵈ) < tolerance
     end
