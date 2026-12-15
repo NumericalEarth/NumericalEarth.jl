@@ -467,13 +467,13 @@ end
     return Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ
 end
 
-# A change of cover from fⁿ to fⁿ⁺¹ under a store Mᶜⁿᵖʸ per unit vegetated area, which holds
-# `cell_canopy_water` = fⁿ Mᶜⁿᵖʸ per unit cell area. Removed leaves carry their water to the soil at
+# A change of cover from fⁿ to fⁿ⁺¹ under a store Mᶜⁿᵖʸ per unit vegetated area, fⁿMᶜⁿᵖʸ per unit
+# cell area. Removed leaves carry their water to the soil as the cover-change drainage
 # Jᶜᵒᵛ = max(fⁿ − fⁿ⁺¹, 0) Mᶜⁿᵖʸ/Δt per unit cell area, and new leaves start dry, so the store becomes
 # Mᶜⁿᵖʸⁿ⁺¹ = min(fⁿ, fⁿ⁺¹) Mᶜⁿᵖʸ/fⁿ⁺¹ and fⁿ Mᶜⁿᵖʸ = fⁿ⁺¹ Mᶜⁿᵖʸⁿ⁺¹ + Δt Jᶜᵒᵛ.
-@inline function cover_change_update(cell_canopy_water, Mᶜⁿᵖʸ, fⁿ⁺¹, Δt)
-    Jᶜᵒᵛ     = max(cell_canopy_water - fⁿ⁺¹ * Mᶜⁿᵖʸ, 0) / Δt
-    Mᶜⁿᵖʸⁿ⁺¹ = min(cell_canopy_water, fⁿ⁺¹ * Mᶜⁿᵖʸ) / ifelse(fⁿ⁺¹ > 0, fⁿ⁺¹, one(fⁿ⁺¹))
+@inline function cover_change_update(fⁿMᶜⁿᵖʸ, Mᶜⁿᵖʸ, fⁿ⁺¹, Δt)
+    Jᶜᵒᵛ     = max(fⁿMᶜⁿᵖʸ - fⁿ⁺¹ * Mᶜⁿᵖʸ, 0) / Δt
+    Mᶜⁿᵖʸⁿ⁺¹ = min(fⁿMᶜⁿᵖʸ, fⁿ⁺¹ * Mᶜⁿᵖʸ) / ifelse(fⁿ⁺¹ > 0, fⁿ⁺¹, one(fⁿ⁺¹))
     return Mᶜⁿᵖʸⁿ⁺¹, Jᶜᵒᵛ
 end
 

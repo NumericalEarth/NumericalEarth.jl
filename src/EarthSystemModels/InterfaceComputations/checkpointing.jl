@@ -1,4 +1,3 @@
-# The prognostic interface state; a restored model diagnoses the rest in `update_state!`.
 Oceananigans.prognostic_state(interfaces::ComponentInterfaces) =
     (; atmosphere_land_interface=prognostic_state(interfaces.atmosphere_land_interface))
 

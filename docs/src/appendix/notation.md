@@ -96,6 +96,7 @@ Superscripts generally denote the _type_ or _phase_ of a quantity, while subscri
 | ``\mathrm{int}`` | `ⁱⁿᵗ` | interception | ``f^{\mathrm{int}}`` (caught fraction of rain) |
 | ``\mathrm{thru}`` | `ᵗʰʳᵘ` | throughfall | ``P^{\mathrm{thru}}`` (rain reaching the soil beneath the canopy) |
 | ``\mathrm{drip}`` | `ᵈʳⁱᵖ` | drip | ``J^{\mathrm{drip}}`` (drainage from a full canopy store) |
+| ``\mathrm{cov}`` | `ᶜᵒᵛ` | cover change | ``J^{\mathrm{cov}}`` (drainage from removed leaves) |
 | ``\mathrm{pond}`` | `ᵖᵒⁿᵈ` | surface pond | ``M^{\mathrm{pond}}`` (ponded surface water), ``\tau^{\mathrm{pond}}`` (pond drainage time scale) |
 | ``\mathrm{over}`` | `ᵒᵛᵉʳ` | overland flow | ``R^{\mathrm{over}}`` (surface runoff) |
 | ``\mathrm{tra}`` | `ᵗʳᵃ` | transpiration | ``J^{\mathrm{tra}}`` (transpiration flux) |
@@ -266,10 +267,11 @@ and [`TiledLandInterface`](@ref).
 | ``\alpha^{\mathrm{leaf}}``, ``\alpha^{\mathrm{grnd}}`` | `leaf_albedo`, `ground_albedo` | albedos | Shortwave albedo of the canopy and of the ground below it (–) |
 | ``r^{\mathrm{soi}}`` | – | ground surface resistance | Moist-soil evaporation resistance of an [`ExponentialSoilResistance`](@ref) (s m⁻¹) |
 | ``r^{\mathrm{grnd}}``, ``C^{\mathrm{grnd}}`` | `transfer_coefficient` | ground-surface resistance, transfer coefficient | Bulk ground evaporation resistance of a [`GroundSurfaceResistance`](@ref) (s m⁻¹) and its transfer coefficient (–) |
-| ``M^{\mathrm{cnpy}}``, ``M^{\mathrm{cnpy}+}`` | `Mᶜⁿᵖʸ`, `canopy_water_storage` | canopy water store | Intercepted water on the foliage and its capacity ``M^{\mathrm{cnpy}+} = c \lambda^{\mathrm{leaf}}``, both per unit vegetated area, with ``c`` the capacity per unit leaf area (`capacity_per_leaf_area`) (kg m⁻²) |
+| ``M^{\mathrm{cnpy}}``, ``M^{\mathrm{cnpy}+}`` | `Mᶜⁿᵖʸ`, `canopy_water_storage` | canopy water store | Intercepted water on the foliage and its capacity ``M^{\mathrm{cnpy}+} = c \lambda^{\mathrm{leaf}}``, both per unit vegetated area, with ``c`` the capacity per unit leaf area (`capacity_per_leaf_area`); a `TiledLandInterface` publishes ``f M^{\mathrm{cnpy}}``, per unit cell area (kg m⁻²) |
 | ``f^{\mathrm{int}}`` | – | interception fraction | Caught fraction of rain, ``1 - e^{-K \Omega \lambda^{\mathrm{leaf}}}`` (–) |
 | ``P^{\mathrm{int}}``, ``P^{\mathrm{thru}}`` | `Pⁱⁿᵗ`, `throughfall` | intercepted rain, throughfall | Rain caught by the canopy, ``f^{\mathrm{int}} P^l``, and the liquid water reaching the soil beneath it (kg m⁻² s⁻¹) |
 | ``J^{\mathrm{drip}}`` | `Jᵈʳⁱᵖ` | canopy drip | Water draining from a full canopy store over one step (kg m⁻² s⁻¹) |
+| ``J^{\mathrm{cov}}`` | `Jᶜᵒᵛ` | cover-change drainage | Water carried to the soil by the leaves a shrinking vegetated cover removes, per unit cell area (kg m⁻² s⁻¹) |
 | ``f^{\mathrm{wet}}`` | – | wet-canopy fraction | Deardorff wetted-leaf fraction ``(M^{\mathrm{cnpy}}/M^{\mathrm{cnpy}+})^{2/3}`` (–) |
 | ``g^{\mathrm{wet}}`` | – | wet-canopy vapor conductance | Wetted fraction of the leaf boundary-layer conductance, capped so that ``J^{\mathrm{wet}} \le M^{\mathrm{cnpy}}/\Delta t + P^{\mathrm{int}}`` over the time step ``\Delta t`` being taken (kg m⁻² s⁻¹) |
 | ``J^{\mathrm{wet}}``, ``\mathcal{Q}^{v\,\mathrm{wet}}`` | – | wet-canopy evaporation | Evaporation of intercepted water (kg m⁻² s⁻¹) and its latent heat (W m⁻²) |
