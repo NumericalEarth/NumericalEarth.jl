@@ -273,10 +273,15 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Set prognostic interface state to the solution of a massless interface from the bulk land state.
+Set prognostic interface state to the solution of a massless interface from the bulk land state,
+over an empty canopy water store.
 """
-initialize_atmosphere_land_state!(coupled_model, interface) =
+function initialize_atmosphere_land_state!(coupled_model, interface)
+    fields = prognostic_fields(interface)
+    haskey(fields, :Mᶜⁿᵖʸ) && fill!(fields.Mᶜⁿᵖʸ, 0)
     compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
+    return nothing
+end
 
 function atmosphere_land_solve_inputs(coupled_model, formulation, interface_state)
     exchanger = coupled_model.interfaces.exchanger

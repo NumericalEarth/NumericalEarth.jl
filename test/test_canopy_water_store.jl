@@ -248,6 +248,17 @@ end
     end
 end
 
+@testset "A reset model starts again from an empty canopy water store" begin
+    for arch in test_architectures
+        model = canopy_water_model(arch, Float64)
+        time_step!(model, 600.0)
+        @test canopy_storage(model) > 0
+        Oceananigans.TimeSteppers.reset!(model)
+        update_state!(model)
+        @test canopy_storage(model) == 0
+    end
+end
+
 @testset "Checkpoint round-trip of the canopy water store" begin
     for arch in test_architectures
         model = canopy_water_model(arch, Float64)
