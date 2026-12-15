@@ -21,9 +21,8 @@ boundaries of a limited-area domain. Each of `west`, `east`, `south` and `north`
 component whose region covers that side's boundary and relaxation zone, or `nothing` for a side
 without one.
 """
-function BoundaryPrescribedComponent(; west=nothing, east=nothing, south=nothing, north=nothing)
-    first_strip = something(west, east, south, north)
-    clock = Clock(time = first_strip.clock.time)
+function BoundaryPrescribedComponent(; west=nothing, east=nothing, south=nothing, north=nothing,
+                                       clock = Clock(time = something(west, east, south, north).clock.time))
     return BoundaryPrescribedComponent(west, east, south, north, clock)
 end
 
@@ -86,8 +85,13 @@ function BoundaryPrescribedComponent(Component, grid::AbstractGrid, dates, datas
     regions = boundary_strip_regions(grid, width, padding)
     strips  = map(region -> Component(region, dates, dataset; architecture = architecture(grid), kw...), regions[sides])
 
-    return BoundaryPrescribedComponent(; strips...)
+    return BoundaryPrescribedComponent(; clock = boundary_clock(strips, grid), strips...)
 end
+
+boundary_clock(strips, grid) = Clock(time = first(strips).clock.time)
+
+# A rank of a distributed grid can lie away from every open side.
+boundary_clock(::NamedTuple{()}, grid) = Clock(time = zero(eltype(grid)))
 
 function boundary_strip_regions(grid, width, padding)
     box = BoundingBox(grid)

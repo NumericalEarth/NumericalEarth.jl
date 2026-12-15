@@ -4,7 +4,7 @@ using NumericalEarth.Bathymetry: bottom_height_from_mask
 using NumericalEarth.DataWrangling: bracketing_dates, sea_level_includes_inverse_barometer
 using NumericalEarth.Oceans: open_boundary_sides, parent_ocean_sources, relaxation_masks, sample_parent!,
                              BoundaryTimeSeries, BarotropicBoundaryTransport, ConsistentBoundaryVelocity,
-                             OceanBoundaryExchanger
+                             OceanBoundaryExchanger, ocean_boundary_relaxation
 using NumericalEarth.Oceans: fill_prescribed_halo_regions!, forcing_barotropic_potential
 using Oceananigans.Grids: TwoSided, halo_size, topology
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature,
@@ -785,6 +785,11 @@ end
     column = [forcing(2, 10, k, grid, child.clock, model_fields) for k in 1:size(grid, 3)]
     @test maximum(abs, column) > 0
     @test abs(sum(column)) < 1e-12 * maximum(abs, column)   # uniform levels: the depth integral is the sum
+
+    # A rank of a distributed grid away from every open side relaxes nothing
+    forcings = ocean_boundary_relaxation(grid, NamedTuple(); rate = 1e-4, width)
+    @test keys(forcings) == (:u, :v, :T, :S)
+    @test forcings.T(2, 10, 1, grid, child.clock, model_fields) == 0
 end
 
 @testset "Boundary relaxation: flow-dependent tracer rates" begin

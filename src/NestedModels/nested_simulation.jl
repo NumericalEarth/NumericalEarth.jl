@@ -12,7 +12,7 @@ dispatch.
 const NestedSimulation = Simulation{<:NestedModel}
 
 """
-    NestedSimulation(parent, child_model::AbstractModel; simulation_kwargs...)
+$(TYPEDSIGNATURES)
 
 Convenience for `Simulation(NestedModel(parent, child_model); simulation_kwargs...)`.
 

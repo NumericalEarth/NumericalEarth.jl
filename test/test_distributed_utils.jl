@@ -212,7 +212,7 @@ end
         return parent_ocean
     end
 
-    function nested_child(arch)
+    function nested_child(arch; kw...)
         underlying_grid = LatitudeLongitudeGrid(arch; size = (32, 32, 6), halo = (7, 7, 7), longitude = (-1, 1),
                                                 latitude = (29, 31), z = (-1000, 0),
                                                 topology = (Bounded, Bounded, Bounded))
@@ -225,7 +225,7 @@ end
                                     bathymetry_blend_width = 3,
                                     normal_velocity_scheme = NormalRadiation(inflow_timescale = 3 * 86400, outflow_timescale = 360 * 86400),
                                     tangential_velocity_scheme = default_velocity_scheme(),
-                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
+                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6), kw...)
         for _ in 1:5
             time_step!(nested, 60)
         end
@@ -264,6 +264,18 @@ end
             expected, local_values = window(fields[name], serial_fields[name])
             @test maximum(abs, local_values .- expected) < 1e-5
         end
+    end
+
+    # The two middle ranks of a nest open only to the west and east touch no open side
+    serial = nested_child(CPU(); open_sides = (:west, :east))
+    arch = Distributed(CPU(); partition = Partition(4, 1))
+    child = nested_child(arch; open_sides = (:west, :east))
+    Nx, Ny, _ = size(child.grid)
+    irange, jrange = rank_window(arch, size(serial.grid), size(child.grid))
+    for (field, serial_field) in zip((child.velocities.u, child.velocities.v, child.tracers.T, child.tracers.S),
+                                     (serial.velocities.u, serial.velocities.v, serial.tracers.T, serial.tracers.S))
+        expected = Array(interior(serial_field))[irange, jrange, :]
+        @test maximum(abs, Array(interior(field))[1:Nx, 1:Ny, :] .- expected) < 1e-5
     end
 end
 
