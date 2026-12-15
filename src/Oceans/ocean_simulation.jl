@@ -10,7 +10,7 @@ using Oceananigans.TimeSteppers: VerticallyImplicitTimeDiscretization, AdaptiveV
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
-using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
+using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, RecenteredTEOS10EquationOfState
 using Statistics: mean
 
 #####
@@ -583,7 +583,9 @@ Grids.grid(ocean::OceananigansModelSimulations) = ocean.model.grid
 ##### Extending NumericalEarth interface
 #####
 
-EarthSystemModels.reference_density(eos::TEOS10EquationOfState) = eos.reference_density
+const TEOS10EquationsOfState{FT} = Union{TEOS10EquationOfState{FT}, RecenteredTEOS10EquationOfState{FT}} where FT
+
+EarthSystemModels.reference_density(eos::TEOS10EquationsOfState) = eos.reference_density
 EarthSystemModels.reference_density(eos::LinearEquationOfState{FT}) where FT = FT(1026)
 EarthSystemModels.reference_density(buoyancy_formulation::SeawaterBuoyancy) = EarthSystemModels.reference_density(buoyancy_formulation.equation_of_state)
 EarthSystemModels.reference_density(ocean::OceananigansModelSimulations) = EarthSystemModels.reference_density(ocean.model.buoyancy.formulation)
@@ -592,7 +594,7 @@ EarthSystemModels.reference_density(ocean::OceananigansModelSimulations) = Earth
 EarthSystemModels.heat_capacity(ocean::OceananigansModelSimulations) = heat_capacity(ocean.model.buoyancy.formulation)
 EarthSystemModels.heat_capacity(buoyancy_formulation::SeawaterBuoyancy) = heat_capacity(buoyancy_formulation.equation_of_state)
 
-function EarthSystemModels.heat_capacity(::TEOS10EquationOfState{FT}) where FT
+function EarthSystemModels.heat_capacity(::TEOS10EquationsOfState{FT}) where FT
     cₚ⁰ = SeawaterPolynomials.TEOS10.teos10_reference_heat_capacity
     return convert(FT, cₚ⁰)
 end

@@ -34,7 +34,7 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
 using Oceananigans.Units: minutes, hours
 using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
-using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
+using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θᴾ_from_θ
 
 using ..EarthSystemModels: EarthSystemModels,
                            ocean_surface_velocities,
@@ -108,7 +108,7 @@ end
 
 @kernel function _ocean_state_to_potential_temperature!(Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     i, j = @index(Global, NTuple)
-    @inbounds Tᵉˣ[i, j, 1] = θ_from_Θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
+    @inbounds Tᵉˣ[i, j, 1] = θᴾ_from_θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
 end
 
 function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::Simulation{<:HydrostaticFreeSurfaceModel}, coupled_model)

@@ -3,6 +3,7 @@ using Oceananigans.Fields: Field, ConstantField, compute!, interior, set!
 using Oceananigans.Grids: Center, static_column_depthᶜᶜᵃ, surface_kernel_parameters
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
+using Oceananigans.RoundingTreatments: rounded_add!, rounding_key
 
 #####
 ##### Holding the water of the ocean, sea ice, and snow at its initial value
@@ -85,22 +86,34 @@ function compute_total_water!(normalization, coupled_model)
     return normalization.total_water
 end
 
-@kernel function _correct_sea_level!(η, T, S, grid, δ, kᴺ)
+# Rescale `c` by `H / (H - δ)`. The factor differs from one by less than the resolution of single precision in
+# deep columns, so under a `rounding` treatment the change `c δ / (H - δ)` is added as an increment instead.
+@inline rescale_tracer(residual, ::Nothing, c, H, δ, correctable, i, j, k, key) =
+    c * ifelse(correctable, H / (H - δ), one(H))
+
+@inline function rescale_tracer(residual, rounding, c, H, δ, correctable, i, j, k, key)
+    Δc = ifelse(correctable, c * δ / (H - δ), zero(c))
+    return rounded_add!(residual, rounding, c, Δc, i, j, k, key)
+end
+
+@kernel function _correct_sea_level!(η, T, S, grid, δ, kᴺ, rounding, T_residual, S_residual, T_key, S_key)
     i, j = @index(Global, NTuple)
     h = static_column_depthᶜᶜᵃ(i, j, grid)
     @inbounds ηⁿ = η[i, j, kᴺ]
     @inbounds δᵢ = δ[1, 1, 1]
     H = h + ηⁿ
     correctable = (h > 0) & (H - δᵢ > 0)
-    f = ifelse(correctable, H / (H - δᵢ), one(grid))
 
     for k in 1:size(grid, 3)
-        @inbounds T[i, j, k] *= f
-        @inbounds S[i, j, k] *= f
+        @inbounds T[i, j, k] = rescale_tracer(T_residual, rounding, T[i, j, k], H, δᵢ, correctable, i, j, k, T_key)
+        @inbounds S[i, j, k] = rescale_tracer(S_residual, rounding, S[i, j, k], H, δᵢ, correctable, i, j, k, S_key)
     end
 
     @inbounds η[i, j, kᴺ] = ηⁿ - ifelse(correctable, δᵢ, zero(grid))
 end
+
+tracer_residual(::Nothing, name) = nothing
+tracer_residual(residuals, name) = residuals[name]
 
 function (normalization::TotalWaterNormalization)(simulation)
     coupled_model = simulation.model
@@ -111,8 +124,17 @@ function (normalization::TotalWaterNormalization)(simulation)
     compute_total_water!(normalization, coupled_model)
     normalization.correction .= (normalization.total_water .- normalization.reference_water) ./ normalization.wet_area
 
+    rounding = ocean.timestepper.rounding
+    residuals = ocean.timestepper.residuals
+    names = keys(ocean.tracers)
+
+    # Stage 0 of the iteration: the time stepper keys its own sums on stages 1 and up
+    T_key = rounding_key(rounding, ocean.clock.iteration, 0, findfirst(==(:T), names))
+    S_key = rounding_key(rounding, ocean.clock.iteration, 0, findfirst(==(:S), names))
+
     launch!(architecture(grid), grid, surface_kernel_parameters(grid), _correct_sea_level!,
-            ocean.free_surface.displacement, ocean.tracers.T, ocean.tracers.S, grid, normalization.correction, Nz + 1)
+            ocean.free_surface.displacement, ocean.tracers.T, ocean.tracers.S, grid, normalization.correction, Nz + 1,
+            rounding, tracer_residual(residuals, :T), tracer_residual(residuals, :S), T_key, S_key)
 
     update_zstar_scaling!(grid, ocean.free_surface.displacement)
 

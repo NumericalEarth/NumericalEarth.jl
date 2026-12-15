@@ -5,7 +5,7 @@ using ClimaSeaIce.SeaIceDynamics
 using Oceananigans.TimeSteppers: update_state!
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using Oceananigans.Units: hours, days
-using SeawaterPolynomials.TEOS10: θ_from_Θ
+using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 using NumericalEarth.DataWrangling: all_dates
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentInterfaces,
                                                               celsius_to_kelvin,
@@ -179,7 +179,7 @@ end
 
             # Now manually compute the fluxes:
             Sᵒᶜ = ocean.model.tracers.S[1, 1, 1]
-            Tᵒᶜ = θ_from_Θ(Sᵒᶜ, ocean.model.tracers.T[1, 1, 1]) + celsius_to_kelvin
+            Tᵒᶜ = θᴾ_from_θ(Sᵒᶜ, ocean.model.tracers.T[1, 1, 1]) + celsius_to_kelvin
 
             q_formulation = interfaces.atmosphere_ocean_interface.formulation.state.specific_humidity
             qᵒᶜ = surface_specific_humidity(q_formulation, ℂᵃᵗ, pᵃᵗ, Tᵒᶜ, Sᵒᶜ)
