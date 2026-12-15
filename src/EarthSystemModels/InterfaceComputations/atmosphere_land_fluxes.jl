@@ -266,7 +266,7 @@ function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
     solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, interface.state)
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
-            interface.fluxes, interface.state, solve_inputs, convert(eltype(grid), Δt))
+            interface.fluxes, interface.state, solve_inputs, kernel_time_step(architecture(grid), grid, Δt))
     return nothing
 end
 

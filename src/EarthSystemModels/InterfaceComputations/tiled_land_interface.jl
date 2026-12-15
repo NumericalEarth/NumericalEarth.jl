@@ -21,7 +21,8 @@ Fields:
 - `state`          : the blended [`CanopyState`](@ref). Canopy quantities (`canopy`,
                      `canopy_latent_heat`, `canopy_sensible_heat`, `canopy_evaporation`,
                      `wet_canopy_latent_heat`, `transpiration`) are those of the vegetated tile, per unit
-                     vegetated area; the others are per unit cell area.
+                     vegetated area; the others are per unit cell area, so that `canopy_water_storage`
+                     is `f Mᶜⁿᵖʸ`.
 """
 struct TiledLandInterface{V, B, F, FL, T}
     vegetated      :: V
@@ -52,7 +53,7 @@ function TiledLandInterface(grid, atmosphere, land;
     vegetated_interface = build_atmosphere_land_interface(grid, vegetated_fluxes, vegetated, velocity_difference)
     bare_interface      = build_atmosphere_land_interface(grid, bare_fluxes, bare, velocity_difference)
 
-    return TiledLandInterface(vegetated_interface, bare_interface, cover_fraction,
+    return TiledLandInterface(vegetated_interface, bare_interface, convert_if_number(eltype(grid), cover_fraction),
                               AtmosphereSurfaceFluxes(grid), CanopyState(grid))
 end
 
@@ -83,12 +84,12 @@ function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInte
     return nothing
 end
 
-# A tile without prognostic state keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
+# A tile without prognostic state keeps its diagnosed fluxes.
 function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt)
     has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
     has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
     blend_tiles!(coupled_model, interface)
-    change_vegetated_cover!(coupled_model, interface, Δt)
+    haskey(prognostic_fields(interface.vegetated), :Mᶜⁿᵖʸ) && change_vegetated_cover!(coupled_model, interface, Δt)
     return nothing
 end
 
@@ -98,7 +99,7 @@ function change_vegetated_cover!(coupled_model, interface, Δt)
     arch = architecture(grid)
     cover_fraction, time_interpolator = kernel_surface_field(interface.cover_fraction, arch, coupled_model.clock.time + Δt)
     launch!(arch, grid, :xy, _change_vegetated_cover!, interface.state, interface.vegetated.state,
-            cover_fraction, time_interpolator, convert(eltype(grid), Δt))
+            cover_fraction, time_interpolator, kernel_time_step(arch, grid, Δt))
     return nothing
 end
 
@@ -109,6 +110,7 @@ end
         Mᶜⁿᵖʸ, Jᶜᵒᵛ = cover_change_update(blended_state.canopy_water_storage[i, j, 1],
                                           vegetated_state.canopy_water_storage[i, j, 1], fⁿ⁺¹, Δt)
         vegetated_state.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
+        blended_state.canopy_water_storage[i, j, 1] = fⁿ⁺¹ * Mᶜⁿᵖʸ
         blended_state.throughfall[i, j, 1] += Jᶜᵒᵛ
     end
 end
