@@ -45,12 +45,26 @@ end
 """
 $(SIGNATURES)
 
-Evaluate the formulation of `coupling`, localized to each active cell, from its partners' `values` on the exchange grid
-and its previous `fluxes`, at the cell's `point = (; λ, φ, t)`, and store the new `fluxes`: a flux, computed per unit
-of the area the coupling acts on, times the coupling's area fraction, so per unit area of the piece; a state as it is.
-The formulation's `FieldTimeSeries` are brought to the clock's time first.
+Diagnose the formulation of `coupling`, localized to each active cell, from its partners' `values` on the exchange grid
+and its previous `fluxes`, at the cell's `point = (; λ, φ, t)`, for a step of the clock's last length; a prognostic
+interface state is held. Store the new `fluxes`: a flux, computed per unit of the area the coupling acts on, times the
+coupling's area fraction, so per unit area of the piece; a state as it is. The formulation's `FieldTimeSeries` are
+brought to the clock's time first.
 """
-function compute_fluxes!(coupling::Coupling, values, fluxes, clock, Δt)
+compute_fluxes!(coupling::Coupling, values, fluxes, clock) =
+    compute_fluxes!(interface_fluxes, coupling, values, fluxes, clock, clock.last_Δt)
+
+"""
+$(SIGNATURES)
+
+Step the prognostic interface state of `coupling` over `Δt` from its previous `fluxes`, and store the step-mean fluxes,
+as `compute_fluxes!` stores the diagnosed ones.
+"""
+step_fluxes!(coupling::Coupling, values, fluxes, clock, Δt) =
+    compute_fluxes!(step_interface_fluxes, coupling, values, fluxes, clock, Δt)
+
+# The fluxes of `coupling` by the point function `point_function` (`interface_fluxes` or `step_interface_fluxes`).
+function compute_fluxes!(point_function, coupling::Coupling, values, fluxes, clock, Δt)
     grid = first(fluxes).grid
     ftss = extract_field_time_series(coupling.formulation)
     
@@ -70,6 +84,7 @@ function compute_fluxes!(coupling::Coupling, values, fluxes, clock, Δt)
     launch!(architecture(grid), grid, coupling.active_cells, _compute_fluxes!, 
             fluxes[flux_names], 
             fluxes[state_names],
+            point_function,
             coupling.formulation, 
             inputs,
             coupling.area_fraction,
@@ -90,9 +105,9 @@ struct NoFluxes end
 InterfaceComputations.interface_inputs(::NoFluxes)  = NamedTuple()
 InterfaceComputations.interface_outputs(::NoFluxes) = ()
 
-compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock, Δt) = nothing
+compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock) = nothing
 
-@kernel function _compute_fluxes!(fluxes, states, formulation, inputs, area_fraction, grid, time, Δt)
+@kernel function _compute_fluxes!(fluxes, states, point_function, formulation, inputs, area_fraction, grid, time, Δt)
     i, j  = @index(Global, NTuple)
 
     point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()), 
@@ -104,7 +119,7 @@ compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock, Δt) = nothing
 
     local_formulation = local_interface_formulation(formulation, i, j, grid, Time(time))
     
-    outputs       = interface_fluxes(local_formulation, point_inputs, previous, point, Δt)
+    outputs       = point_function(local_formulation, point_inputs, previous, point, Δt)
     flux_outputs  = outputs[keys(fluxes)]
     state_outputs = outputs[keys(states)]
     ℵ             = getvalue(area_fraction, i, j, 1, grid)

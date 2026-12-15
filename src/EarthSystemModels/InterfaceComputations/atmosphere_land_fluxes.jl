@@ -22,41 +22,45 @@ thermal_exchange_depth(temperature::EnergyBalanceTemperature)         = temperat
 thermal_exchange_depth(temperature::CanopyInterface)                  = temperature.ground_heat_flux.thickness
 thermal_exchange_depth(temperature::SkinTemperature{<:DiffusiveFlux}) = temperature.internal_flux.δ
 
-# The surface storage of a land that holds one (presents its skin's heat capacity or its canopy air's depth), as its
-# interface formulation reads it: the stored state is the coupling's previous output. `nothing` otherwise.
-@inline surface_storage(formulation, land, previous) = nothing
+# The stored state of a prognostic interface formulation (a skin's heat capacity, a canopy air layer's depth), read from
+# the coupling's previous outputs; `nothing` for a massless formulation.
+@inline surface_storage(formulation, previous) = nothing
 
-@inline function surface_storage(::EnergyBalanceTemperature, land, previous)
-    if haskey(land, :skin_heat_capacity)
-        return (temperature = previous.interface_temperature, heat_capacity = land.skin_heat_capacity)
-    else
-        return nothing
-    end
-end
+@inline surface_storage(t::EnergyBalanceTemperature, previous) = skin_storage(t.heat_capacity, previous)
+@inline surface_storage(c::CanopyInterface, previous)          = canopy_air_storage(c.canopy_air_depth, previous)
 
-@inline function surface_storage(::CanopyInterface, land, previous)
-    if haskey(land, :canopy_air_depth)
-        return (temperature       = previous.canopy_air_temperature,
-                specific_humidity = previous.canopy_air_specific_humidity,
-                layer_depth       = land.canopy_air_depth)
-    else
-        return nothing
-    end
-end
+@inline skin_storage(::Nothing, previous)     = nothing
+@inline skin_storage(heat_capacity, previous) = (temperature = previous.interface_temperature, heat_capacity = heat_capacity)
 
-# Initial interface values for the fixed point: the bulk land temperature and its saturation humidity, or the stored
-# state of a prognostic formulation once the model is stepping (`Δt > 0`; the initializing call has `Δt = 0`).
-@inline initial_interface_values(formulation, storage, T₀, q₀, Δt) = (T₀, q₀)
+@inline canopy_air_storage(::Nothing, previous)        = nothing
+@inline canopy_air_storage(canopy_air_depth, previous) = (temperature       = previous.canopy_air_temperature,
+                                                          specific_humidity = previous.canopy_air_specific_humidity,
+                                                          layer_depth       = canopy_air_depth)
 
-@inline function initial_interface_values(::CanopyInterface, storage::NamedTuple, T₀, q₀, Δt)
-    return ifelse(Δt > 0, storage.temperature, T₀), ifelse(Δt > 0, storage.specific_humidity, q₀)
-end
+prognostic_state_names(f::AtmosphereSurfaceFluxes{<:LandSurface}) = prognostic_state_names(temperature_formulation(f.interface_state))
+prognostic_state_names(t::EnergyBalanceTemperature)               = skin_state_names(t.heat_capacity)
+prognostic_state_names(c::CanopyInterface)                        = canopy_air_state_names(c.canopy_air_depth)
 
-@inline function initial_interface_values(::EnergyBalanceTemperature, storage::NamedTuple, T₀, q₀, Δt)
-    return ifelse(Δt > 0, storage.temperature, T₀), q₀
-end
+skin_state_names(::Nothing)     = NamedTuple()
+skin_state_names(heat_capacity) = (; T = :interface_temperature)
 
-@inline function interface_state(::LandSurface, f, Ψₐ, inputs, previous, point, Δt)
+canopy_air_state_names(::Nothing)        = NamedTuple()
+canopy_air_state_names(canopy_air_depth) = (T = :canopy_air_temperature, q = :canopy_air_specific_humidity)
+
+massless(f::AtmosphereSurfaceFluxes)   = setproperties(f, (; interface_state = massless(f.interface_state)))
+massless(state::NamedTuple)            = map(massless, state)
+massless(t::EnergyBalanceTemperature)  = EnergyBalanceTemperature(t.coupling, nothing)
+massless(c::CanopyInterface)           = setproperties(c, (; canopy_air_depth = nothing))
+
+# Initial interface values for the fixed point: the stored state of a prognostic formulation, else the bulk land
+# temperature and its saturation humidity.
+@inline initial_interface_values(formulation, storage, T₀, q₀)                       = (T₀, q₀)
+@inline initial_interface_values(::CanopyInterface, storage::NamedTuple, T₀, q₀)          = (storage.temperature, storage.specific_humidity)
+@inline initial_interface_values(::EnergyBalanceTemperature, storage::NamedTuple, T₀, q₀) = (storage.temperature, q₀)
+
+# The land state, its stored interface state, the radiation and the first guess of the interface at one point, for a
+# step of length `evaporation_time_step`, over which the canopy water evaporates at most.
+@inline function land_interface_setup(f, Ψₐ, inputs, previous, point, evaporation_time_step)
     ℙₐ          = inputs.upper
     land        = inputs.lower
     ℂᵃᵗ         = ℙₐ.thermodynamics_parameters
@@ -64,26 +68,49 @@ end
 
     Ψˡᵃ = merge(land, (T                      = convert_to_kelvin(land.temperature_units, land.temperature),
                        𝒮                      = land.saturation,
-                       surface_storage        = surface_storage(temperature, land, previous),
-                       thermal_exchange_depth = thermal_exchange_depth(temperature)),
+                       surface_storage        = surface_storage(temperature, previous),
+                       thermal_exchange_depth = thermal_exchange_depth(temperature),
+                       evaporation_time_step  = evaporation_time_step),
                       interface_vegetation_state(specific_humidity_formulation(f.interface_state)))
     FT = typeof(Ψˡᵃ.T)
     Ψᵣ = radiation_state(f.radiative_properties, Ψˡᵃ.T, point, inputs)
 
     u★       = convert(FT, 1e-4)
     qⁱⁿ      = convert(FT, saturation_specific_humidity(ℂᵃᵗ, Ψˡᵃ.T, Ψₐ.p, interface_phase(specific_humidity_formulation(f.interface_state))))
-    Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature, Ψˡᵃ.surface_storage, Ψˡᵃ.T, qⁱⁿ, Δt)
+    Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature, Ψˡᵃ.surface_storage, Ψˡᵃ.T, qⁱⁿ)
     Ψⁱⁿ⁰     = AirLandInterfaceState(u★, u★, u★, zero(FT), zero(FT), convert(FT, Tⁱⁿ), convert(FT, qⁱⁿ))
 
-    Ψⁱⁿ = land_interface_state(temperature, Ψˡᵃ.surface_storage, f, Ψⁱⁿ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+    return temperature, Ψˡᵃ, Ψᵣ, Ψⁱⁿ⁰
+end
 
-    return finalize_interface_state(temperature, Ψˡᵃ.surface_storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, f, ℙₐ, Δt)
+# The interface diagnosed with its stored state held: the canopy-air node at its stored value (its memory over a
+# zero step is one), the skin frozen through the fixed point.
+@inline function interface_state(::LandSurface, f, Ψₐ, inputs, previous, point, Δt)
+    temperature, Ψˡᵃ, Ψᵣ, Ψⁱⁿ⁰ = land_interface_setup(f, Ψₐ, inputs, previous, point, Δt)
+    Δt⁰ = zero(eltype(Ψⁱⁿ⁰))
+    Ψⁱⁿ = land_interface_state(temperature, Ψˡᵃ.surface_storage, f, Ψⁱⁿ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, inputs.upper, Δt⁰)
+    return diagnosed_interface_state(temperature, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, inputs.upper, Δt⁰)
+end
+
+# The interface stepped over `Δt`: its stored state advances, and its fluxes are the step means.
+@inline function step_interface_state(::LandSurface, f, Ψₐ, inputs, previous, point, Δt)
+    temperature, Ψˡᵃ, Ψᵣ, Ψⁱⁿ⁰ = land_interface_setup(f, Ψₐ, inputs, previous, point, Δt)
+    Ψⁱⁿ = land_interface_state(temperature, Ψˡᵃ.surface_storage, f, Ψⁱⁿ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, inputs.upper, Δt)
+    return stepped_interface_state(temperature, Ψˡᵃ.surface_storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, f, inputs.upper, Δt)
 end
 
 # The converged interface state and what the land's outputs need from its formulation's own solve.
-@inline finalize_interface_state(formulation, storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt) = (Ψⁱⁿ, Ψˡᵃ)
+@inline diagnosed_interface_state(formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt) = (Ψⁱⁿ, Ψˡᵃ)
 
-@inline function finalize_interface_state(c::CanopyInterface, storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+@inline function diagnosed_interface_state(c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+    return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ),
+           merge(solution, (Tⁿ⁺¹ = Ψⁱⁿ.temperature, qⁿ⁺¹ = Ψⁱⁿ.specific_humidity))
+end
+
+@inline stepped_interface_state(formulation, storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt) = (Ψⁱⁿ, Ψˡᵃ)
+
+@inline function stepped_interface_state(c::CanopyInterface, storage, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
     solution   = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
     canopy_air = advance_canopy_air(storage, solution, Ψⁱⁿ, Δt)
     return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ), merge(solution, canopy_air)
@@ -101,17 +128,16 @@ end
 end
 
 # Backward Euler for skin heat storage, with Newton refinement of radiation and vapor fluxes.
-@inline function finalize_interface_state(t::EnergyBalanceTemperature, storage::NamedTuple, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
-    FT   = eltype(Ψⁱⁿ)
-    Tⁱⁿ  = Ψⁱⁿ.temperature
-    C    = convert(FT, storage.heat_capacity)
-    Δt⁻¹ = ifelse(Δt > 0, 1 / Δt, zero(FT))
+@inline function stepped_interface_state(t::EnergyBalanceTemperature, storage::NamedTuple, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+    FT  = eltype(Ψⁱⁿ)
+    Tⁱⁿ = Ψⁱⁿ.temperature
+    C   = convert(FT, storage.heat_capacity)
 
     Tⁿ⁺¹ = Tⁱⁿ
     for _ in 1:3
         F, Σg = skin_energy_imbalance(Tⁿ⁺¹, t, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
-        R     = C * (Tⁿ⁺¹ - Tⁱⁿ) * Δt⁻¹ - F
-        dR    = C * Δt⁻¹ + Σg
+        R     = C * (Tⁿ⁺¹ - Tⁱⁿ) / Δt - F
+        dR    = C / Δt + Σg
         Tⁿ⁺¹  = ifelse(dR > 0, Tⁿ⁺¹ - R / dR, Tⁿ⁺¹)
     end
 
@@ -193,11 +219,8 @@ land_state_accessors(state::NamedTuple)             = land_state_accessors(state
 land_state_accessors(specific_humidity_formulation) = NamedTuple()
 land_state_accessors(q::FractionalHumidity)         = land_state_accessors(q.efficiency)
 
-# A land whose surface storage does not match the formulation's interface state throws.
-validate_surface_storage(land, interface_state) = nothing
-
 # A massless skin is solved for its stability between the finite bounds of the land stability functions, with a
-# friction velocity in closed form at each stability.
+# friction velocity in closed form at each stability. A skin with a heat capacity starts from the massless skin.
 validate_massless_skin(temperature, fluxes) = nothing
 
 function validate_massless_skin(::EnergyBalanceTemperature, fluxes)
@@ -218,18 +241,13 @@ const land_inputs = (:temperature,
                      :temperature_units,
                      :saturation,
                      :canopy_water_storage,
-                     :canopy_water_capacity,
-                     :skin_heat_capacity,
-                     :canopy_air_depth)
+                     :canopy_water_capacity)
 
 interface_inputs(f::AtmosphereSurfaceFluxes{<:LandSurface}) =
     (upper = upper_inputs, 
      lower = (land_inputs..., keys(land_state_accessors(f))...))
 
-function derived_state(f::AtmosphereSurfaceFluxes{<:LandSurface}, land)
-    validate_surface_storage(land, f.interface_state)
-    return map(accessor -> accessor(land), land_state_accessors(f))
-end
+derived_state(f::AtmosphereSurfaceFluxes{<:LandSurface}, land) = map(accessor -> accessor(land), land_state_accessors(f))
 
 # The vegetation each humidity formulation reads: only the canopy formulations carry a leaf area index.
 @inline interface_vegetation_state(q_formulation) = (;)

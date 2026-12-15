@@ -23,34 +23,34 @@ an ordinary surface it holds separate `temperature` and `specific_humidity` form
 `CanopyInterface` is the `interface_state` itself and solves the coupled canopy and ground balances. The computed
 temperatures, humidity, and fluxes are the outputs of the coupling, in `model.exchange.fluxes.atmosphere_land`.
 
-`SlabLand` stores prognostic canopy-air state or ground temperature through `surface_storage`.
-Use `PrognosticCanopyAir` for canopy-air temperature and humidity, `PrognosticSkin` for
-ground temperature, or `nothing` (the default) for diagnostic interface balances.
+The canopy-air node and the ground temperature are prognostic when their formulation has a capacity: a
+`canopy_air_depth` for a `CanopyInterface`, a `heat_capacity` for an `EnergyBalanceTemperature` or a
+`SoilSkinTemperature`. Without one (the default) the interface balances its fluxes at every coupling point.
 
 ```@example interface_fluxes
 using NumericalEarth
 using Oceananigans
 
 land_grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
-land = SlabLand(land_grid; surface_storage=PrognosticCanopyAir())
+land = SlabLand(land_grid)
 set!(land; T=298, M=45)
 soil_humidity = DryLayerHumidity(
     dry_layer_depth = StorageBasedDryLayerDepth(maximum_dry_layer_depth = 0.015,
                                                dry_layer_onset_saturation = 0.5),
     vapor_exchange = DryLayerVaporPistonVelocity(minimum_dry_layer_depth = 1e-3,
                                                 molecular_diffusivity = 2.4e-5))
-canopy = CanopyInterface(; soil_humidity)
+canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
 couplings = (; atmosphere_land = (; interface_state = canopy))
 land_model = EarthSystemModel((; atmosphere, land); couplings)
 ```
 
-The interface solve computes step-mean canopy fluxes and an analytical canopy-air update
-using fixed effective conductances and source states over each time step. Prognostic ground
-temperature uses backward Euler with Newton refinement in the interface solve. The land
-step applies each candidate update once. Canopy-air and ground heat storage
-are checkpointed with the land. Checkpoints also preserve interface temperatures and flux
-partitions from the completed step so diagnostics remain consistent immediately after pickup.
+The coupled model diagnoses the fluxes with the prognostic state held, and steps that state before the components
+step: the canopy-air node relaxes exactly toward its conductance-weighted equilibrium over the step at fixed effective
+conductances and sources, and the ground temperature advances by backward Euler with Newton refinement. The components
+step with the step-mean fluxes. The prognostic state starts from the solution of the massless interface unless it is
+set, e.g. `set!(land_model; atmosphere_land = (; T = 298, q = 0.012))`, and is checkpointed with the coupling's
+outputs.
 
 For vegetated and bare tiles, pass
 `couplings = (; atmosphere_land = TiledLandInterface(; vegetated = canopy, cover_fraction = 0.6))`.

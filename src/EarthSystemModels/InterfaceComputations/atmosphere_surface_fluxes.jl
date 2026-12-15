@@ -63,9 +63,7 @@ Base.summary(f::AtmosphereSurfaceFluxes) = string("AtmosphereSurfaceFluxes over 
 function validate_formulation(f::AtmosphereSurfaceFluxes, roles, grid)
     validate_flux_formulation(f.turbulent_fluxes, grid)
     validate_zero_plane_displacement(f.turbulent_fluxes, roles.upper.surface_layer_height)
-    if !haskey(roles.lower, :skin_heat_capacity) # A skin without heat capacity is massless
-        validate_massless_skin(temperature_formulation(f.interface_state), f.turbulent_fluxes)
-    end
+    validate_massless_skin(temperature_formulation(f.interface_state), f.turbulent_fluxes)
     return nothing
 end
 
@@ -194,11 +192,20 @@ end
                                          transmitted_shortwave = (1 - α) * Ψᵣ.ℐꜜˢʷ,
                                          reflected_shortwave   = - α * Ψᵣ.ℐꜜˢʷ)
 
-# The radiative outputs are evaluated at the solved interface temperature.
 @inline function interface_fluxes(f::AtmosphereSurfaceFluxes, inputs, previous, point, Δt)
-    ℙₐ  = inputs.upper
-    ℂᵃᵗ = ℙₐ.thermodynamics_parameters
+    Ψₐ = surface_atmosphere_state(f, inputs)
+    return surface_fluxes(f, Ψₐ, inputs, point, interface_state(f.surface, f, Ψₐ, inputs, previous, point, Δt)...)
+end
 
+# Stepped over `Δt`: the land is the surface with interface state to step.
+@inline function step_interface_fluxes(f::AtmosphereSurfaceFluxes{<:LandSurface}, inputs, previous, point, Δt)
+    Ψₐ = surface_atmosphere_state(f, inputs)
+    return surface_fluxes(f, Ψₐ, inputs, point, step_interface_state(f.surface, f, Ψₐ, inputs, previous, point, Δt)...)
+end
+
+# The atmosphere state at the surface layer, lifted by the formulation's altitude correction.
+@inline function surface_atmosphere_state(f::AtmosphereSurfaceFluxes, inputs)
+    ℙₐ = inputs.upper
     Ψₐ = (z    = ℙₐ.surface_layer_height,
           u    = ℙₐ.x_velocity,
           v    = ℙₐ.y_velocity,
@@ -206,12 +213,14 @@ end
           p    = ℙₐ.pressure,
           q    = ℙₐ.specific_humidity,
           h_bℓ = ℙₐ.boundary_layer_height)
+    return lifted_atmosphere_state(f.altitude_correction, Ψₐ, ℙₐ)
+end
 
-    Ψₐ = lifted_atmosphere_state(f.altitude_correction, Ψₐ, ℙₐ)
-
-    Ψⁱⁿ, solution = interface_state(f.surface, f, Ψₐ, inputs, previous, point, Δt)
-    Tⁱⁿ           = Ψⁱⁿ.temperature
-    Ψᵣ            = radiation_state(f.radiative_properties, Tⁱⁿ, point, inputs)
+# The fluxes and outputs of the solved interface state `Ψⁱⁿ`, the radiative ones at its temperature.
+@inline function surface_fluxes(f::AtmosphereSurfaceFluxes, Ψₐ, inputs, point, Ψⁱⁿ, solution)
+    ℂᵃᵗ = inputs.upper.thermodynamics_parameters
+    Tⁱⁿ = Ψⁱⁿ.temperature
+    Ψᵣ  = radiation_state(f.radiative_properties, Tⁱⁿ, point, inputs)
 
     u★ = Ψⁱⁿ.fluxes.u★
     θ★ = Ψⁱⁿ.fluxes.θ★

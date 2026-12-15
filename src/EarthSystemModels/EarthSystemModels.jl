@@ -97,6 +97,9 @@ include("InterfaceComputations/InterfaceComputations.jl")
 
 using .InterfaceComputations
 using .InterfaceComputations: interface_fluxes, 
+                              step_interface_fluxes,
+                              prognostic_state_names,
+                              massless,
                               interface_inputs, 
                               interface_outputs, 
                               interface_flux_names, 

@@ -2,19 +2,20 @@ include("runtests_setup.jl")
 
 using Oceananigans
 using Oceananigans.TimeSteppers: time_step!
+using NumericalEarth.EarthSystemModels: step_couplings!
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity, CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation,
-    AtmosphericThermodynamics
+    AtmosphericThermodynamics, prognostic_state_names
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 
-canopy_model(arch; kw...) = coupled_land_model(arch; kw...,
-    interface_state = CanopyInterface(Float64; soil_humidity = bare_soil_humidity(Float64),
+canopy_model(arch; canopy_air_depth = nothing, kw...) = coupled_land_model(arch; kw...,
+    interface_state = CanopyInterface(Float64; canopy_air_depth, soil_humidity = bare_soil_humidity(Float64),
         canopy_humidity = CanopyConductanceHumidity(Float64; leaf_area_index = 4.0, moisture_stress = CriticalSaturation(0.5),
                                                     absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(Float64))))
 
 @testset "Prognostic canopy air space" begin
     for arch in test_architectures
-        mp = canopy_model(arch; surface_storage=PrognosticCanopyAir())
+        mp = canopy_model(arch; canopy_air_depth = 10)
         Ts = land_outputs(mp)
         prognostic = land_outputs(mp)
         T₀, q₀ = scalar(prognostic.canopy_air_temperature), scalar(prognostic.canopy_air_specific_humidity)
@@ -24,7 +25,7 @@ canopy_model(arch; kw...) = coupled_land_model(arch; kw...,
 
         # The default diagnostic node carries no state, and at windy daytime it matches the prognostic node.
         md = canopy_model(arch)
-        @test isnothing(md.components.land.surface_storage)
+        @test isempty(prognostic_state_names(land_coupling(md).formulation))
         for _ in 1:24
             time_step!(md, 300.0)
             time_step!(mp, 300.0)
@@ -34,10 +35,11 @@ canopy_model(arch; kw...) = coupled_land_model(arch; kw...,
         @test scalar(fp.latent_heat) ≈ scalar(fd.latent_heat) atol = 2
         @test scalar(fp.sensible_heat) ≈ scalar(fd.sensible_heat) atol = 2
 
-        # Flux to the atmosphere = supply − storage tendency, with Cᵀ = ρ cᵖᵐ hᵃᶜᵃⁿ and Cᵛ = ρ hᵃᶜᵃⁿ (hᵃᶜᵃⁿ = 10 m).
+        # Over a step, the flux to the atmosphere = supply − storage tendency, with Cᵀ = ρ cᵖᵐ hᵃᶜᵃⁿ and Cᵛ = ρ hᵃᶜᵃⁿ
+        # (hᵃᶜᵃⁿ = 10 m), in the step-mean fluxes the components step with.
         T⁻, q⁻ = scalar(prognostic.canopy_air_temperature), scalar(prognostic.canopy_air_specific_humidity)
         Δt = 300.0
-        time_step!(mp, Δt)
+        step_couplings!(mp, Δt)
         ℂ = AtmosphereThermodynamicsParameters(Float64)
         ρhᵃᶜᵃⁿ = AtmosphericThermodynamics.air_density(ℂ, 300.0, 101325.0, 0.008) * 10.0
         Sᵀ = ρhᵃᶜᵃⁿ * AtmosphericThermodynamics.cp_m(ℂ, 0.008) * (scalar(prognostic.canopy_air_temperature) - T⁻) / Δt
@@ -58,21 +60,18 @@ canopy_model(arch; kw...) = coupled_land_model(arch; kw...,
     end
 
     # Hot wet soil under cooler dry air at near-calm dusk.
-    for arch in test_architectures, layer_depth in (0.1, 10.0), Δt in (300.0, 3600.0)
-        mp = canopy_model(arch; surface_storage=PrognosticCanopyAir(; layer_depth), shortwave = 50.0, wind = 0.2,
+    for arch in test_architectures, canopy_air_depth in (0.1, 10.0), Δt in (300.0, 3600.0)
+        mp = canopy_model(arch; canopy_air_depth, shortwave = 50.0, wind = 0.2,
                           air_temperature = 304.0, land_temperature = 310.0, water = 135.0)
-        time_step!(mp, 1.0)
-        state = land_outputs(mp)
-        set!(state.canopy_air_temperature, 300)
-        set!(state.canopy_air_specific_humidity, 0.008)
-        Ts = fluxes = land_outputs(mp)
+        set!(mp; atmosphere_land = (; T = 300, q = 0.008))
+        state = Ts = fluxes = land_outputs(mp)
         ℂ = AtmosphereThermodynamicsParameters(Float64)
-        ρh = AtmosphericThermodynamics.air_density(ℂ, 304.0, 101325.0, 0.008) * layer_depth
+        ρh = AtmosphericThermodynamics.air_density(ℂ, 304.0, 101325.0, 0.008) * canopy_air_depth
         Cᵀ = ρh * AtmosphericThermodynamics.cp_m(ℂ, 0.008)
         ℒCᵛ = ρh * AtmosphericThermodynamics.latent_heat_vapor(ℂ, 304.0)
         for _ in 1:12
             T⁻, q⁻ = scalar(state.canopy_air_temperature), scalar(state.canopy_air_specific_humidity)
-            time_step!(mp, Δt)
+            step_couplings!(mp, Δt)
             T, q = scalar(state.canopy_air_temperature), scalar(state.canopy_air_specific_humidity)
             @test 280 < T < 330
             @test 0 < q < 0.06
@@ -88,8 +87,7 @@ end
                                      z = (-1, 0), topology = (Bounded, Bounded, Bounded))
         depth = Field{Center, Center, Nothing}(grid)
         set!(depth, reshape([1.0, 100.0], 2, 1, 1))
-        models = [canopy_model(arch; grid, surface_storage=PrognosticCanopyAir(; layer_depth))
-                  for layer_depth in (depth, 1.0, 100.0)]
+        models = [canopy_model(arch; grid, canopy_air_depth) for canopy_air_depth in (depth, 1.0, 100.0)]
         for model in models
             fill!(parent(model.components.atmosphere.temperature), 305)
             time_step!(model, 30.0)
@@ -105,9 +103,8 @@ end
 
 @testset "Single-precision prognostic canopy" begin
     for arch in test_architectures
-        canopy = CanopyInterface(Float32; soil_humidity=bare_soil_humidity(Float32))
-        model = coupled_land_model(arch, Float32; interface_state=canopy,
-                                    surface_storage=PrognosticCanopyAir())
+        canopy = CanopyInterface(Float32; soil_humidity=bare_soil_humidity(Float32), canopy_air_depth = 10)
+        model = coupled_land_model(arch, Float32; interface_state=canopy)
         time_step!(model, 300.0)
         @test 280 < scalar(land_outputs(model).canopy_air_temperature) < 330
         @test 0 < scalar(land_outputs(model).canopy_air_specific_humidity) < 0.05

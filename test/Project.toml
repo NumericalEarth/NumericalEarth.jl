@@ -42,7 +42,7 @@ Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [sources]
-Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "ss/oceananigans-0.120"}
+Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "main"}
 ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
 NumericalEarth = {path = ".."}
 Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}

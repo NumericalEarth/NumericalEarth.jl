@@ -2,6 +2,7 @@ include("runtests_setup.jl")
 
 using Oceananigans
 using Oceananigans.TimeSteppers: time_step!
+using NumericalEarth.EarthSystemModels: step_couplings!
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     SoilSkinTemperature, EnergyBalanceTemperature, SoilConductiveFlux
 using NumericalEarth.Radiations: default_stefan_boltzmann_constant
@@ -16,8 +17,8 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
 
 @testset "Prognostic energy-balance skin" begin
     for arch in test_architectures
-        windy = [bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05); surface_storage=storage)
-                 for storage in (PrognosticSkin(heat_capacity = 1e5), nothing)]
+        windy = [bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity))
+                 for heat_capacity in (1e5, nothing)]
         for _ in 1:36, model in windy
             time_step!(model, 300.0)
         end
@@ -25,13 +26,14 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
         @test scalar(prognostic.interface_temperature) ≈ scalar(diagnostic.interface_temperature) atol = 0.5
         @test scalar(prognostic.latent_heat) ≈ scalar(diagnostic.latent_heat) atol = 10
 
-        # The storage tendency closes the surface energy balance up to linearization error.
+        # Over a step, the storage tendency closes the surface energy balance of the step-mean fluxes up to linearization
+        # error.
         C, Δt, Λ, σ = 1e5, 300.0, 30.0, default_stefan_boltzmann_constant
-        model = bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05); surface_storage=PrognosticSkin(heat_capacity=C), calm...)
+        model = bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity = C); calm...)
         outputs = land_outputs(model)
         Tⁱⁿ⁻, worst = scalar(outputs.interface_temperature), 0.0
         for _ in 1:48
-            time_step!(model, Δt)
+            step_couplings!(model, Δt)
             Tˡᵃ   = scalar(model.components.land.temperature)
             Tⁱⁿ   = scalar(outputs.interface_temperature)
             𝒬ᵍʳⁿᵈ = Λ * (Tⁱⁿ - Tˡᵃ)
@@ -47,17 +49,18 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
     end
 end
 
-@testset "Explicit prognostic skin initialization" begin
-    for FT in (Float32, Float64)
-        @test PrognosticSkin(FT).heat_capacity isa FT
-    end
-
-    # The first update_state! lands near, but not exactly on, the massless energy-balance root.
+@testset "Prognostic skin initialization" begin
+    # The prognostic skin starts on the massless energy-balance root, unless it is set.
     for arch in test_architectures
-        Tp = scalar(skin_temperature(bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05); surface_storage=PrognosticSkin())))
+        Tp = scalar(skin_temperature(bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5))))
         Td = scalar(skin_temperature(bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05))))
-        @test Tp ≈ Td atol = 1
-        @test abs(Tp - Td) < abs(298 - Td)
+        @test Tp ≈ Td
+
+        model = bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5))
+        set!(model; atmosphere_land = (; T = 295))
+        time_step!(model, 300.0)
+        @test abs(scalar(skin_temperature(model)) - 295) < abs(Td - 295)
+        @test_throws ArgumentError set!(model; atmosphere_land = (; T = 295, q = 0.01))
     end
 end
 
@@ -67,7 +70,7 @@ end
                                      z = (-1, 0), topology = (Bounded, Bounded, Bounded))
         Cfield = Field{Center, Center, Nothing}(grid)
         set!(Cfield, reshape([1e4, 1e6], 2, 1, 1))
-        models = [bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05); surface_storage=PrognosticSkin(heat_capacity=C), grid, calm...) for C in (Cfield, 1e4, 1e6)]
+        models = [bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity); grid, calm...) for heat_capacity in (Cfield, 1e4, 1e6)]
         for _ in 1:12, model in models
             time_step!(model, 300.0)
         end
@@ -81,8 +84,8 @@ end
 
 # Λᵍʳⁿᵈ = 0, ϵ = 0 and calm air leave no conductance, so the skin must be held rather than divided by zero.
 @testset "Fully decoupled skin stays finite" begin
-    for arch in test_architectures, storage in (nothing, PrognosticSkin(heat_capacity = 1e5))
-        model = bare_soil_model(arch, SoilSkinTemperature(0, 0.05); surface_storage=storage,
+    for arch in test_architectures, heat_capacity in (nothing, 1e5)
+        model = bare_soil_model(arch, SoilSkinTemperature(0, 0.05; heat_capacity);
                                 shortwave = 0.0, longwave = 0.0, wind = 0.0, ϵ = 0)
         outputs = land_outputs(model)
         @test isfinite(scalar(outputs.interface_temperature))

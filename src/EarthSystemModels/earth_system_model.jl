@@ -10,6 +10,7 @@ mutable struct EarthSystemModel{A, C, P, X, K, B} <: AbstractModel{Nothing, A}
                         # component's values and each coupling's outputs on it
     couplings    :: K   # NamedTuple of `Coupling`s
     boundaries   :: B   # per component, what it receives on its own grid, by origin like the exchange
+    interface_state_is_set :: Bool # whether the prognostic interface state was set or restored
 end
 
 Base.summary(model::EarthSystemModel) = string("EarthSystemModel{", nameof(typeof(architecture(model))), "}",
@@ -118,6 +119,7 @@ function Oceananigans.Simulations.reset_clock!(model::EarthSystemModel)
     for component in model.components
         reset_clock!(component)
     end
+    model.interface_state_is_set = false
     return nothing
 end
 
@@ -390,7 +392,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         received = merge(received, (; receiver => receiver_boundaries))
     end
 
-    model = EarthSystemModel(architecture(grid), clock, components, exchange, model_couplings, received)
+    model = EarthSystemModel(architecture(grid), clock, components, exchange, model_couplings, received, false)
 
     reconcile_state!(model)
 
@@ -511,6 +513,7 @@ function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
     restore_prognostic_state!(model.clock, state.clock)
     restore_prognostic_state!(model.components, state.components)
     restore_prognostic_state!(model.exchange.fluxes, state.fluxes)
+    model.interface_state_is_set = true
 
     # The coupling point of the restored fluxes, which are not computed again.
     foreach_name(model.components) do _, name
@@ -529,6 +532,55 @@ function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
 end
 
 Oceananigans.restore_prognostic_state!(model::EarthSystemModel, ::Nothing) = model
+
+#####
+##### Setting the prognostic interface state
+#####
+
+"""
+$(SIGNATURES)
+
+Set the prognostic interface state of the couplings that have one, by coupling name, e.g.
+`set!(model; atmosphere_land = (; T = 288, q = 0.01))`: `T` and `q` (the canopy-air node) for a `CanopyInterface` with a
+`canopy_air_depth`, `T` for an `EnergyBalanceTemperature` with a `heat_capacity`, and one entry per tile for a
+`TiledLandInterface`, `(; vegetated = (; T, q), bare = (; T))`. Every prognostic variable of every such coupling is
+given, and nothing else. Each value is anything `Oceananigans.set!` accepts. The set state replaces the massless initial
+state, and the fluxes follow it at the next `update_state!`.
+"""
+function Oceananigans.set!(model::EarthSystemModel; interface_states...)
+    prognostic = NamedTuple(name => prognostic_state_names(coupling.formulation)
+                            for (name, coupling) in pairs(model.couplings)
+                            if !isempty(prognostic_state_names(coupling.formulation)))
+
+    issetequal(keys(interface_states), keys(prognostic)) ||
+        throw(ArgumentError("the couplings with prognostic interface state are $(keys(prognostic)); got $(Tuple(keys(interface_states)))"))
+
+    for name in keys(prognostic)
+        set_interface_state!(model.exchange.fluxes[name], prognostic[name], interface_states[name])
+    end
+
+    model.interface_state_is_set = true
+
+    return model
+end
+
+function set_interface_state!(fields, names::NamedTuple, values::NamedTuple)
+    issetequal(keys(values), keys(names)) ||
+        throw(ArgumentError("the prognostic interface state is $(keys(names)); got $(Tuple(keys(values)))"))
+
+    for key in keys(names)
+        set_interface_state!(fields, names[key], values[key])
+    end
+
+    return nothing
+end
+
+# The couplings compute on the halo ring of their active cells too.
+function set_interface_state!(fields, name::Symbol, value)
+    set!(fields[name], value)
+    fill_halo_regions!(fields[name])
+    return nothing
+end
 
 # NaNs show first in the couplings' fluxes.
 function Oceananigans.Diagnostics.default_nan_checker(model::EarthSystemModel)

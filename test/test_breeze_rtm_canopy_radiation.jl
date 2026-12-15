@@ -23,7 +23,7 @@ surface_level(field) = vec(Array(interior(on_architecture(CPU(), field)))[:, :, 
 
 # A Breeze atmosphere with a radiative transfer model, a SlabLand on its grid, and a canopy. `hour` is the solar epoch
 # at longitude 0, so 12 is local noon and 0 local midnight.
-function rtm_canopy_components(arch; hour = 12, surface_storage = nothing, schedule = IterationInterval(1))
+function rtm_canopy_components(arch; hour = 12, canopy_air_depth = nothing, schedule = IterationInterval(1))
     grid = RectilinearGrid(arch; size = (8, 8), halo = (5, 5), x = (-1kilometer, 1kilometer), z = (0, 1kilometer),
                            topology = (Periodic, Flat, Bounded))
     constants = ThermodynamicConstants(Float64)
@@ -35,28 +35,28 @@ function rtm_canopy_components(arch; hour = 12, surface_storage = nothing, sched
     atmosphere = atmosphere_simulation(grid; thermodynamic_constants = constants, potential_temperature = 295, radiation)
     set!(atmosphere.model, θ = atmosphere.model.dynamics.reference_state.surface_potential_temperature, u = 2)
 
-    canopy = CanopyInterface(Float64; soil_humidity = bare_soil_humidity(Float64),
+    canopy = CanopyInterface(Float64; canopy_air_depth, soil_humidity = bare_soil_humidity(Float64),
         canopy_humidity = CanopyConductanceHumidity(Float64; leaf_area_index = 4, moisture_stress = CriticalSaturation(0.5),
                                                     absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(Float64)))
 
-    land = SlabLand(grid; surface_storage, hydrology = BucketHydrology(Float64; maximum_water_storage = 150), energy = SlabEnergy(Float64))
+    land = SlabLand(grid; hydrology = BucketHydrology(Float64; maximum_water_storage = 150), energy = SlabEnergy(Float64))
     set!(land; T = 298, M = 45)
 
     return atmosphere, land, canopy
 end
 
-function rtm_canopy_model(arch; hour = 12, surface_storage = nothing)
-    atmosphere, land, canopy = rtm_canopy_components(arch; hour, surface_storage)
+function rtm_canopy_model(arch; hour = 12, canopy_air_depth = nothing)
+    atmosphere, land, canopy = rtm_canopy_components(arch; hour, canopy_air_depth)
     couplings = (; atmosphere_land = (; interface_state = canopy, radiative_properties = surface_optics))
     return EarthSystemModel((; atmosphere, land); couplings)
 end
 
 @testset "Breeze RadiativeTransferModel driving a CanopyInterface" begin
-    for arch in test_architectures, surface_storage in (nothing, PrognosticCanopyAir())
+    for arch in test_architectures, canopy_air_depth in (nothing, 10)
         A = typeof(arch)
 
-        @testset "Canopy radiation budget under an RTM with $surface_storage on $A" begin
-            model = rtm_canopy_model(arch; surface_storage)
+        @testset "Canopy radiation budget under an RTM with canopy_air_depth = $canopy_air_depth on $A" begin
+            model = rtm_canopy_model(arch; canopy_air_depth)
             time_step!(model, Δt)
             canopy = model.exchange.fluxes.atmosphere_land
             rtm    = model.components.atmosphere.model.radiation
@@ -68,7 +68,7 @@ end
             @test all(surface_level(canopy.effective_temperature) .> surface_level(canopy.interface_temperature))
             @test surface_level(rtm.upwelling_longwave_flux) ≈ σ .* surface_level(canopy.effective_temperature) .^ 4 rtol = 1e-3
 
-            night = rtm_canopy_model(arch; hour = 0, surface_storage)
+            night = rtm_canopy_model(arch; hour = 0, canopy_air_depth)
             time_step!(night, Δt)
             @test all(surface_level(canopy.canopy_temperature) .> surface_level(night.exchange.fluxes.atmosphere_land.canopy_temperature))
         end

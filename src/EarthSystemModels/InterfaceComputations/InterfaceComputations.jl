@@ -75,6 +75,8 @@ using ..EarthSystemModels: EarthSystemModels,
 
 using ...DataWrangling: DataWrangling, stateindex
 
+using Accessors: setproperties
+
 #####
 ##### The point functions of a coupling formulation
 #####
@@ -84,9 +86,34 @@ using ...DataWrangling: DataWrangling, stateindex
 
 The outputs of `formulation` at one point, a `NamedTuple` of numbers, from `inputs` (the values of each side of the
 exchange at that point, by role, e.g. `inputs.upper.temperature`), its `previous` outputs, the `point` itself (`λ, φ, t`) and the
-time step `Δt`.
+length `Δt` of the step the fluxes are for (`Inf` before the first step). A prognostic interface state is held at its
+`previous` value.
 """
 function interface_fluxes end
+
+"""
+    step_interface_fluxes(formulation, inputs, previous, point, Δt)
+
+The outputs of a `formulation` with prognostic interface state over a step of `Δt`: the state advanced from its
+`previous` value, and the fluxes the step means.
+"""
+function step_interface_fluxes end
+
+"""
+    prognostic_state_names(formulation)
+
+The prognostic interface state of `formulation`, a `NamedTuple` from the names `set!` takes (`T`, `q`) to the names of
+the outputs that hold it; empty for a formulation without one.
+"""
+prognostic_state_names(formulation) = NamedTuple()
+
+"""
+    massless(formulation)
+
+`formulation` without the capacity that makes its interface state prognostic: the formulation whose solution starts
+that state.
+"""
+massless(formulation) = formulation
 
 """
     interface_outputs(formulation)

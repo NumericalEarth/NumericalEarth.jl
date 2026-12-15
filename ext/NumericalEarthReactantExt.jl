@@ -19,7 +19,7 @@ function NestedModels.initialize_on!(::ReactantState, initialize!, args...)
 end
 
 function Oceananigans.TimeSteppers.reconcile_state!(model::ReactantESM)
-    @jit update_state!(model; Δt = 0)
+    @jit update_state!(model)
     return nothing
 end
 
@@ -28,7 +28,7 @@ end
 Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantESM, Δt, callbacks) = nothing
 
 function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
-    update_state!(model; Δt = 0)
+    update_state!(model)
     time_step!(model, Δt)
     return nothing
 end

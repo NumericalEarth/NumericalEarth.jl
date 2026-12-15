@@ -10,7 +10,7 @@ export AbstractLand,
        river_mouth_indices,
        routable_grid,
        # Composable container
-       SlabLand, PrognosticCanopyAir, PrognosticSkin,
+       SlabLand,
        # Energy-balance closures
        SlabEnergy,
        ForceRestoreEnergy,
@@ -73,7 +73,6 @@ using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, DegreesKelvin, store!, AtmosphereSurfaceFluxes,
                            LandSurface, NoFluxes, surface_radiative_properties
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
-                                                 CanopyInterface, EnergyBalanceTemperature,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity, canopy_transmittance,
                                                  convert_if_number, RelativeVelocity, default_atmosphere_land_fluxes,
@@ -132,7 +131,7 @@ include("hydrology/variably_saturated_hydrology.jl")
 # evaporation), depends on `merge_unique` from the container above.
 include("hydrology/intercepting_hydrology.jl")
 
-include("surface_storage.jl")
+include("soil_interface_closures.jl")
 
 # Legacy PrescribedLand component (river / iceberg freshwater forcing).
 include("prescribed_land.jl")

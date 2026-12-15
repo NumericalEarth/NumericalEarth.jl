@@ -263,7 +263,7 @@ Symbols introduced by [`CanopyConductanceHumidity`](@ref), [`CanopyInterface`](@
 | ``G^e`` | – | dry-layer vapor conductance | Soil vapor conductance of [`DryLayerHumidity`](@ref) (kg m⁻² s⁻¹) |
 | ``f^{\mathrm{dbr}}`` | – | dry-branch weight | Weight of the dry-layer branch in the blended soil vapor exchange (–) |
 | ``\Sigma g^T``, ``\Sigma g^v`` | – | node conductance sums | Sums over the three branches feeding the canopy-air node, per side |
-| ``h^{\mathrm{acan}}`` | `layer_depth` | canopy air layer depth | Depth of the canopy air layer of a [`PrognosticCanopyAir`](@ref) storage (m) |
+| ``h^{\mathrm{acan}}`` | `canopy_air_depth` | canopy air layer depth | Depth of the canopy air layer of a [`CanopyInterface`](@ref) (m) |
 | ``C^{T}``, ``C^{v}`` | – | canopy-air heat and vapor capacities | ``\rho c^{pm} h^{\mathrm{acan}}`` (J m⁻² K⁻¹) and ``\rho h^{\mathrm{acan}}`` (kg m⁻²) |
 | ``\epsilon^{\mathrm{leaf}}``, ``\epsilon^{\mathrm{grnd}}`` | `maximum_canopy_emissivity`, `ground_emissivity` | emissivities | Longwave emissivity of the canopy (``\epsilon^{\mathrm{leaf}} = \epsilon^{max}(1 - e^{-\lambda^{\mathrm{leaf}}})``) and of the ground (–) |
 | ``\alpha^{\mathrm{leaf}}``, ``\alpha^{\mathrm{grnd}}`` | `leaf_albedo`, `ground_albedo` | albedos | Shortwave albedo of the canopy and of the ground below it (–) |

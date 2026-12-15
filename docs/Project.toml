@@ -35,7 +35,7 @@ Terrarium = "80418d68-07fa-499d-ae2b-c12e531f5cd8"
 WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 
 [sources]
-Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "ss/oceananigans-0.120"}
+Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "main"}
 ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
 NumericalEarth = {path = ".."}
 Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}

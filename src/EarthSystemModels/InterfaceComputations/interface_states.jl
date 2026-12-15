@@ -655,26 +655,37 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Interface temperature from a surface energy balance with conductive coupling to the
-bulk land. Without land skin storage, solve the equilibrium balance. With land skin
-storage, evaluate the implicit energy balance over the coupled time step.
+Interface temperature from a surface energy balance with conductive coupling to the bulk land. Without a
+`heat_capacity` (J m⁻² K⁻¹, a number or a horizontal field) the skin is massless: its equilibrium balance is solved.
+With a `heat_capacity` the skin temperature is prognostic: held while the coupling diagnoses its fluxes, and advanced
+by the implicit energy balance over a step.
 """
-struct EnergyBalanceTemperature{C}
-    coupling :: C
+struct EnergyBalanceTemperature{C, H}
+    coupling      :: C
+    heat_capacity :: H
 end
+
+EnergyBalanceTemperature(coupling; heat_capacity = nothing) = EnergyBalanceTemperature(coupling, heat_capacity)
 
 @inline ground_conductance(t::EnergyBalanceTemperature) = ground_conductance(t.coupling)
 Adapt.@adapt_structure EnergyBalanceTemperature
 
+@inline local_interface_formulation(t::EnergyBalanceTemperature, i, j, grid, time) =
+    EnergyBalanceTemperature(local_interface_formulation(t.coupling, i, j, grid, time),
+                             state2dindex(t.heat_capacity, i, j, grid, time))
+
 """
 $(TYPEDSIGNATURES)
 
-Ground energy balance with conductance `conductivity/thickness` (W m⁻² K⁻¹)
-to the bulk land. Configure `PrognosticSkin` on the land to include ground heat storage.
+Ground energy balance with conductance `conductivity/thickness` (W m⁻² K⁻¹) to the bulk land. A `heat_capacity`
+(J m⁻² K⁻¹) makes the ground temperature prognostic.
 """
-SoilSkinTemperature(conductivity, thickness) = EnergyBalanceTemperature(SoilConductiveFlux(conductivity, thickness))
+SoilSkinTemperature(conductivity, thickness; heat_capacity = nothing) =
+    EnergyBalanceTemperature(SoilConductiveFlux(conductivity, thickness); heat_capacity)
 
-Base.summary(t::EnergyBalanceTemperature) = string("EnergyBalanceTemperature(Λ=", prettysummary(ground_conductance(t.coupling)), ")")
+Base.summary(t::EnergyBalanceTemperature) =
+    string("EnergyBalanceTemperature(Λ=", prettysummary(ground_conductance(t.coupling)),
+           ", C=", prettysummary(t.heat_capacity), ")")
 Base.show(io::IO, t::EnergyBalanceTemperature) = print(io, summary(t))
 
 # The surface energy imbalance F(T) = net radiation − 𝒬ᵍʳⁿᵈ − 𝒬ᵀ − 𝒬ᵛ at skin temperature T

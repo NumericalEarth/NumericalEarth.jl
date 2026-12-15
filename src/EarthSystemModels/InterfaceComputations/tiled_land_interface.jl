@@ -10,9 +10,9 @@ A vegetated tile and a bare-soil tile over one soil column, each an `AtmosphereS
 with its own roughness, blended by the vegetated `cover_fraction` `f ∈ [0, 1]` (a `Number`, `Field` or
 `FieldTimeSeries`). Fluxes and ground quantities are area-weighted; canopy quantities (`canopy_temperature`,
 `canopy_latent_heat`, `canopy_sensible_heat`, `canopy_evaporation`, `wet_canopy_latent_heat`, `transpiration`) are
-the vegetated tile's, per unit vegetated area. The land's surface storage belongs to the vegetated tile. Each tile's
-similarity scales and interface state are kept as outputs (`vegetated_friction_velocity`, `bare_friction_velocity`, ...)
-for its surface-layer profile.
+the vegetated tile's, per unit vegetated area. Each tile's similarity scales and interface state are kept as outputs
+(`vegetated_friction_velocity`, `bare_friction_velocity`, ...) for its surface-layer profile, and a tile with a
+capacity (a `canopy_air_depth`, a skin `heat_capacity`) steps its own stored state.
 """
 struct TiledLandInterface{V, B, F}
     vegetated      :: V
@@ -81,23 +81,45 @@ end
 
 ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated.interface_state)
 
+# The tiles with prognostic interface state; the bare tile's is stored under its prefixed name.
+function prognostic_state_names(interface::TiledLandInterface)
+    vegetated = prognostic_state_names(interface.vegetated)
+    bare      = map(name -> Symbol(:bare_, name), prognostic_state_names(interface.bare))
+    tiles     = NamedTuple()
+    isempty(vegetated) || (tiles = merge(tiles, (; vegetated)))
+    isempty(bare)      || (tiles = merge(tiles, (; bare)))
+    return tiles
+end
+
+massless(interface::TiledLandInterface) =
+    TiledLandInterface(massless(interface.vegetated), massless(interface.bare), interface.cover_fraction)
+
 # The land presents the state both tiles read.
 land_state_accessors(interface::TiledLandInterface) = merge(land_state_accessors(interface.vegetated), land_state_accessors(interface.bare))
 
-function derived_state(interface::TiledLandInterface, land)
-    validate_surface_storage(land, interface.vegetated.interface_state)
-    return map(accessor -> accessor(land), land_state_accessors(interface))
-end
+derived_state(interface::TiledLandInterface, land) = map(accessor -> accessor(land), land_state_accessors(interface))
 
 @inline local_interface_formulation(interface::TiledLandInterface, i, j, grid, time) =
     TiledLandInterface(local_interface_formulation(interface.vegetated, i, j, grid, time),
                        local_interface_formulation(interface.bare, i, j, grid, time),
                        state2dindex(interface.cover_fraction, i, j, grid, time))
 
-@inline function interface_fluxes(interface::TiledLandInterface, inputs, previous, point, Δt)
-    f         = clamp(interface.cover_fraction, 0, 1)
-    vegetated = interface_fluxes(interface.vegetated, inputs, previous, point, Δt)
-    bare      = interface_fluxes(interface.bare,      inputs, previous, point, Δt)
+# The bare tile reads its own previous skin temperature.
+@inline interface_fluxes(interface::TiledLandInterface, inputs, previous, point, Δt) =
+    tiled_fluxes(interface,
+                 interface_fluxes(interface.vegetated, inputs, previous, point, Δt),
+                 interface_fluxes(interface.bare, inputs, merge(previous, (; interface_temperature = previous.bare_interface_temperature)), point, Δt),
+                 inputs, point)
+
+@inline step_interface_fluxes(interface::TiledLandInterface, inputs, previous, point, Δt) =
+    tiled_fluxes(interface,
+                 step_interface_fluxes(interface.vegetated, inputs, previous, point, Δt),
+                 step_interface_fluxes(interface.bare, inputs, merge(previous, (; interface_temperature = previous.bare_interface_temperature)), point, Δt),
+                 inputs, point)
+
+# The tiles' fluxes blended by the vegetated cover fraction.
+@inline function tiled_fluxes(interface::TiledLandInterface, vegetated, bare, inputs, point)
+    f = clamp(interface.cover_fraction, 0, 1)
 
     # The bare tile's temperature is both its ground surface and its skin, and its turbulent fluxes are all ground fluxes.
     Tᵇ  = bare.interface_temperature

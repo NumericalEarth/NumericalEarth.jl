@@ -7,12 +7,12 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity, CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation,
     SoilConductiveFlux, SoilSkinTemperature
 
-checkpoint_canopy() = CanopyInterface(Float64; soil_humidity = bare_soil_humidity(Float64),
+checkpoint_canopy(; canopy_air_depth = nothing) = CanopyInterface(Float64; canopy_air_depth, soil_humidity = bare_soil_humidity(Float64),
     canopy_humidity = CanopyConductanceHumidity(Float64; leaf_area_index = 4.0, moisture_stress = CriticalSaturation(0.5),
                                                 absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(Float64)),
     ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
 
-checkpoint_skin() = SoilSkinTemperature(1.5, 0.05)
+checkpoint_skin(; heat_capacity = nothing) = SoilSkinTemperature(1.5, 0.05; heat_capacity)
 # Step `m1`, restore its checkpoint into the fresh `m2`, step both, and return each model's (latent, sensible) heat flux.
 function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
     foreach(_ -> time_step!(m1, Δt), 1:spinup)
@@ -50,11 +50,11 @@ end
 end
 
 @testset "Prognostic land surface checkpointing" begin
-    cases = ((checkpoint_canopy(), PrognosticCanopyAir()),
-             ((temperature=checkpoint_skin(), specific_humidity=bare_soil_humidity(Float64)), PrognosticSkin()),
-             (checkpoint_canopy(), nothing))
-    for arch in test_architectures, (state, storage) in cases
-        m1, m2 = ntuple(_ -> coupled_land_model(arch; interface_state=state, surface_storage=storage), 2)
+    cases = (checkpoint_canopy(canopy_air_depth = 10),
+             (temperature=checkpoint_skin(heat_capacity = 1e5), specific_humidity=bare_soil_humidity(Float64)),
+             checkpoint_canopy())
+    for arch in test_architectures, state in cases
+        m1, m2 = ntuple(_ -> coupled_land_model(arch; interface_state=state), 2)
         (LE1, H1), (LE2, H2) = roundtrip!(m1, m2)
         @test LE2 ≈ LE1
         @test H2 ≈ H1
@@ -64,8 +64,7 @@ end
 
 @testset "Tiled canopy storage restarts" begin
     for arch in test_architectures
-        m1, m2 = ntuple(_ -> tiled_land_model(arch; vegetated = checkpoint_canopy(), cover_fraction = 0.6,
-                                              surface_storage = PrognosticCanopyAir()), 2)
+        m1, m2 = ntuple(_ -> tiled_land_model(arch; vegetated = checkpoint_canopy(canopy_air_depth = 10), cover_fraction = 0.6), 2)
         fluxes1, fluxes2 = roundtrip!(m1, m2)
         @test fluxes1 == fluxes2
         @test prognostic_state(m2).fluxes == prognostic_state(m1).fluxes
