@@ -1,10 +1,11 @@
 using NCDatasets
 using JLD2
 using KernelAbstractions: @kernel, @index
-using Oceananigans.Grids: λnodes, φnodes, Periodic, Bounded, AbstractMutableGrid, interior_indices, ξnode, ηnode, znode
-using Oceananigans.Architectures: on_architecture
+using Oceananigans.Grids: λnodes, φnodes, Periodic, Bounded, TwoSided, CommunicatingSide, AbstractMutableGrid, Face,
+                          interior_indices, ξnode, ηnode, znode, halo_size, topology
+using Oceananigans.Architectures: on_architecture, AbstractSerialArchitecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: interpolate, interpolate!
+using Oceananigans.Fields: interpolate, interpolate!, _interpolate!
 using Oceananigans.Utils: launch!, KernelParameters
 
 #####
@@ -363,6 +364,51 @@ function interpolate_physical!(to_field, from_field)
     fill_halo_regions!(to_field)
     return to_field
 end
+
+const ConnectedTopology = Union{TwoSided{<:CommunicatingSide}, TwoSided{<:Any, <:CommunicatingSide}}
+
+# A rank's serial copy of a distributed grid (see `local_serial_grid`), which keeps the `Connected` sides
+const LocallyConnectedGrid = Union{AbstractGrid{<:Any, <:ConnectedTopology, <:Any, <:Any, <:AbstractSerialArchitecture},
+                                   AbstractGrid{<:Any, <:Any, <:ConnectedTopology, <:Any, <:AbstractSerialArchitecture}}
+
+const LocallyConnectedField = Field{<:Any, <:Any, <:Any, <:Any, <:LocallyConnectedGrid}
+
+# Halos facing neighbouring ranks are interpolated from the source, so the load needs no communication
+function interpolate_physical!(to_field::LocallyConnectedField, from_field)
+    to_grid       = to_field.grid
+    from_grid     = from_field.grid
+    arch          = child_architecture(to_grid)
+    from_location = Tuple(L() for L in location(from_field))
+    to_location   = Tuple(L() for L in location(to_field))
+    Nx, Ny, Nz    = size(to_field)
+    Hx, Hy, _     = halo_size(to_grid)
+    TX, TY, _     = topology(to_grid)
+    params        = KernelParameters(interpolation_range(to_grid, to_location[1], TX, Nx, Hx),
+                                     interpolation_range(to_grid, to_location[2], TY, Ny, Hy),
+                                     1:Nz)
+
+    launch!(arch, to_grid, params, interpolation_kernel(to_grid),
+            to_field, to_grid, to_location, from_field, from_grid, from_location)
+
+    fill_halo_regions!(to_field)
+    return to_field
+end
+
+interpolation_kernel(grid) = _interpolate!
+interpolation_kernel(::AbstractMutableGrid) = _interpolate_physical!
+
+# Halos on physical boundaries and in z lie outside the source and are filled by `fill_halo_regions!`
+interpolation_range(grid, ℓ, topo, N, H) = 1:N
+interpolation_range(grid, ℓ, ::Type{TwoSided{L, R}}, N, H) where {L, R} = first_index(grid, ℓ, L(), H):last_index(R(), N, H)
+
+first_index(grid, ℓ, side, H) = 1
+first_index(grid, ℓ, ::CommunicatingSide, H) = 1 - H
+
+# A mutable grid's face `znode` averages ηⁿ with its west or south neighbour, which the outermost halo cell lacks
+first_index(::AbstractMutableGrid, ::Face, ::CommunicatingSide, H) = 2 - H
+
+last_index(side, N, H) = N
+last_index(::CommunicatingSide, N, H) = N + H
 
 # Regrid the native-grid field onto the target during `Field(metadata, grid)` and
 # `set!`. The default is bilinear `interpolate_physical!`; datasets whose variables
