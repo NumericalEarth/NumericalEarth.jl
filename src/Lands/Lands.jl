@@ -73,7 +73,7 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
                                                  interface_kernel_parameters, ComponentExchanger,
-                                                 land_surface_fluxes, maybe_write!
+                                                 land_surface_fluxes, liquid_precipitation, maybe_write!
 
 # Extended by external land models
 """

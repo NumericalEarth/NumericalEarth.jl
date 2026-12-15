@@ -359,13 +359,8 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, land::SlabLand)
     (isnothing(P) && isnothing(E) &&
      isnothing(Jv) && isnothing(Es) && isnothing(Pl)) && return nothing
 
-    # Prescribed atmospheric rainfall reaches the land via the atmosphere
-    # exchanger (`Jʳⁿ` is allocated by `PrescribedAtmosphere`'s exchanger
-    # state). When absent (e.g. radiatively decoupled or atmosphere
-    # without precipitation), fall back to a `ZeroField`.
-    atmos_state = coupled_model.interfaces.exchanger.atmosphere.state
-    Jʳⁿ = hasproperty(atmos_state, :Jʳⁿ) ? atmos_state.Jʳⁿ : ZeroField()
-    interface_fluxes = land_surface_fluxes(atmosphere_land_interface, land.temperature, Jʳⁿ)
+    Pˡ = liquid_precipitation(coupled_model.interfaces.exchanger.atmosphere.state)
+    interface_fluxes = land_surface_fluxes(atmosphere_land_interface, land.temperature, Pˡ)
 
     launch!(arch, grid, :xy, _assemble_slab_land_fluxes!, P, E, Jv, Es, Pl, interface_fluxes)
     return nothing

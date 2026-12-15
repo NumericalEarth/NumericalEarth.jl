@@ -315,7 +315,11 @@ end
 
 # The canopy water store and the rain it intercepts.
 canopy_water_inputs(interface_state, atmosphere_state) = (;)
-canopy_water_inputs(state::CanopyState, atmosphere_state) = (; Mᶜⁿᵖʸ = state.canopy_water_storage, Pˡ = atmosphere_state.Jʳⁿ)
+canopy_water_inputs(state::CanopyState, atmosphere_state) =
+    (; Mᶜⁿᵖʸ = state.canopy_water_storage, Pˡ = liquid_precipitation(atmosphere_state))
+
+# The rain `Jʳⁿ` of the atmosphere, or none for an atmosphere without precipitation.
+liquid_precipitation(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
 
 #####
 ##### Prescribed, possibly time-varying surface inputs (λˡᵉᵃᶠ, vegetation fraction, …): a
