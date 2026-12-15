@@ -210,6 +210,9 @@ land_surface_fluxes(interface::TiledLandInterface, bulk_temperature, Pˡ) =
 radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
     radiative_surface(interface.state, direct_albedo, diffuse_albedo, emissivity)
 
+Oceananigans.prognostic_fields(interface::TiledLandInterface) =
+    (; vegetated = prognostic_fields(interface.vegetated), bare = prognostic_fields(interface.bare))
+
 has_prognostic_state(interface::TiledLandInterface) =
     has_prognostic_state(interface.vegetated) || has_prognostic_state(interface.bare)
 

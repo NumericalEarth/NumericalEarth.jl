@@ -39,7 +39,7 @@ end
 set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model.interfaces; atmosphere_land_interface = (; Mᶜⁿᵖʸ))
 set_canopy_water!(model, Mᶜⁿᵖʸ, ::TiledLandInterface) = set!(model.interfaces; atmosphere_land_interface = (; vegetated = (; Mᶜⁿᵖʸ)))
 
-# The fluxes of a step of length Δt: the interface is stepped, read, and put back.
+# The fluxes of a step of length Δt: the interface is stepped, read, put back, and diagnosed again.
 function step_fluxes(model, Δt)
     state = deepcopy(Oceananigans.prognostic_state(model.interfaces))
     step_interface!(model.interfaces, model, Δt)
@@ -49,6 +49,7 @@ function step_fluxes(model, Δt)
               throughfall      = scalar(model.land.fluxes.liquid_water_precipitation_flux),
               Jʷᵉᵗ             = scalar(canopy_state(model).canopy_evaporation))
     Oceananigans.restore_prognostic_state!(model.interfaces, state)
+    update_state!(model)
     return fluxes
 end
 

@@ -512,16 +512,17 @@ radiative_surface(canopy::CanopyState, direct_albedo, diffuse_albedo, emissivity
 ##### Which interfaces are prognostic
 #####
 
-# Names of the interface state variables that are stepped rather than diagnosed.
-prognostic_state_names(formulation) = ()
-prognostic_state_names(c::CanopyInterface) =
-    ((isnothing(c.canopy_air_depth) ? () : (:T, :q))..., (isnothing(c.capacity_per_leaf_area) ? () : (:Mᶜⁿᵖʸ,))...)
-prognostic_state_names(t::EnergyBalanceTemperature) = isnothing(t.heat_capacity) ? () : (:T,)
-prognostic_state_names(interface::AtmosphereInterface) =
-    prognostic_state_names(temperature_formulation(interface.formulation.state))
+# The interface state `Field`s that are stepped rather than diagnosed, by the names `set!` takes.
+prognostic_state_fields(formulation, state) = (;)
+prognostic_state_fields(c::CanopyInterface, state) =
+    merge(isnothing(c.canopy_air_depth) ? (;) : (; T = state.temperature, q = state.specific_humidity),
+          isnothing(c.capacity_per_leaf_area) ? (;) : (; Mᶜⁿᵖʸ = state.canopy_water_storage))
+prognostic_state_fields(t::EnergyBalanceTemperature, state) = isnothing(t.heat_capacity) ? (;) : (; T = state.temperature)
+Oceananigans.prognostic_fields(interface::AtmosphereInterface) =
+    prognostic_state_fields(temperature_formulation(interface.formulation.state), interface.state)
 
 has_prognostic_state(interface) = false
-has_prognostic_state(interface::AtmosphereInterface) = !isempty(prognostic_state_names(interface))
+has_prognostic_state(interface::AtmosphereInterface) = !isempty(prognostic_fields(interface))
 
 #####
 ##### Setting prognostic interface state
@@ -548,15 +549,13 @@ function Oceananigans.set!(interfaces::ComponentInterfaces; atmosphere_land_inte
 end
 
 function set_interface_state!(interface::AtmosphereInterface; values...)
-    names = prognostic_state_names(interface)
-    issetequal(keys(values), names) ||
-        throw(ArgumentError("the interface's prognostic state is $names; got $(Tuple(keys(values)))"))
-    haskey(values, :T) && Oceananigans.set!(interface.state.temperature, values[:T])
-    haskey(values, :q) && Oceananigans.set!(interface.state.specific_humidity, values[:q])
-    haskey(values, :Mᶜⁿᵖʸ) && Oceananigans.set!(interface.state.canopy_water_storage, values[:Mᶜⁿᵖʸ])
-    # The interface kernels run over the halo columns too (`interface_kernel_parameters`).
-    fill_halo_regions!(interface.state.temperature)
-    fill_halo_regions!(interface.state.specific_humidity)
-    haskey(values, :Mᶜⁿᵖʸ) && fill_halo_regions!(interface.state.canopy_water_storage)
+    fields = prognostic_fields(interface)
+    issetequal(keys(values), keys(fields)) ||
+        throw(ArgumentError("the interface's prognostic state is $(keys(fields)); got $(Tuple(keys(values)))"))
+    for (name, value) in pairs(values)
+        Oceananigans.set!(fields[name], value)
+        # The interface kernels run over the halo columns too (`interface_kernel_parameters`).
+        fill_halo_regions!(fields[name])
+    end
     return nothing
 end
