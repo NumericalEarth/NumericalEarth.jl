@@ -3,6 +3,7 @@
 #####
 
 using Oceananigans: UpdateStateCallsite
+using Oceananigans.BoundaryConditions: initialize_boundary_conditions!
 using Oceananigans.TimeSteppers: reconcile_state!
 using Oceananigans.Operators: Azᶜᶜᶜ
 using Oceananigans.Simulations: Callback
@@ -89,6 +90,7 @@ function add_initial_inverse_barometer!(model, ib)
     η₀ᴵᴮ .= ηᴵᴮ
 
     reconcile_state!(model)
+    initialize_boundary_conditions!(model)
     update_state!(model)
 
     return nothing
