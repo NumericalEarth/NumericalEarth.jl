@@ -32,14 +32,13 @@ power_law_soil_humidity(FT) = DryLayerHumidity(FT;
 
 function canopy_arguments(FT; air_temperature = 300, air_specific_humidity = 0.008, wind = 3, albedo = 0, emissivity = 0,
                           flux_scales = (0.26, 1e-3, -1e-3, 0, 0), temperature = 300, saturation = 0.3,
-                          vapor_diffusivity = 2.4e-5, canopy_water_storage = 0, canopy_water_capacity = 0,
+                          vapor_diffusivity = 2.4e-5, canopy_water_storage = 0,
                           land_temperature = 298, leaf_area_index = 3, shortwave = 600)
     Ψⁱⁿ = AirLandInterfaceState(InterfaceFluxScales(FT.(flux_scales)...), InterfaceVelocities(FT(0), FT(0)),
                                FT(temperature), FT(0.012))
     Ψₐ = (z = FT(10), u = FT(wind), v = FT(0), T = FT(air_temperature), p = FT(101325), q = FT(air_specific_humidity), h_bℓ = FT(600))
     Ψˡᵃ = (T = FT(land_temperature), 𝒮 = FT(saturation), effective_vapor_diffusivity = FT(vapor_diffusivity),
-           canopy_water_storage = FT(canopy_water_storage), canopy_water_capacity = FT(canopy_water_capacity),
-           evaporation_time_step = FT(Inf), thermal_exchange_depth = FT(0.05), leaf_area_index = FT(leaf_area_index))
+           Mᶜⁿᵖʸ = FT(canopy_water_storage), Pˡ = FT(0), thermal_exchange_depth = FT(0.05), leaf_area_index = FT(leaf_area_index))
     Ψᵣ = AirLandRadiationState(FT(5.670374e-8), FT(albedo), FT(emissivity), FT(-shortwave), FT(-350))
     ℙₐ = (thermodynamics_parameters = AtmosphereThermodynamicsParameters(FT), gravitational_acceleration = FT(9.81))
     return Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ
@@ -112,8 +111,8 @@ end
 @testset "Quasi-Newton skin solve closes the leaf and ground energy balances" begin
     for (FT, tolerance) in ((Float32, 1e-2), (Float64, 1e-4)),
         (leaf_area_index, canopy_water_storage) in ((3, 0), (3, 0.2), (0.5, 0), (6, 0))
-        c = canopy_ground_surface(FT)
-        args = canopy_arguments(FT; leaf_area_index, canopy_water_storage, canopy_water_capacity = 0.3)
+        c = canopy_ground_surface(FT; capacity_per_leaf_area = 0.1)
+        args = canopy_arguments(FT; leaf_area_index, canopy_water_storage)
         Rˡᵉᵃᶠ, Rᵍʳⁿᵈ = canopy_residuals(c, canopy_air_space_solve(c, args..., FT(0)), args[3], args[4])
         @test abs(Rˡᵉᵃᶠ) < tolerance
         @test abs(Rᵍʳⁿᵈ) < tolerance
@@ -195,9 +194,9 @@ end
 
 @testset "Wet-canopy vapor conductance scales with air density" begin
     λˡᵉᵃᶠ, wˡᵇˡ = 3.0, 0.02
-    canopy_surface = canopy_ground_surface(Float64; leaf_area_index = λˡᵉᵃᶠ, leaf_boundary_layer_velocity = wˡᵇˡ)
-    state = (air_temperature = 305, air_specific_humidity = 0.006, flux_scales = (0.26, 1e-3, -1e-3, 0.1, 0.1),
-             canopy_water_capacity = 0.1λˡᵉᵃᶠ)
+    canopy_surface = canopy_ground_surface(Float64; leaf_area_index = λˡᵉᵃᶠ, leaf_boundary_layer_velocity = wˡᵇˡ,
+                                           capacity_per_leaf_area = 0.1)
+    state = (air_temperature = 305, air_specific_humidity = 0.006, flux_scales = (0.26, 1e-3, -1e-3, 0.1, 0.1))
     wet = canopy_solve(canopy_surface; state..., canopy_water_storage = 0.1λˡᵉᵃᶠ)
     dry = canopy_solve(canopy_surface; state...)
 

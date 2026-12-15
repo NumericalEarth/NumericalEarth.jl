@@ -26,9 +26,12 @@ temperatures and humidity in `interface.state`: a `TemperatureHumidityState`, or
 for a `CanopyInterface`.
 
 The atmosphere–land interface state is prognostic when its formulation has a capacity: a
-`canopy_air_depth` on a `CanopyInterface` for canopy-air temperature and humidity, or a
+`canopy_air_depth` on a `CanopyInterface` for canopy-air temperature and humidity, a
+`capacity_per_leaf_area` on a `CanopyInterface` for the canopy water store, or a
 `heat_capacity` on an `EnergyBalanceTemperature` for ground temperature. Without a capacity (the
-default) the interface balances are diagnostic.
+default) the interface balances are diagnostic. The canopy water store intercepts rain and loses
+it to wet-canopy evaporation and drip; the land receives the throughfall as its liquid water
+input.
 
 ```@example interface_fluxes
 using NumericalEarth
@@ -58,7 +61,8 @@ checkpointed with the interface.
 For vegetated and bare tiles, pass
 `atmosphere_land_interface = TiledLandInterface(grid, atmosphere, land; vegetated = canopy, cover_fraction = 0.6)`.
 The bare tile defaults to a soil skin sharing the canopy's ground heat flux and soil humidity.
-Pass the same `cover_fraction` to `InterceptingHydrology`. Separate tile roughnesses can be
+The canopy water store is kept per unit vegetated area: when the cover shrinks, the water on the
+removed leaves reaches the soil, and new leaves start dry. Separate tile roughnesses can be
 supplied through the `vegetated_fluxes` and `bare_fluxes` keywords.
 
 Soil retention curves, porosity, and water storage remain in land hydrology. The interface

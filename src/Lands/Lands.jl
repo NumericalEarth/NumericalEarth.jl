@@ -23,8 +23,6 @@ export AbstractLand,
        NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
        NoRunoff, InfiltrationCapacityRunoff,
        VariablySaturatedHydrology,
-       # Canopy interception store
-       InterceptingHydrology,
        # Pedotransfer functions + depth-layer combination
        WeynantsPedotransfer, HYPRESPedotransfer,
        soil_hydraulic_parameters, soil_hydraulic_properties,
@@ -75,8 +73,7 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
                                                  interface_kernel_parameters, ComponentExchanger,
-                                                 canopy_transmittance, land_surface_fluxes,
-                                                 convert_if_number, maybe_write!
+                                                 land_surface_fluxes, maybe_write!
 
 # Extended by external land models
 """
@@ -132,10 +129,6 @@ include("hydrology/hydraulic_functions.jl")
 include("hydrology/deep_liquid_water_fluxes.jl")
 include("hydrology/runoff_models.jl")
 include("hydrology/variably_saturated_hydrology.jl")
-
-# Canopy interception store — wraps a soil hydrology (throughfall + wet-canopy
-# evaporation), depends on `merge_unique` from the container above.
-include("hydrology/intercepting_hydrology.jl")
 
 include("soil_interface_closures.jl")
 

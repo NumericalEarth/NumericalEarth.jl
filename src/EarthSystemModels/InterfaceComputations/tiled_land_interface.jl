@@ -83,12 +83,34 @@ function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInte
     return nothing
 end
 
-# A tile whose fluxes the step does not change keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
+# A tile without prognostic state keeps the fluxes `compute_atmosphere_land_fluxes!` diagnosed.
 function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt)
-    step_changes_fluxes(interface.vegetated, coupled_model, Δt) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
-    has_prognostic_state(interface.bare)                        && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
+    has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
+    has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
     blend_tiles!(coupled_model, interface)
+    change_vegetated_cover!(coupled_model, interface, Δt)
     return nothing
+end
+
+# The canopy water store, stepped under the cover at the start of the step, takes the cover at its end.
+function change_vegetated_cover!(coupled_model, interface, Δt)
+    grid = coupled_model.interfaces.exchanger.grid
+    arch = architecture(grid)
+    cover_fraction, time_interpolator = kernel_surface_field(interface.cover_fraction, arch, coupled_model.clock.time + Δt)
+    launch!(arch, grid, :xy, _change_vegetated_cover!, interface.state, interface.vegetated.state,
+            cover_fraction, time_interpolator, convert(eltype(grid), Δt))
+    return nothing
+end
+
+@kernel function _change_vegetated_cover!(blended_state, vegetated_state, cover_fraction, time_interpolator, Δt)
+    i, j = @index(Global, NTuple)
+    fⁿ⁺¹ = clamp(stateindex(cover_fraction, i, j, 1, time_interpolator), 0, 1)
+    @inbounds begin
+        Mᶜⁿᵖʸ, Jᶜᵒᵛ = cover_change_update(blended_state.canopy_water_storage[i, j, 1],
+                                          vegetated_state.canopy_water_storage[i, j, 1], fⁿ⁺¹, Δt)
+        vegetated_state.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
+        blended_state.throughfall[i, j, 1] += Jᶜᵒᵛ
+    end
 end
 
 function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandInterface)
@@ -118,7 +140,7 @@ function blend_tiles!(coupled_model, interface)
             interface.fluxes, interface.state,
             interface.vegetated.fluxes, interface.vegetated.state,
             interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), exchanger.land.state.T,
-            cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
+            exchanger.atmosphere.state.Jʳⁿ, cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
             kernel_radiation_properties(coupled_model.radiation, exchanger.radiation), radiation_state)
 
     return nothing
@@ -126,7 +148,7 @@ end
 
 @kernel function _blend_tiled_land_fluxes!(blended_fluxes, blended_state,
                                            vegetated_fluxes, vegetated_state,
-                                           bare_fluxes, bare_state, Λ, T,
+                                           bare_fluxes, bare_state, Λ, T, Pˡ,
                                            cover_fraction, cover_fraction_time_interpolator, grid, time,
                                            radiation_properties, radiation_state)
     i, j = @index(Global, NTuple)
@@ -163,6 +185,10 @@ end
         blended_state.wet_canopy_latent_heat[i, j, 1] = vegetated_state.wet_canopy_latent_heat[i, j, 1]
         blended_state.land_vapor_flux[i, j, 1]       = f * vegetated_state.land_vapor_flux[i, j, 1] + (1 - f) * bare_fluxes.water_vapor[i, j, 1]
         blended_state.transpiration[i, j, 1]         = vegetated_state.transpiration[i, j, 1]
+        blended_state.canopy_water_storage[i, j, 1]  = f * vegetated_state.canopy_water_storage[i, j, 1]
+
+        # (1 − f) Pˡ + f Pᵗʰʳᵘ, written to return Pˡ exactly when Pᵗʰʳᵘ = Pˡ.
+        blended_state.throughfall[i, j, 1] = Pˡ[i, j, 1] - f * (Pˡ[i, j, 1] - vegetated_state.throughfall[i, j, 1])
 
         # Skin (effective radiating) temperature of the mosaic: σ T⁴ = f · ℐꜛˡʷ(vegetated) +
         # (1 − f) · ℐꜛˡʷ(bare), where the bare tile emits ϵ σ T⁴ at its skin temperature and
@@ -179,16 +205,13 @@ end
     end
 end
 
-land_surface_fluxes(interface::TiledLandInterface, bulk_temperature) =
-    land_surface_fluxes(interface.state, interface, bulk_temperature)
+land_surface_fluxes(interface::TiledLandInterface, bulk_temperature, Pˡ) =
+    land_surface_fluxes(interface.state, interface, bulk_temperature, Pˡ)
 radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
     radiative_surface(interface.state, direct_albedo, diffuse_albedo, emissivity)
 
 has_prognostic_state(interface::TiledLandInterface) =
     has_prognostic_state(interface.vegetated) || has_prognostic_state(interface.bare)
-
-step_changes_fluxes(interface::TiledLandInterface, coupled_model, Δt) =
-    step_changes_fluxes(interface.vegetated, coupled_model, Δt) || has_prognostic_state(interface.bare)
 
 function set_interface_state!(interface::TiledLandInterface; vegetated = (;), bare = (;))
     set_interface_state!(interface.vegetated; vegetated...)

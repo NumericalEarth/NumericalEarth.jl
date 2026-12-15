@@ -118,7 +118,6 @@ export
     BucketHydrology,
     WaterCoupledEnergy,
     VariablySaturatedHydrology,
-    InterceptingHydrology,
     VanGenuchtenRetention, VanGenuchtenConductivity,
     WaterViscosity, CosbyConductivity, saturated_conductivity,
     NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
