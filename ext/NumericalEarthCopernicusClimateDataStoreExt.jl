@@ -5,8 +5,9 @@ using Dates: Dates
 using Downloads: Downloads
 using NCDatasets: NCDatasets
 using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: TYPEDSIGNATURES
 
-using NumericalEarth: NumericalEarth, TYPEDSIGNATURES
+using NumericalEarth: NumericalEarth
 using NumericalEarth.DataWrangling: CopernicusClimateDataStoreClient, retrieve_with_retries,
                                     group_by_calendar_month
 using NumericalEarth.DataWrangling.ERA5: ERA5_dataset_variable_names, ERA5PL_dataset_variable_names,
