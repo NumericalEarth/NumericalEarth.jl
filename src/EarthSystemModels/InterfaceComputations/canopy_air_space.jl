@@ -265,8 +265,9 @@ Fields:
   per-cell `Field`, or a constant `Number` in s m⁻¹), or `nothing` for none.
 - `canopy_air_depth` : depth of the canopy air layer `hᵃᶜᵃⁿ` (m), a number or a per-cell `Field`,
   which makes the canopy-air node prognostic. Default: `nothing`, a massless node.
-- `capacity_per_leaf_area` : canopy water capacity per unit leaf area `c` (kg m⁻²), which gives the
-  canopy a prognostic water store, per unit vegetated area. Default: `nothing`, a dry canopy.
+- `capacity_per_leaf_area` : canopy water capacity per unit leaf area `c` (kg m⁻²), a number or a
+  per-cell `Field`, which gives the canopy a prognostic water store, per unit vegetated area.
+  Default: `nothing`, a dry canopy.
 - `inner_iterations` : quasi-Newton iterations of the coupled leaf and ground temperature solve.
 
 The four optics slots accept a per-cell `Field{Center, Center, Nothing}` alongside a
@@ -380,7 +381,7 @@ end
                         c.undercanopy_transfer_velocity,
                         local_interface_formulation(c.ground_surface_resistance, i, j),
                         state2dindex(c.canopy_air_depth, i, j),
-                        c.capacity_per_leaf_area,
+                        state2dindex(c.capacity_per_leaf_area, i, j),
                         c.inner_iterations)
 
 # The same interface without heat capacity; a canopy keeps its water store.
@@ -394,11 +395,13 @@ massless(c::CanopyInterface) =
                     c.leaf_boundary_layer_velocity, c.undercanopy_transfer_velocity,
                     c.ground_surface_resistance, nothing, c.capacity_per_leaf_area, c.inner_iterations)
 
-Base.summary(c::CanopyInterface) = string("CanopyInterface(hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth), ")")
+Base.summary(c::CanopyInterface) =
+    string("CanopyInterface(hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth), ", c=", prettysummary(c.capacity_per_leaf_area), ")")
 Base.show(io::IO, c::CanopyInterface) =
     print(io, "CanopyInterface(soil_humidity=", summary(c.soil_humidity),
           ", canopy_humidity=", summary(c.canopy_humidity),
-          ", hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth), ")")
+          ", hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth),
+          ", c=", prettysummary(c.capacity_per_leaf_area), ")")
 
 Adapt.@adapt_structure CanopyInterface
 
@@ -436,7 +439,7 @@ end
 # intercepts, Jʷᵉᵗ Δt = gʷᵉᵗ Δq Δt ≤ Mᶜⁿᵖʸ + Pⁱⁿᵗ Δt. Without a step it is not capped.
 @inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, ::Nothing) = gʷᵉᵗ
 @inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt) =
-    ifelse(Δq > 0, min(gʷᵉᵗ, (Mᶜⁿᵖʸ + Pⁱⁿᵗ * Δt) / (Δt * Δq)), gʷᵉᵗ)
+    ifelse(Δq > 0, min(gʷᵉᵗ, max(0, Mᶜⁿᵖʸ + Pⁱⁿᵗ * Δt) / (Δt * Δq)), gʷᵉᵗ)
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ`, its wet-canopy part `gʷᵉᵗ`, and the leaf-saturated
 # humidity `qˡᵉᵃᶠ` at the leaf temperature; the stomata and the wet cap see the node
@@ -452,7 +455,7 @@ end
     return gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ
 end
 
-# One step of the store Mᶜⁿᵖʸ ∈ [0, Mᶜⁿᵖʸ⁺] under the rain Pˡ, of which it intercepts Pⁱⁿᵗ = fⁱⁿᵗ Pˡ,
+# One step of the store Mᶜⁿᵖʸ, to Mᶜⁿᵖʸⁿ⁺¹ ∈ [0, Mᶜⁿᵖʸ⁺], under the rain Pˡ, of which it intercepts Pⁱⁿᵗ = fⁱⁿᵗ Pˡ,
 # and the wet-canopy evaporation Jʷᵉᵗ ≤ Mᶜⁿᵖʸ/Δt + Pⁱⁿᵗ, which keeps M̃ᶜⁿᵖʸ = Mᶜⁿᵖʸ + Δt (Pⁱⁿᵗ − Jʷᵉᵗ)
 # non-negative. Water above the capacity drips, Jᵈʳⁱᵖ = max(M̃ᶜⁿᵖʸ − Mᶜⁿᵖʸ⁺, 0)/Δt, and reaches the
 # ground with the rain the canopy does not intercept,
