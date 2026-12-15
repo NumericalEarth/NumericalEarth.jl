@@ -212,7 +212,7 @@ end
         return parent_ocean
     end
 
-    function nested_child(arch)
+    function nested_child(arch; kw...)
         underlying_grid = LatitudeLongitudeGrid(arch; size = (32, 32, 6), halo = (7, 7, 7), longitude = (-1, 1),
                                                 latitude = (29, 31), z = (-1000, 0),
                                                 topology = (Bounded, Bounded, Bounded))
@@ -225,7 +225,7 @@ end
                                     bathymetry_blend_width = 3,
                                     normal_velocity_scheme = NormalRadiation(inflow_timescale = 3 * 86400, outflow_timescale = 360 * 86400),
                                     tangential_velocity_scheme = default_velocity_scheme(),
-                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
+                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6), kw...)
         for _ in 1:5
             time_step!(nested, 60)
         end
@@ -265,6 +265,18 @@ end
             @test maximum(abs, local_values .- expected) < 1e-5
         end
     end
+
+    # The two middle ranks of a nest open only to the west and east touch no open side
+    serial = nested_child(CPU(); open_sides = (:west, :east))
+    arch = Distributed(CPU(); partition = Partition(4, 1))
+    child = nested_child(arch; open_sides = (:west, :east))
+    Nx, Ny, _ = size(child.grid)
+    irange, jrange = rank_window(arch, size(serial.grid), size(child.grid))
+    for (field, serial_field) in zip((child.velocities.u, child.velocities.v, child.tracers.T, child.tracers.S),
+                                     (serial.velocities.u, serial.velocities.v, serial.tracers.T, serial.tracers.S))
+        expected = Array(interior(serial_field))[irange, jrange, :]
+        @test maximum(abs, Array(interior(field))[1:Nx, 1:Ny, :] .- expected) < 1e-5
+    end
 end
 
 @testset "Distributed nested sea ice" begin
@@ -284,6 +296,7 @@ end
                                    tangential_velocity_scheme = default_velocity_scheme(),
                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
         ocean = Simulation(model; Δt = 60)
+        grid = model.child.grid
 
         times = [0.0, 864000.0]
         series(LX, LY) = FieldTimeSeries{LX, LY, Nothing}(grid, times)
@@ -295,6 +308,7 @@ end
             set!(parent_ice.u[n], (λ, φ) -> 0.2 - 0.05λ)
             set!(parent_ice.v[n], (λ, φ) -> 0.1φ - 3)
         end
+        foreach(fill_halo_regions!, parent_ice)
 
         bcs = nested_sea_ice_boundary_conditions(ocean, parent_ice)
         # A distributed split-explicit solver widens the halo to 2 substeps + 3, which must fit in a rank

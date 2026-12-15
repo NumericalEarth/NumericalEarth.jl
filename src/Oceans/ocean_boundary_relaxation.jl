@@ -99,11 +99,12 @@ function band_relaxation_ranges(grid, loc, side, width, sides)
 end
 
 function relaxation_masks(grid, sides, width)
+    FT = eltype(grid)
     Nx, Ny, _ = size(grid)
     wet = compute_wet_surface_cells(grid)
-    taper(d) = d < width ? cos(π * d / 2width)^2 : 0.0
+    taper(d) = ifelse(d < width, cos(convert(FT, π) * d / 2width)^2, zero(FT))
 
-    keep = ones(Nx, Ny)   # ∏(1 - mₛ)
+    keep = ones(FT, Nx, Ny)   # ∏(1 - mₛ)
 
     # Taper `cells`, ordered inward from an open side, up to the first land cell
     function taper_inward!(cells)
@@ -141,7 +142,7 @@ end
 
 function ocean_boundary_relaxation(grid, bands; rate, width)
     sides = keys(bands)
-    names = filter(name -> name ∈ (:u, :v, :T, :S), keys(first(bands)))
+    names = (:u, :v, :T, :S)
     masks = relaxation_masks(grid, sides, width)
 
     function relaxation_forcing(name)
