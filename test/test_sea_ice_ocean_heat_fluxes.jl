@@ -10,10 +10,12 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces
 
-using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
+using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux, ProportionalEvolution
+using ClimaSeaIce: OpenWaterProportionalEvolution
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: ConstantField
+using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
@@ -477,6 +479,41 @@ end
                 @test all(isfinite.(𝒬ᶠʳᶻ_cpu))
             end
         end
+    end
+end
+
+@testset "Frazil heat flux reaches OpenWaterProportionalEvolution" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing the open-water heat flux on $A"
+
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-400, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+
+        default_sea_ice = sea_ice_simulation(grid, ocean)
+        @test default_sea_ice.model.ice_thermodynamics.concentration_evolution isa ProportionalEvolution
+
+        sea_ice = sea_ice_simulation(grid, ocean; concentration_evolution = OpenWaterProportionalEvolution(grid))
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+
+        set!(ocean.model, T=-2.5, S=35.0)
+        set!(sea_ice.model, h=1.0, ℵ=0.5)
+
+        update_state!(coupled_model)
+
+        𝒬ᶠʳᶻ = Array(interior(coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat, :, :, 1))
+        𝒬ᵒʷ = Array(interior(sea_ice.model.ice_thermodynamics.concentration_evolution.open_water_heat_flux, :, :, 1))
+
+        @test all(𝒬ᶠʳᶻ .< 0)
+        @test 𝒬ᵒʷ == 𝒬ᶠʳᶻ
     end
 end
 
