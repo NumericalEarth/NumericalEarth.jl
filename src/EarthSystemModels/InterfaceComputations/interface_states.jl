@@ -97,7 +97,7 @@ Base.summary(::GillSaturationEnhancement{FT}) where FT = "GillSaturationEnhancem
 @inline saturation_enhancement_factor(::Nothing, T, p) = 1
 
 @inline function saturation_enhancement_factor(enhancement::GillSaturationEnhancement, T, p)
-    t = convert(typeof(T), T - celsius_to_kelvin)
+    t = T - convert(typeof(T), celsius_to_kelvin)
     return 1 + p * (enhancement.pressure_coefficient + enhancement.temperature_coefficient * t^2)
 end
 

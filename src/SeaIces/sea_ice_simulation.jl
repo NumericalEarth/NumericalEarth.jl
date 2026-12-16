@@ -161,7 +161,7 @@ function sea_ice_simulation(grid, ocean=nothing;
                                 ice_salinity,
                                 advection,
                                 tracers,
-                                ice_consolidation_thickness,
+                                ice_consolidation_thickness = convert(eltype(grid), ice_consolidation_thickness),
                                 sea_ice_density,
                                 snow_density,
                                 phase_transitions,
