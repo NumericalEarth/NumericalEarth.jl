@@ -5,8 +5,9 @@
 using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: tidal_atlas_constants, tidal_ramp
-using Oceananigans.Forcings: tidal_forcing
+using Oceananigans.Forcings: Forcing, tidal_forcing
 using Oceananigans.Grids: λnode, φnode, static_column_depthᶜᶜᵃ
+using Oceananigans.Operators: ∂xᵣᶠᶜᶠ, ∂yᵣᶜᶠᶠ
 
 using ..DataWrangling: tidal_atlas_depth
 
@@ -20,6 +21,10 @@ integrates to that transport. With `equilibrium = true` (the default) the child 
 equilibrium tide of `harmonics`, as Oceananigans' `tidal_forcing`, so that the tide entering at the boundaries is
 sustained by the same astronomical forcing inside. The harmonics' time `0` must be the child's time `0`.
 
+With a number `self_attraction_and_loading` ``= β`` (default: `nothing`, none) the child's pressure gradient also
+feels the scalar self-attraction and loading of its own tide, ``η_{SAL} = β η``, so that the free surface pulls with
+``g (1 - β) ∇η``. Typical values of ``β`` lie around 0.1.
+
 With `scale_transport_to_depth = true` (the default) the atlas's transport is multiplied by the ratio of the child's
 resting depth to the atlas's depth at each boundary point, so the tide enters with the atlas's depth-mean velocity, as
 the parent's transport does. Other keyword arguments, such as the `dir` the atlas is read from, reach
@@ -27,7 +32,7 @@ the parent's transport does. Other keyword arguments, such as the `dir` the atla
 
 $(TYPEDFIELDS)
 """
-struct BoundaryTides{H, A, K}
+struct BoundaryTides{H, A, S, K}
     "the tidal constituents and their astronomical phases"
     harmonics :: H
     "the dataset `tidal_atlas_constants` samples"
@@ -36,12 +41,15 @@ struct BoundaryTides{H, A, K}
     scale_transport_to_depth :: Bool
     "whether the child is forced throughout by the equilibrium tide of `harmonics`"
     equilibrium :: Bool
+    "scalar coefficient ``β`` of the self-attraction and loading ``β η``, or `nothing`"
+    self_attraction_and_loading :: S
     "keyword arguments for `tidal_atlas_constants` and `tidal_atlas_depth`"
     atlas_kw :: K
 end
 
-BoundaryTides(harmonics, atlas; scale_transport_to_depth = true, equilibrium = true, atlas_kw...) =
-    BoundaryTides(harmonics, atlas, scale_transport_to_depth, equilibrium, NamedTuple(atlas_kw))
+BoundaryTides(harmonics, atlas; scale_transport_to_depth = true, equilibrium = true,
+              self_attraction_and_loading = nothing, atlas_kw...) =
+    BoundaryTides(harmonics, atlas, scale_transport_to_depth, equilibrium, self_attraction_and_loading, NamedTuple(atlas_kw))
 
 # The tide along one open side: complex constants at each boundary point `along[1]:along[2]`, one column per constituent
 struct TidalBoundaryValue{H, C}
@@ -140,9 +148,35 @@ end
 free_surface_gravitational_acceleration(::Nothing) = Oceananigans.defaults.gravitational_acceleration
 free_surface_gravitational_acceleration(free_surface) = free_surface.gravitational_acceleration
 
-tidal_body_forcing(::Nothing, free_surface) = NamedTuple()
-tidal_body_forcing(tides::BoundaryTides, free_surface) = tidal_body_forcing(Val(tides.equilibrium), tides.harmonics, free_surface)
+tidal_body_forcing(::Nothing, grid, free_surface) = NamedTuple()
+
+function tidal_body_forcing(tides::BoundaryTides, grid, free_surface)
+    equilibrium = tidal_body_forcing(Val(tides.equilibrium), tides.harmonics, free_surface)
+    self_attraction = self_attraction_and_loading_forcing(tides.self_attraction_and_loading, grid, free_surface)
+    return merge_by_name(combine_forcings, equilibrium, self_attraction)
+end
+
 tidal_body_forcing(::Val{false}, harmonics, free_surface) = NamedTuple()
 
 tidal_body_forcing(::Val{true}, harmonics, free_surface) =
     tidal_forcing(harmonics; gravitational_acceleration = free_surface_gravitational_acceleration(free_surface))
+
+
+# The free surface pulls with g ∇η over the same cells, so the term vanishes where that pull does
+@inline x_self_attraction_and_loading(i, j, k, grid, clock, fields, p) =
+    ifelse(peripheral_node(i, j, k, grid, Face(), Center(), Center()), zero(grid),
+           p.βg * ∂xᵣᶠᶜᶠ(i, j, grid.Nz + 1, grid, fields.η))
+
+@inline y_self_attraction_and_loading(i, j, k, grid, clock, fields, p) =
+    ifelse(peripheral_node(i, j, k, grid, Center(), Face(), Center()), zero(grid),
+           p.βg * ∂yᵣᶜᶠᶠ(i, j, grid.Nz + 1, grid, fields.η))
+
+self_attraction_and_loading_forcing(::Nothing, grid, free_surface) = NamedTuple()
+
+function self_attraction_and_loading_forcing(β, grid, free_surface)
+    FT = eltype(grid)
+    parameters = (; βg = convert(FT, β * free_surface_gravitational_acceleration(free_surface)))
+    u = Forcing(x_self_attraction_and_loading; discrete_form = true, parameters)
+    v = Forcing(y_self_attraction_and_loading; discrete_form = true, parameters)
+    return (; u, v)
+end

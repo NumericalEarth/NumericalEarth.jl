@@ -139,7 +139,8 @@ atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea le
 pressure it is forced with. With `atmospheric_pressure = false` the child feels no atmospheric pressure and that response
 is left out. `tides`, a [`BoundaryTides`](@ref), adds the barotropic tide of a tidal atlas to the Flather exterior
 transport and sea level of every open side; the parent then should not itself contain the tide. Unless
-`equilibrium = false` in `tides`, the child is also forced throughout by the equilibrium tide.
+`equilibrium = false` in `tides`, the child is also forced throughout by the equilibrium tide, and with
+`self_attraction_and_loading` in `tides` it feels the scalar self-attraction and loading of its tide.
 
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
@@ -187,7 +188,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                                                 inverse_barometer = inverse_barometer_sea_level, tides,
                                                 normal_velocity_scheme, tangential_velocity_scheme, tracer_scheme)
 
-    tide = tidal_body_forcing(tides, get(kw, :free_surface, nothing))
+    tide = tidal_body_forcing(tides, grid, get(kw, :free_surface, nothing))
     relaxation = isnothing(relaxation_rate) ? NamedTuple() :
                  ocean_boundary_relaxation(grid, exchanger.bands; rate = relaxation_rate, width)
 

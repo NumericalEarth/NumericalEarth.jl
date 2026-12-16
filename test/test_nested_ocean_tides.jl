@@ -5,7 +5,9 @@ using NumericalEarth.TPXO: TPXO10Atlas
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.BoundaryConditions: getbc, equilibrium_tide, tidal_ramp
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SplitExplicitFreeSurface
-using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Grids: peripheral_node
+using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ, ∂xᵣᶠᶜᶠ, ∂yᵣᶜᶠᶠ
 using Oceananigans.Units: days
 
 # A TPXO-like atlas, in its own layout and units, of uniform depth `H` with a uniform elevation `η̂`, eastward transport
@@ -140,4 +142,48 @@ end
         @test maximum(abs, expected) > 0
         @test isapprox(added, expected; rtol = 1e-10)
     end
+end
+
+@inline x_self_attraction_pull(i, j, k, grid, fields, βg) =
+    ifelse(peripheral_node(i, j, k, grid, Face(), Center(), Center()), 0, βg * ∂xᵣᶠᶜᶠ(i, j, grid.Nz + 1, grid, fields.η))
+
+@inline y_self_attraction_pull(i, j, k, grid, fields, βg) =
+    ifelse(peripheral_node(i, j, k, grid, Center(), Face(), Center()), 0, βg * ∂yᵣᶜᶠᶠ(i, j, grid.Nz + 1, grid, fields.η))
+
+@testset "Boundary tides with self-attraction and loading weaken the free-surface pull on $(arch)" for arch in test_architectures
+    harmonics = earth_tidal_harmonics(DateTime(2019, 4, 1); constituents = (:M2, :K1))
+    dir = write_uniform_atlas(mktempdir(), harmonics)
+    g, β = 9.7, 0.1
+
+    function nested(tides)
+        model = nested_ocean_model(tides_test_parent(arch), tides_test_child_grid(arch); tides,
+                                   parent_includes_inverse_barometer = true,
+                                   free_surface = SplitExplicitFreeSurface(; substeps = 60, gravitational_acceleration = g))
+        η = model.child.free_surface.displacement
+        set!(η, (λ, φ, z) -> 0.2 * sind(40λ) * cosd(30φ))
+        fill_halo_regions!(η, model.child.clock, Oceananigans.fields(model.child))
+        return model
+    end
+
+    loaded = nested(BoundaryTides(harmonics, TPXO10Atlas(); self_attraction_and_loading = β, dir))
+    unloaded = nested(BoundaryTides(harmonics, TPXO10Atlas(); dir))
+    child, childᵒ = loaded.child, unloaded.child
+    grid, η = child.grid, child.free_surface.displacement
+
+    for (name, loc, pull) in ((:u, (Face, Center, Center), x_self_attraction_pull),
+                              (:v, (Center, Face, Center), y_self_attraction_pull))
+        F, Fᵒ = getproperty(child.forcing, name), getproperty(childᵒ.forcing, name)
+        added = Field(KernelFunctionOperation{loc...}(forcing_difference, grid, F, Fᵒ, child.clock,
+                                                      Oceananigans.fields(child), Oceananigans.fields(childᵒ)))
+        expected = Field(KernelFunctionOperation{loc...}(pull, grid, (; η), β * g))
+        added, expected = Array(interior(added)), Array(interior(expected))
+        @test maximum(abs, expected) > 0
+        @test isapprox(added, expected; rtol = 1e-10)
+    end
+
+    for _ in 1:3
+        time_step!(loaded, 600)
+    end
+
+    @test all(isfinite, Array(interior(child.free_surface.displacement)))
 end
