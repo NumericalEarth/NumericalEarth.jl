@@ -583,7 +583,7 @@ Adapt.@adapt_structure SoilConductiveFlux
 
     # Flux balance solution with T⁴ linearization (stable even at ΔT = 0):
     D  = 1 + β * R - Ωc * R
-    T★ = (Tb + β * R * Tⁱⁿ⁻ - Ωc * R * Tᵃᵗ - Qa * R) / D
+    T★ = convert(eltype(Ψⁱⁿ), (Tb + β * R * Tⁱⁿ⁻ - Ωc * R * Tᵃᵗ - Qa * R) / D)
     T★ = ifelse(D == 0, Tⁱⁿ⁻, T★)
     T★ = ifelse(isnan(T★), Tⁱⁿ⁻, T★)
 
