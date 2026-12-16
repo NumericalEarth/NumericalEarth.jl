@@ -7,6 +7,7 @@ using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
 using NumericalEarth.EarthSystemModels: EarthSystemModels
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit
@@ -76,6 +77,9 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     assign!(clock.last_stage_Δt, source.last_stage_Δt)
     return nothing
 end
+
+# A traced step length cannot be compared on the host.
+InterfaceComputations.step_length_changed(::TracedClock, Δt) = true
 
 assign!(number::Reactant.TracedRNumber, value) = (number.mlir_data = Reactant.promote_to(typeof(number), value).mlir_data)
 

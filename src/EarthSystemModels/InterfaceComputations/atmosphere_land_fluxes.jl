@@ -50,8 +50,9 @@ validate_interface_solver(fluxes::DefaultSolvedSimilarityFluxes, state) =
 # friction velocity in closed form at each stability. A skin with a heat capacity starts from the massless skin.
 validate_massless_skin(temperature, fluxes) = nothing
 
-function validate_massless_skin(::EnergyBalanceTemperature, fluxes)
-    other_solvers = "or the NestedFrictionVelocitySolver or FixedPointSolver as the solver of the fluxes"
+function validate_massless_skin(t::EnergyBalanceTemperature, fluxes)
+    other_solvers = isnothing(t.heat_capacity) ? "or the NestedFrictionVelocitySolver or FixedPointSolver as the solver of the fluxes" :
+                                                 "or the FixedPointSolver as the solver of the fluxes"
     fluxes.stability_functions.momentum isa BoundedStabilityFunction ||
         throw(ArgumentError("an EnergyBalanceTemperature skin with the DefaultInterfaceSolver requires atmosphere_land_stability_functions, $other_solvers, found $(summary(fluxes.stability_functions))"))
     fluxes.subgrid_velocities isa ClosedFormSubgridVelocity ||
@@ -540,7 +541,9 @@ step_changes_fluxes(interface, coupled_model, Δt) = false
 step_changes_fluxes(interface::AtmosphereInterface, coupled_model, Δt) =
     has_prognostic_state(interface) ||
     (!(get(coupled_model.interfaces.exchanger.land.state, :canopy_water_capacity, ZeroField()) isa ZeroField) &&
-     Δt != coupled_model.clock.last_Δt)
+     step_length_changed(coupled_model.clock, Δt))
+
+step_length_changed(clock, Δt) = Δt != clock.last_Δt
 
 #####
 ##### Setting prognostic interface state
@@ -556,7 +559,8 @@ Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
 [`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
 takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
 `Oceananigans.set!` accepts. The set state replaces the massless initial state, and the
-fluxes follow it at the next `update_state!`.
+fluxes follow it at the next `update_state!`. A step starts from the similarity scales of the
+last `update_state!`, so call `update_state!(model)` after `set!` on a model that has stepped.
 """
 function Oceananigans.set!(interfaces::ComponentInterfaces; atmosphere_land_interface)
     set_interface_state!(interfaces.atmosphere_land_interface; atmosphere_land_interface...)
