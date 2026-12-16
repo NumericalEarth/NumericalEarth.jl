@@ -15,6 +15,11 @@ checkpoint_canopy(; canopy_air_depth = nothing) = CanopyInterface(Float64; canop
 checkpoint_skin(; heat_capacity = nothing) = SoilSkinTemperature(1.5, 0.05; heat_capacity)
 arrays(fields) = map(f -> Array(interior(f)), fields)
 
+function node_state(model)
+    state = model.interfaces.atmosphere_land_interface.state
+    return arrays((; state.temperature, state.specific_humidity))
+end
+
 # Step `m1`, restore its checkpoint into the fresh `m2`, step both, and return each model's (latent, sensible) heat flux.
 function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
     foreach(_ -> time_step!(m1, Δt), 1:spinup)
@@ -59,8 +64,7 @@ end
         (LE1, H1), (LE2, H2) = roundtrip!(m1, m2)
         @test LE2 ≈ LE1
         @test H2 ≈ H1
-        interface_state(m) = prognostic_state(m.interfaces.atmosphere_land_interface.state)
-        @test interface_state(m2) == interface_state(m1)
+        @test node_state(m2) == node_state(m1)
     end
 end
 
@@ -89,8 +93,7 @@ end
         m1, m2 = ntuple(_ -> tiled_land_model(arch; vegetated = checkpoint_canopy(canopy_air_depth = 10), cover_fraction = 0.6), 2)
         fluxes1, fluxes2 = roundtrip!(m1, m2)
         @test fluxes1 == fluxes2
-        vegetated_state(m) = prognostic_state(m.interfaces.atmosphere_land_interface.vegetated.state)
-        @test vegetated_state(m2) == vegetated_state(m1)
+        @test node_state(m2) == node_state(m1)
     end
 end
 

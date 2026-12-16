@@ -6,10 +6,10 @@ using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
-using NumericalEarth.EarthSystemModels: EarthSystemModels, initialize_interface_state!
+using NumericalEarth.EarthSystemModels: EarthSystemModels
 using NumericalEarth.NestedModels: NestedModels
 
-using Reactant: Reactant, @jit, @trace
+using Reactant: Reactant, @jit
 
 const OceananigansReactantExt = Base.get_extension(
      Oceananigans, :OceananigansReactantExt
@@ -39,13 +39,6 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantESM, Δt, cal
 function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
     update_state!(model)
     time_step!(model, Δt)
-    return nothing
-end
-
-function EarthSystemModels.maybe_initialize_interface_state!(model::ReactantESM)
-    @trace track_numbers=false if model.clock.iteration == 0
-        initialize_interface_state!(model)
-    end
     return nothing
 end
 

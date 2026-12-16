@@ -150,9 +150,10 @@ end
         time_step!(other, 60.0)
         @test scalar(Ts.temperature) > scalar(other.interfaces.atmosphere_land_interface.state.temperature)
 
-        # A reset model starts again from the massless node.
+        # A reset model keeps its node.
+        stepped_temperature = scalar(other.interfaces.atmosphere_land_interface.state.temperature)
         reset!(other)
         update_state!(other)
-        @test scalar(other.interfaces.atmosphere_land_interface.state.temperature) != 290
+        @test scalar(other.interfaces.atmosphere_land_interface.state.temperature) == stepped_temperature
     end
 end
