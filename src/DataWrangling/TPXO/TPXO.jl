@@ -35,7 +35,9 @@ constituent_path(::TPXO10Atlas, dir, variable, constituent) =
 atlas_grid_path(::TPXO10Atlas, dir) = joinpath(dir, "grid_tpxo10atlas_v2.nc")
 
 # The atlas grid is an Arakawa C-grid: `lon_u` holds the western faces of the elevation cells and
-# `lat_v` their southern faces, so it maps onto a `LatitudeLongitudeGrid` cell for cell.
+# `lat_v` their southern faces, so it maps onto a `LatitudeLongitudeGrid` cell for cell. The window's
+# `columns` count on past the atlas's last column into the next lap of longitude, so a region across
+# the atlas's first meridian is read as one window.
 function atlas_window(dataset, dir, region)
     path = atlas_grid_path(dataset, dir)
     isfile(path) ||
@@ -45,44 +47,70 @@ function atlas_window(dataset, dir, region)
         (atlas["lon_u"][:], atlas["lat_v"][:])
     end
 
-    west, east = mod.(region.longitude, 360)
+    west = mod(first(region.longitude), 360)
+    east = west + last(region.longitude) - first(region.longitude)
     south, north = region.latitude
 
-    columns = searchsortedlast(λᶠ, west):(searchsortedfirst(λᶠ, east) - 1)
+    λ̃ᶠ = vcat(λᶠ, λᶠ .+ 360)
+    columns = searchsortedlast(λ̃ᶠ, west):(searchsortedfirst(λ̃ᶠ, east) - 1)
     rows = searchsortedlast(φᶠ, south):(searchsortedfirst(φᶠ, north) - 1)
 
     grid = LatitudeLongitudeGrid(size = (length(columns), length(rows)),
-                                 longitude = (λᶠ[first(columns)], λᶠ[last(columns) + 1]),
+                                 longitude = (λ̃ᶠ[first(columns)], λ̃ᶠ[last(columns) + 1]),
                                  latitude = (φᶠ[first(rows)], φᶠ[last(rows) + 1]),
                                  topology = (Bounded, Bounded, Flat))
 
-    return (; grid, rows, columns)
+    return (; grid, rows, columns, Nλ = length(λᶠ), west = λ̃ᶠ[first(columns)])
+end
+
+with_last_face(indices, ::Type{Center}) = indices
+with_last_face(indices, ::Type{Face}) = first(indices):(last(indices) + 1)
+
+# `name` at `rows` and the window's `columns`, read lap by lap of longitude as [longitude, latitude]
+function read_window(atlas, name, rows, columns, Nλ)
+    laps = fld(first(columns) - 1, Nλ):fld(last(columns) - 1, Nλ)
+    pieces = map(laps) do lap
+        lap_columns = max(first(columns), lap * Nλ + 1):min(last(columns), (lap + 1) * Nλ)
+        atlas[name][rows, (lap_columns .- lap * Nλ)]
+    end
+    return permutedims(reduce(hcat, pieces))
 end
 
 # The atlas stores its arrays as [latitude, longitude], and land as exactly zero in both parts.
 function atlas_field(window, path, names, (LX, LY), conversion)
-    columns = LX === Face ? (first(window.columns):(last(window.columns) + 1)) : window.columns
-    rows = LY === Face ? (first(window.rows):(last(window.rows) + 1)) : window.rows
+    columns = with_last_face(window.columns, LX)
+    rows = with_last_face(window.rows, LY)
 
     real_data, imaginary_data = Dataset(path) do atlas
-        map(name -> permutedims(atlas[name][rows, columns]), names)
+        map(name -> read_window(atlas, name, rows, columns, window.Nλ), names)
     end
 
-    mask = Field{LX, LY, Nothing}(window.grid, Bool)
-    interior(mask, :, :, 1) .= @. (real_data == 0) & (imaginary_data == 0)
-
-    real_part, imaginary_part = map((real_data, imaginary_data)) do data
-        field = Field{LX, LY, Nothing}(window.grid)
-        interior(field, :, :, 1) .= conversion .* data
-        inpaint_mask!(field, mask)
-        field
-    end
+    land = @. (real_data == 0) & (imaginary_data == 0)
+    real_part, imaginary_part = map(data -> inpainted_field(window, conversion .* data, land, (LX, LY)), (real_data, imaginary_data))
 
     constants = Field{LX, LY, Nothing}(window.grid, ComplexF64)
     interior(constants, :, :, 1) .= complex.(interior(real_part, :, :, 1), interior(imaginary_part, :, :, 1))
 
     return constants
 end
+
+function inpainted_field(window, data, land, (LX, LY))
+    mask = Field{LX, LY, Nothing}(window.grid, Bool)
+    interior(mask, :, :, 1) .= land
+    field = Field{LX, LY, Nothing}(window.grid)
+    interior(field, :, :, 1) .= data
+    inpaint_mask!(field, mask)
+    return field
+end
+
+# A region one degree wider than the `nodes` on every side
+function nodes_region(nodes)
+    λs = first.(nodes)
+    φs = last.(nodes)
+    return (longitude = (minimum(λs) - 1, maximum(λs) + 1), latitude = (minimum(φs) - 1, maximum(φs) + 1))
+end
+
+at_nodes(field, nodes, window) = [interpolate((window.west + mod(λ - window.west, 360), φ), field) for (λ, φ) in nodes]
 
 """
 $(TYPEDSIGNATURES)
@@ -95,11 +123,7 @@ second.
 function Oceananigans.BoundaryConditions.tidal_atlas_constants(dataset::TPXO10Atlas, nodes, constituent;
                                                                 dir = DataWrangling.default_download_directory(dataset))
 
-    λs = first.(nodes)
-    φs = last.(nodes)
-    region = (longitude = (minimum(λs) - 1, maximum(λs) + 1), latitude = (minimum(φs) - 1, maximum(φs) + 1))
-
-    window = atlas_window(dataset, dir, region)
+    window = atlas_window(dataset, dir, nodes_region(nodes))
     elevation_path = constituent_path(dataset, dir, "h", constituent)
     transport_path = constituent_path(dataset, dir, "u", constituent)
 
@@ -107,11 +131,9 @@ function Oceananigans.BoundaryConditions.tidal_atlas_constants(dataset::TPXO10At
     u_field = atlas_field(window, transport_path, ("uRe", "uIm"), (Face, Center), 1e-4)
     v_field = atlas_field(window, transport_path, ("vRe", "vIm"), (Center, Face), 1e-4)
 
-    at_nodes(field) = [interpolate((mod(λ, 360), φ), field) for (λ, φ) in nodes]
-
-    return (; sea_surface_height = at_nodes(η_field),
-              eastward_transport = at_nodes(u_field),
-              northward_transport = at_nodes(v_field))
+    return (; sea_surface_height = at_nodes(η_field, nodes, window),
+              eastward_transport = at_nodes(u_field, nodes, window),
+              northward_transport = at_nodes(v_field, nodes, window))
 end
 
 end # module TPXO
