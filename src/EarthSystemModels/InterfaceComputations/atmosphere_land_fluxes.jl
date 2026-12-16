@@ -92,18 +92,22 @@ function initialize_land_interface!(coupled_model, interface)
     state = interface.formulation.state
     leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(state))
     vegetation, time_interpolator = kernel_surface_field(leaf_area_index, arch, clock.time)
+    keep_temperature = coupled_model.interfaces.initialized && has_prognostic_state(interface)
     launch!(arch, grid, interface_kernel_parameters(grid), _initialize_land_interface!, interface.state,
-            exchanger.land.state.T, grid, clock, state, vegetation, time_interpolator)
+            exchanger.land.state.T, grid, clock, state, vegetation, time_interpolator, keep_temperature)
     return nothing
 end
 
 @kernel function _initialize_land_interface!(state, bulk_temperature, grid, clock, state_formulation,
-                                             vegetation, time_interpolator)
+                                             vegetation, time_interpolator, keep_temperature)
     i, j = @index(Global, NTuple)
     formulation = local_interface_formulation(state_formulation, i, j)
     vegetation_state = interface_vegetation_state(i, j, grid, formulation, vegetation, time_interpolator)
     T = state2dindex(bulk_temperature, i, j, grid, Time(clock.time))
+    # A prognostic temperature that was set, restored or stepped is kept.
+    Tⁱⁿ = @inbounds ifelse(keep_temperature, state.temperature[i, j, 1], T)
     initialize_interface_state!(state, i, j, T, formulation, vegetation_state)
+    @inbounds state.temperature[i, j, 1] = Tⁱⁿ
 end
 
 @inline function initialize_interface_state!(state, i, j, T, formulation, vegetation)

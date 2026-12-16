@@ -88,6 +88,16 @@ end
     end
 end
 
+@testset "A set canopy-air node starts the first step under a Breeze RadiativeTransferModel" begin
+    for arch in test_architectures
+        model = rtm_canopy_model(arch; canopy_air_depth = 10)
+        set!(model.interfaces; atmosphere_land_interface = (; T = 310, q = 0.012))
+        time_step!(model, Δt)
+        node = Array(interior(model.interfaces.atmosphere_land_interface.state.temperature))
+        @test all(isapprox.(node, 310; atol = 0.5))
+    end
+end
+
 @testset "Breeze RadiativeTransferModel over a canopy partitioned with the ocean" begin
     for arch in test_architectures, schedule in (IterationInterval(1), IterationInterval(3))
         A = typeof(arch)

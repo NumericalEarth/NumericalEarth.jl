@@ -92,7 +92,12 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     compute_atmosphere_ocean_fluxes!(coupled_model)
     compute_atmosphere_sea_ice_fluxes!(coupled_model)
     compute_sea_ice_ocean_fluxes!(coupled_model)
-    maybe_initialize_interface_state!(coupled_model)
+
+    # Until it is set, restored or stepped, prognostic interface state is the solution of a massless interface.
+    land_interface = coupled_model.interfaces.atmosphere_land_interface
+    if !coupled_model.interfaces.initialized && has_prognostic_state(land_interface)
+        initialize_atmosphere_land_state!(coupled_model, land_interface)
+    end
     compute_atmosphere_land_fluxes!(coupled_model)
 
     # Phase 2.5: blend the per-surface skin temperatures over the surface partition
@@ -111,14 +116,5 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     apply_air_sea_ice_radiative_fluxes!(coupled_model)
     apply_air_land_radiative_fluxes!(coupled_model)
 
-    return nothing
-end
-
-# Until it is set, restored or stepped, prognostic interface state is the solution of a massless interface.
-function maybe_initialize_interface_state!(coupled_model)
-    interface = coupled_model.interfaces.atmosphere_land_interface
-    if !coupled_model.interfaces.initialized && has_prognostic_state(interface)
-        initialize_atmosphere_land_state!(coupled_model, interface)
-    end
     return nothing
 end
