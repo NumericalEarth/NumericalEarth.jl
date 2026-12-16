@@ -603,19 +603,17 @@ Adapt.@adapt_structure SoilConductiveFlux
     return Tⁱⁿ⁺
 end
 
-# Bare ice
-@inline function flux_balance_temperature(st::SkinTemperature{<:ClimaSeaIce.ConductiveFlux},
-                                          Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
-    R  = thermal_resistance(st.internal_flux, Ψᵢ.hi)
-    return conductive_flux_balance_temperature(st, R, Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
-end
+const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux,
+                                                      ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux}}
 
-# Snow + ice
-@inline function flux_balance_temperature(st::SkinTemperature{<:ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux},
-                                          Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
-    R  = thermal_resistance(st.internal_flux, Ψᵢ.hi, Ψᵢ.hs)
-    return conductive_flux_balance_temperature(st, R, Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
-end
+# Thermal resistance of bare ice, and of ice and its snow.
+@inline sea_ice_thermal_resistance(F::ClimaSeaIce.ConductiveFlux, Ψᵢ) = thermal_resistance(F, Ψᵢ.hi)
+@inline sea_ice_thermal_resistance(F::ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux, Ψᵢ) =
+    thermal_resistance(F, Ψᵢ.hi, Ψᵢ.hs)
+
+@inline flux_balance_temperature(st::SeaIceSkinTemperature, Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ) =
+    conductive_flux_balance_temperature(st, sea_ice_thermal_resistance(st.internal_flux, Ψᵢ),
+                                        Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
 
 # Turbulent (sensible + latent, positive up) and radiative (upwelling longwave
 # `ℐꜛˡʷ`, and the net-downward non-turbulent term `Qd`) fluxes at the previous
@@ -736,8 +734,7 @@ end
 end
 
 # Inside the fixed point, a massless skin takes one Newton step on F(Tⁱⁿ) = 0 per iterate, so the
-# skin and the scales converge jointly. With `SimilarityTheoryFluxes` and another solver than the
-# `FixedPointSolver` it is solved by `land_interface_state` instead.
+# skin and the scales converge jointly.
 @inline function compute_interface_temperature(t::EnergyBalanceTemperature{Nothing},
                                                interface_state,
                                                atmosphere_state,
@@ -765,11 +762,15 @@ end
                                       atmosphere_properties,
                                       interior_properties) = interface_state.temperature
 
-# The interface state over land: the fixed point, which holds prognostic interface state fixed. A massless skin
-# under similarity fluxes is solved by `massless_skin_interface_state` with the `DefaultInterfaceSolver`, and by
-# `nested_friction_velocity_interface_state` with the `NestedFrictionVelocitySolver`.
-@inline land_interface_state(temperature_formulation, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
-    compute_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
+# A Newton step on the skin energy imbalance F(T), whose slope is -Σg, between the temperatures that bracket its
+# root: F(Tᵃ) > 0 > F(Tᵇ).
+@inline function bracketed_skin_temperature_step(T, Tᵃ, Tᵇ, F, Σg)
+    Tᵃ = ifelse(F > 0, T, Tᵃ)
+    Tᵇ = ifelse(F < 0, T, Tᵇ)
+    Tⁿ = T + ifelse(Σg > 0, clamp(F / Σg, -25, 25), 25 * sign(F))
+    Tⁿ = ifelse(((Tⁿ > Tᵃ) & (Tⁿ < Tᵇ)) | (Tⁿ == T), Tⁿ, (Tᵃ + Tᵇ) / 2)
+    return Tⁿ, Tᵃ, Tᵇ
+end
 
 # The massless skin at friction velocity u★ and scalar transfer coefficients Ξθ and Ξq: the root of F(T), found by
 # Newton steps (25 K toward the root where F does not fall with T), bisecting the temperatures that bracket the
@@ -781,19 +782,13 @@ end
     scales = InterfaceFluxScales(convert(FT, u★), Ψⁱⁿ.fluxes.θ★, Ψⁱⁿ.fluxes.q★, convert(FT, Ξθ), convert(FT, Ξq))
     Ψⁱⁿ = rebuild_interface_state(Ψⁱⁿ, scales, T, Ψⁱⁿ.specific_humidity)
 
-    maximum_temperature_step = convert(FT, 25)
-    Tᵃ = convert(FT, -Inf) # F(Tᵃ) > 0
-    Tᵇ = convert(FT, Inf)  # F(Tᵇ) < 0
+    Tᵃ, Tᵇ = convert(FT, -Inf), convert(FT, Inf)
     T⁻ = T
     iteration = 0
     while (iteration == 0) | bracketing(T⁻, T, iteration, stop_criteria)
         F, Σg = skin_energy_imbalance(T, t, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
-        Tᵃ = ifelse(F > 0, T, Tᵃ)
-        Tᵇ = ifelse(F < 0, T, Tᵇ)
-        Tⁿ = T + ifelse(Σg > 0, clamp(F / Σg, -maximum_temperature_step, maximum_temperature_step),
-                        sign(F) * maximum_temperature_step)
         T⁻ = T
-        T  = ifelse(((Tⁿ > Tᵃ) & (Tⁿ < Tᵇ)) | (Tⁿ == T), Tⁿ, (Tᵃ + Tᵇ) / 2)
+        T, Tᵃ, Tᵇ = bracketed_skin_temperature_step(T, Tᵃ, Tᵇ, F, Σg)
         iteration += 1
     end
 
@@ -829,8 +824,7 @@ end
     FT   = eltype(Ψⁱⁿ)
     stop_criteria = solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes)
     ψ    = ℙⁱⁿ.turbulent_fluxes.stability_functions.momentum
-    ζᵐⁱⁿ = - convert(FT, ψ.unstable.maximum_stability_parameter)
-    ζᵐᵃˣ = convert(FT, ψ.stable.maximum_stability_parameter)
+    ζᵐⁱⁿ, ζᵐᵃˣ = stability_parameter_bounds(ψ, FT)
 
     Ψⁱⁿ, ζ★ = skin_state_at_stability(zero(FT), u★ʳ, Uʳ, Tʳ, ΔU, Δhᵈ, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     neutral_residual = clamp(ζ★, ζᵐⁱⁿ, ζᵐᵃˣ)
@@ -940,7 +934,7 @@ end
         while (iteration == 0) | bracketing(u★⁻, u★, iteration, stop_criteria)
             Ψⁱⁿ = skin_state_at_conductance(u★, Ξθ, Ξq, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
             b★  = buoyancy_scale(Ψⁱⁿ.fluxes.θ★, Ψⁱⁿ.fluxes.q★, ℂᵃᵗ, Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity, g)
-            U   = sqrt(ΔU^2 + vsgs²(fluxes.subgrid_velocities, u★, b★, Ψₐ.h_bℓ))
+            U   = bulk_speed(fluxes, ΔU, u★, b★, Ψₐ.h_bℓ)
             u★ⁿ = Ξu * U
             u★ᵃ = ifelse(u★ⁿ > u★, u★, u★ᵃ)
             u★ᵇ = ifelse(u★ⁿ < u★, u★, u★ᵇ)

@@ -24,7 +24,7 @@ using ..EarthSystemModels: DegreesKelvin
 
     # The admissible roughness formulations do not read the bulk velocity.
     U = zero(u★)
-    ℓu₀ = similarity_momentum_roughness_length(ℱ, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓu₀ = roughness_length(ℱ.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
     ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(ℱ, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
 
     return (; formulation = ℱ, L★, Tⁱⁿ, qⁱⁿ, u★, θ★, q★, ℓu₀, ℓθ₀, ℓq₀)

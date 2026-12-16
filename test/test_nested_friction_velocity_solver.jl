@@ -7,7 +7,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions,
     atmosphere_land_solve_inputs, local_atmosphere_land_state, temperature_formulation,
-    nested_friction_velocity_interface_state, interface_state_on_search_lines,
+    compute_interface_state, interface_state_on_search_lines,
     similarity_transfer_coefficients, buoyancy_scale, monin_obukhov_length,
     velocity_difference, vsgs², surface_atmosphere_temperature
 
@@ -45,7 +45,7 @@ function soil_skin_column(arch, FT, solver; ℓ, ℓθ = ℓ / 10, ℓq = ℓ / 
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes),
                              air_temperature = 290.0, land_temperature = 290.0, water = 5.0, column...)
     skin = model.interfaces.atmosphere_land_interface.bare
-    inputs = atmosphere_land_solve_inputs(model, skin.formulation, skin.state)
+    inputs = atmosphere_land_solve_inputs(model, skin.formulation)
     Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs)
     return skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ = inputs.atmosphere_properties)
 end
@@ -238,12 +238,13 @@ end
             @test all(isapprox.(state, reference; rtol = ifelse(FT == Float64, 1e-6, 1e-3)))
 
             _, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(CPU(), FT, NestedFrictionVelocitySolver(FT); column...)
-            t  = temperature_formulation(ℙⁱⁿ.state)
             Ψ⁰ = AirLandInterfaceState(FT(1e-4), FT(1e-4), FT(1e-4), zero(FT), zero(FT), Ψˡᵃ.T, FT(0.01))
-            Ψ  = @inferred nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
+            Ψ  = @inferred compute_interface_state(ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
             @test Ψ.temperature isa FT
             @test Ψ.temperature ≈ first(state) rtol=ifelse(FT == Float64, 1e-8, 1e-4)
-            @test (@allocated nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)) == 0
+            allocated_bytes(ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
+                @allocated compute_interface_state(ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
+            @test allocated_bytes(ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) == 0
         end
     end
 end
@@ -291,11 +292,13 @@ end
         _, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(CPU(), Float64, NestedFrictionVelocitySolver(Float64); column...)
         t  = temperature_formulation(ℙⁱⁿ.state)
         Ψ⁰ = AirLandInterfaceState(1e-4, 1e-4, 1e-4, 0.0, 0.0, Ψˡᵃ.T, 0.01)
-        Ψ, residual = @inferred interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
+        Ψ, residual = @inferred interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
         @test residual ≈ 0 atol=1e-7
         @test Ψ.temperature ≈ T₀ rtol=1e-8
         @test Ψ.fluxes.u★ ≈ u★₀ rtol=1e-4
-        @test (@allocated interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)) == 0
+        allocated_bytes(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
+            @allocated interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
+        @test allocated_bytes(t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) == 0
     end
 
     for arch in test_architectures

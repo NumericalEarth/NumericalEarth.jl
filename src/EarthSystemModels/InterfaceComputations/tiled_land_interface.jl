@@ -94,7 +94,6 @@ end
 function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandInterface)
     initialize_atmosphere_land_state!(coupled_model, interface.vegetated)
     initialize_atmosphere_land_state!(coupled_model, interface.bare)
-    blend_tiles!(coupled_model, interface)
     return nothing
 end
 

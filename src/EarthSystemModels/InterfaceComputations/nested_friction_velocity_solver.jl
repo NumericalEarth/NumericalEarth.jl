@@ -36,8 +36,6 @@
 ##### so that nothing is captured or allocated.
 #####
 
-const NestedSolvedFluxes = SolvedSimilarityFluxes{<:NestedFrictionVelocitySolver}
-
 #####
 ##### The range of stability parameters
 #####
@@ -135,27 +133,24 @@ end
 
 # The momentum mismatch m(ξ) = log(u★ / (Ξu U)) of a layer with stability ζ = sinh(ξ) and the friction velocity
 # u★ of the search line there, with the buoyancy scale b★ = ζ u★² / (ϰ Δhᵈ) in the gustiness.
-struct MomentumMismatch{FT, F, H, Z, C}
-    x      :: FT
-    Tʳ     :: FT # the temperature that sets the viscosity in the roughness lengths
-    ΔU     :: FT
-    Δhᵈ    :: FT
-    fluxes :: F
-    h_bℓ   :: H
-    z      :: Z
-    ℂᵃᵗ    :: C
+struct MomentumMismatch{FT, R}
+    x  :: FT
+    Tʳ :: FT # the temperature that sets the viscosity in the roughness lengths
+    residual :: R
 end
 
-@inline function bulk_speed(m::MomentumMismatch{FT}, u★, ζ) where FT
-    b★ = ζ * u★^2 / (m.fluxes.von_karman_constant * m.Δhᵈ)
-    return convert(FT, sqrt(m.ΔU^2 + vsgs²(m.fluxes.subgrid_velocities, u★, b★, m.h_bℓ)))
+@inline function bulk_speed_at_stability(r, u★::FT, ζ) where FT
+    fluxes = r.ℙⁱⁿ.turbulent_fluxes
+    b★ = ζ * u★^2 / (fluxes.von_karman_constant * r.Δhᵈ)
+    return convert(FT, bulk_speed(fluxes, r.ΔU, u★, b★, r.Ψₐ.h_bℓ))
 end
 
 @inline function (m::MomentumMismatch{FT})(ξ, state) where FT
+    r  = m.residual
     ζ  = sinh(ξ)
     u★ = line_friction_velocity(m.x, ξ)
-    U  = bulk_speed(m, u★, ζ)
-    Ξu = momentum_transfer_coefficient(m.fluxes, u★, U, m.Δhᵈ / ζ, m.Tʳ, m.z, m.ℂᵃᵗ)
+    U  = bulk_speed_at_stability(r, u★, ζ)
+    Ξu = momentum_transfer_coefficient(r.ℙⁱⁿ.turbulent_fluxes, u★, U, r.Δhᵈ / ζ, m.Tʳ, r.Ψₐ.z, r.ℙₐ.thermodynamics_parameters)
     return convert(FT, - log(max(Ξu * U / u★, floatmin(FT)))), state
 end
 
@@ -174,7 +169,7 @@ end
 @inline function stability_on_search_line(x, ξ⁰, slope, Tʳ, r)
     fluxes = r.ℙⁱⁿ.turbulent_fluxes
     stop_criteria = solver_stop_criteria(fluxes)
-    m = MomentumMismatch(x, Tʳ, r.ΔU, r.Δhᵈ, fluxes, r.Ψₐ.h_bℓ, r.Ψₐ.z, r.ℙₐ.thermodynamics_parameters)
+    m = MomentumMismatch(x, Tʳ, r)
 
     ξ⁰ = clamp(ξ⁰, r.ξᵐⁱⁿ, r.ξᵐᵃˣ)
     ξ, mᶻ, last_slope, _ = bracketed_root(m, ξ⁰, nothing, NewtonFirstStep(slope), r.ξᵐⁱⁿ, r.ξᵐᵃˣ, 100,
@@ -189,7 +184,7 @@ end
         ξ -= mᶻ / max((mᵟ - mᶻ) / δ, sqrt(eps(ξ)))
     end
 
-    return ξ, ζ, u★, bulk_speed(m, u★, ζ), slope
+    return ξ, ζ, u★, bulk_speed_at_stability(r, u★, ζ), slope
 end
 
 #####
@@ -208,13 +203,6 @@ end
 
 # The massless sea-ice skin conducts to the ice base, at the melting temperature of the ocean beneath, through
 # the thermal resistance R of the ice and its snow.
-const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux,
-                                                      ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux}}
-
-@inline sea_ice_thermal_resistance(F::ClimaSeaIce.ConductiveFlux, Ψᵢ) = thermal_resistance(F, Ψᵢ.hi)
-@inline sea_ice_thermal_resistance(F::ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux, Ψᵢ) =
-    thermal_resistance(F, Ψᵢ.hi, Ψᵢ.hs)
-
 @inline function sea_ice_base_temperature(Ψᵢ, ℙᵢ, FT)
     Tᵇ = ClimaSeaIce.SeaIceThermodynamics.melting_temperature(ℙᵢ.liquidus, Ψᵢ.S)
     return convert(FT, convert_to_kelvin(ℙᵢ.temperature_units, Tᵇ))
@@ -238,22 +226,17 @@ end
 end
 
 # Newton iteration for the root of the skin energy imbalance F(T) at fixed conductances, no warmer than Tᵐᵃˣ.
-# A step is at most 25 K, toward the root where F does not fall with T, and the midpoint of the temperatures
-# that bracket the root where it leaves them. It stops once the error of the step just taken, which is
-# quadratic in the previous step, is within the tolerance.
+# It stops once the error of the step just taken, which is quadratic in the previous step, is within the tolerance.
 @inline function energy_balance_temperature(t, Tᵐᵃˣ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     FT = eltype(Ψⁱⁿ)
     stop_criteria = solver_stop_criteria(ℙⁱⁿ.turbulent_fluxes)
     T  = min(Ψⁱⁿ.temperature, Tᵐᵃˣ)
-    Tᵃ, Tᵇ = convert(FT, -Inf), convert(FT, Inf) # F(Tᵃ) > 0 > F(Tᵇ)
+    Tᵃ, Tᵇ = convert(FT, -Inf), convert(FT, Inf)
     ΔT = convert(FT, 25)
     n  = 0
     while bracketing(zero(FT), ΔT^2 / 10, n, stop_criteria)
         F, Σg = skin_energy_balance(t, T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
-        Tᵃ = ifelse(F > 0, T, Tᵃ)
-        Tᵇ = ifelse(F < 0, T, Tᵇ)
-        Tⁿ = T + ifelse(Σg > 0, clamp(F / Σg, -25, 25), 25 * sign(F))
-        Tⁿ = ifelse(((Tⁿ > Tᵃ) & (Tⁿ < Tᵇ)) | (Tⁿ == T), Tⁿ, (Tᵃ + Tᵇ) / 2)
+        Tⁿ, Tᵃ, Tᵇ = bracketed_skin_temperature_step(T, Tᵃ, Tᵇ, F, Σg)
         Tⁿ = convert(FT, min(Tⁿ, Tᵐᵃˣ))
         ΔT = Tⁿ - T
         T  = Tⁿ
@@ -313,7 +296,7 @@ end
     w  = ifelse(abs(w) < 1, w, zero(FT))
     ξ⁰ = ifelse(r.most_unstable, r.ξᵐⁱⁿ, ξ⁻ + w * (ξ⁻ - ξ⁻⁻))
     ξ, ζ, u★, U, slope = stability_on_search_line(x, ξ⁰, slope, T⁻, r)
-    Ξθ, Ξq = scalar_transfer_coefficients(fluxes, u★, U, r.Δhᵈ / ζ, T⁻, r.Ψₐ.z, ℂᵃᵗ)
+    _, Ξθ, Ξq = similarity_transfer_coefficients(fluxes, u★, U, r.Δhᵈ / ζ, T⁻, r.Ψₐ.z, ℂᵃᵗ)
     T⁰ = T⁻ + w * (T⁻ - T⁻⁻)
     Ψ  = rebuild_interface_state(Ψ, Ψ.fluxes, T⁰, Ψ.specific_humidity)
     Ψ  = interface_state_at_conductance(r.temperature_formulation, u★, Ξθ, Ξq, r.ℙⁱⁿ, Ψ, r.Ψₐ, r.Ψᵢ, r.Ψᵣ, r.ℙₐ, r.ℙᵢ)
@@ -338,7 +321,7 @@ end
     Ψ, x, ξ = state[1], state[2], state[3]
     u★ = line_friction_velocity(x, ξ)
     b★ = buoyancy_scale(Ψ.fluxes.θ★, Ψ.fluxes.q★, ℂᵃᵗ, Ψ.temperature, Ψ.specific_humidity, r.ℙₐ.gravitational_acceleration)
-    U  = sqrt(r.ΔU^2 + vsgs²(fluxes.subgrid_velocities, u★, b★, r.Ψₐ.h_bℓ))
+    U  = bulk_speed(fluxes, r.ΔU, u★, b★, r.Ψₐ.h_bℓ)
     Ξu = momentum_transfer_coefficient(fluxes, u★, U, monin_obukhov_length(u★, b★, ϰ), Ψ.temperature, r.Ψₐ.z, ℂᵃᵗ)
     δ  = convert(FT, log(Ξu * U / u★))
     return - sign(first_residual) * clamp(- sign(first_residual) * δ, convert(FT, 0.05), convert(FT, 3))
@@ -347,7 +330,7 @@ end
 # Whether a search to a tolerance stopped short of its root: its residual, which is of order one or more where
 # no root was reached, is above both the tolerance and √ϵ.
 @inline stalled(fx, stop_criteria) =
-    converges_to_tolerance(stop_criteria) & unconverged(fx, stop_criteria) & (abs(fx) > sqrt(eps(typeof(fx))))
+    (stop_criteria isa ConvergenceStopCriteria) & unconverged(fx, stop_criteria) & (abs(fx) > sqrt(eps(typeof(fx))))
 
 # The interface state with temperature formulation `t`, and the residual of the search for it, which moves
 # between lines by at most 2 in x until two lines bracket a root.
@@ -365,7 +348,7 @@ end
     state = (Ψⁱⁿ, zero(FT), zero(FT), convert(FT, NaN), convert(FT, NaN), zero(FT), Ψⁱⁿ.temperature)
 
     # First trial: the neutral friction velocity with the roughness lengths at u★ = U / 20.
-    U⁰  = convert(FT, sqrt(ΔU^2 + vsgs²(fluxes.subgrid_velocities, zero(FT), zero(FT), Ψₐ.h_bℓ)))
+    U⁰  = convert(FT, bulk_speed(fluxes, ΔU, zero(FT), zero(FT), Ψₐ.h_bℓ))
     Ξu⁰ = momentum_transfer_coefficient(fluxes, U⁰ / 20, U⁰, convert(FT, Inf), Ψⁱⁿ.temperature, Ψₐ.z, ℂᵃᵗ)
     u★⁰ = convert(FT, max(Ξu⁰ * U⁰, convert(FT, 1e-3)))
 
@@ -410,31 +393,13 @@ end
 end
 
 #####
-##### Interfaces solved by the root search
+##### The interfaces that the root search solves, checked when an interface is built
 #####
 
-# A massless land skin whose solver is the `NestedFrictionVelocitySolver` is diagnosed by the root search.
-@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes},
-                             Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
-    nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
+validate_solver_temperature(::NestedFrictionVelocitySolver, fluxes,
+                            ::Union{BulkTemperature, SeaIceSkinTemperature, EnergyBalanceTemperature{Nothing}}) = nothing
 
-# Other interfaces with an explicit root solver: `validate_interface_solver` admits only these states.
-@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
-    nested_solved_interface_state(temperature_formulation(ℙⁱⁿ.state), ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
-
-@inline nested_solved_interface_state(t::Union{BulkTemperature, SeaIceSkinTemperature}, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
-    nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
-
-#####
-##### Which interfaces each solver supports, checked when an interface is built
-#####
-
-validate_interface_solver(fluxes, state) = nothing
-validate_interface_solver(fluxes::NestedSolvedFluxes, state) = validate_nested_solver_temperature(temperature_formulation(state))
-
-validate_nested_solver_temperature(::Union{BulkTemperature, SeaIceSkinTemperature, EnergyBalanceTemperature{Nothing}}) = nothing
-
-validate_nested_solver_temperature(t) =
+validate_solver_temperature(::NestedFrictionVelocitySolver, fluxes, t) =
     throw(ArgumentError(string("NestedFrictionVelocitySolver solves interfaces with a BulkTemperature, a sea-ice ",
                                "SkinTemperature, or a massless EnergyBalanceTemperature over land, not ", summary(t),
                                ". Use FixedPointSolver or DefaultInterfaceSolver for this interface.")))

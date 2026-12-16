@@ -18,9 +18,6 @@ end
 
 Adapt.@adapt_structure SimilarityTheoryFluxes
 
-# Similarity fluxes whose solver is an `S`.
-const SolvedSimilarityFluxes{S} = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, S}
-
 #####
 ##### Subgrid velocity corrections: empirical enhancements of the bulk velocity
 ##### representing motions unresolved by the atmosphere state, added in quadrature
@@ -90,6 +87,9 @@ end
 
 @inline vsgs²(sv::SubgridVelocityCorrection, u★, b★, h_bℓ) =
     vsgs²(sv.convective, u★, b★, h_bℓ) + vsgs²(sv.mesoscale, u★, b★, h_bℓ)
+
+# The resolved velocity difference ΔU and the subgrid velocities, added in quadrature.
+@inline bulk_speed(fluxes, ΔU, u★, b★, h_bℓ) = sqrt(ΔU^2 + vsgs²(fluxes.subgrid_velocities, u★, b★, h_bℓ))
 
 const ClosedFormSubgridVelocity = Union{Nothing, Number, ConvectiveGustiness,
                                         SubgridVelocityCorrection{<:Union{Nothing, Number, ConvectiveGustiness},
@@ -369,9 +369,6 @@ function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
 end
 
 # Roughness lengths at `u★` and `U`, with the surface temperature `Tⁱⁿ` setting the viscosity.
-@inline similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ) =
-    roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
-
 @inline function similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
     ℓ   = fluxes.roughness_lengths
     ℓq₀ = roughness_length(ℓ.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
@@ -394,7 +391,7 @@ end
 # `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
 @inline function similarity_transfer_coefficients(fluxes::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
     ψ = fluxes.stability_functions
-    ℓu₀ = similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓu₀ = roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
     ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
     Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
     Ξu = similarity_transfer_coefficient(fluxes, ψ.momentum, Δhᵈ, ℓu₀, L)
@@ -403,16 +400,11 @@ end
     return Ξu, Ξθ, Ξq
 end
 
-# The momentum and the scalar transfer coefficients apart, for the friction-velocity root search.
+# The momentum transfer coefficient alone.
 @inline function momentum_transfer_coefficient(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ℓu₀ = similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓu₀ = roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
     Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
     return similarity_transfer_coefficient(fluxes, fluxes.stability_functions.momentum, Δhᵈ, ℓu₀, L)
-end
-
-@inline function scalar_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    _, Ξθ, Ξq = similarity_transfer_coefficients(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    return Ξθ, Ξq
 end
 
 """
@@ -967,3 +959,31 @@ function atmosphere_sea_ice_similarity_theory(FT=Oceananigans.defaults.FloatType
     stability_functions = atmosphere_sea_ice_stability_functions(FT)
     return SimilarityTheoryFluxes(FT; stability_functions)
 end
+
+#####
+##### The solver of each interface with similarity fluxes
+#####
+
+@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:SimilarityTheoryFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+    similarity_interface_state(ℙⁱⁿ.turbulent_fluxes.solver, temperature_formulation(ℙⁱⁿ.state),
+                               ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+
+@inline similarity_interface_state(solver, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+    fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+
+@inline similarity_interface_state(::DefaultInterfaceSolver, t::EnergyBalanceTemperature{Nothing},
+                                   ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, ℙᵢ) =
+    massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+
+@inline similarity_interface_state(::NestedFrictionVelocitySolver, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+    nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
+
+#####
+##### Which interfaces each solver supports, checked when an interface is built
+#####
+
+validate_interface_solver(fluxes, state) = nothing
+validate_interface_solver(fluxes::SimilarityTheoryFluxes, state) =
+    validate_solver_temperature(fluxes.solver, fluxes, temperature_formulation(state))
+
+validate_solver_temperature(solver, fluxes, t) = nothing
