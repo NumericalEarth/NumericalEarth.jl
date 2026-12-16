@@ -1,6 +1,6 @@
 module NumericalEarthTerrariumExt
 
-using NumericalEarth: SIGNATURES
+using Oceananigans.Utils: SIGNATURES
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Simulation, Center, architecture
 using Oceananigans.Fields: Field, ZeroField
