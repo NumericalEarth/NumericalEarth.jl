@@ -4,11 +4,11 @@ export GLORYSStatic, GLORYSDaily, GLORYSMonthly
 
 using Dates: DateTime, Day, Month
 using NCDatasets: NCDatasets, Dataset
-using Printf: Printf, @sprintf
 
 using Oceananigans.Fields: Center
 
-using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, metadata_path, retrieve_window
+using NumericalEarth.DataWrangling: DataWrangling, Metadata, Metadatum, metadata_path, retrieve_window,
+                                    start_date_str, end_date_str, region_suffix, colon2dash
 
 download_GLORYS_cache::String = ""
 function __init__()
@@ -38,13 +38,11 @@ DataWrangling.all_dates(::GLORYSMonthly, var) = range(DateTime("1993-01-01"), st
 
 # `P1D-m` is a one-day mean, and Copernicus Marine stamps the start of an averaging period rather
 # than its center: its monthly means for July 2010 carry 2010-07-01.
-DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily}) =
-    (metadatum.dates, metadatum.dates + Day(1))
-
+DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSDaily})   = (metadatum.dates, metadatum.dates + Day(1))
 DataWrangling.averaging_window(metadatum::Metadatum{<:GLORYSMonthly}) = DataWrangling.calendar_month_window(metadatum)
 
-copernicusmarine_dataset_id(::GLORYSStatic) = "cmems_mod_glo_phy_my_0.083deg_static"
-copernicusmarine_dataset_id(::GLORYSDaily) = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
+copernicusmarine_dataset_id(::GLORYSStatic)  = "cmems_mod_glo_phy_my_0.083deg_static"
+copernicusmarine_dataset_id(::GLORYSDaily)   = "cmems_mod_glo_phy_my_0.083deg_P1D-m"
 copernicusmarine_dataset_id(::GLORYSMonthly) = "cmems_mod_glo_phy_my_0.083deg_P1M-m"
 
 struct CMEMSHourlyAnalysis <: GLORYSDataset end
@@ -72,39 +70,7 @@ GLORYS_dataset_variable_names = Dict(
     :free_surface => "zos",
 )
 
-start_date_str(date) = string(date)
-end_date_str(date) = string(date)
-start_date_str(dates::AbstractVector) = first(dates) |> string
-end_date_str(dates::AbstractVector) = last(dates) |> string
-
 DataWrangling.dataset_variable_name(metadata::GLORYSMetadata) = GLORYS_dataset_variable_names[metadata.name]
-
-bbox_strs(::Nothing) = "_nothing", "_nothing"
-bbox_strs(c::Number) = @sprintf("_%.1f", c), @sprintf("_%.1f", c)
-
-function bbox_strs(c)
-    first = @sprintf("_%.1f", c[1])
-    second = @sprintf("_%.1f", c[2])
-    return first, second
-end
-
-colon2dash(s::String) = replace(s, ":" => "-")
-
-function region_suffix(::Nothing)
-    return ""
-end
-
-function region_suffix(region)
-    w, e = bbox_strs(region.longitude)
-    s, n = bbox_strs(region.latitude)
-    return string(w, e, s, n, z_suffix(region.z))
-end
-
-# A z-restricted download must cache to a distinct file from the full-column one,
-# otherwise `skip_existing` returns the wrong (full-depth) file. Regions without
-# `z` keep their existing filenames (empty suffix) for backward compatibility.
-z_suffix(::Nothing) = ""
-z_suffix(z) = string(bbox_strs(z)...)
 
 function metadata_prefix(dataset::GLORYSDataset, name, date, region)
     var = GLORYS_dataset_variable_names[name]
