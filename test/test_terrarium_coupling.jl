@@ -99,3 +99,33 @@ end
     @test interior(state.ground_heat_flux) == G_before
     @test all(isfinite, interior(state.internal_energy))
 end
+
+# A coupled model restored from the checkpoint of another continues exactly as the other.
+@testset "Terrarium land checkpoint round trip" begin
+    gpu_test && return
+
+    m1, m2 = ntuple(2) do _
+        land_grid = ColumnGrid(CPU(), ExponentialSpacing(Δz_max = 1.0, N = 20))
+        soil = SoilEnergyWaterCarbon(eltype(land_grid); hydrology = SoilHydrology(eltype(land_grid), RichardsEq()))
+        land = NumericalEarth.land_simulation(land_grid; soil, vegetation = nothing,
+            initializers = (temperature = (x, z) -> 5.0 - 0.02 * z, saturation_water_ice = (x, z) -> 0.5))
+
+        atmosphere_grid = RectilinearGrid(size = 1, x = (0, 1), topology = (Periodic, Flat, Flat))
+        atmosphere = NumericalEarth.PrescribedAtmosphere(atmosphere_grid; surface_layer_height = 10, boundary_layer_height = 512)
+        fill!(parent(atmosphere.velocities.u), 3)
+        fill!(parent(atmosphere.temperature), 288)
+        fill!(parent(atmosphere.specific_humidity), 0.005)
+        fill!(parent(atmosphere.pressure), 101325)
+
+        EarthSystemModel((; atmosphere, land))
+    end
+
+    foreach(_ -> time_step!(m1, 60.0), 1:3)
+    Oceananigans.restore_prognostic_state!(m2, deepcopy(Oceananigans.prognostic_state(m1)))
+    foreach(_ -> (time_step!(m1, 60.0); time_step!(m2, 60.0)), 1:3)
+
+    state1, state2 = m1.components.land.model.state, m2.components.land.model.state
+    @test Array(interior(state2.internal_energy)) == Array(interior(state1.internal_energy))
+    @test Array(interior(state2.ground_heat_flux)) == Array(interior(state1.ground_heat_flux))
+    @test m2.components.land.model.clock.time == m1.components.land.model.clock.time
+end

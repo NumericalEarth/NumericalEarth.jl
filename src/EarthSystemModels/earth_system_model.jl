@@ -401,7 +401,12 @@ end
 
 @kernel function _label_present_cells!(is_present, fraction, grid)
     i, j = @index(Global, NTuple)
-    @inbounds is_present[i, j, 1] = getvalue(fraction, i, j, 1, grid) > 0
+    Nx, Ny, _ = size(grid)
+    # Halo filling past a bounded edge writes the first halo cell across the edge, and not the corners
+    in_x_extended_interior = (i ≥ 0) & (i ≤ Nx + 1) & (j ≥ 1) & (j ≤ Ny)
+    in_y_extended_interior = (i ≥ 1) & (i ≤ Nx) & (j ≥ 0) & (j ≤ Ny + 1)
+    in_extended_interior   = in_x_extended_interior | in_y_extended_interior
+    @inbounds is_present[i, j, 1] = in_extended_interior & (getvalue(fraction, i, j, 1, grid) > 0)
 end
 
 """

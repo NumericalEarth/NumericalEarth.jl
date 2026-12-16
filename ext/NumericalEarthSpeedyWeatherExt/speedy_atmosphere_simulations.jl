@@ -102,3 +102,100 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
 end
 
 Oceananigans.Simulations.reset_clock!(atmos::SpeedyWeather.Simulation) = SpeedyWeather.initialize!(atmos.variables.prognostic.clock)
+
+#####
+##### The temperature and the humidity of a dataset on pressure levels
+#####
+
+Oceananigans.Fields.set!(atmosphere::SpeedySimulation, metadata::MetadataSet) = Oceananigans.Fields.set!(atmosphere, metadata, (:temperature, :specific_humidity))
+
+"""
+$(SIGNATURES)
+
+Set the temperature `T` and the specific humidity `qᵛ` of `atmosphere` from `Metadatum`s of a dataset on pressure levels
+"""
+function Oceananigans.Fields.set!(atmosphere::SpeedySimulation; T = nothing, qᵛ = nothing)
+    variables = atmosphere.variables
+    model     = atmosphere.model
+
+    if !isnothing(T)
+        SpeedyWeather.set!(variables, model.geometry; temperature = sigma_level_field(atmosphere, T),
+                           spectral_transform = model.spectral_transform)
+    end
+
+    if !isnothing(qᵛ)
+        SpeedyWeather.set!(variables, model.geometry; humidity = sigma_level_field(atmosphere, qᵛ),
+                           spectral_transform = model.spectral_transform)
+    end
+
+    # `set!` writes the first leapfrog step and the grid follows the second: the first is copied to the second
+    SpeedyWeather.transform!(variables, model; initialize = true)
+
+    return atmosphere
+end
+
+# `metadatum`, a dataset on pressure levels that decrease upward, at the points and σ levels of `atmosphere`
+function sigma_level_field(atmosphere, metadatum)
+    spectral_grid         = atmosphere.model.spectral_grid
+    surface_pressure      = atmosphere.variables.parameterizations.surface_pressure.data
+    arch                  = architecture(surface_pressure)
+    pressure_levels       = metadatum.dataset.pressure_levels
+    # The interpolation reads only the values on the pressure levels: a fixed vertical coordinate spares the geopotential
+    dataset               = ERA5._with_z(metadatum.dataset, standard_atmosphere_z_interfaces(pressure_levels))
+    source                = Field(Metadatum(metadatum.name; dataset, date = metadatum.dates, region = metadatum.region,
+                                            dir = metadatum.dir), arch)
+    from_location         = Tuple(L() for L in location(source))
+    longitudes, latitudes = RingGrids.get_londlatds(spectral_grid.grid)
+    sigma_levels          = atmosphere.model.geometry.σ_levels_full
+    data                  = similar(surface_pressure, length(longitudes), length(sigma_levels))
+
+    kernel! = _interpolate_on_sigma_levels!(device(arch), (16, 16))
+    kernel!(data, on_architecture(arch, longitudes), on_architecture(arch, latitudes), sigma_levels, surface_pressure,
+            on_architecture(arch, pressure_levels), source, from_location, source.grid; ndrange = size(data))
+
+    return RingGrids.Field(data, spectral_grid.grid)
+end
+
+@kernel function _interpolate_on_sigma_levels!(data, λ, φ, σ, pˢ, pᵈ, source, from_location, from_grid)
+    ij, k = @index(Global, NTuple)
+
+    @inbounds begin
+        p  = σ[k] * pˢ[ij]
+        Nᵈ = length(pᵈ)
+
+        # The last dataset level at a pressure above p, or the first when none is
+        m = 1
+        for n in 1:Nᵈ
+            m = ifelse(pᵈ[n] ≥ p, n, m)
+        end
+        m⁺ = min(m + 1, Nᵈ)
+
+        horizontal = FractionalIndices((λ[ij], φ[ij]), from_grid, from_location[1], from_location[2], nothing)
+        ψ⁻ = interpolate(FractionalIndices(horizontal.i, horizontal.j, m),  source, from_location, from_grid)
+        ψ⁺ = interpolate(FractionalIndices(horizontal.i, horizontal.j, m⁺), source, from_location, from_grid)
+
+        # Linear in log p between the two levels, constant beyond the dataset's levels
+        w = clamp(log(pᵈ[m] / p) / log(pᵈ[m] / pᵈ[m⁺]), 0, 1)
+        data[ij, k] = ψ⁻ + ifelse(m == Nᵈ, zero(p), w) * (ψ⁺ - ψ⁻)
+    end
+end
+
+#####
+##### Checkpointing
+#####
+
+# Speedy's variables at the end of its last step, on the host: the prognostic ones its restart file holds, and the grid,
+# dynamics and parameterization ones its next step and the coupler read.
+function Oceananigans.prognostic_state(atmosphere::SpeedySimulation)
+    (; prognostic, grid, dynamics, parameterizations) = atmosphere.variables
+    variables = (; prognostic, grid, dynamics, parameterizations)
+    return SpeedyWeather.on_architecture(SpeedyWeather.CPU(), SpeedyWeather.materialize_views(variables))
+end
+
+function Oceananigans.restore_prognostic_state!(atmosphere::SpeedySimulation, from)
+    SpeedyWeather.copy_variables!(atmosphere.variables.prognostic,        from.prognostic)
+    SpeedyWeather.copy_variables!(atmosphere.variables.grid,              from.grid)
+    SpeedyWeather.copy_variables!(atmosphere.variables.dynamics,          from.dynamics)
+    SpeedyWeather.copy_variables!(atmosphere.variables.parameterizations, from.parameterizations)
+    return atmosphere
+end

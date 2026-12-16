@@ -2,7 +2,7 @@ module NumericalEarthTerrariumExt
 
 using Oceananigans.Utils: SIGNATURES
 using KernelAbstractions: @kernel, @index
-using Oceananigans: Simulation, architecture
+using Oceananigans: Oceananigans, Simulation, architecture, prognostic_state, restore_prognostic_state!
 using Oceananigans.Fields: Field, ConstantField, interior
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.Utils: launch!
