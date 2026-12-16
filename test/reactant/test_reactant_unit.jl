@@ -18,7 +18,7 @@ include("setup.jl")
         atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
         land = SlabLand(grid)
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
-        fluxes = SimilarityTheoryFluxes(; stability_functions, solver=NumericalEarth.EarthSystemModels.InterfaceComputations.DefaultInterfaceSolver(FixedIterations(8)))
+        fluxes = SimilarityTheoryFluxes(; stability_functions, solver=DefaultInterfaceSolver(FixedIterations(8)))
         model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes=fluxes, atmosphere_land_interface_state=(; temperature, specific_humidity=BulkHumidity()))
         interface = model.interfaces.atmosphere_land_interface
         set!(land; T=290)

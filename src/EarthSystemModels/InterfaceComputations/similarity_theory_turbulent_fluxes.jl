@@ -18,6 +18,9 @@ end
 
 Adapt.@adapt_structure SimilarityTheoryFluxes
 
+# Similarity fluxes whose solver is an `S`.
+const SolvedSimilarityFluxes{S} = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, S}
+
 #####
 ##### Subgrid velocity corrections: empirical enhancements of the bulk velocity
 ##### representing motions unresolved by the atmosphere state, added in quadrature
@@ -366,7 +369,7 @@ function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
 end
 
 # Roughness lengths at `u★` and `U`, with the surface temperature `Tⁱⁿ` setting the viscosity.
-@inline similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ) =
+@inline similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ) =
     roughness_length(fluxes.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
 
 @inline function similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
@@ -391,7 +394,7 @@ end
 # `u★`, `U`, and the surface temperature `Tⁱⁿ` (which sets the viscosity).
 @inline function similarity_transfer_coefficients(fluxes::SimilarityTheoryFluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
     ψ = fluxes.stability_functions
-    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓu₀ = similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
     ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(fluxes, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
     Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
     Ξu = similarity_transfer_coefficient(fluxes, ψ.momentum, Δhᵈ, ℓu₀, L)
@@ -402,7 +405,7 @@ end
 
 # The momentum and the scalar transfer coefficients apart, for the friction-velocity root search.
 @inline function momentum_transfer_coefficient(fluxes, u★, U, L, Tⁱⁿ, Δh, ℂᵃᵗ)
-    ℓu₀ = similarity_momentum_roughness(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
+    ℓu₀ = similarity_momentum_roughness_length(fluxes, u★, U, Tⁱⁿ, ℂᵃᵗ)
     Δhᵈ, L = displaced_obukhov_length(fluxes, Δh, L)
     return similarity_transfer_coefficient(fluxes, fluxes.stability_functions.momentum, Δhᵈ, ℓu₀, L)
 end

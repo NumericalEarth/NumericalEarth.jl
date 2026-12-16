@@ -38,6 +38,7 @@ export
     ConvergenceStopCriteria,
     FixedPointSolver,
     NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     CoefficientBasedFluxes,
     FreezingLimitedOceanTemperature,
     SkinTemperature,

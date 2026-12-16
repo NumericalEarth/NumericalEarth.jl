@@ -38,7 +38,7 @@ canopy_model(arch; canopy_air_depth = nothing, kw...) = coupled_land_model(arch;
         # with Cᵀ = ρ cᵖᵐ hᵃᶜᵃⁿ and Cᵛ = ρ hᵃᶜᵃⁿ (hᵃᶜᵃⁿ = 10 m).
         T⁻, q⁻ = scalar(Ts.temperature), scalar(Ts.specific_humidity)
         Δt = 300.0
-        step_interface!(mp.interfaces, mp, Δt)
+        step_interface!(mp, Δt)
         ℂ = AtmosphereThermodynamicsParameters(Float64)
         ρhᵃᶜᵃⁿ = AtmosphericThermodynamics.air_density(ℂ, 300.0, 101325.0, 0.008) * 10.0
         Sᵀ = ρhᵃᶜᵃⁿ * AtmosphericThermodynamics.cp_m(ℂ, 0.008) * (scalar(Ts.temperature) - T⁻) / Δt
@@ -74,7 +74,7 @@ canopy_model(arch; canopy_air_depth = nothing, kw...) = coupled_land_model(arch;
         ℒCᵛ = ρh * AtmosphericThermodynamics.latent_heat_vapor(ℂ, 304.0)
         for _ in 1:12
             T⁻, q⁻ = scalar(state.temperature), scalar(state.specific_humidity)
-            step_interface!(mp.interfaces, mp, Δt)
+            step_interface!(mp, Δt)
             T, q = scalar(state.temperature), scalar(state.specific_humidity)
             @test 280 < T < 330
             @test 0 < q < 0.06

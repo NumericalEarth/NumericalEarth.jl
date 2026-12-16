@@ -25,7 +25,7 @@ function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, �
     sea_ice    = coupled_model.sea_ice
     ocean      = coupled_model.ocean
 
-    step_interface!(coupled_model.interfaces, coupled_model, Δt)
+    step_interface!(coupled_model, Δt)
 
     !isnothing(radiation)  && time_step!(radiation, Δt)
     !isnothing(atmosphere) && time_step!(atmosphere, Δt)
@@ -46,12 +46,13 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Advance the prognostic state of the `interfaces` over `Δt`, and assemble the step-mean land and
+Advance the prognostic state of the interfaces over `Δt`, and assemble the step-mean land and
 atmosphere fluxes the components are stepped with. A diagnostic interface has no state to
 advance, so the components step with the fluxes assembled by `update_state!`, unless a canopy
 water store capped its evaporation over a last step of another length.
 """
-function step_interface!(interfaces, coupled_model, Δt)
+function step_interface!(coupled_model, Δt)
+    interfaces = coupled_model.interfaces
     interfaces.initialized = true
     if step_changes_fluxes(interfaces.atmosphere_land_interface, coupled_model, Δt)
         step_atmosphere_land_interface!(coupled_model, interfaces.atmosphere_land_interface, Δt)

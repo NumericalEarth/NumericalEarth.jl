@@ -36,7 +36,7 @@
 ##### so that nothing is captured or allocated.
 #####
 
-const NestedSolvedFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:NestedFrictionVelocitySolver}
+const NestedSolvedFluxes = SolvedSimilarityFluxes{<:NestedFrictionVelocitySolver}
 
 #####
 ##### The range of stability parameters
@@ -232,8 +232,8 @@ end
 # surface. Unconsolidated ice is at its base temperature.
 @inline function skin_temperature_at_conductance(st::SeaIceSkinTemperature, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     FT = eltype(Ψⁱⁿ)
-    Tᵐ = convert(FT, convert_to_kelvin(ℙᵢ.temperature_units, ℙᵢ.liquidus.freshwater_melting_temperature))
-    T  = energy_balance_temperature(st, Tᵐ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
+    Tₘ = convert(FT, convert_to_kelvin(ℙᵢ.temperature_units, ℙᵢ.liquidus.freshwater_melting_temperature))
+    T  = energy_balance_temperature(st, Tₘ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     return ifelse(Ψᵢ.hi ≥ Ψᵢ.hc, T, sea_ice_base_temperature(Ψᵢ, ℙᵢ, FT))
 end
 
@@ -405,7 +405,7 @@ end
        (fluxes.subgrid_velocities isa ClosedFormSubgridVelocity)
         return massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
     else
-        return fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, zero(eltype(Ψⁱⁿ)))
+        return fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
     end
 end
 
@@ -419,10 +419,10 @@ end
     nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, nothing)
 
 # Other interfaces with an explicit root solver: `validate_interface_solver` admits only these states.
-@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt = 0) =
-    nested_solved_interface_state(temperature_formulation(ℙⁱⁿ.state), ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt)
+@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:NestedSolvedFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+    nested_solved_interface_state(temperature_formulation(ℙⁱⁿ.state), ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
-@inline nested_solved_interface_state(t::Union{BulkTemperature, SeaIceSkinTemperature}, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ, Δt) =
+@inline nested_solved_interface_state(t::Union{BulkTemperature, SeaIceSkinTemperature}, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
     nested_friction_velocity_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
 #####

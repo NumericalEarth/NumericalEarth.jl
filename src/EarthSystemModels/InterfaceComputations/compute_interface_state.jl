@@ -136,9 +136,9 @@ end
 #####
 
 @inline compute_interface_state(interface_formulation, initial_interface_state, atmosphere_state, interior_state,
-                                radiation_state, atmosphere_properties, interior_properties, Δt = 0) =
+                                radiation_state, atmosphere_properties, interior_properties) =
     fixed_point_interface_state(interface_formulation, initial_interface_state, atmosphere_state, interior_state,
-                                radiation_state, atmosphere_properties, interior_properties, Δt)
+                                radiation_state, atmosphere_properties, interior_properties)
 
 # Iterating condition for the characteristic scales solvers
 @inline function fixed_point_interface_state(interface_formulation,
@@ -147,8 +147,7 @@ end
                                              interior_state,
                                              radiation_state,
                                              atmosphere_properties,
-                                             interior_properties,
-                                             Δt)
+                                             interior_properties)
 
     Ψₐ = atmosphere_state
     Ψᵢ = interior_state
@@ -162,7 +161,7 @@ end
                                       Ψⁱⁿ⁻, Ψₐ, Ψᵢ,
                                       radiation_state,
                                       atmosphere_properties,
-                                      interior_properties, Δt)
+                                      interior_properties)
         iteration += 1
     end
 
@@ -170,7 +169,7 @@ end
 end
 
 @inline function interface_temperature_and_humidity(state::NamedTuple,
-                                                    Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt)
+                                                    Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     Tⁱⁿ = compute_interface_temperature(state.temperature, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     qⁱⁿ = compute_interface_humidity(state.specific_humidity, Tⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
     return Tⁱⁿ, qⁱⁿ
@@ -190,8 +189,7 @@ downwelling radiation `Qᵣ`, and the atmosphere and interior properties `ℙₐ
                                          interior_state,
                                          radiation_state,
                                          atmosphere_properties,
-                                         interior_properties,
-                                         Δt)
+                                         interior_properties)
 
     FT = eltype(approximate_interface_state)
 
@@ -203,7 +201,7 @@ downwelling radiation `Qᵣ`, and the atmosphere and interior properties `ℙₐ
                                                 radiation_state,
                                                 interface_formulation,
                                                 atmosphere_properties,
-                                                interior_properties, Δt)
+                                                interior_properties)
 
     # Compute the specific humidity increment
     Δq = qᵃᵗ - qⁱⁿ

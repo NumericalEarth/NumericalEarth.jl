@@ -99,6 +99,7 @@ export
     ConvergenceStopCriteria,
     FixedPointSolver,
     NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     CoefficientBasedFluxes,
     SimilarityScales,
     MomentumRoughnessLength,

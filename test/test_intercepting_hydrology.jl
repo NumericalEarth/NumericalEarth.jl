@@ -232,7 +232,7 @@ end
         ℒ = scalar(fluxes.latent_heat) / vapor_flux(model)
         @test 3600 * scalar(land.fluxes.canopy_evaporation) > 2 * Mᶜⁿᵖʸ
 
-        step_interface!(model.interfaces, model, 3600.0)
+        step_interface!(model, 3600.0)
         @test 3600 * scalar(land.fluxes.canopy_evaporation) ≈ Mᶜⁿᵖʸ rtol = 1e-6
         @test land_vapor_flux(land) ≈ vapor_flux(model) rtol = 1e-6
         @test scalar(fluxes.latent_heat) ≈ ℒ * vapor_flux(model) rtol = 1e-12
