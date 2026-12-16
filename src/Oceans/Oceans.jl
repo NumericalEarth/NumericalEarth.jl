@@ -1,9 +1,11 @@
 module Oceans
 
 export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
-       TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll
+       TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
+       earth_tidal_harmonics, earth_tidal_constituents
 
 using Adapt: Adapt, adapt
+using Dates: Dates, DateTime
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -11,12 +13,12 @@ using Oceananigans.Advection: WENO, WENOVectorInvariant
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: DefaultBoundaryCondition, DiscreteBoundaryFunction,
                                        FieldBoundaryConditions, FluxBoundaryCondition,
-                                       IMEXFluxBoundaryCondition, IMEXFlux, getbc
+                                       IMEXFluxBoundaryCondition, IMEXFlux, TidalHarmonics, getbc
 using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Coriolis: HydrostaticSphericalCoriolis
 using Oceananigans.Fields: Field, CenterField, compute!, set!, interior
-using Oceananigans.Forcings: MultipleForcings, DiscreteForcing
-using Oceananigans.Grids: Grids, inactive_node, Face, Center, xspacings, yspacings, znodes, RectilinearGrid
+using Oceananigans.Forcings: Forcings, MultipleForcings, DiscreteForcing
+using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znodes, RectilinearGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, ImmersedBoundaryCondition, MutableGridOfSomeKind
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
@@ -30,7 +32,7 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!
+using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
@@ -40,7 +42,12 @@ using ..EarthSystemModels: EarthSystemModels,
                            DegreesKelvin,
                            default_stop_time,
                            heat_capacity
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger, state2dindex, interface_kernel_parameters
+
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, 
+                                                 ComponentExchanger, 
+                                                 state2dindex, 
+                                                 interface_kernel_parameters,
+                                                 vector_component_boundary_conditions
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
 default_planet_rotation_rate = Oceananigans.defaults.planet_rotation_rate
@@ -50,8 +57,7 @@ struct Default{V}
 end
 
 """
-    default_or_override(default::Default, alternative_default=default.value) = alternative_default
-    default_or_override(override, alternative_default) = override
+$(SIGNATURES)
 
 Either return `default.value`, an `alternative_default`, or an `override`.
 
@@ -65,6 +71,7 @@ default_or_override(override, alternative_default=nothing) = override
 
 include("slab_ocean.jl")
 include("prescribed_ocean.jl")
+include("earth_tides.jl")
 include("barotropic_potential_forcing.jl")
 include("radiative_forcing.jl")
 include("multiple_surface_fluxes.jl")

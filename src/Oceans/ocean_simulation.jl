@@ -1,11 +1,11 @@
-using DocStringExtensions: TYPEDSIGNATURES
 using Oceananigans.Architectures: architecture
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
+using Oceananigans.BuoyancyFormulations: LinearEquationOfState
 using Oceananigans.BoundaryConditions: DefaultBoundaryCondition
 using Oceananigans.DistributedComputations: DistributedGrid, all_reduce
 using Oceananigans.Grids: inactive_node, topology
-using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: maybe_extend_halos
+using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.TimeSteppers: VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
                                                                      CATKEMixingLength,
@@ -118,6 +118,7 @@ default_free_surface(grid) = SplitExplicitFreeSurface(grid; cfl=0.7)
 default_tracer_advection() = WENO(order=5)
 
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
+estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
 
 function estimate_maximum_Δt(grid)
     arch = architecture(grid)
@@ -205,7 +206,7 @@ default_freshwater_tracer_content(val_name, biogeochemistry) = ZeroField()
 # TODO: Specify the grid to a grid on the sphere; otherwise we can provide a different
 # function that requires latitude and longitude etc for computing coriolis=FPlane...
 """
-    ocean_simulation(grid; model = :hydrostatic, kwargs...)
+$(SIGNATURES)
 
 Construct and return an ocean simulation tailored to `grid`. The `model` keyword
 selects the underlying Oceananigans model formulation:
@@ -273,37 +274,7 @@ function ocean_simulation(grid; model::Symbol = :hydrostatic, kwargs...)
 end
 
 """
-    hydrostatic_ocean_simulation(grid;
-                                 clock = Clock(grid),
-                                 stop_time = default_stop_time(grid, clock),
-                                 Δt = estimate_maximum_Δt(grid),
-                                 closure = default_ocean_closure(),
-                                 tracers = (:T, :S),
-                                 free_surface = default_free_surface(grid),
-                                 reference_density = 1020,
-                                 rotation_rate = default_planet_rotation_rate,
-                                 gravitational_acceleration = default_gravitational_acceleration,
-                                 bottom_drag_coefficient = Default(0.003),
-                                 bottom_drag_background_velocity = 0,
-                                 implicit_bottom_drag = true,
-                                 forcing = NamedTuple(),
-                                 additional_surface_fluxes = NamedTuple(),
-                                 freshwater_tracer_content = NamedTuple(),
-                                 surface_exchanged_tracers = (),
-                                 biogeochemistry = nothing,
-                                 timestepper = :SplitRungeKutta3,
-                                 coriolis = Default(HydrostaticSphericalCoriolis(; rotation_rate)),
-                                 momentum_advection = WENOVectorInvariant(time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)),
-                                 tracer_advection = WENO(order=7, time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)),
-                                 equation_of_state = TEOS10EquationOfState(; reference_density),
-                                 boundary_conditions::NamedTuple = NamedTuple(),
-                                 radiative_forcing = default_radiative_forcing(grid),
-                                 materialize_buoyancy_gradients = true,
-                                 river_routing = nothing,
-                                 river_mouth_diffusivity = 0.1,
-                                 river_mouth_mixing_depth = 10,
-                                 warn = true,
-                                 verbose = false)
+$(SIGNATURES)
 
 Construct and return a hydrostatic ocean simulation tailored to `grid`. Called
 by `ocean_simulation(grid; model=:hydrostatic, ...)`.
@@ -312,7 +283,6 @@ This function assembles an Oceananigans's `HydrostaticFreeSurfaceModel` with phy
 consistent defaults for advection, closures, the equation of state, surface fluxes, Coriolis,
 barotropic pressure–gradient forcing, boundary conditions, and optional biogeochemistry.
 It then wraps the model into an Oceananigans's `Simulation` with the specified timestepping options.
-
 
 ## Behavior and automatic configuration
 
@@ -330,8 +300,9 @@ It then wraps the model into an Oceananigans's `Simulation` with the specified t
 For multi-column grids:
 - Quadratic bottom drag is automatically applied to both `u` and `v`.
 - Immersed-boundary bottom drag conditions are constructed for both velocity components.
-- Barotropic potential forcings for `u` and `v` are also added automatically, and
-  user forcing tuples (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
+- Barotropic potential forcings for `u` and `v`, which carry the atmospheric surface pressure
+  gradient, are added unless `atmospheric_pressure = false`, and user forcing tuples
+  (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
 
 ### Radiative forcing
 By default, `radiative_forcing` is `TwoColorRadiation` scheme.
@@ -370,6 +341,7 @@ override the defaults on a per-field basis.
   quadratic drag, `𝛕 = - μ 𝐮 √(ub² + |𝐮|²)`, representing tides and other motions the grid does not carry.
 - `implicit_bottom_drag`: whether the bottom and immersed quadratic drag are applied as affine fluxes
   with the drag coefficient carried in the vertical solver's diagonal. Default: `true`.
+- `atmospheric_pressure`: whether the ocean is forced by the atmospheric surface pressure gradient. Default: `true`.
 - `forcing`: Named tuple of additional forcing(s) for individual fields.
 - `additional_surface_fluxes`: Named tuple of additional top boundary flux conditions (e.g. `(; S=SurfaceFluxRestoring(...))`) for any field (`u`, `v`, or any tracer).
 - `freshwater_tracer_content`: Named tuple giving, per tracer, the concentration carried into that
@@ -388,9 +360,10 @@ override the defaults on a per-field basis.
 - `tracer_advection`: Tracer advection scheme or named tuple of schemes. Defaults to `WENO(order=7, time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5))`.
 - `equation_of_state`: Equation of state object. Defaults to TEOS-10 (`TEOS10EquationOfState`).
 - `boundary_conditions`: User-supplied boundary conditions; merged with defaults.
-- `radiative_forcing`: Additional temperature forcing; merged into `forcing`.
+- `radiative_forcing`: Additional temperature forcing; merged into `forcing`. A `CATKEVerticalDiffusivity` accounts for
+  it in its convective scales.
 - `materialize_buoyancy_gradients`: whether the buoyancy gradients are precomputed and stored in fields. Default: `false`.
-- `river_routing`: `NamedTuple` of [`RiverRouting`](@ref), typically `land.river_routing`. Defaults to
+- `river_routing`: `NamedTuple` of [`RiverRouting`](@ref NumericalEarth.Lands.RiverRouting), typically `land.river_routing`. Defaults to
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
@@ -410,6 +383,7 @@ function hydrostatic_ocean_simulation(grid;
                                       bottom_drag_coefficient = Default(0.003),
                                       bottom_drag_background_velocity = 0,
                                       implicit_bottom_drag = true,
+                                      atmospheric_pressure = true,
                                       forcing = NamedTuple(),
                                       additional_surface_fluxes = NamedTuple(),
                                       freshwater_tracer_content::NamedTuple = NamedTuple(),
@@ -478,14 +452,15 @@ function hydrostatic_ocean_simulation(grid;
         u_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(u_immersed_drag_coefficient, u_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
         v_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(v_immersed_drag_coefficient, v_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
 
-        # Forcing for u, v
-        barotropic_potential = Field{Center, Center, Nothing}(grid)
-        u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
-        v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
+        if atmospheric_pressure
+            barotropic_potential = Field{Center, Center, Nothing}(grid)
+            u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
+            v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
 
-        :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
-        :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
-        forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+            :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
+            :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
+            forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+        end
     end
 
     if !isnothing(radiative_forcing)
@@ -609,8 +584,10 @@ Grids.grid(ocean::OceananigansModelSimulations) = ocean.model.grid
 #####
 
 EarthSystemModels.reference_density(eos::TEOS10EquationOfState) = eos.reference_density
+EarthSystemModels.reference_density(eos::LinearEquationOfState{FT}) where FT = FT(1026)
 EarthSystemModels.reference_density(buoyancy_formulation::SeawaterBuoyancy) = EarthSystemModels.reference_density(buoyancy_formulation.equation_of_state)
 EarthSystemModels.reference_density(ocean::OceananigansModelSimulations) = EarthSystemModels.reference_density(ocean.model.buoyancy.formulation)
+
 
 EarthSystemModels.heat_capacity(ocean::OceananigansModelSimulations) = heat_capacity(ocean.model.buoyancy.formulation)
 EarthSystemModels.heat_capacity(buoyancy_formulation::SeawaterBuoyancy) = heat_capacity(buoyancy_formulation.equation_of_state)
@@ -619,6 +596,7 @@ function EarthSystemModels.heat_capacity(::TEOS10EquationOfState{FT}) where FT
     cₚ⁰ = SeawaterPolynomials.TEOS10.teos10_reference_heat_capacity
     return convert(FT, cₚ⁰)
 end
+EarthSystemModels.heat_capacity(::LinearEquationOfState{FT}) where FT = FT(3991.86795711963)
 
 # setup helpers
 biogeochemistry_surface_exchanged_tracers(biogeochemistry) = tuple()

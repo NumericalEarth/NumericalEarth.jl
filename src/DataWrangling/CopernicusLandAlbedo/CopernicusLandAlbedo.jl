@@ -3,21 +3,19 @@ module CopernicusLandAlbedo
 export CopernicusAlbedo, CopernicusAlbedoClimatology, build_monthly_climatology!
 
 using Dates: Dates, DateTime, Day, Month, year, month, daysinmonth
-using DocStringExtensions: TYPEDSIGNATURES
 using Downloads: Downloads
 using NCDatasets: NCDataset, defVar, nomissing
-using Oceananigans: Center
+
+using Oceananigans: Oceananigans, Center
 using Oceananigans.DistributedComputations: @root
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using ..DataWrangling: DataWrangling, Metadata, Metadatum, BoundingBox,
                        metadata_path, default_download_directory,
-                       native_convention_longitude, native_cell_range, write_atomically, unzip
-
-# TODO: move `group_by_calendar_month` and `is_zip` (product-agnostic download helpers) from
-# ERA5 into DataWrangling proper, so dataset modules don't reach across siblings.
-using ..ERA5: group_by_calendar_month, is_zip
-
-import Oceananigans
+                       native_convention_longitude, native_cell_range, write_atomically, unzip,
+                       group_by_calendar_month, is_zip,
+                       default_cds_client, cds_retrieve, retrieve_with_retries
+                       
 
 download_CopernicusLandAlbedo_cache::String = ""
 function __init__()
@@ -383,11 +381,7 @@ end
 #####
 
 """
-    build_monthly_climatology!(dataset::CopernicusAlbedoClimatology;
-                               name = :albedo,
-                               months = 1:12,
-                               dir = default_download_directory(dataset),
-                               latitude_chunk = 1120)
+$(SIGNATURES)
 
 For each calendar month in `months`, download every ten-day albedo file of
 `dataset.years` falling in that month, average the black-sky and white-sky
@@ -621,5 +615,17 @@ function download_ten_day_albedo!(retrieve, metadata::CopernicusAlbedoDatasetMet
     return metadata_path(metadata)
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Download the ten-day albedo for every date of `metadata` from the Copernicus Climate Data Store
+with `client` (default: `default_cds_client()`), or with `retrieve(product, request, path)` when given.
+"""
+function Downloads.download(metadata::CopernicusAlbedoDatasetMetadata;
+                            client = default_cds_client(), retrieve = cds_retrieve(client), kwargs...)
+    return download_ten_day_albedo!(metadata; kwargs...) do request, path
+        retrieve_with_retries(ALBEDO_CDS_PRODUCT, request, path; retrieve)
+    end
+end
 
 end # module CopernicusLandAlbedo
