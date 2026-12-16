@@ -14,7 +14,7 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.Grids: halo_size, node, MutableVerticalDiscretization
 using NumericalEarth.DataWrangling.ORCA: ORCAOne
 using Oceananigans.DistributedComputations
-using Oceananigans.DistributedComputations: all_reduce, concatenate_local_sizes, local_size, reconstruct_global_grid, synchronize_communication!,
+using Oceananigans.DistributedComputations: all_reduce, concatenate_local_sizes, local_size, reconstruct_global_grid,
                                            cpu_architecture
 using Oceananigans.Grids: Sides, Closed
 using Oceananigans.Operators: Azᶜᶜᶜ
@@ -141,8 +141,6 @@ end
         time_step!(model, 60)
 
         T, S = ocean.model.tracers.T, ocean.model.tracers.S
-        synchronize_communication!(T)
-        synchronize_communication!(S)
 
         Tᵉˣ = model.interfaces.exchanger.ocean.state.T
         Nx, Ny, Nz = size(grid)
@@ -190,7 +188,7 @@ rank_window(serial, field) = Oceananigans.DistributedComputations.partition(inte
         @test interior(τ.v) == rank_window(τˢ.v, τ.v)
     end
 end
-  
+
 @testset "Distributed inpainted-data cache" begin
     # one data directory for all ranks
     dir = MPI.bcast(mktempdir(), MPI.COMM_WORLD)
