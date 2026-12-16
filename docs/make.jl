@@ -2,6 +2,7 @@ using NumericalEarth
 using Breeze
 using PythonCall, CondaPkg
 using SpeedyWeather, ConservativeRegridding
+using Terrarium
 using CUDA
 using Documenter
 using DocumenterCitations
@@ -136,16 +137,21 @@ isempty(failed_examples) || @error "Examples that failed to build: " * join(fail
 filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), examples)
 filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), developer_examples)
 
-modules = Module[]
-NumericalEarthBreezeExt = isdefined(Base, :get_extension) ? Base.get_extension(NumericalEarth, :NumericalEarthBreezeExt) : NumericalEarth.NumericalEarthBreezeExt
-NumericalEarthSpeedyWeatherExt = isdefined(Base, :get_extension) ? Base.get_extension(NumericalEarth, :NumericalEarthSpeedyWeatherExt) : NumericalEarth.NumericalEarthSpeedyWeatherExt
-NumericalEarthVerosExt = isdefined(Base, :get_extension) ? Base.get_extension(NumericalEarth, :NumericalEarthVerosExt) : NumericalEarth.NumericalEarthVerosExt
+# Extensions whose docstrings are rendered; their trigger packages are loaded above.
+# The CDSAPI and CopernicusClimateDataStore extensions are left out: they define the same
+# `Downloads.download` methods, so loading both overwrites one and duplicates its docstrings.
+extension_names = (:NumericalEarthBreezeExt,
+                   :NumericalEarthSpeedyWeatherExt,
+                   :NumericalEarthTerrariumExt,
+                   :NumericalEarthVerosExt)
 
-for m in [NumericalEarth, NumericalEarthBreezeExt, NumericalEarthSpeedyWeatherExt, NumericalEarthVerosExt]
-    if !isnothing(m)
-        push!(modules, m)
-    end
+# `@autodocs` blocks evaluate `Modules = [...]` in `Main`, so bind each extension there by name.
+for name in extension_names
+    @eval $name = Base.get_extension(NumericalEarth, $(QuoteNode(name)))
 end
+
+extensions = [getproperty(Main, name) for name in extension_names]
+modules = [NumericalEarth; extensions]
 
 
 #####
@@ -178,7 +184,7 @@ end
 
 function write_api_md(filename; public)
     modules = get_submodules(NumericalEarth)
-    append!(modules, [NumericalEarthBreezeExt, NumericalEarthSpeedyWeatherExt, NumericalEarthVerosExt])
+    append!(modules, extensions)
     io = IOBuffer()
 
     title = public ? "Public API" : "Private API"
