@@ -1,6 +1,9 @@
 # Land interface diagnostics contain the completed step's average fluxes and temperatures.
+# The atmosphere-ocean and atmosphere-sea-ice skin temperatures are solved iteratively, so they are saved rather than re-solved.
 Oceananigans.prognostic_state(interfaces::ComponentInterfaces) =
-    (; atmosphere_land_interface=prognostic_state(interfaces.atmosphere_land_interface))
+    (; atmosphere_land_interface=prognostic_state(interfaces.atmosphere_land_interface),
+       atmosphere_ocean_interface=prognostic_state(interfaces.atmosphere_ocean_interface),
+       atmosphere_sea_ice_interface=prognostic_state(interfaces.atmosphere_sea_ice_interface))
 
 Oceananigans.prognostic_state(interface::AtmosphereInterface) =
     (; fluxes=prognostic_state(interface.fluxes), temperature=prognostic_state(interface.temperature),
