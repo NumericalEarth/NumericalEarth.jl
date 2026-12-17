@@ -100,9 +100,8 @@ end
 @testset "Setting tiled interface state" begin
     for arch in test_architectures
         model = tiled_land_model(arch; vegetated = checkpoint_canopy(canopy_air_depth = 10), cover_fraction = 0.6)
-        set!(model.interfaces; atmosphere_land_interface = (; vegetated = (; T = 295, q = 0.012)))
-        update_state!(model)
+        set!(model; atmosphere_land_interface = (; vegetated = (; T = 295, q = 0.012)))
         @test scalar(model.interfaces.atmosphere_land_interface.vegetated.state.temperature) == 295
-        @test_throws ArgumentError set!(model.interfaces; atmosphere_land_interface = (; bare = (; T = 295)))
+        @test_throws ArgumentError set!(model; atmosphere_land_interface = (; bare = (; T = 295)))
     end
 end

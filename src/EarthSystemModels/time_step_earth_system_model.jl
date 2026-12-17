@@ -24,7 +24,7 @@ function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, �
     sea_ice    = coupled_model.sea_ice
     ocean      = coupled_model.ocean
 
-    step_interface!(coupled_model.interfaces, coupled_model, Δt)
+    step_interface!(coupled_model, Δt)
 
     !isnothing(radiation)  && time_step!(radiation, Δt)
     !isnothing(atmosphere) && time_step!(atmosphere, Δt)
@@ -45,11 +45,12 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Advance the prognostic state of the `interfaces` over `Δt`, and assemble the step-mean land and
+Advance the prognostic state of the interfaces over `Δt`, and assemble the step-mean land and
 atmosphere fluxes the components are stepped with. A diagnostic interface has no state to
 advance, so the components step with the fluxes assembled by `update_state!`.
 """
-function step_interface!(interfaces, coupled_model, Δt)
+function step_interface!(coupled_model, Δt)
+    interfaces = coupled_model.interfaces
     if has_prognostic_state(interfaces.atmosphere_land_interface)
         step_atmosphere_land_interface!(coupled_model, interfaces.atmosphere_land_interface, Δt)
         update_net_fluxes!(coupled_model, coupled_model.land)
@@ -89,7 +90,12 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     compute_atmosphere_ocean_fluxes!(coupled_model)
     compute_atmosphere_sea_ice_fluxes!(coupled_model)
     compute_sea_ice_ocean_fluxes!(coupled_model)
-    maybe_initialize_interface_state!(coupled_model)
+
+    # Until it is set, restored or stepped, prognostic interface state is the solution of a massless interface.
+    land_interface = coupled_model.interfaces.atmosphere_land_interface
+    if !coupled_model.interfaces.initialized && has_prognostic_state(land_interface)
+        initialize_atmosphere_land_state!(coupled_model.clock, coupled_model, land_interface)
+    end
     compute_atmosphere_land_fluxes!(coupled_model)
 
     # Phase 2.5: blend the per-surface skin temperatures over the surface partition
@@ -108,20 +114,5 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     apply_air_sea_ice_radiative_fluxes!(coupled_model)
     apply_air_land_radiative_fluxes!(coupled_model)
 
-    return nothing
-end
-
-# Prognostic interface state starts from the solution of a massless interface, unless it was set.
-function maybe_initialize_interface_state!(coupled_model)
-    if coupled_model.clock.iteration == 0 && !coupled_model.interfaces.state_is_set
-        initialize_interface_state!(coupled_model)
-    end
-    return nothing
-end
-
-function initialize_interface_state!(coupled_model)
-    if has_prognostic_state(coupled_model.interfaces.atmosphere_land_interface)
-        initialize_atmosphere_land_state!(coupled_model, coupled_model.interfaces.atmosphere_land_interface)
-    end
     return nothing
 end

@@ -55,8 +55,9 @@ Each coupled time step first advances the interface state with `step_interface!`
 step-mean canopy fluxes and an analytical canopy-air update using fixed effective conductances and
 source states over the step. Prognostic ground temperature uses backward Euler with Newton
 refinement. The components then step with those step-mean fluxes, and `update_state!` diagnoses the
-interface from the new state, holding the prognostic state fixed. The interface state is
-checkpointed with the interface.
+interface from the new state, holding the prognostic state fixed. Output writers and callbacks
+run after `update_state!`, so they see the diagnosed fluxes rather than the step-mean fluxes.
+The interface state is checkpointed with the interface.
 
 For vegetated and bare tiles, pass
 `atmosphere_land_interface = TiledLandInterface(grid, atmosphere, land; vegetated = canopy, cover_fraction = 0.6)`.

@@ -38,8 +38,6 @@ end
 
 @inline bracketing(xᵃ, xᵇ, iteration, fixed::FixedIterations) = iteration < fixed.iterations
 
-@inline converges_to_tolerance(stop_criteria) = stop_criteria isa ConvergenceStopCriteria
-
 #####
 ##### Solvers for the interface state
 #####

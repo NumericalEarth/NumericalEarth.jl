@@ -34,7 +34,7 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
         for _ in 1:48
             Tˡᵃ = scalar(model.land.temperature)
             time_step!(stepped, Δt)
-            step_interface!(model.interfaces, model, Δt)
+            step_interface!(model, Δt)
             Tⁱⁿ   = scalar(interface.state.temperature)
             𝒬ᵍʳⁿᵈ = Λ * (Tⁱⁿ - Tˡᵃ)
             𝒬ᵛ   = scalar(interface.fluxes.latent_heat)
@@ -102,11 +102,10 @@ end
 @testset "Setting the prognostic skin temperature" begin
     for arch in test_architectures
         model = bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5))
-        set!(model.interfaces; atmosphere_land_interface = (; T = 305))
-        update_state!(model)
+        set!(model; atmosphere_land_interface = (; T = 305))
         @test scalar(skin_temperature(model)) == 305
 
         # The skin humidity is diagnosed from its temperature.
-        @test_throws ArgumentError set!(model.interfaces; atmosphere_land_interface = (; T = 305, q = 0.01))
+        @test_throws ArgumentError set!(model; atmosphere_land_interface = (; T = 305, q = 0.01))
     end
 end

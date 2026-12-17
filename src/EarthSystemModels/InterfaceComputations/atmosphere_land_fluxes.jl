@@ -35,23 +35,11 @@ function atmosphere_land_interface(grid, atmosphere, land;
     return build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
 end
 
-# Similarity fluxes whose solver diagnoses a massless land skin by `massless_skin_interface_state`, and every
-# other interface by the fixed point.
-const DefaultSolvedSimilarityFluxes = SimilarityTheoryFluxes{<:Any, <:Any, <:Any, <:Any, <:Any, <:DefaultInterfaceSolver}
-
-@inline land_interface_state(t::EnergyBalanceTemperature{Nothing}, ℙⁱⁿ::InterfaceFormulation{<:DefaultSolvedSimilarityFluxes},
-                             Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) =
-    massless_skin_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
-
-validate_interface_solver(fluxes::DefaultSolvedSimilarityFluxes, state) =
-    validate_massless_skin(temperature_formulation(state), fluxes)
-
 # A massless skin is solved for its stability between the finite bounds of the land stability functions, with a
 # friction velocity in closed form at each stability. A skin with a heat capacity starts from the massless skin.
-validate_massless_skin(temperature, fluxes) = nothing
-
-function validate_massless_skin(::EnergyBalanceTemperature, fluxes)
-    other_solvers = "or the NestedFrictionVelocitySolver or FixedPointSolver as the solver of the fluxes"
+function validate_solver_temperature(::DefaultInterfaceSolver, fluxes, t::EnergyBalanceTemperature)
+    other_solvers = isnothing(t.heat_capacity) ? "or the NestedFrictionVelocitySolver or FixedPointSolver as the solver of the fluxes" :
+                                                 "or the FixedPointSolver as the solver of the fluxes"
     fluxes.stability_functions.momentum isa BoundedStabilityFunction ||
         throw(ArgumentError("an EnergyBalanceTemperature skin with the DefaultInterfaceSolver requires atmosphere_land_stability_functions, $other_solvers, found $(summary(fluxes.stability_functions))"))
     fluxes.subgrid_velocities isa ClosedFormSubgridVelocity ||
@@ -88,32 +76,35 @@ function initialize_land_interface!(coupled_model, interface)
     grid = exchanger.grid
     arch = architecture(grid)
     clock = coupled_model.clock
-    state = interface.formulation.state
-    leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(state))
+    state_formulation = interface.formulation.state
+    leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(state_formulation))
     vegetation, time_interpolator = kernel_surface_field(leaf_area_index, arch, clock.time)
+    # A prognostic temperature that was set, restored or stepped is kept.
+    keep_temperature = coupled_model.interfaces.initialized && haskey(prognostic_fields(interface), :T)
     launch!(arch, grid, interface_kernel_parameters(grid), _initialize_land_interface!, interface.state,
-            exchanger.land.state.T, grid, clock, state, vegetation, time_interpolator)
+            exchanger.land.state.T, grid, clock, state_formulation, vegetation, time_interpolator, keep_temperature)
     return nothing
 end
 
 @kernel function _initialize_land_interface!(state, bulk_temperature, grid, clock, state_formulation,
-                                             vegetation, time_interpolator)
+                                             vegetation, time_interpolator, keep_temperature)
     i, j = @index(Global, NTuple)
     formulation = local_interface_formulation(state_formulation, i, j)
     vegetation_state = interface_vegetation_state(i, j, grid, formulation, vegetation, time_interpolator)
     T = state2dindex(bulk_temperature, i, j, grid, Time(clock.time))
-    initialize_interface_state!(state, i, j, T, formulation, vegetation_state)
+    Tⁱⁿ = @inbounds ifelse(keep_temperature, state.temperature[i, j, 1], T)
+    initialize_interface_state!(state, i, j, Tⁱⁿ, T, formulation, vegetation_state)
 end
 
-@inline function initialize_interface_state!(state, i, j, T, formulation, vegetation)
-    @inbounds state.temperature[i, j, 1] = T
+@inline function initialize_interface_state!(state, i, j, Tⁱⁿ, T, formulation, vegetation)
+    @inbounds state.temperature[i, j, 1] = Tⁱⁿ
     return nothing
 end
 
-@inline function initialize_interface_state!(state::CanopyState, i, j, T, c, vegetation)
+@inline function initialize_interface_state!(state::CanopyState, i, j, Tⁱⁿ, T, c, vegetation)
     transmittance = canopy_transmittance(c.extinction, c.clumping, vegetation.leaf_area_index)
     @inbounds begin
-        state.temperature[i, j, 1] = T
+        state.temperature[i, j, 1] = Tⁱⁿ
         state.canopy[i, j, 1] = T
         state.ground[i, j, 1] = T
         state.effective[i, j, 1] = T
@@ -124,51 +115,53 @@ end
 
 # Initial interface values for the fixed point: the bulk land temperature and its
 # saturation humidity, or the state of a prognostic interface.
-@inline initial_interface_values(formulation, state, T₀, q₀) = (T₀, q₀)
-@inline initial_interface_values(::CanopyInterface{<:Number}, state, T₀, q₀) = (state.temperature, state.specific_humidity)
-@inline initial_interface_values(::EnergyBalanceTemperature{<:Number}, state, T₀, q₀) = (state.temperature, q₀)
+@inline initial_interface_values(formulation, state, i, j, T₀, q₀) = (T₀, q₀)
+@inline initial_interface_values(::CanopyInterface{<:Number}, state, i, j, T₀, q₀) =
+    @inbounds (state.temperature[i, j, 1], state.specific_humidity[i, j, 1])
+@inline initial_interface_values(::EnergyBalanceTemperature{<:Number}, state, i, j, T₀, q₀) =
+    @inbounds (state.temperature[i, j, 1], q₀)
 
 # Store the diagnostics of the converged boundary solve.
-@inline function store_interface_diagnostics!(Ts, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+@inline function store_interface_diagnostics!(interface_state, i, j, formulation, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     @inbounds begin
-        Ts.temperature[i, j, 1]       = Ψⁱⁿ.temperature
-        Ts.specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
+        interface_state.temperature[i, j, 1]       = Ψⁱⁿ.temperature
+        interface_state.specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
     end
     return Ψⁱⁿ
 end
 
-@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface{Nothing}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+@inline function store_interface_diagnostics!(interface_state, i, j, c::CanopyInterface{Nothing}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     @inbounds begin
-        Ts.temperature[i, j, 1]       = solution.Tᵃᶜᵃⁿ
-        Ts.specific_humidity[i, j, 1] = solution.qᵃᶜᵃⁿ
+        interface_state.temperature[i, j, 1]       = solution.Tᵃᶜᵃⁿ
+        interface_state.specific_humidity[i, j, 1] = solution.qᵃᶜᵃⁿ
     end
-    return store_canopy_solution!(Ts, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
+    return store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
 end
 
 # A prognostic node is held fixed.
-@inline function store_interface_diagnostics!(Ts, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+@inline function store_interface_diagnostics!(interface_state, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
-    return store_canopy_solution!(Ts, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
+    return store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
 end
 
 # Without a step of the canopy water store, all the rain reaches the ground.
-@inline function store_canopy_solution!(Ts, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
+@inline function store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
     @inbounds begin
-        Ts.throughfall[i, j, 1]            = Ψˡᵃ.Pˡ
-        Ts.canopy[i, j, 1]                 = solution.Tˡᵉᵃᶠ
-        Ts.ground[i, j, 1]                 = solution.Tᵍʳⁿᵈ
-        Ts.effective[i, j, 1]              = solution.effective_temperature
-        Ts.effective_albedo[i, j, 1]       = solution.effective_albedo
-        Ts.ground_heat_flux[i, j, 1]       = solution.𝒬ᵍʳⁿᵈ
-        Ts.canopy_latent_heat[i, j, 1]     = solution.𝒬ᵛˡᵉᵃᶠ
-        Ts.ground_latent_heat[i, j, 1]     = solution.𝒬ᵛᵍʳⁿᵈ
-        Ts.canopy_sensible_heat[i, j, 1]   = solution.𝒬ᵀˡᵉᵃᶠ
-        Ts.ground_sensible_heat[i, j, 1]   = solution.𝒬ᵀᵍʳⁿᵈ
-        Ts.canopy_evaporation[i, j, 1]     = solution.Jʷᵉᵗ
-        Ts.wet_canopy_latent_heat[i, j, 1] = solution.ℒ * solution.Jʷᵉᵗ
-        Ts.land_vapor_flux[i, j, 1]        = (solution.𝒬ᵛˡᵉᵃᶠ + solution.𝒬ᵛᵍʳⁿᵈ) / solution.ℒ - solution.Jʷᵉᵗ
-        Ts.transpiration[i, j, 1]          = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ - solution.Jʷᵉᵗ
+        interface_state.throughfall[i, j, 1]            = Ψˡᵃ.Pˡ
+        interface_state.canopy[i, j, 1]                 = solution.Tˡᵉᵃᶠ
+        interface_state.ground[i, j, 1]                 = solution.Tᵍʳⁿᵈ
+        interface_state.effective[i, j, 1]              = solution.effective_temperature
+        interface_state.effective_albedo[i, j, 1]       = solution.effective_albedo
+        interface_state.ground_heat_flux[i, j, 1]       = solution.𝒬ᵍʳⁿᵈ
+        interface_state.canopy_latent_heat[i, j, 1]     = solution.𝒬ᵛˡᵉᵃᶠ
+        interface_state.ground_latent_heat[i, j, 1]     = solution.𝒬ᵛᵍʳⁿᵈ
+        interface_state.canopy_sensible_heat[i, j, 1]   = solution.𝒬ᵀˡᵉᵃᶠ
+        interface_state.ground_sensible_heat[i, j, 1]   = solution.𝒬ᵀᵍʳⁿᵈ
+        interface_state.canopy_evaporation[i, j, 1]     = solution.Jʷᵉᵗ
+        interface_state.wet_canopy_latent_heat[i, j, 1] = solution.ℒ * solution.Jʷᵉᵗ
+        interface_state.land_vapor_flux[i, j, 1]        = (solution.𝒬ᵛˡᵉᵃᶠ + solution.𝒬ᵛᵍʳⁿᵈ) / solution.ℒ - solution.Jʷᵉᵗ
+        interface_state.transpiration[i, j, 1]          = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ - solution.Jʷᵉᵗ
     end
 
     # The exported scales are evaluated at the node the fluxes above were partitioned at.
@@ -178,39 +171,38 @@ end
 # The node advances by its exact relaxation toward the equilibrium the skins were solved against,
 # and the canopy water store by its interception, evaporation and drip. The returned state carries
 # the step-mean node of the fluxes.
-@inline function step_interface_state!(Ts, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+@inline function step_interface_state!(interface_state, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
     λˡᵉᵃᶠ = Ψˡᵃ.leaf_area_index
     fⁱⁿᵗ = 1 - canopy_transmittance(c.extinction, c.clumping, λˡᵉᵃᶠ)
     Mᶜⁿᵖʸ, Pᵗʰʳᵘ = canopy_store_update(Ψˡᵃ.Mᶜⁿᵖʸ, Ψˡᵃ.Pˡ, solution.Jʷᵉᵗ, canopy_water_capacity(c, λˡᵉᵃᶠ), fⁱⁿᵗ, Δt)
-    Ψⁿ⁺¹ = store_canopy_solution!(Ts, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
+    Ψⁿ⁺¹ = store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
     @inbounds begin
-        Ts.temperature[i, j, 1]          = advance_canopy_air(Ψⁱⁿ.temperature, solution.equilibrium_temperature, solution.Σgᵀ, solution.Cᵀ, Δt)
-        Ts.specific_humidity[i, j, 1]    = advance_canopy_air(Ψⁱⁿ.specific_humidity, solution.equilibrium_humidity, solution.Σgᵛ, solution.Cᵛ, Δt)
-        Ts.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
-        Ts.throughfall[i, j, 1]          = Pᵗʰʳᵘ
+        interface_state.temperature[i, j, 1]          = advance_canopy_air(Ψⁱⁿ.temperature, solution.equilibrium_temperature, solution.Σgᵀ, solution.Cᵀ, Δt)
+        interface_state.specific_humidity[i, j, 1]    = advance_canopy_air(Ψⁱⁿ.specific_humidity, solution.equilibrium_humidity, solution.Σgᵛ, solution.Cᵛ, Δt)
+        interface_state.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
+        interface_state.throughfall[i, j, 1]          = Pᵗʰʳᵘ
     end
     return Ψⁿ⁺¹
 end
 
 # Backward Euler for skin heat capacity, with Newton refinement of radiation and vapor fluxes.
-@inline function step_interface_state!(Ts, i, j, t::EnergyBalanceTemperature{<:Number}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
+@inline function step_interface_state!(interface_state, i, j, t::EnergyBalanceTemperature{<:Number}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
     FT = eltype(Ψⁱⁿ)
     Tⁱⁿ = Ψⁱⁿ.temperature
     C  = convert(FT, t.heat_capacity)
-    Δt⁻¹ = 1 / Δt
 
     Tⁿ⁺¹ = Tⁱⁿ
     for _ in 1:3
         F, Σg = skin_energy_imbalance(Tⁿ⁺¹, t, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
-        R    = C * (Tⁿ⁺¹ - Tⁱⁿ) * Δt⁻¹ - F
-        dR   = C * Δt⁻¹ + Σg
+        R    = C * (Tⁿ⁺¹ - Tⁱⁿ) / Δt - F
+        dR   = C / Δt + Σg
         Tⁿ⁺¹ = ifelse(dR > 0, Tⁿ⁺¹ - R / dR, Tⁿ⁺¹)
     end
 
     qⁿ⁺¹ = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), Tⁿ⁺¹, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     Ψⁿ⁺¹ = rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, Tⁿ⁺¹, qⁿ⁺¹)
-    return store_interface_diagnostics!(Ts, i, j, t, Ψⁿ⁺¹, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
+    return store_interface_diagnostics!(interface_state, i, j, t, Ψⁿ⁺¹, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
 end
 
 # Fallback: assume land has a `fluxes` property like SlabLand
@@ -247,7 +239,7 @@ compute_atmosphere_land_fluxes!(coupled_model, ::Nothing) = nothing
 
 function compute_atmosphere_land_fluxes!(coupled_model, interface, formulation = interface.formulation)
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, formulation, interface.state)
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, formulation)
 
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _compute_atmosphere_land_interface_state!,
             interface.fluxes, interface.state, solve_inputs)
@@ -264,26 +256,28 @@ The step starts from the similarity scales and transfer coefficients that
 """
 function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, interface.state)
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation; time_step=Δt)
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
-            interface.fluxes, interface.state, solve_inputs, kernel_time_step(architecture(grid), grid, Δt))
+            interface.fluxes, interface.state, solve_inputs)
     return nothing
 end
 
 """
 $(TYPEDSIGNATURES)
 
-Set prognostic interface state to the solution of a massless interface from the bulk land state,
-over an empty canopy water store.
+Set prognostic interface state to the solution of a massless interface from the bulk land state.
 """
-function initialize_atmosphere_land_state!(coupled_model, interface)
-    fields = prognostic_fields(interface)
-    haskey(fields, :Mᶜⁿᵖʸ) && fill!(fields.Mᶜⁿᵖʸ, 0)
-    haskey(fields, :T) && compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
+initialize_atmosphere_land_state!(coupled_model, interface) =
+    compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
+
+# A stepped interface keeps its state.
+function initialize_atmosphere_land_state!(clock, coupled_model, interface)
+    clock.iteration == 0 && initialize_atmosphere_land_state!(coupled_model, interface)
     return nothing
 end
 
-function atmosphere_land_solve_inputs(coupled_model, formulation, interface_state)
+# `time_step` is the step that prognostic interface state advances over; the diagnosis takes none.
+function atmosphere_land_solve_inputs(coupled_model, formulation; time_step = nothing)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     arch = architecture(grid)
@@ -296,8 +290,9 @@ function atmosphere_land_solve_inputs(coupled_model, formulation, interface_stat
                              surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
-    land_state = merge(exchanger.land.state, canopy_water_inputs(interface_state, exchanger.atmosphere.state),
-                       (; thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
+    land_state = merge(exchanger.land.state,
+                       (; Pˡ = liquid_precipitation(exchanger.atmosphere.state), time_step,
+                          thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
     # reduced to a kernel-friendly value plus its host-side time interpolator.
@@ -307,19 +302,17 @@ function atmosphere_land_solve_inputs(coupled_model, formulation, interface_stat
     radiation_exchanger = exchanger.radiation
 
     return (; grid, clock, formulation, land_state, vegetation, time_interpolator,
-              stored_state = (; interface_state.temperature, interface_state.specific_humidity),
               atmosphere_state, atmosphere_properties,
               radiation_properties = kernel_radiation_properties(coupled_model.radiation, radiation_exchanger),
               radiation_state = isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state)
 end
 
-# The canopy water store and the rain it intercepts.
-canopy_water_inputs(interface_state, atmosphere_state) = (;)
-canopy_water_inputs(state::CanopyState, atmosphere_state) =
-    (; Mᶜⁿᵖʸ = state.canopy_water_storage, Pˡ = liquid_precipitation(atmosphere_state))
-
 # The rain `Jʳⁿ` of the atmosphere, or none for an atmosphere without precipitation.
 liquid_precipitation(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
+
+# The canopy water store, read in place.
+@inline canopy_water_store(interface_state, i, j) = (;)
+@inline canopy_water_store(state::CanopyState, i, j) = @inbounds (; Mᶜⁿᵖʸ = state.canopy_water_storage[i, j, 1])
 
 #####
 ##### Prescribed, possibly time-varying surface inputs (λˡᵉᵃᶠ, vegetation fraction, …): a
@@ -380,25 +373,25 @@ function land_saturation end
 
 @kernel function _compute_atmosphere_land_interface_state!(interface_fluxes, interface_state, solve_inputs)
     i, j = @index(Global, NTuple)
-    Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs)
+    Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = solve_atmosphere_land_interface(i, j, solve_inputs, interface_state)
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = store_interface_diagnostics!(interface_state, i, j, temperature_formulation(formulation.state),
                                        Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ)
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
-@kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs, Δt)
+@kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs)
     i, j = @index(Global, NTuple)
-    Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = local_atmosphere_land_state(i, j, solve_inputs)
-    Ψⁱⁿ = diagnosed_interface_state(i, j, solve_inputs, interface_fluxes, Ψˡᵃ)
+    Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = local_atmosphere_land_state(i, j, solve_inputs, interface_state)
+    Ψⁱⁿ = diagnosed_interface_state(i, j, interface_fluxes, interface_state, typeof(Ψˡᵃ.T))
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = step_interface_state!(interface_state, i, j, temperature_formulation(formulation.state),
-                                Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, Δt)
+                                Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, convert(typeof(Ψˡᵃ.T), Ψˡᵃ.time_step))
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
 # The atmosphere, land and radiation states and the interface formulation at one cell.
-@inline function local_atmosphere_land_state(i, j, inputs)
+@inline function local_atmosphere_land_state(i, j, inputs, interface_state)
     grid = inputs.grid
     time = Time(inputs.clock.time)
     interface_formulation = inputs.formulation
@@ -406,10 +399,10 @@ end
 
     Ψᵃᵗ = local_atmosphere_state(i, j, inputs.atmosphere_state, ℙₐ)
 
-    # The land state at this cell, with the canopy's prescribed vegetation (leaf area index).
+    # The land state at this cell, with the canopy's prescribed vegetation (leaf area index) and water store.
     vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
                                                   inputs.vegetation, inputs.time_interpolator)
-    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), vegetation_state)
+    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), vegetation_state, canopy_water_store(interface_state, i, j))
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
@@ -421,40 +414,35 @@ end
 end
 
 # The interface state at one cell. Prognostic interface state is held fixed.
-@inline function solve_atmosphere_land_interface(i, j, inputs)
-    grid = inputs.grid
-    time = Time(inputs.clock.time)
+@inline function solve_atmosphere_land_interface(i, j, inputs, interface_state)
     ℙₐ = inputs.atmosphere_properties
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation = local_atmosphere_land_state(i, j, inputs)
+    Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation = local_atmosphere_land_state(i, j, inputs, interface_state)
     # `typeof(Ψˡᵃ.T)`, not `eltype(grid)`, which is a traced type inside a Reactant kernel.
     FT  = typeof(Ψˡᵃ.T)
 
     u★  = convert(FT, 1e-4)
     qⁱⁿ = convert(FT, saturation_specific_humidity(ℂᵃᵗ, Ψˡᵃ.T, Ψᵃᵗ.p, interface_phase(specific_humidity_formulation(formulation.state))))
-    Ψˢ = state2dindex(inputs.stored_state, i, j, grid, time)
-    Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature_formulation(formulation.state), Ψˢ, Ψˡᵃ.T, qⁱⁿ)
+    Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature_formulation(formulation.state), interface_state, i, j, Ψˡᵃ.T, qⁱⁿ)
     Ψⁱⁿ⁰ = AirLandInterfaceState(u★, u★, u★, zero(FT), zero(FT), convert(FT, Tⁱⁿ), convert(FT, qⁱⁿ))
 
-    Ψⁱⁿ = land_interface_state(temperature_formulation(formulation.state), formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, radiation_state, ℙₐ)
+    Ψⁱⁿ = compute_interface_state(formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, radiation_state, ℙₐ, (;))
 
     return Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation
 end
 
 # The converged interface state at one cell, as `compute_atmosphere_land_fluxes!` stored it: the
 # similarity fixed point holds prognostic interface state fixed, so it does not depend on the step.
-@inline function diagnosed_interface_state(i, j, inputs, interface_fluxes, Ψˡᵃ)
-    FT = typeof(Ψˡᵃ.T)
-    Ψˢ = state2dindex(inputs.stored_state, i, j, inputs.grid, Time(inputs.clock.time))
-
+@inline function diagnosed_interface_state(i, j, interface_fluxes, interface_state, FT)
     scales = @inbounds InterfaceFluxScales(convert(FT, interface_fluxes.friction_velocity[i, j, 1]),
                                            convert(FT, interface_fluxes.temperature_scale[i, j, 1]),
                                            convert(FT, interface_fluxes.water_vapor_scale[i, j, 1]),
                                            convert(FT, interface_fluxes.temperature_transfer_coefficient[i, j, 1]),
                                            convert(FT, interface_fluxes.water_vapor_transfer_coefficient[i, j, 1]))
 
-    return AirLandInterfaceState(scales, InterfaceVelocities(zero(FT), zero(FT)),
-                                 convert(FT, Ψˢ.temperature), convert(FT, Ψˢ.specific_humidity))
+    return @inbounds AirLandInterfaceState(scales, InterfaceVelocities(zero(FT), zero(FT)),
+                                           convert(FT, interface_state.temperature[i, j, 1]),
+                                           convert(FT, interface_state.specific_humidity[i, j, 1]))
 end
 
 @inline function store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
@@ -521,14 +509,14 @@ radiative_surface(canopy::CanopyState, direct_albedo, diffuse_albedo, emissivity
 ##### Which interfaces are prognostic
 #####
 
-# The interface state `Field`s that are stepped rather than diagnosed, by the names `set!` takes.
-prognostic_state_fields(formulation, state) = (;)
-prognostic_state_fields(c::CanopyInterface, state) =
+# The fields of the interface state that are stepped rather than diagnosed: these are set and checkpointed.
+prognostic_fields(formulation, state) = (;)
+prognostic_fields(c::CanopyInterface, state) =
     merge(isnothing(c.canopy_air_depth) ? (;) : (; T = state.temperature, q = state.specific_humidity),
           isnothing(c.capacity_per_leaf_area) ? (;) : (; Mᶜⁿᵖʸ = state.canopy_water_storage))
-prognostic_state_fields(t::EnergyBalanceTemperature, state) = isnothing(t.heat_capacity) ? (;) : (; T = state.temperature)
-Oceananigans.prognostic_fields(interface::AtmosphereInterface) =
-    prognostic_state_fields(temperature_formulation(interface.formulation.state), interface.state)
+prognostic_fields(t::EnergyBalanceTemperature, state) = isnothing(t.heat_capacity) ? (;) : (; T = state.temperature)
+prognostic_fields(interface::AtmosphereInterface) =
+    prognostic_fields(temperature_formulation(interface.formulation.state), interface.state)
 
 has_prognostic_state(interface) = false
 has_prognostic_state(interface::AtmosphereInterface) = !isempty(prognostic_fields(interface))
@@ -537,34 +525,13 @@ has_prognostic_state(interface::AtmosphereInterface) = !isempty(prognostic_field
 ##### Setting prognostic interface state
 #####
 
-"""
-$(TYPEDSIGNATURES)
-
-Set the prognostic state of the atmosphere--land interface, e.g.
-`set!(model.interfaces; atmosphere_land_interface = (; T = 288, q = 0.01))`.
-Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
-[`CanopyInterface`](@ref) with a `canopy_air_depth`, `Mᶜⁿᵖʸ` (the canopy water store, per unit
-vegetated area) for a `CanopyInterface` with a `capacity_per_leaf_area`, and `T` for an
-[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
-takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
-`Oceananigans.set!` accepts. The set state replaces the initial state, the solution of a
-massless interface over an empty canopy water store, and the fluxes follow it at the next
-`update_state!`.
-"""
-function Oceananigans.set!(interfaces::ComponentInterfaces; atmosphere_land_interface)
-    set_interface_state!(interfaces.atmosphere_land_interface; atmosphere_land_interface...)
-    interfaces.state_is_set = true
-    return interfaces
-end
-
 function set_interface_state!(interface::AtmosphereInterface; values...)
     fields = prognostic_fields(interface)
     issetequal(keys(values), keys(fields)) ||
         throw(ArgumentError("the interface's prognostic state is $(keys(fields)); got $(Tuple(keys(values)))"))
-    for (name, value) in pairs(values)
-        Oceananigans.set!(fields[name], value)
-        # The interface kernels run over the halo columns too (`interface_kernel_parameters`).
-        fill_halo_regions!(fields[name])
+    for name in keys(fields)
+        Oceananigans.set!(fields[name], values[name])
+        fill_halo_regions!(fields[name]) # the interface kernels run over the halo columns too
     end
     return nothing
 end

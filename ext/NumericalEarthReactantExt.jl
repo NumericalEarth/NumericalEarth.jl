@@ -6,7 +6,8 @@ using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
-using NumericalEarth.EarthSystemModels: EarthSystemModels, initialize_interface_state!
+using NumericalEarth.EarthSystemModels: EarthSystemModels
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
@@ -42,13 +43,6 @@ function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
     return nothing
 end
 
-function EarthSystemModels.maybe_initialize_interface_state!(model::ReactantESM)
-    @trace track_numbers=false if model.clock.iteration == 0
-        initialize_interface_state!(model)
-    end
-    return nothing
-end
-
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::TT) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::FT, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
@@ -81,6 +75,13 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     assign!(clock.iteration, source.iteration)
     assign!(clock.last_Δt, source.last_Δt)
     assign!(clock.last_stage_Δt, source.last_stage_Δt)
+    return nothing
+end
+
+function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+    end
     return nothing
 end
 

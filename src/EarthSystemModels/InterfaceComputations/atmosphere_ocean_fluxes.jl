@@ -115,7 +115,7 @@ end
 
     # Don't use convergence criteria in an inactive cell
     stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
-    needs_to_converge = converges_to_tolerance(stop_criteria)
+    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
     if needs_to_converge && not_water

@@ -38,7 +38,7 @@ canopy_model(arch; canopy_air_depth = nothing, kw...) = coupled_land_model(arch;
         # with Cᵀ = ρ cᵖᵐ hᵃᶜᵃⁿ and Cᵛ = ρ hᵃᶜᵃⁿ (hᵃᶜᵃⁿ = 10 m).
         T⁻, q⁻ = scalar(Ts.temperature), scalar(Ts.specific_humidity)
         Δt = 300.0
-        step_interface!(mp.interfaces, mp, Δt)
+        step_interface!(mp, Δt)
         ℂ = AtmosphereThermodynamicsParameters(Float64)
         ρhᵃᶜᵃⁿ = AtmosphericThermodynamics.air_density(ℂ, 300.0, 101325.0, 0.008) * 10.0
         Sᵀ = ρhᵃᶜᵃⁿ * AtmosphericThermodynamics.cp_m(ℂ, 0.008) * (scalar(Ts.temperature) - T⁻) / Δt
@@ -74,7 +74,7 @@ canopy_model(arch; canopy_air_depth = nothing, kw...) = coupled_land_model(arch;
         ℒCᵛ = ρh * AtmosphericThermodynamics.latent_heat_vapor(ℂ, 304.0)
         for _ in 1:12
             T⁻, q⁻ = scalar(state.temperature), scalar(state.specific_humidity)
-            step_interface!(mp.interfaces, mp, Δt)
+            step_interface!(mp, Δt)
             T, q = scalar(state.temperature), scalar(state.specific_humidity)
             @test 280 < T < 330
             @test 0 < q < 0.06
@@ -121,10 +121,9 @@ end
         Ts = interface.state
         T₀ = scalar(Ts.temperature)
 
-        # The set node survives update_state! at iteration 0, and the fluxes follow it.
+        # The set node survives at iteration 0, and the fluxes follow it.
         sensible_heat = map((290, 310)) do T
-            set!(model.interfaces; atmosphere_land_interface = (; T, q = 0.012))
-            update_state!(model)
+            set!(model; atmosphere_land_interface = (; T, q = 0.012))
             @test scalar(Ts.temperature) == T
             @test scalar(Ts.specific_humidity) == 0.012
             scalar(interface.fluxes.sensible_heat)
@@ -133,10 +132,10 @@ end
 
         # Every prognostic variable, and only those, must be given.
         for values in ((; T = 295), (; T = 295, q = 0.012, canopy = 295))
-            @test_throws ArgumentError set!(model.interfaces; atmosphere_land_interface = values)
+            @test_throws ArgumentError set!(model; atmosphere_land_interface = values)
         end
         diagnostic = canopy_model(arch)
-        @test_throws ArgumentError set!(diagnostic.interfaces; atmosphere_land_interface = (; T = 295, q = 0.012))
+        @test_throws ArgumentError set!(diagnostic; atmosphere_land_interface = (; T = 295, q = 0.012))
 
         # A checkpoint taken at iteration 0 restores the set state.
         restored = canopy_model(arch; canopy_air_depth = 10)
@@ -145,14 +144,23 @@ end
 
         # The first step starts from the set node.
         other = canopy_model(arch; canopy_air_depth = 10)
-        set!(other.interfaces; atmosphere_land_interface = (; T = 290, q = 0.012))
+        set!(other; atmosphere_land_interface = (; T = 290, q = 0.012))
         time_step!(model, 60.0)
         time_step!(other, 60.0)
         @test scalar(Ts.temperature) > scalar(other.interfaces.atmosphere_land_interface.state.temperature)
 
-        # A reset model starts again from the massless node.
-        reset!(other)
-        update_state!(other)
-        @test scalar(other.interfaces.atmosphere_land_interface.state.temperature) != 290
+        # Set mid-run, the fluxes follow the set node.
+        set!(model; atmosphere_land_interface = (; T = 290, q = 0.012))
+        sensible_heat = scalar(interface.fluxes.sensible_heat)
+        update_state!(model)
+        @test scalar(interface.fluxes.sensible_heat) ≈ sensible_heat
+
+        # A reset model keeps its stepped node.
+        stepped = canopy_model(arch; canopy_air_depth = 10)
+        time_step!(stepped, 60.0)
+        stepped_temperature = scalar(stepped.interfaces.atmosphere_land_interface.state.temperature)
+        reset!(stepped)
+        update_state!(stepped)
+        @test scalar(stepped.interfaces.atmosphere_land_interface.state.temperature) == stepped_temperature
     end
 end

@@ -99,7 +99,7 @@ function change_vegetated_cover!(coupled_model, interface, Δt)
     arch = architecture(grid)
     cover_fraction, time_interpolator = kernel_surface_field(interface.cover_fraction, arch, coupled_model.clock.time + Δt)
     launch!(arch, grid, :xy, _change_vegetated_cover!, interface.state, interface.vegetated.state,
-            cover_fraction, time_interpolator, kernel_time_step(arch, grid, Δt))
+            cover_fraction, time_interpolator, Δt)
     return nothing
 end
 
@@ -108,7 +108,7 @@ end
     fⁿ⁺¹ = clamp(stateindex(cover_fraction, i, j, 1, time_interpolator), 0, 1)
     @inbounds begin
         Mᶜⁿᵖʸ, Jᶜᵒᵛ = cover_change_update(blended_state.canopy_water_storage[i, j, 1],
-                                          vegetated_state.canopy_water_storage[i, j, 1], fⁿ⁺¹, Δt)
+                                          vegetated_state.canopy_water_storage[i, j, 1], fⁿ⁺¹, convert(typeof(fⁿ⁺¹), Δt))
         vegetated_state.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
         blended_state.canopy_water_storage[i, j, 1] = fⁿ⁺¹ * Mᶜⁿᵖʸ
         blended_state.throughfall[i, j, 1] += Jᶜᵒᵛ
@@ -118,7 +118,6 @@ end
 function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandInterface)
     initialize_atmosphere_land_state!(coupled_model, interface.vegetated)
     initialize_atmosphere_land_state!(coupled_model, interface.bare)
-    blend_tiles!(coupled_model, interface)
     return nothing
 end
 
@@ -167,8 +166,6 @@ end
         blended_fluxes.friction_velocity[i, j, 1] = f * vegetated_fluxes.friction_velocity[i, j, 1] + (1 - f) * bare_fluxes.friction_velocity[i, j, 1]
         blended_fluxes.temperature_scale[i, j, 1] = f * vegetated_fluxes.temperature_scale[i, j, 1] + (1 - f) * bare_fluxes.temperature_scale[i, j, 1]
         blended_fluxes.water_vapor_scale[i, j, 1] = f * vegetated_fluxes.water_vapor_scale[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_scale[i, j, 1]
-        blended_fluxes.temperature_transfer_coefficient[i, j, 1] = f * vegetated_fluxes.temperature_transfer_coefficient[i, j, 1] + (1 - f) * bare_fluxes.temperature_transfer_coefficient[i, j, 1]
-        blended_fluxes.water_vapor_transfer_coefficient[i, j, 1] = f * vegetated_fluxes.water_vapor_transfer_coefficient[i, j, 1] + (1 - f) * bare_fluxes.water_vapor_transfer_coefficient[i, j, 1]
 
         # The bare tile is a single skin: its temperature is both its ground surface and
         # its skin, and its turbulent fluxes are all ground fluxes. Canopy quantities are
@@ -211,9 +208,6 @@ land_surface_fluxes(interface::TiledLandInterface, bulk_temperature, Pˡ) =
     land_surface_fluxes(interface.state, interface, bulk_temperature, Pˡ)
 radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
     radiative_surface(interface.state, direct_albedo, diffuse_albedo, emissivity)
-
-Oceananigans.prognostic_fields(interface::TiledLandInterface) =
-    (; vegetated = prognostic_fields(interface.vegetated), bare = prognostic_fields(interface.bare))
 
 has_prognostic_state(interface::TiledLandInterface) =
     has_prognostic_state(interface.vegetated) || has_prognostic_state(interface.bare)

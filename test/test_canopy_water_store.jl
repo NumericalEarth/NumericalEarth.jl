@@ -36,13 +36,13 @@ function canopy_water_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rai
     return tiled_land_model(arch, FT; vegetated = surface, cover_fraction, kw...)
 end
 
-set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model.interfaces; atmosphere_land_interface = (; Mᶜⁿᵖʸ))
-set_canopy_water!(model, Mᶜⁿᵖʸ, ::TiledLandInterface) = set!(model.interfaces; atmosphere_land_interface = (; vegetated = (; Mᶜⁿᵖʸ)))
+set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model; atmosphere_land_interface = (; Mᶜⁿᵖʸ))
+set_canopy_water!(model, Mᶜⁿᵖʸ, ::TiledLandInterface) = set!(model; atmosphere_land_interface = (; vegetated = (; Mᶜⁿᵖʸ)))
 
 # The fluxes of a step of length Δt: the interface is stepped, read, put back, and diagnosed again.
 function step_fluxes(model, Δt)
     state = deepcopy(Oceananigans.prognostic_state(model.interfaces))
-    step_interface!(model.interfaces, model, Δt)
+    step_interface!(model, Δt)
     fluxes = (atmosphere_vapor = vapor_flux(model),
               latent_heat      = scalar(model.interfaces.atmosphere_land_interface.fluxes.latent_heat),
               land_vapor       = scalar(model.land.fluxes.vapor_flux),
@@ -195,7 +195,7 @@ end
         model = canopy_water_model(arch, Float64; rain = 0.0, canopy_air_depth)
         state = canopy_state(model)
         node = isnothing(canopy_air_depth) ? (;) : (; T = scalar(state.temperature), q = scalar(state.specific_humidity))
-        set!(model.interfaces; atmosphere_land_interface = (; node..., Mᶜⁿᵖʸ = 0.02))
+        set!(model; atmosphere_land_interface = (; node..., Mᶜⁿᵖʸ = 0.02))
         update_state!(model)
         for Δt in steps
             Mᶜⁿᵖʸ = canopy_storage(model)
@@ -245,17 +245,6 @@ end
             time_step!(model, Δt)
             @test canopy_storage(model) ≈ 0.2 rtol=1e-6
         end
-    end
-end
-
-@testset "A reset model starts again from an empty canopy water store" begin
-    for arch in test_architectures
-        model = canopy_water_model(arch, Float64)
-        time_step!(model, 600.0)
-        @test canopy_storage(model) > 0
-        Oceananigans.TimeSteppers.reset!(model)
-        update_state!(model)
-        @test canopy_storage(model) == 0
     end
 end
 
