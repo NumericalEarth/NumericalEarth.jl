@@ -678,7 +678,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
               effective_albedo = convert(FT, effective_albedo),
               𝒬ᵀˡᵉᵃᶠ = convert(FT, 𝒬ᵀˡᵉᵃᶠ), 𝒬ᵀᵍʳⁿᵈ = convert(FT, 𝒬ᵀᵍʳⁿᵈ),
               𝒬ᵛˡᵉᵃᶠ = convert(FT, 𝒬ᵛˡᵉᵃᶠ), 𝒬ᵛᵍʳⁿᵈ = convert(FT, 𝒬ᵛᵍʳⁿᵈ),
-              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), ℒ = convert(FT, ℒ),
+              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), fⁱⁿᵗ = convert(FT, 1 - transmittance), ℒ = convert(FT, ℒ),
               Σgᵀ = convert(FT, Σgᵀ), Σgᵛ = convert(FT, Σgᵛ),
               equilibrium_temperature = convert(FT, equilibrium_temperature), equilibrium_humidity = convert(FT, equilibrium_humidity),
               Cᵀ = convert(FT, Cᵀ), Cᵛ = convert(FT, Cᵛ))
