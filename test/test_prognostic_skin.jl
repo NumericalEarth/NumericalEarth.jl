@@ -102,11 +102,10 @@ end
 @testset "Setting the prognostic skin temperature" begin
     for arch in test_architectures
         model = bare_soil_model(arch, SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5))
-        set!(model.interfaces; atmosphere_land_interface = (; T = 305))
-        update_state!(model)
+        set!(model; atmosphere_land_interface = (; T = 305))
         @test scalar(skin_temperature(model)) == 305
 
         # The skin humidity is diagnosed from its temperature.
-        @test_throws ArgumentError set!(model.interfaces; atmosphere_land_interface = (; T = 305, q = 0.01))
+        @test_throws ArgumentError set!(model; atmosphere_land_interface = (; T = 305, q = 0.01))
     end
 end

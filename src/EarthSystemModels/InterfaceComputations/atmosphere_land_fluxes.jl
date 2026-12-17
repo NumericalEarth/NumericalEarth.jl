@@ -263,6 +263,12 @@ Set prognostic interface state to the solution of a massless interface from the 
 initialize_atmosphere_land_state!(coupled_model, interface) =
     compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
 
+# A stepped interface keeps its state.
+function initialize_atmosphere_land_state!(clock, coupled_model, interface)
+    clock.iteration == 0 && initialize_atmosphere_land_state!(coupled_model, interface)
+    return nothing
+end
+
 # `time_step` is the step that prognostic interface state advances over, and over which a canopy water store
 # caps the wet-canopy evaporation.
 function atmosphere_land_solve_inputs(coupled_model, formulation; time_step = coupled_model.clock.last_Δt)
@@ -529,25 +535,6 @@ step_length_changed(clock, Δt) = Δt != clock.last_Δt
 #####
 ##### Setting prognostic interface state
 #####
-
-"""
-$(TYPEDSIGNATURES)
-
-Set the prognostic state of the atmosphere--land interface, e.g.
-`set!(model.interfaces; atmosphere_land_interface = (; T = 288, q = 0.01))`.
-Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
-[`CanopyInterface`](@ref) with a `canopy_air_depth`, and `T` for an
-[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
-takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
-`Oceananigans.set!` accepts. The set state replaces the massless initial state, and the
-fluxes follow it at the next `update_state!`. A step starts from the similarity scales of the
-last `update_state!`, so call `update_state!(model)` after `set!` on a model that has stepped.
-"""
-function Oceananigans.set!(interfaces::ComponentInterfaces; atmosphere_land_interface)
-    set_interface_state!(interfaces.atmosphere_land_interface; atmosphere_land_interface...)
-    interfaces.initialized = true
-    return interfaces
-end
 
 function set_interface_state!(interface::AtmosphereInterface; values...)
     fields = prognostic_fields(interface)

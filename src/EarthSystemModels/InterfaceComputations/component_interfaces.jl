@@ -209,7 +209,7 @@ mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, P, SP}
     net_fluxes :: C
     properties :: P
     surface_partition :: SP
-    initialized :: Bool # whether prognostic interface state was set, restored or stepped
+    initialized :: Bool # whether prognostic interface state was set, restored or kept through a clock reset
 end
 
 using ..EarthSystemModels: DegreesCelsius, temperature_units, exchange_grid,

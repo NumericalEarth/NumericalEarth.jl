@@ -10,7 +10,7 @@ using NumericalEarth.EarthSystemModels: EarthSystemModels
 using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
-using Reactant: Reactant, @jit
+using Reactant: Reactant, @jit, @trace
 
 const OceananigansReactantExt = Base.get_extension(
      Oceananigans, :OceananigansReactantExt
@@ -80,6 +80,13 @@ end
 
 # A traced step length cannot be compared on the host.
 InterfaceComputations.step_length_changed(::TracedClock, Δt) = true
+
+function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+    end
+    return nothing
+end
 
 assign!(number::Reactant.TracedRNumber, value) = (number.mlir_data = Reactant.promote_to(typeof(number), value).mlir_data)
 

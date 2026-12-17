@@ -91,7 +91,7 @@ end
 @testset "A set canopy-air node starts the first step under a Breeze RadiativeTransferModel" begin
     for arch in test_architectures
         model = rtm_canopy_model(arch; canopy_air_depth = 10)
-        set!(model.interfaces; atmosphere_land_interface = (; T = 310, q = 0.012))
+        set!(model; atmosphere_land_interface = (; T = 310, q = 0.012))
         time_step!(model, Δt)
         node = Array(interior(model.interfaces.atmosphere_land_interface.state.temperature))
         @test all(isapprox.(node, 310; atol = 0.5))

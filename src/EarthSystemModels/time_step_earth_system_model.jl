@@ -53,7 +53,6 @@ water store capped its evaporation over a last step of another length.
 """
 function step_interface!(coupled_model, Δt)
     interfaces = coupled_model.interfaces
-    interfaces.initialized = true
     if step_changes_fluxes(interfaces.atmosphere_land_interface, coupled_model, Δt)
         step_atmosphere_land_interface!(coupled_model, interfaces.atmosphere_land_interface, Δt)
         update_net_fluxes!(coupled_model, coupled_model.land)
@@ -97,7 +96,7 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     # Until it is set, restored or stepped, prognostic interface state is the solution of a massless interface.
     land_interface = coupled_model.interfaces.atmosphere_land_interface
     if !coupled_model.interfaces.initialized && has_prognostic_state(land_interface)
-        initialize_atmosphere_land_state!(coupled_model, land_interface)
+        initialize_atmosphere_land_state!(coupled_model.clock, coupled_model, land_interface)
     end
     compute_atmosphere_land_fluxes!(coupled_model)
 
