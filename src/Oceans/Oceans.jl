@@ -2,7 +2,7 @@ module Oceans
 
 export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
-       earth_tidal_harmonics, earth_tidal_constituents
+       earth_tidal_harmonics, earth_tidal_constituents, BoundaryTides
 
 using Adapt: Adapt, adapt
 using Dates: Dates, DateTime
@@ -82,6 +82,7 @@ include("assemble_net_ocean_fluxes.jl")
 include("ocean_boundary_bands.jl")
 include("ocean_open_boundaries.jl")
 include("ocean_inverse_barometer.jl")
+include("ocean_boundary_tides.jl")
 include("ocean_boundary_relaxation.jl")
 include("ocean_boundary_bathymetry.jl")
 include("ocean_boundary_exchanger.jl")
