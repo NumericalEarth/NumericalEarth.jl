@@ -1,6 +1,6 @@
 module NumericalEarthReactantExt
 
-using Oceananigans: Oceananigans
+using Oceananigans: Oceananigans, AbstractModel, Simulation
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
@@ -11,9 +11,10 @@ using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
 
-const OceananigansReactantExt = Base.get_extension(
-     Oceananigans, :OceananigansReactantExt
-)
+const ReactantModel{TS} = Union{
+    AbstractModel{TS, <:ReactantState},
+    AbstractModel{TS, <:Distributed{<:ReactantState}},
+}
 
 # Any EarthSystemModel (every component combination) carried on `ReactantState`.
 const ReactantESM{R, A, L, I, O, F, C} = Union{
@@ -73,7 +74,7 @@ EarthSystemModels.default_clock(::ReactantState, FT) =
 
 # A compiled simulation fixes its stop criterion at construction. Keep the exchange time
 # on the device and pass each step size directly to the simulation.
-function NestedModels.step_until!(simulation::OceananigansReactantExt.Simulations.ReactantSimulation, time)
+function NestedModels.step_until!(simulation::Simulation{<:ReactantModel}, time)
     @trace track_numbers=false while simulation.model.clock.time < time
         Δt = min(simulation.Δt, time - simulation.model.clock.time)
         time_step!(simulation, Δt)
