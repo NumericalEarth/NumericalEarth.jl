@@ -36,8 +36,8 @@ function canopy_water_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rai
     return tiled_land_model(arch, FT; vegetated = surface, cover_fraction, kw...)
 end
 
-set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model; atmosphere_land_interface = (; Mᶜⁿᵖʸ))
-set_canopy_water!(model, Mᶜⁿᵖʸ, ::TiledLandInterface) = set!(model; atmosphere_land_interface = (; vegetated = (; Mᶜⁿᵖʸ)))
+set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model; atmosphere_land_interface =
+    model.interfaces.atmosphere_land_interface isa TiledLandInterface ? (; vegetated = (; Mᶜⁿᵖʸ)) : (; Mᶜⁿᵖʸ))
 
 # The fluxes of a step of length Δt: the interface is stepped, read, put back, and diagnosed again.
 function step_fluxes(model, Δt)
@@ -51,6 +51,20 @@ function step_fluxes(model, Δt)
     Oceananigans.restore_prognostic_state!(model.interfaces, state)
     update_state!(model)
     return fluxes
+end
+
+# Over each step from the cover `covers[n]` to `covers[n+1]`, the land and canopy water change by the rain
+# less the vapor drawn from them, and the store stays within [0, capacity].
+function test_cover_change_budget(model, covers, rain, Δt; capacity = Inf)
+    land = model.land
+    for n in 1:length(covers)-1
+        before = scalar(land.water_storage) + covers[n] * canopy_storage(model)
+        fluxes = step_fluxes(model, Δt)
+        time_step!(model, Δt)
+        after = scalar(land.water_storage) + covers[n+1] * canopy_storage(model)
+        @test after - before ≈ Δt * (rain - fluxes.land_vapor - covers[n] * fluxes.Jʷᵉᵗ) atol = 1e-10
+        @test 0 ≤ canopy_storage(model) ≤ capacity
+    end
 end
 
 @testset "Tiled canopy water store conserves water" begin
@@ -78,17 +92,9 @@ end
         cover_fraction = FieldTimeSeries{Center, Center, Nothing}(column_grid(), 0.0:60.0:240.0)
         foreach(n -> set!(cover_fraction[n], covers[n]), eachindex(covers))
         model = canopy_water_model(CPU(), Float64; cover_fraction, rain)
-        land = model.land
-        set_canopy_water!(model, 0.5 * 0.1 * 3, model.interfaces.atmosphere_land_interface)
+        set_canopy_water!(model, 0.5 * 0.1 * 3)
         update_state!(model)
-        for n in 1:4
-            before = scalar(land.water_storage) + covers[n] * canopy_storage(model)
-            fluxes = step_fluxes(model, 60.0)
-            time_step!(model, 60.0)
-            after = scalar(land.water_storage) + covers[n+1] * canopy_storage(model)
-            @test after - before ≈ 60 * (rain - fluxes.land_vapor - covers[n] * fluxes.Jʷᵉᵗ) atol = 1e-10
-            @test 0 ≤ canopy_storage(model) ≤ 0.1 * 3
-        end
+        test_cover_change_budget(model, covers, rain, 60.0; capacity = 0.1 * 3)
     end
 end
 
@@ -105,16 +111,9 @@ end
 
     in_memory(name) = FieldTimeSeries(path, name; backend = InMemory(2), architecture = CPU())
     model = canopy_water_model(CPU(), Float64; leaf_area_index = in_memory("lai"), cover_fraction = in_memory("fraction"))
-    land = model.land
-    set_canopy_water!(model, 0.05, model.interfaces.atmosphere_land_interface)
+    set_canopy_water!(model, 0.05)
     update_state!(model)
-    for n in 1:3
-        before = scalar(land.water_storage) + covers[n] * canopy_storage(model)
-        fluxes = step_fluxes(model, 1.0)
-        time_step!(model, 1.0)
-        after = scalar(land.water_storage) + covers[n+1] * canopy_storage(model)
-        @test after - before ≈ 1e-3 - fluxes.land_vapor - covers[n] * fluxes.Jʷᵉᵗ atol = 1e-10
-    end
+    test_cover_change_budget(model, covers[1:4], 1e-3, 1.0)
 end
 
 @testset "Canopy store budget closes up to the evaporation limit" begin
@@ -245,17 +244,6 @@ end
             time_step!(model, Δt)
             @test canopy_storage(model) ≈ 0.2 rtol=1e-6
         end
-    end
-end
-
-@testset "Checkpoint round-trip of the canopy water store" begin
-    for arch in test_architectures
-        model = canopy_water_model(arch, Float64)
-        set_canopy_water!(model, 0.17)
-        state = Oceananigans.prognostic_state(model.interfaces)
-        restored = canopy_water_model(arch, Float64)
-        Oceananigans.restore_prognostic_state!(restored.interfaces, state)
-        @test canopy_storage(restored) == 0.17
     end
 end
 

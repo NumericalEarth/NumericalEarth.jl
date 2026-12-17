@@ -15,7 +15,7 @@ checkpoint_canopy(; canopy_air_depth = nothing, capacity_per_leaf_area = nothing
 
 checkpoint_skin(; heat_capacity = nothing) = SoilSkinTemperature(1.5, 0.05; heat_capacity)
 arrays(fields) = map(f -> Array(interior(f)), fields)
-state_arrays(state) = map(name -> Array(interior(getproperty(state, name))), fieldnames(typeof(state)))
+state_arrays(state) = arrays(map(name -> getproperty(state, name), fieldnames(typeof(state))))
 
 # Step `m1`, restore its checkpoint into the fresh `m2`, step both, and return each model's (latent, sensible) heat flux.
 function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
