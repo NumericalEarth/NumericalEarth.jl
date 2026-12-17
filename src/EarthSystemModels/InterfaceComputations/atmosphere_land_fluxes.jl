@@ -253,9 +253,9 @@ The step starts from the similarity scales and transfer coefficients that
 """
 function step_atmosphere_land_interface!(coupled_model, interface, Δt)
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation; time_step=Δt)
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation)
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
-            interface.fluxes, interface.state, solve_inputs)
+            interface.fluxes, interface.state, solve_inputs, Δt)
     return nothing
 end
 
@@ -273,8 +273,7 @@ function initialize_atmosphere_land_state!(clock, coupled_model, interface)
     return nothing
 end
 
-# `time_step` is the step that prognostic interface state advances over; the diagnosis takes none.
-function atmosphere_land_solve_inputs(coupled_model, formulation; time_step = nothing)
+function atmosphere_land_solve_inputs(coupled_model, formulation)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     arch = architecture(grid)
@@ -288,7 +287,7 @@ function atmosphere_land_solve_inputs(coupled_model, formulation; time_step = no
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
     land_state = merge(exchanger.land.state,
-                       (; Pˡ = liquid_precipitation(exchanger.atmosphere.state), time_step,
+                       (; Pˡ = liquid_precipitation(exchanger.atmosphere.state),
                           thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
@@ -377,13 +376,13 @@ function land_saturation end
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
-@kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs)
+@kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs, Δt)
     i, j = @index(Global, NTuple)
     Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = local_atmosphere_land_state(i, j, solve_inputs, interface_state)
     Ψⁱⁿ = diagnosed_interface_state(i, j, interface_fluxes, interface_state, typeof(Ψˡᵃ.T))
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = step_interface_state!(interface_state, i, j, temperature_formulation(formulation.state),
-                                Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, convert(typeof(Ψˡᵃ.T), Ψˡᵃ.time_step))
+                                Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, convert(typeof(Ψˡᵃ.T), Δt))
     store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
