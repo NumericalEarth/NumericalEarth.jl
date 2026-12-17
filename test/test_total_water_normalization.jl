@@ -14,11 +14,12 @@ using NumericalEarth.EarthSystemModels: compute_total_water!
 
     atmosphere_grid = LatitudeLongitudeGrid(CPU(); size = (36, 18), longitude = (0, 360), latitude = (-90, 90),
                                             topology = (Periodic, Bounded, Flat))
-    atmosphere = PrescribedAtmosphere(atmosphere_grid, [0, 1days])
+    downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0, 1days])
+    downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0, 1days])
+    atmosphere = PrescribedAtmosphere(atmosphere_grid, [0, 1days]; downwelling_shortwave, downwelling_longwave)
     parent(atmosphere.precipitation_flux.rain) .= 1e-4
-    radiation = PrescribedRadiation(atmosphere_grid, [0, 1days])
 
-    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+    coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
     simulation = Simulation(coupled_model; Δt = 10minutes, stop_iteration = 12)
 
     normalization = TotalWaterNormalization(coupled_model)

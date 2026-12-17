@@ -300,8 +300,8 @@ end
 
 function validate_interface_field(f::AbstractField, name, grid)
     location(f) === (Center, Center, Nothing) &&
-        architecture(f) === architecture(grid) && f.grid == grid ||
-        throw(ArgumentError("$name must be a Field{Center, Center, Nothing} on the interface grid, got $(summary(f))"))
+        architecture(f) === architecture(grid) && same_horizontal_cells(f.grid, grid) ||
+        throw(ArgumentError("$name must be a Field{Center, Center, Nothing} on the interface grid's cells, got $(summary(f))"))
 
     return nothing
 end

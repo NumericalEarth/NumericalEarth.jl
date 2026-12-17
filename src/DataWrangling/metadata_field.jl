@@ -357,7 +357,7 @@ function interpolate_physical!(to_field, from_field)
     to_location   = Tuple(L() for L in location(to_field))
     params        = KernelParameters(interior_indices(to_field))
 
-    launch!(arch, to_grid, params, interpolation_kernel(to_grid, to_location[3]), 
+    launch!(arch, to_grid, params, interpolation_kernel(to_grid, to_location[3]),
             to_field, to_grid, to_location, from_field, from_grid, from_location)
 
     fill_halo_regions!(to_field)

@@ -1,8 +1,7 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations, saturation_specific_humidity, land_temperature
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations, saturation_specific_humidity
 using Thermodynamics: Thermodynamics
-using Oceananigans.TimeSteppers: update_state!
 
 # A canopy defined outside NumericalEarth: a bulk canopy conductance gᶜⁿᵖʸ = λˡᵉᵃᶠ gₛ in
 # series with the aerodynamic conductance, reading the leaf area index from the land state.
@@ -16,7 +15,7 @@ BigLeafHumidity(gₛ) = BigLeafHumidity(gₛ, Thermodynamics.Liquid())
 const leaf_area = Ref(1.0)
 leaf_area_index(::SlabLand) = leaf_area[]
 
-InterfaceComputations.land_state_accessors(::BigLeafHumidity) = (T = land_temperature, λˡᵉᵃᶠ = leaf_area_index)
+InterfaceComputations.land_state_accessors(::BigLeafHumidity) = (; λˡᵉᵃᶠ = leaf_area_index)
 
 # Vapor-flux balance gᶜⁿᵖʸ (qᵛ⁺(Tⁱⁿ) - qˢ) = J with J = -u★ q★ from the previous iterate.
 @inline function InterfaceComputations.compute_interface_humidity(q::BigLeafHumidity, Tⁱⁿ, Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, ℙᵃᵗ)
@@ -32,20 +31,20 @@ end
 function momentum_roughness_length end
 
 struct RoughnessHumidity end
-InterfaceComputations.land_state_accessors(::RoughnessHumidity) = (T = land_temperature, ℓᵐ = momentum_roughness_length)
+InterfaceComputations.land_state_accessors(::RoughnessHumidity) = (; ℓᵐ = momentum_roughness_length)
 
 humidity_state(specific_humidity) = (temperature = BulkTemperature(), specific_humidity)
 
 function column_latent_heat(grid; kw...)
     atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
-    model = AtmosphereLandModel(atmosphere, SlabLand(grid); kw...)
-    fill!(parent(model.atmosphere.velocities.u), 5)
-    fill!(parent(model.atmosphere.temperature), 300)
-    fill!(parent(model.atmosphere.specific_humidity), 0.005)
-    fill!(parent(model.atmosphere.pressure), 101_325)
-    set!(model.land; T = 303, M = 150)
-    update_state!(model)
-    return only(Array(interior(model.interfaces.atmosphere_land_interface.fluxes.latent_heat)))
+    fill!(parent(atmosphere.velocities.u), 5)
+    fill!(parent(atmosphere.temperature), 300)
+    fill!(parent(atmosphere.specific_humidity), 0.005)
+    fill!(parent(atmosphere.pressure), 101_325)
+    land = SlabLand(grid)
+    set!(land; T = 303, M = 150)
+    model = coupled_atmosphere_land(atmosphere, land; kw...)
+    return only(Array(interior(land_outputs(model).latent_heat)))
 end
 
 @testset "Land state declared by the interface formulation" begin
@@ -54,26 +53,24 @@ end
                                topology = (Flat, Flat, Bounded))
 
         atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
-        model = AtmosphereLandModel(atmosphere, SlabLand(grid))
-        @test keys(model.interfaces.exchanger.land.state) == (:T, :𝒮)
+        model = coupled_atmosphere_land(atmosphere, SlabLand(grid))
+        @test !haskey(model.exchange.values.land, :λˡᵉᵃᶠ)
 
-        model = AtmosphereLandModel(atmosphere, SlabLand(grid);
-                                    atmosphere_land_interface_state = humidity_state(BigLeafHumidity(0.005)))
-        @test keys(model.interfaces.exchanger.land.state) == (:T, :λˡᵉᵃᶠ)
+        model = coupled_atmosphere_land(atmosphere, SlabLand(grid); interface_state = humidity_state(BigLeafHumidity(0.005)))
+        @test haskey(model.exchange.values.land, :λˡᵉᵃᶠ)
 
         # A land that cannot provide a requested quantity fails at construction.
-        @test_throws MethodError AtmosphereLandModel(atmosphere, SlabLand(grid);
-                                                     atmosphere_land_interface_state = humidity_state(RoughnessHumidity()))
+        @test_throws MethodError coupled_atmosphere_land(atmosphere, SlabLand(grid); interface_state = humidity_state(RoughnessHumidity()))
 
         # Transpiration grows with leaf area toward the saturated bare surface.
         bare = column_latent_heat(grid)
 
         leaf_area[] = 0.5
-        sparse = column_latent_heat(grid; atmosphere_land_interface_state = humidity_state(BigLeafHumidity(0.005)))
+        sparse = column_latent_heat(grid; interface_state = humidity_state(BigLeafHumidity(0.005)))
 
         leaf_area[] = 5.0
-        dense = column_latent_heat(grid; atmosphere_land_interface_state = humidity_state(BigLeafHumidity(0.005)))
-        open_stomata = column_latent_heat(grid; atmosphere_land_interface_state = humidity_state(BigLeafHumidity(1e3)))
+        dense = column_latent_heat(grid; interface_state = humidity_state(BigLeafHumidity(0.005)))
+        open_stomata = column_latent_heat(grid; interface_state = humidity_state(BigLeafHumidity(1e3)))
 
         @test 0 < sparse < dense < bare
         @test open_stomata ≈ bare rtol = 1e-3

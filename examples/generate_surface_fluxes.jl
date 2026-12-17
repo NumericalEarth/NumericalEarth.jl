@@ -17,15 +17,25 @@ using Oceananigans
 using Dates
 using CairoMakie
 
-# # Computing fluxes on the ECCO2 grid
+# # Computing fluxes on a global grid
 #
-# We start by building the ECCO2 grid, using `ECCO_bottom_height` to identify the bottom height.
+# We start by building a one-degree global grid on ECCO's vertical levels, and find its bottom height
+# with `regrid_bathymetry`.
 
-grid = ECCO_immersed_grid()
+z = NumericalEarth.DataWrangling.ECCO.ECCO_z
+z = z[20:end]
 
-# We visualize the bottom height of the ECCO grid using CairoMakie.
+grid = LatitudeLongitudeGrid(; z,
+                             size = (360, 160, length(z) - 1),
+                             latitude  = (-80, 80),
+                             longitude = (0, 360))
 
-fig, ax, hm = heatmap(bottom_height_field(grid))
+bottom_height = regrid_bathymetry(grid; minimum_depth = 10, major_basins = 1)
+grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height))
+
+# We visualize the bottom height using CairoMakie.
+
+fig, ax, hm = heatmap(bottom_height)
 Colorbar(fig[1, 2], hm, height = Relative(3/4), label = "Depth (m)")
 
 save("ECCO_continents.png", fig)
@@ -63,17 +73,14 @@ ecco_set = MetadataSet(:temperature, :salinity;
 set!(ocean.model, ecco_set)
 
 # Finally, we construct a coupled model, which will compute fluxes during construction.
-# We omit `sea_ice` so the model is ocean-only, and pair the JRA55 atmosphere with a
-# matching `JRA55PrescribedRadiation` that supplies downwelling shortwave and
-# longwave radiation as well as ocean / sea-ice surface properties.
+# We omit `sea_ice` so the model is ocean-only.
 
-radiation = JRA55PrescribedRadiation(; backend = JRA55NetCDFBackend(2))
-coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+coupled_model = EarthSystemModel((; atmosphere, ocean))
 
 # Now that the surface fluxes are computed, we can extract and visualize them.
-# The turbulent fluxes are stored in `coupled_model.interfaces.atmosphere_ocean_interface.fluxes`.
+# The turbulent fluxes are stored in `coupled_model.exchange.fluxes.atmosphere_ocean`.
 
-fluxes = coupled_model.interfaces.atmosphere_ocean_interface.fluxes
+fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
 λ, φ, z = nodes(fluxes.sensible_heat)
 
 fig = Figure(size = (800, 800), fontsize = 15)
@@ -85,10 +92,10 @@ ax = Axis(fig[1, 2], title = "Latent heat flux (W m⁻²)")
 heatmap!(ax, λ, φ, interior(fluxes.latent_heat, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[2, 1], title = "Zonal wind stress (N m)", ylabel = "Latitude")
-heatmap!(ax, λ, φ, interior(fluxes.x_momentum, :, :, 1); colormap = :bwr)
+heatmap!(ax, λ, φ, interior(fluxes.x_wind_stress, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[2, 2], title = "Meridional wind stress (N m)", xlabel = "Longitude")
-heatmap!(ax, λ, φ, interior(fluxes.y_momentum, :, :, 1); colormap = :bwr)
+heatmap!(ax, λ, φ, interior(fluxes.y_wind_stress, :, :, 1); colormap = :bwr)
 
 ax = Axis(fig[3, 1], title = "Water vapor flux (kg m⁻² s⁻¹)", xlabel = "Longitude", ylabel = "Latitude")
 heatmap!(ax, λ, φ, interior(fluxes.water_vapor, :, :, 1); colormap = :bwr)

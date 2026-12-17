@@ -86,7 +86,7 @@ end
 # Forward-Euler advance of `land.temperature` shared by the slab-temperature
 # energy closures; the physics lives in their `temperature_tendency` methods.
 function step_land_temperature!(energy, land, Δt, time)
-    grid = land.grid
+    grid = Grids.grid(land)
     launch!(architecture(grid), grid, :xy, _step_land_temperature!,
             Oceananigans.prognostic_fields(land), land.fluxes, land.diagnostics,
             energy, grid, Δt, time)
@@ -110,4 +110,6 @@ update_diagnostics!(::AbstractEnergyBalance, land) = nothing
 
 Return the field of surface temperatures the atmosphere reads as a BC.
 """
-EarthSystemModels.surface_temperature(::AbstractEnergyBalance, land) = land.temperature
+function surface_temperature end
+
+surface_temperature(::AbstractEnergyBalance, land) = land.temperature

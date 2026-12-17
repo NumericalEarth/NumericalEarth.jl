@@ -6,33 +6,12 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 ##### Interface properties
 #####
 
-"""
-$(TYPEDSIGNATURES)
-
-The physics of one atmosphere interface (air–sea, air–ice, or air–land): the turbulent-flux
-closure (e.g. `SimilarityTheoryFluxes`), the interface-state formulation, and the
-atmosphere–surface velocity difference. `state` is a named tuple of `temperature` and
-`specific_humidity` formulations, or a coupled formulation such as `CanopyInterface`.
-"""
-struct InterfaceFormulation{F, S, V}
-    turbulent_fluxes     :: F
-    state               :: S
-    velocity_difference :: V
-end
-
-Adapt.@adapt_structure InterfaceFormulation
-
 @inline temperature_formulation(state::NamedTuple) = state.temperature
 @inline specific_humidity_formulation(state::NamedTuple) = state.specific_humidity
 
-@inline local_interface_formulation(state::NamedTuple, i, j) =
-    map(formulation -> local_interface_formulation(formulation, i, j), state)
+@inline local_interface_formulation(state::NamedTuple, i, j, grid, time) =
+    map(formulation -> local_interface_formulation(formulation, i, j, grid, time), state)
 
-# Collapse Field-valued roughness lengths, displacement, and surface optics to the values at cell `(i, j)`.
-@inline local_interface_formulation(formulation::InterfaceFormulation, i, j) =
-    InterfaceFormulation(local_flux_formulation(formulation.turbulent_fluxes, i, j),
-                         local_interface_formulation(formulation.state, i, j),
-                         formulation.velocity_difference)
 
 #####
 ##### Interface specific humidity formulations
@@ -459,7 +438,7 @@ end
 InteriorDiffusivity(FT::DataType = Oceananigans.defaults.FloatType; minimum_diffusivity = 1.4e-7) =  InteriorDiffusivity(convert(FT, minimum_diffusivity))
 
 @inline internal_diffusivity(κ::Number, Ψᵢ) = κ
-@inline internal_diffusivity(d::InteriorDiffusivity, Ψᵢ) = max(Ψᵢ.κ, d.minimum_diffusivity)
+@inline internal_diffusivity(d::InteriorDiffusivity, Ψᵢ) = max(Ψᵢ.vertical_diffusivity, d.minimum_diffusivity)
 
 # A skin temperature whose internal flux uses the interior model's diffusivity
 const IDST = SkinTemperature{<:DiffusiveFlux{<:InteriorDiffusivity}}
@@ -710,16 +689,16 @@ Base.show(io::IO, t::EnergyBalanceTemperature) = print(io, summary(t))
     Λ   = convert(FT, ground_conductance(t))
     Tᵃᵗ = surface_atmosphere_temperature(Ψₐ, ℙₐ)
 
-    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+    q             = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.interface_state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     net_radiation = - (1 - Ψᵣ.α) * Ψᵣ.ℐꜜˢʷ - Ψᵣ.ϵ * (Ψᵣ.ℐꜜˡʷ + Ψᵣ.σ * T^4)
-    𝒬ᵍʳⁿᵈ          = Λ * (T - Ψˡᵃ.T)
+    𝒬ᵍʳⁿᵈ         = Λ * (T - Ψˡᵃ.T)
     𝒬ᵀ            = gᵃᵀ * (T - Tᵃᵗ)
     𝒬ᵛ            = ℒ * gᵃᵛ * (q - Ψₐ.q)
     F             = net_radiation - 𝒬ᵍʳⁿᵈ - 𝒬ᵀ - 𝒬ᵛ
 
     # dq/dT of the humidity the formulation actually diagnoses, by a one-sided difference.
     δT = sqrt(eps(FT)) * T
-    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T + δT, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) - q) / δT
+    dq = (compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.interface_state), T + δT, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ) - q) / δT
     Σg = 4 * Ψᵣ.ϵ * Ψᵣ.σ * T^3 + Λ + gᵃᵀ + ℒ * gᵃᵛ * dq
     return F, Σg
 end
@@ -757,7 +736,7 @@ end
         iteration += 1
     end
 
-    q = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
+    q = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.interface_state), T, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, T, q)
 end
 
@@ -1131,24 +1110,3 @@ function Base.show(io::IO, Ψ::AbstractInterfaceState)
           "q=", prettysummary(Ψ.specific_humidity), ")")
 end
 
-@inline zero_interface_state(FT) = AirSeaInterfaceState(zero(FT), zero(FT), zero(FT),
-                                                        zero(FT), zero(FT),
-                                                        convert(FT, 273.15),
-                                                        zero(FT), zero(FT))
-
-"""
-    AirLandRadiationState{FT}
-
-Air-land interface radiation state at one cell: Stefan–Boltzmann constant `σ`,
-surface albedo `α`, emissivity `ϵ`, downwelling shortwave `ℐꜜˢʷ`, and
-downwelling longwave `ℐꜜˡʷ`, in W m⁻² with positive-upward signs.
-"""
-struct AirLandRadiationState{FT}
-    σ    :: FT
-    α    :: FT
-    ϵ    :: FT
-    ℐꜜˢʷ :: FT
-    ℐꜜˡʷ :: FT
-end
-
-Base.eltype(::AirLandRadiationState{FT}) where FT = FT

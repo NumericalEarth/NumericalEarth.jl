@@ -7,38 +7,54 @@ DocTestSetup = quote
 end
 ```
 
-The `EarthSystemModel` is the central abstraction in NumericalEarth.
-It wraps an ocean, a sea ice component, and an atmosphere into a single object
-that can be handed to `Simulation` and advanced with `run!`, just like any Oceananigans model!
-Internally, it takes care of computing turbulent fluxes between components and communicating
-those fluxes as boundary conditions.
+The `EarthSystemModel` is the central abstraction in NumericalEarth. It couples components -- an ocean, sea ice, an
+atmosphere, a land -- into a single object that can be handed to `Simulation` and advanced with `run!`, just like any
+Oceananigans model. Each component takes its own time step; between steps, the model computes the fluxes between the
+components and gives each component what it receives from the others.
 
-Let's start with the simplest possible coupled model: an ocean column with no atmosphere and
-no sea ice, we have an alias for that: an `OceanOnlyModel`.
+The components are a `NamedTuple` keyed by their role: `atmosphere`, `sea_ice`, `land`, `ocean`. An absent component is
+left out. The simplest model is an ocean column alone:
 
 ```jldoctest esm
 grid = RectilinearGrid(size=10, z=(-100, 0), topology=(Flat, Flat, Bounded))
 ocean = ocean_simulation(grid, timestepper = :QuasiAdamsBashforth2)
-model = OceanOnlyModel(ocean)
+model = EarthSystemModel((; ocean))
 
 # output
 EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
+├── components
+│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+├── exchange
+│   ├── grid: 1×1×10 RectilinearGrid{Float64, Flat, Flat, Bounded} on CPU with 0×0×3 halo
+│   ├── regridders
+│   │   └── ocean: nothing
+│   ├── values
+│   │   └── ocean: temperature, conservative_temperature, salinity, x_velocity, y_velocity, sea_surface_height, vertical_diffusivity, reference_density, heat_capacity, latent_heat_of_fusion, temperature_units, frazil_heat, liquidus, area_fraction
+│   └── fluxes: (;)
+├── couplings: (;)
+└── boundaries
+    └── ocean
+        ├── atmosphere_ocean: nothing reaches
+        ├── sea_ice_ocean: nothing reaches
+        ├── atmosphere: nothing reaches
+        ├── sea_ice: nothing reaches
+        └── land: nothing reaches
 ```
 
-Even though we didn't specify atmosphere or sea ice, we got both.
-The atmosphere is `Nothing` -- no atmospheric forcing at all.
-The sea ice is `FreezingLimitedOceanTemperature`, which is not really a sea ice model:
-it simply clamps the ocean temperature to the local freezing point, preventing supercooling.
-No ice thickness or concentration is tracked.
+The tree lists what the model holds:
 
-Since `EarthSystemModel` conforms to the Oceananigans `AbstractModel` interface,
-we can build a `Simulation`, attach callbacks and output writers, and run it:
+- `components`: the components, by role.
+- `exchange`: the exchange grid, on which the couplings compute their fluxes; for each component, the regridder from the
+  exchange grid to its grid (`nothing` when its grid is the exchange grid) and its values on the exchange grid; for each
+  coupling, its fluxes.
+- `couplings`: a `Coupling` for each pair of present components that exchange fluxes. An ocean alone has none.
+- `boundaries`: for each component, what it receives, by origin: a coupling or another component. Nothing reaches an
+  ocean alone.
+
+The ocean does not cool below its freezing point: `ocean_simulation` adds [`Frazil`](@ref) formation by default.
+
+Since `EarthSystemModel` conforms to the Oceananigans `AbstractModel` interface, we can build a `Simulation`, attach
+callbacks and output writers, and run it:
 
 ```jldoctest esm
 using Oceananigans.Units
@@ -52,151 +68,166 @@ model
 
 # output
 EarthSystemModel{CPU}(time = 1 hour, iteration = 3)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 1 hour, iteration = 3)
-└── interfaces: ComponentInterfaces
+├── components
+│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 1 hour, iteration = 3)
+├── exchange
+│   ├── grid: 1×1×10 RectilinearGrid{Float64, Flat, Flat, Bounded} on CPU with 0×0×3 halo
+│   ├── regridders
+│   │   └── ocean: nothing
+│   ├── values
+│   │   └── ocean: temperature, conservative_temperature, salinity, x_velocity, y_velocity, sea_surface_height, vertical_diffusivity, reference_density, heat_capacity, latent_heat_of_fusion, temperature_units, frazil_heat, liquidus, area_fraction
+│   └── fluxes: (;)
+├── couplings: (;)
+└── boundaries
+    └── ocean
+        ├── atmosphere_ocean: nothing reaches
+        ├── sea_ice_ocean: nothing reaches
+        ├── atmosphere: nothing reaches
+        ├── sea_ice: nothing reaches
+        └── land: nothing reaches
 ```
 
 Three time steps of 20 minutes each, and we've reached 1 hour.
-
-## Three constructors for three levels of complexity
-
-NumericalEarth provides three constructors.
-They all return the same type -- `EarthSystemModel` -- but differ in what they ask you to provide.
-
-### `OceanOnlyModel`
-
-```@docs
-OceanOnlyModel
-```
-
-We already used this one above. It takes an ocean simulation and optionally a prescribed
-atmosphere. Sea ice is set to `FreezingLimitedOceanTemperature` automatically.
-This is the right starting point when you don't need sea ice evolution.
-
-### `OceanSeaIceModel`
-
-```@docs
-OceanSeaIceModel
-```
-
-When you want prognostic sea ice, use `OceanSeaIceModel`. It takes an ocean simulation and
-a sea ice component as positional arguments:
-
-```jldoctest esm
-ocean = ocean_simulation(grid, timestepper = :QuasiAdamsBashforth2)
-sea_ice = FreezingLimitedOceanTemperature()
-model = OceanSeaIceModel(ocean, sea_ice)
-
-# output
-EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
-```
-
-Here we passed `FreezingLimitedOceanTemperature` again, but a "real" sea ice simulation,
-built with [`sea_ice_simulation`](@ref) which wraps `ClimaSeaIce.SeaIceModel` in an
-Oceananigans `Simulation`, would also work.
-
-### `EarthSystemModel`
 
 ```@docs
 EarthSystemModel
 ```
 
-The full constructor takes positional arguments
-`(radiation, atmosphere, land, sea_ice, ocean)` -- the components in struct
-order, top to bottom -- and gives access to every knob: reference densities,
-heat capacities, and -- most importantly -- the `interfaces` keyword, which
-controls how fluxes are computed. Pass `nothing` for components that are
-absent.
+## Sea ice and an atmosphere
 
-## Customizing flux formulations
-
-The `interfaces` field of an `EarthSystemModel` is a `ComponentInterfaces` object.
-If you don't pass one, it gets built automatically with default settings:
-similarity-theory fluxes for the atmosphere--surface interface and a three-equation
-thermodynamic model for the sea ice--ocean interface.
-
-To change the defaults, construct `ComponentInterfaces` yourself and pass it in.
-For example, to use constant transfer coefficients instead of similarity theory:
+A sea ice simulation, built with [`sea_ice_simulation`](@ref), lies on the ocean. Here a [`PrescribedAtmosphere`](@ref)
+sits over both, on the same column:
 
 ```jldoctest esm
-atmosphere_ocean_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 2e-3, 2e-3))
-interfaces = NumericalEarth.EarthSystemModels.ComponentInterfaces(nothing, ocean;
-                                                                  atmosphere_ocean_fluxes)
-model = OceanOnlyModel(ocean; interfaces)
+ocean = ocean_simulation(grid, timestepper = :QuasiAdamsBashforth2)
+sea_ice = sea_ice_simulation(grid, ocean)
+atmosphere = PrescribedAtmosphere(grid)
+model = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
 # output
 EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
+├── components
+│   ├── atmosphere: 1×1×10×1 PrescribedAtmosphere{Float64}
+│   ├── sea_ice: SeaIceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+├── exchange
+│   ├── grid: 1×1×10 RectilinearGrid{Float64, Flat, Flat, Bounded} on CPU with 0×0×3 halo
+│   ├── regridders
+│   │   ├── atmosphere: nothing
+│   │   ├── sea_ice: nothing
+│   │   └── ocean: nothing
+│   ├── values
+│   │   ├── atmosphere: temperature, specific_humidity, pressure, x_velocity, y_velocity, surface_layer_height, boundary_layer_height, thermodynamics_parameters, gravitational_acceleration, stefan_boltzmann_constant, temperature_units, downwelling_shortwave, downwelling_longwave
+│   │   ├── sea_ice: temperature, internal_temperature, salinity, ice_thickness, ice_consolidation_thickness, snow_thickness, liquidus, reference_latent_heat, reference_density, heat_capacity, temperature_units, ice_mass_flux, snow_mass_flux, intercepted_snowfall, x_ice_stress, y_ice_stress, x_ice_stress_coefficient, y_ice_stress_coefficient, ice_momentum_squared, area_fraction
+│   │   └── ocean: temperature, conservative_temperature, salinity, x_velocity, y_velocity, sea_surface_height, vertical_diffusivity, reference_density, heat_capacity, latent_heat_of_fusion, temperature_units, frazil_heat, liquidus, area_fraction, surface_layer_x_velocity, surface_layer_y_velocity
+│   └── fluxes
+│       ├── atmosphere_ocean: sensible_heat, latent_heat, water_vapor, x_wind_stress, y_wind_stress, friction_velocity, temperature_scale, water_vapor_scale, interface_temperature, interface_specific_humidity, upwelling_longwave, absorbed_longwave, transmitted_shortwave, reflected_shortwave
+│       ├── atmosphere_sea_ice: sensible_heat, latent_heat, water_vapor, x_wind_stress, y_wind_stress, friction_velocity, temperature_scale, water_vapor_scale, interface_temperature, interface_specific_humidity, upwelling_longwave, absorbed_longwave, transmitted_shortwave, reflected_shortwave
+│       └── sea_ice_ocean: interface_heat, bottom_heat, freshwater, salt, meltwater_heat, interface_temperature, interface_salinity
+├── couplings
+│   ├── atmosphere_ocean: Coupling of (upper = (:atmosphere,), lower = (:ocean,)) on 1 cells by AtmosphereSurfaceFluxes over WaterSurface
+│   ├── atmosphere_sea_ice: Coupling of (upper = (:atmosphere,), lower = (:sea_ice,), base = (:ocean,)) on 1 cells by AtmosphereSurfaceFluxes over IceSurface
+│   └── sea_ice_ocean: Coupling of (upper = (:sea_ice,), lower = (:ocean,)) on 1 cells by SeaIceOceanFluxes with ThreeEquationHeatFlux{ClimaSeaIce.SeaIceThermodynamics.ConductiveFlux{Float64, Nothing}}
+└── boundaries
+    ├── atmosphere: (;)
+    ├── sea_ice
+    │   ├── atmosphere_sea_ice: sensible_heat, latent_heat, upwelling_longwave, absorbed_longwave, transmitted_shortwave, interface_temperature, x_wind_stress, y_wind_stress
+    │   ├── sea_ice_ocean: bottom_heat
+    │   ├── atmosphere: nothing reaches
+    │   └── ocean: salinity, surface_layer_x_velocity, surface_layer_y_velocity, sea_surface_height
+    └── ocean
+        ├── atmosphere_ocean: sensible_heat, latent_heat, upwelling_longwave, absorbed_longwave, transmitted_shortwave, water_vapor, x_wind_stress, y_wind_stress
+        ├── sea_ice_ocean: interface_heat, freshwater, salt, meltwater_heat
+        ├── atmosphere: pressure; nothing reaches rainfall, snowfall
+        ├── sea_ice: intercepted_snowfall, x_ice_stress, y_ice_stress, x_ice_stress_coefficient, y_ice_stress_coefficient
+        └── land: nothing reaches
 ```
 
-Or to use similarity theory with specific stability functions:
+A coupling exists when both its partners are present:
+
+| Coupling             | Upper partner | Lower partner |
+|----------------------|---------------|---------------|
+| `atmosphere_ocean`   | `atmosphere`  | `ocean`       |
+| `atmosphere_sea_ice` | `atmosphere`  | `sea_ice`     |
+| `atmosphere_land`    | `atmosphere`  | `land`        |
+| `sea_ice_ocean`      | `sea_ice`     | `ocean`       |
+| `land_ocean`         | `land`        | `ocean`       |
+
+The sea ice lies on the ocean, which the `atmosphere_sea_ice` coupling names as its `base`. Each coupling computes its
+fluxes with the default formulation of its partners: similarity-theory `AtmosphereSurfaceFluxes` between the atmosphere
+and the ocean or the sea ice, and `SeaIceOceanFluxes` with a three-equation heat flux between the sea ice and the ocean.
+The prescribed atmosphere receives nothing.
+
+## Customizing the couplings
+
+The `couplings` keyword replaces formulations by the coupling's name. A formulation replaces the default; a `NamedTuple`
+replaces the fields of the default it names, and a field given as a `NamedTuple` replaces only the entries it names:
+`(; atmosphere_ocean = (; interface_state = (; specific_humidity)))` keeps the default interface temperature. For
+example, constant transfer coefficients between the atmosphere and the ocean, and a smaller heat transfer coefficient
+between the sea ice and the ocean:
 
 ```jldoctest esm
-stability_functions = NumericalEarth.EarthSystemModels.atmosphere_ocean_stability_functions(Float64)
-atmosphere_ocean_fluxes = SimilarityTheoryFluxes(; stability_functions)
-interfaces = NumericalEarth.EarthSystemModels.ComponentInterfaces(nothing, ocean;
-                                                                  atmosphere_ocean_fluxes)
-model = OceanOnlyModel(ocean; interfaces)
+using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
+
+turbulent_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 2e-3, 2e-3))
+heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficient = 0.0057)
+couplings = (atmosphere_ocean = (; turbulent_fluxes), sea_ice_ocean = (; heat_flux))
+
+model = EarthSystemModel((; atmosphere, sea_ice, ocean); couplings)
+model.couplings.sea_ice_ocean.formulation.heat_flux
 
 # output
-EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
+ThreeEquationHeatFlux{ClimaSeaIce.SeaIceThermodynamics.ConductiveFlux{Float64, Nothing}}
+├── heat_transfer_coefficient: 0.0057
+├── salt_transfer_coefficient: 0.00016285714285714287
+└── friction_velocity: 0.002
 ```
 
-The choices for stability functions are:
+`ThreeEquationHeatFlux(sea_ice; ...)` takes the conduction through the ice from the sea ice simulation.
+
+The fields of `AtmosphereSurfaceFluxes` are `surface`, `turbulent_fluxes`, `interface_state`, `velocity_difference`,
+`radiative_properties` and `altitude_correction`; those of `SeaIceOceanFluxes` are `heat_flux` and
+`drag_reference_depth`. The turbulent fluxes are `SimilarityTheoryFluxes` or `CoefficientBasedFluxes`. The choices of
+stability functions for `SimilarityTheoryFluxes` are:
 - `atmosphere_ocean_stability_functions`: based on Edson et al. (2013), the default for ocean surfaces.
 - `atmosphere_sea_ice_stability_functions`: tuned for atmosphere--sea ice interactions.
 - `nothing`: neutral boundary layer (no stability correction).
 
-For the sea ice--ocean interface, the two available heat flux formulations are
-`ThreeEquationHeatFlux` (default) and `IceBathHeatFlux`.
-See the [Interface fluxes](@ref "Turbulent fluxes at component interfaces") page for a full treatment.
+The sea ice--ocean heat flux is `ThreeEquationHeatFlux` (default) or `IceBathHeatFlux`. See the
+[Interface fluxes](@ref "Turbulent fluxes at component interfaces") page for a full treatment.
 
 ## What happens at construction
 
-When you call any of the three constructors, a few things happen behind the scenes:
+1. The default stop callbacks of the component simulations (`stop_time_exceeded`, `stop_iteration_exceeded`,
+   `wall_time_limit_exceeded`, `nan_checker`) are removed: the simulation of the coupled model decides when to stop.
+   The model's clock starts at the time of the component simulations, which must all be at the same time.
+2. The couplings of the present components are built, each with the default formulation of its partners or the one
+   given in `couplings`.
+3. Each component presents its values on its own grid. The exchange grid is built from the grids of the components
+   that receive something or that a coupling computes fluxes over: a single grid when their grids have the same
+   horizontal cells, their overlay otherwise.
+4. Each coupling gets a field on the exchange grid for each of its outputs, and each component its boundaries.
+5. `update_state!` runs once with `Δt = 0`: the fluxes of the initial state are computed and the components receive
+   them.
 
-1. Certain callbacks are stripped from the ocean and sea ice simulations
-   (`stop_time_exceeded`, `nan_checker`, etc.), because the coupled model manages
-   stopping conditions itself.
-2. If no `interfaces` was provided, a `ComponentInterfaces` object is built with defaults.
-3. The ocean temperature field is clamped above the local freezing point.
-4. Interface fluxes are computed for the initial state.
+## How time stepping works
 
-## How time-stepping works
+Each call to `time_step!` advances the coupled model by `Δt`:
 
-Each call to `time_step!` advances the coupled system by `Δt`:
+1. Every component takes its own step of `Δt`.
+2. The clock is ticked.
+3. `update_state!` couples the components:
+   1. `compute_values!`: the values of each component are interpolated to the exchange grid;
+   2. `compute_fluxes!`: each coupling computes its fluxes on the exchange grid;
+   3. `compute_boundaries!`: the boundaries of each component are computed, and regridded from the exchange grid to its
+      grid when the two differ;
+   4. `apply_boundaries!`: each component applies its boundaries.
 
-1. The sea ice is stepped forward (if present).
-2. The ocean is stepped forward.
-3. The atmosphere is stepped forward (if prognostic).
-4. The clock is ticked.
-5. Component states are interpolated onto the shared exchange grid, interface fluxes
-   are recomputed, and the resulting boundary conditions are communicated back to each component.
+Before the first step, `update_state!` runs once with `Δt = 0`, so a state set after construction is coupled too.
 
 ## Checkpointing
 
-`EarthSystemModel` supports Oceananigans' checkpointing infrastructure.
-The functions `prognostic_state` and `restore_prognostic_state!` capture and restore
-the full state of all components -- ocean, atmosphere, sea ice, land, radiation, clock,
-and interfaces -- so simulations can be restarted from any saved checkpoint.
+`EarthSystemModel` supports Oceananigans' checkpointing infrastructure. `prognostic_state` captures the clock, the
+state of every component and the fluxes of every coupling; `restore_prognostic_state!` restores them and recomputes the
+values and the boundaries of the components from the restored fluxes. A `Checkpointer` added to the simulation's output
+writers saves the model, and `set!(simulation; checkpoint = :latest)` restarts from the last checkpoint.

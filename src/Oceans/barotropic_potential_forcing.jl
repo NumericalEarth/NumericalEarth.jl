@@ -17,7 +17,7 @@ const YDirectionBPF = BarotropicPotentialForcing{<:YDirection}
 @inline (bpf::YDirectionBPF)(i, j, k, grid, clock, fields) = - ∂yᶜᶠᶜ(i, j, k, grid, bpf.potential)
 
 forcing_barotropic_potential(something) = nothing
-forcing_barotropic_potential(f::BarotropicPotentialForcing) = f.potential.data
+forcing_barotropic_potential(f::BarotropicPotentialForcing) = f.potential
 
 function forcing_barotropic_potential(mf::MultipleForcings)
     n = findfirst(f -> f isa BarotropicPotentialForcing, mf.forcings)

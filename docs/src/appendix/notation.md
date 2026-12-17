@@ -123,6 +123,8 @@ Superscripts generally denote the _type_ or _phase_ of a quantity, while subscri
 | ``a`` | `ₐ` | absorbed | ``\mathscr{I}_{a}^{\mathrm{lw}}`` (absorbed longwave) |
 | ``\star`` | `★` | similarity theory scale | ``u_\star`` (friction velocity) |
 | ``b`` | `b` | boundary value, or background | ``T_b`` (interface temperature), ``u_b`` (background bottom velocity) |
+| ``e`` | `ₑ` | extrinsic (geographic) direction: east and north, or ``x`` and ``y`` | ``u_e, v_e`` (geographic components of a vector) |
+| ``i`` | `ᵢ` | intrinsic direction: along the grid's own axes | ``u_i, v_i`` (grid-aligned components of a vector) |
 
 ### Time levels
 
@@ -297,6 +299,7 @@ ClimaSeaIce's `ice_concentration` is set with `set!(sea_ice.model, ℵ = ...)`.
 | Math | Code | Property | Description |
 |:----:|:----:|:---------|:------------|
 | ``T`` | `T` | temperature | Ocean potential temperature (ᵒC or K) |
+| ``\Theta`` | `Θ` | conservative temperature | Ocean conservative temperature, its temperature tracer (ᵒC) |
 | ``S`` | `S` | salinity | Practical salinity (g kg⁻¹) |
 | ``u`` | `u` | zonal velocity | Eastward ocean velocity (m s⁻¹) |
 | ``v`` | `v` | meridional velocity | Northward ocean velocity (m s⁻¹) |

@@ -10,24 +10,30 @@ using Breeze: CompressibleDynamics, SplitExplicitTimeDiscretization
 
 include("setup.jl")
 
-@testset "Reactant land energy flux assembly" begin
-    for (temperature, expected_flux) in ((BulkTemperature(), 200),
-                                        (SoilSkinTemperature(1.5, 0.05), -150))
-        grid = LatitudeLongitudeGrid(ReactantState(); size = 1, latitude = 10, longitude = 10,
+# The coupling point at construction is one compiled program on ReactantState, and fills the land's energy flux as on the CPU.
+@testset "The land energy flux of a coupled update on ReactantState" begin
+    function atmosphere_over_land(arch, temperature)
+        grid = LatitudeLongitudeGrid(arch; size = 1, latitude = 10, longitude = 10,
                                      z = (-1, 0), topology = (Flat, Flat, Bounded))
         atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
+        set!(atmosphere.velocities.u, 4)
+        set!(atmosphere.temperature, 290)
+        set!(atmosphere.specific_humidity, 0.004)
+        set!(atmosphere.pressure, 101325)
         land = SlabLand(grid)
+        set!(land; T = 295)
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
-        fluxes = SimilarityTheoryFluxes(; stability_functions, solver_stop_criteria=FixedIterations(8))
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes=fluxes, atmosphere_land_interface_state=(; temperature, specific_humidity=BulkHumidity()))
-        interface = model.interfaces.atmosphere_land_interface
-        set!(land; T=290)
-        set!(interface.temperature, 295)
-        set!(interface.fluxes.sensible_heat, 80)
-        set!(interface.fluxes.latent_heat, 120)
+        turbulent_fluxes    = SimilarityTheoryFluxes(; stability_functions, solver_stop_criteria = FixedIterations(8))
+        interface_state     = (; temperature, specific_humidity = BulkHumidity())
+        return EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = (; turbulent_fluxes, interface_state)))
+    end
 
-        Reactant.@jit NumericalEarth.EarthSystemModels.update_net_fluxes!(model, land)
-        @test only(Array(interior(land.fluxes.surface_energy_flux))) ≈ expected_flux
+    for temperature in (BulkTemperature(), SoilSkinTemperature(1.5, 0.05))
+        cpu_model      = atmosphere_over_land(CPU(), temperature)
+        reactant_model = atmosphere_over_land(ReactantState(), temperature)
+        cpu_flux       = only(Array(interior(cpu_model.components.land.fluxes.surface_energy_flux)))
+        reactant_flux  = only(Array(interior(reactant_model.components.land.fluxes.surface_energy_flux)))
+        @test reactant_flux ≈ cpu_flux
     end
 end
 
@@ -96,7 +102,7 @@ end
     grid = Oceananigans.RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
     model = Oceananigans.HydrostaticFreeSurfaceModel(grid; free_surface = Oceananigans.ExplicitFreeSurface())
     atmosphere = Oceananigans.Simulation(model; Δt = 1, verbose = false)
-    clock = NumericalEarth.EarthSystemModels.default_earth_system_clock(atmosphere)
+    clock = NumericalEarth.EarthSystemModels.default_earth_system_clock((; atmosphere))
     @test clock.iteration isa Reactant.ConcreteRNumber{Int}
 
     @jit Oceananigans.TimeSteppers.tick!(clock, 1.0)

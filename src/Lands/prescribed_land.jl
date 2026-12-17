@@ -1,9 +1,4 @@
-# Currently `freshwater_flux` is the only state held here because river runoff
-# and iceberg calving are the only land→ocean couplings we use. Atmosphere--land
-# coupling would require additional fields (e.g. albedo, skin temperature); see
-# https://github.com/NumericalEarth/NumericalEarth.jl/issues/30 for the related
-# discussion of moving surface albedo to a radiation component.
-mutable struct PrescribedLand{G, T, F, TI, R} <: AbstractPrescribedComponent
+mutable struct PrescribedLand{G, T, F, TI, R, D} <: AbstractPrescribedComponent
     grid :: G
     clock :: Clock{T}
     freshwater_flux :: F     # NamedTuple, e.g. (rivers=FTS, icebergs=FTS)
@@ -11,6 +6,7 @@ mutable struct PrescribedLand{G, T, F, TI, R} <: AbstractPrescribedComponent
     river_routing :: R       # `nothing`, or a `NamedTuple` of `RiverRouting` (one per
                              # freshwater component) mapping native river mouths to
                              # coastal ocean cells (see river_routing.jl)
+    discharge :: D           # `nothing`, or the routed discharge on the routing's grid, by the names the ocean receives
 end
 
 function Base.summary(pl::PrescribedLand)
@@ -47,7 +43,15 @@ function PrescribedLand(freshwater_flux; clock=nothing, river_routing=nothing)
         clock = Clock{eltype(first_flux)}(time=0)
     end
 
-    land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing)
+    if isnothing(river_routing)
+        discharge = nothing
+    else
+        discharge = NamedTuple()
+        for name in keys(discharge_components(freshwater_flux))
+            discharge = merge(discharge, (; name => Field{Center, Center, Nothing}(first(river_routing).grid)))
+        end
+    end
+    land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing, discharge)
     update_state!(land)
     return land
 end
@@ -69,6 +73,9 @@ Base.merge(land::PrescribedLand, other::PrescribedLand) =
     for fts in ftses
         update_field_time_series!(fts, time)
     end
+    if !isnothing(land.discharge)
+        route_discharge!(land)
+    end
     return nothing
 end
 
@@ -78,11 +85,49 @@ end
     return nothing
 end
 
-# No net fluxes to update for prescribed land; and there's no SlabLand-style
-# closure to build an atmosphere-land flux interface from, so the dispatch
-# returns nothing for this land type.
-EarthSystemModels.update_net_fluxes!(coupled_model, ::PrescribedLand) = nothing
-EarthSystemModels.InterfaceComputations.atmosphere_land_interface(grid, atmosphere, land::PrescribedLand; kw...) = nothing
+Grids.grid(land::PrescribedLand) = land.grid
+
+#####
+##### What the prescribed land presents: its river and iceberg discharge, by the names the ocean receives them under
+#####
+
+function discharge_components(freshwater_flux)
+    rivers = ()
+    for name in keys(freshwater_flux)
+        if name !== :icebergs
+            rivers = (rivers..., name)
+        end
+    end
+
+    components = NamedTuple()
+    if !isempty(rivers)
+        components = merge(components, (; runoff = rivers))
+    end
+    if haskey(freshwater_flux, :icebergs)
+        components = merge(components, (; icebergs = (:icebergs,)))
+    end
+    return components
+end
+
+function EarthSystemModels.surface_state(land::PrescribedLand)
+    state = NamedTuple()
+    for (name, components) in pairs(discharge_components(land.freshwater_flux))
+        discharge = nothing
+        for component in components
+            interpolation = TimeSeriesInterpolation(land.freshwater_flux[component], land.grid; land.clock)
+            if isnothing(discharge)
+                discharge = interpolation
+            else
+                discharge = discharge + interpolation
+            end
+        end
+        state = merge(state, (; name => discharge))
+    end
+    return merge(state, (; area_fraction = 1))
+end
+
+EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphere, land::PrescribedLand) = NoFluxes()
+EarthSystemModels.default_formulation(::Val{:land_ocean}, land::PrescribedLand, ocean) = NoFluxes()
 
 EarthSystemModels.adopt_clock(land::PrescribedLand, clock) = EarthSystemModels.reclock(land, clock)
 

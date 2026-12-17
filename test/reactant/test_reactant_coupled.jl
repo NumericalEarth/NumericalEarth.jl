@@ -12,7 +12,7 @@ using Statistics: mean
 
 include("setup.jl")
 
-@testset "OceanOnlyModel with a prescribed atmosphere on ReactantState" begin
+@testset "An ocean under a prescribed atmosphere on ReactantState" begin
     arch = ReactantState()
     grid = LatitudeLongitudeGrid(arch;
                                  size = (256, 128, 10),
@@ -32,25 +32,19 @@ include("setup.jl")
 
     atmos_times = range(0, 360days, length=10)
     atmosphere  = PrescribedAtmosphere(atmos_grid, atmos_times)
+    set!(atmosphere.temperature, 290)
 
-    coupled_model = OceanOnlyModel(ocean; atmosphere)
+    coupled_model = EarthSystemModel((; atmosphere, ocean))
 
-    # reconcile_state! initializes the exchanger regridder at construction (via @jit on Reactant).
-    exchanger = coupled_model.interfaces.exchanger.atmosphere
-    state     = exchanger.state
-    regridder = exchanger.regridder
-    @test any(regridder.i .!= 0)
-    @test any(regridder.j .!= 0)
-
-    # update_state! populates the exchange state with the interpolated air temperature
-    @test any(state.T .!= 0)
+    # The coupling point at construction interpolates the air temperature to the exchange grid, the ocean's.
+    @test all(Array(interior(coupled_model.exchange.values.atmosphere.temperature)) .≈ 290)
 end
 
 # A coupled model whose state is `set!` *after* construction must reconcile that state on the
 # first compiled step (issue #403): under `@trace` the `if clock.iteration == 0` guard can't
 # branch on the traced iteration, so the Reactant extension no-ops `maybe_prepare_first_time_step!`
 # and refreshes through `first_time_step!`. Without the fix the first step drifts by tens of K.
-@testset "AtmosphereLandModel first-step reconcile under Reactant (issue #403)" begin
+@testset "An atmosphere over land reconciles its first step under Reactant (issue #403)" begin
     IC = NumericalEarth.EarthSystemModels.InterfaceComputations
 
     make_land_grid(arch) = LatitudeLongitudeGrid(arch; latitude = (0, 1), longitude = (0, 1),
@@ -74,19 +68,19 @@ end
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
                                            solver_stop_criteria         = IC.FixedIterations(8))
-        interface = atmosphere_land_interface(grid, atmos, land; fluxes)
-        return AtmosphereLandModel(atmos, land; clock = Clock(grid), atmosphere_land_interface = interface)
+        return EarthSystemModel((; atmosphere = atmos, land); couplings = (; atmosphere_land = (; turbulent_fluxes = fluxes)),
+                                clock = Clock(grid))
     end
 
     Δt = 10minutes
     N  = 16
     skin_temperature = 320
-    land_temperature_mean(model) = mean(interior(model.land.temperature, :, :, 1))
+    land_temperature_mean(model) = mean(interior(model.components.land.temperature, :, :, 1))
 
     # Eager CPU reference: `set!` the skin temperature after construction, then step. The first
     # eager `time_step!` reconciles the flux state from the seeded temperature.
     cpu_model = build_atmosphere_land_model(CPU())
-    set!(cpu_model.land.temperature, skin_temperature)
+    set!(cpu_model.components.land.temperature, skin_temperature)
     for _ in 1:N
         time_step!(cpu_model, Δt)
     end
@@ -95,7 +89,7 @@ end
     # Compiled Reactant run: `first_time_step!` refreshes the flux state and advances one step,
     # then the remaining steps run in a `@trace` loop.
     function run_reactant(model, Δt, n)
-        set!(model.land.temperature, skin_temperature)
+        set!(model.components.land.temperature, skin_temperature)
         first_time_step!(model, Δt)
         @trace track_numbers=false for _ in 1:(n - 1)
             time_step!(model, Δt)

@@ -1,7 +1,6 @@
 using Oceananigans.Grids: Grids, topology
 using Oceananigans.Fields: set!
 using NumericalEarth: NumericalEarth
-using NumericalEarth.EarthSystemModels: EarthSystemModel, ocean_salinity
 
 const veros_version = "1.6.2"
 const veros_requirements_url = "https://raw.githubusercontent.com/team-ocean/veros/v$(veros_version)/requirements.txt"
@@ -94,12 +93,45 @@ function patch_veros_signal_handling()
     """, Main)
 end
 
-struct VerosOceanSimulation{S}
-    setup :: S
+struct VerosOceanSimulation{S, G, F, A, J}
+    setup         :: S
+    grid          :: G   # the surface grid
+    surface       :: F   # the top level of Veros' u, v, temperature and salinity on `grid`
+    area_fraction :: A   # Veros' wet cells at the surface
+    fluxes        :: J   # the net surface fluxes of u, v, temperature and salinity Veros receives
 end
 
-Oceananigans.initialize!(::VerosOceanSimulation{Py}) = nothing
-Oceananigans.Diagnostics.default_nan_checker(model::EarthSystemModel{<:Any, <:Any, <:VerosOceanSimulation}) = nothing
+function VerosOceanSimulation(setup::Py)
+    grid = surface_grid(setup)
+
+    surface = (u = Field{Face, Center, Nothing}(grid),
+               v = Field{Center, Face, Nothing}(grid),
+               T = Field{Center, Center, Nothing}(grid),
+               S = Field{Center, Center, Nothing}(grid))
+
+    fluxes  = (u = Field{Face, Center, Nothing}(grid),
+               v = Field{Center, Face, Nothing}(grid),
+               T = Field{Center, Center, Nothing}(grid),
+               S = Field{Center, Center, Nothing}(grid))
+
+    area_fraction = Field{Center, Center, Nothing}(grid)
+    set!(area_fraction, setup.state.variables.maskT)
+
+    ocean = VerosOceanSimulation(setup, grid, surface, area_fraction, fluxes)
+    update_state!(ocean)
+    return ocean
+end
+
+Oceananigans.initialize!(::VerosOceanSimulation) = nothing
+
+function Oceananigans.TimeSteppers.update_state!(ocean::VerosOceanSimulation)
+    variables = ocean.setup.state.variables
+    set!(ocean.surface.u, variables.u)
+    set!(ocean.surface.v, variables.v)
+    set!(ocean.surface.T, variables.temp)
+    set!(ocean.surface.S, variables.salt)
+    return nothing
+end
 
 function Oceananigans.TimeSteppers.time_step!(ocean::VerosOceanSimulation, Δt)
     # Align the timesteps
@@ -108,52 +140,12 @@ function Oceananigans.TimeSteppers.time_step!(ocean::VerosOceanSimulation, Δt)
 
     # Time-step
     ocean.setup.step(ocean.setup.state)
+    update_state!(ocean)
+    return nothing
 end
 
-Base.eltype(model::EarthSystemModel{<:Any, <:Any, <:VerosOceanSimulation}) = Float64
-Oceananigans.Architectures.architecture(model::EarthSystemModel{<:Any, <:Any, <:VerosOceanSimulation}) = CPU()
-
-NumericalEarth.EarthSystemModels.reference_density(ocean::VerosOceanSimulation) = pyconvert(eltype(ocean), ocean.setup.state.settings.rho_0)
-NumericalEarth.EarthSystemModels.heat_capacity(ocean::VerosOceanSimulation) = convert(eltype(ocean), 3995)
-
-function NumericalEarth.EarthSystemModels.ocean_surface_velocities(ocean::VerosOceanSimulation)
-    u = PyArray(ocean.setup.state.variables.u)
-    v = PyArray(ocean.setup.state.variables.v)
-    Nxu, Nyu, Nzu = size(u)
-    Nxv, Nyv, Nzv = size(v)
-    grid = surface_grid(ocean)
-    TX, TY, _  = topology(grid)
-    i_indices  = TX == Periodic ? UnitRange(3, Nxu-2) : UnitRange(2, Nxu-2)
-
-    u_view = view(u, i_indices, 3:Nyu-2, Nzu, 1)
-    v_view = view(v, 3:Nxv-2,   2:Nyv-2, Nzv, 1)
-
-    return u_view, v_view
-end
-
-function NumericalEarth.EarthSystemModels.ocean_surface_salinity(ocean::VerosOceanSimulation)
-    S = ocean_salinity(ocean)
-    Nx, Ny, Nz = size(S)
-    return view(S, :, :, Nz)
-end
-
-# Veros hardcodes 2 halos in the x and y direction,
-# and each prognostic variable is 4 dimensional, where the first three dimensions
-# are x, y, z, and the last index differentiate between variable, tendency at n and tendency at n-1
-function NumericalEarth.EarthSystemModels.ocean_temperature(ocean::VerosOceanSimulation)
-    T = PyArray(ocean.setup.state.variables.temp)
-    Nx, Ny, Nz = size(T)
-    return view(T, 3:Nx-2, 3:Ny-2, 1:Nz, 1)
-end
-
-# Veros hardcodes 2 halos in the x and y direction,
-# and each prognostic variable is 4 dimensional, where the first three dimensions
-# are x, y, z, and the last index differentiate between variable, tendency at n and tendency at n-1
-function NumericalEarth.EarthSystemModels.ocean_salinity(ocean::VerosOceanSimulation)
-    S = PyArray(ocean.setup.state.variables.salt)
-    Nx, Ny, Nz = size(S)
-    return view(S, 3:Nx-2, 3:Ny-2, 1:Nz, 1)
-end
+NumericalEarth.Oceans.reference_density(ocean::VerosOceanSimulation) = pyconvert(eltype(ocean.grid), ocean.setup.state.settings.rho_0)
+NumericalEarth.Oceans.heat_capacity(ocean::VerosOceanSimulation)     = convert(eltype(ocean.grid), 3995)
 
 function remove_outputs(setup::Symbol)
     rm("$(setup).averages.nc", force=true)
@@ -163,6 +155,7 @@ function remove_outputs(setup::Symbol)
     return nothing
 end
 
+# Veros' arrays carry 2 halos in x and y, and a prognostic variable's 4th index is its time level.
 const CCField2D = Field{<:Center, <:Center, <:Nothing}
 const FCField2D = Field{<:Face,   <:Center, <:Nothing}
 const CFField2D = Field{<:Center, <:Face,   <:Nothing}
@@ -232,27 +225,27 @@ function NumericalEarth.Oceans.ocean_simulation(ocean::Py)
     return VerosOceanSimulation(ocean)
 end
 
-Grids.grid(ocean::VerosOceanSimulation) = surface_grid(ocean)
+Grids.grid(ocean::VerosOceanSimulation) = ocean.grid
 
 """
-    surface_grid(ocean::VerosOceanSimulation)
+    surface_grid(setup)
 
-Constructs a `LatitudeLongitudeGrid` representing the surface grid of the given `VerosOceanSimulation` object.
+Constructs a `LatitudeLongitudeGrid` representing the surface grid of the Veros `setup`.
 Notes: Veros always uses a LatitudeLongitudeGrid with 2 halos in both the latitude and longitude directions.
 Both latitude and longitude can be either stretched or uniform, depending on the setup, and while the meridional
 direction (latitude) is always Bounded, the zonal direction (longitude) can be either Periodic or Bounded.
 
 Arguments
 ==========
-- `ocean::VerosOceanSimulation`: The ocean simulation object containing the grid state variables.
+- `setup`: The Veros setup containing the grid state variables.
 """
-function surface_grid(ocean::VerosOceanSimulation)
+function surface_grid(setup)
 
-    xf = Array(PyArray(ocean.setup.state.variables.xu))
-    yf = Array(PyArray(ocean.setup.state.variables.yu))
+    xf = Array(PyArray(setup.state.variables.xu))
+    yf = Array(PyArray(setup.state.variables.yu))
 
-    xc = Array(PyArray(ocean.setup.state.variables.xt))
-    yc = Array(PyArray(ocean.setup.state.variables.yt))
+    xc = Array(PyArray(setup.state.variables.xt))
+    yc = Array(PyArray(setup.state.variables.yt))
 
     xf = xf[2:end-2]
     yf = yf[2:end-2]

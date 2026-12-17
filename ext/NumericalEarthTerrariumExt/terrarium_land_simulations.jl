@@ -20,8 +20,7 @@ $(SIGNATURES)
 
 Build a Terrarium `LandModel` on `grid` in the deferred-flux configuration (surface
 turbulent fluxes computed by NumericalEarth), initialize it, and wrap it in an Oceananigans
-`Simulation` ready to pass as the `land` component of an `AtmosphereLandModel` /
-`EarthSystemModel`. Extra `kwargs` are forwarded to `Terrarium.LandModel` (e.g. `soil`,
+`Simulation` ready to pass as the `land` component of an `EarthSystemModel`. Extra `kwargs` are forwarded to `Terrarium.LandModel` (e.g. `soil`,
 `vegetation`, `snow`); `initializers` and `inputs` are forwarded to `Terrarium.initialize`.
 """
 function NumericalEarth.Lands.land_simulation(
@@ -67,3 +66,32 @@ deferred_surface_energy_balance(NF) =
         ground_heat_flux = Terrarium.PrescribedGroundHeatFlux(NF),
         albedo           = Terrarium.DiagnosticAlbedo(NF)
     )
+
+#####
+##### Checkpointing
+#####
+
+# A Terrarium integrator's clock, and its prognostic and auxiliary fields nested as its namespaces are: the auxiliary
+# fields start the solves of the closures; the tendencies follow from the state.
+Oceananigans.prognostic_state(integrator::Terrarium.ModelIntegrator) =
+    (clock = prognostic_state(integrator.clock),
+     state = prognostic_state(integrator.state))
+
+Oceananigans.prognostic_state(state::Terrarium.StateVariables) =
+    (prognostic = prognostic_state(getfield(state, :prognostic)),
+     auxiliary  = prognostic_state(getfield(state, :auxiliary)),
+     namespaces = prognostic_state(getfield(state, :namespaces)))
+
+function Oceananigans.restore_prognostic_state!(integrator::Terrarium.ModelIntegrator, from)
+    restore_prognostic_state!(integrator.clock, from.clock)
+    restore_prognostic_state!(integrator.state, from.state)
+    Oceananigans.TimeSteppers.update_state!(integrator)
+    return integrator
+end
+
+function Oceananigans.restore_prognostic_state!(state::Terrarium.StateVariables, from)
+    restore_prognostic_state!(getfield(state, :prognostic), from.prognostic)
+    restore_prognostic_state!(getfield(state, :auxiliary), from.auxiliary)
+    restore_prognostic_state!(getfield(state, :namespaces), from.namespaces)
+    return state
+end

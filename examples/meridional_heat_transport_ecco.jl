@@ -42,15 +42,14 @@ set!(sea_ice.model, ecco_set)   # h, ℵ
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
 land       = JRA55PrescribedLand(grid)
-radiation  = JRA55PrescribedRadiation(arch)
-esm = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation)
+esm = EarthSystemModel((; atmosphere, land, sea_ice, ocean))
 
 simulation = Simulation(esm; Δt=20minutes, stop_time=5*365days)
 
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.ocean
+    ocean = sim.model.components.ocean
     u, v, w = ocean.model.velocities
     T = ocean.model.tracers.T
     e = ocean.model.tracers.e

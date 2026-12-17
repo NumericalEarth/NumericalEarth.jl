@@ -2,7 +2,6 @@ using NumericalEarth
 using Breeze
 using PythonCall, CondaPkg
 using SpeedyWeather, ConservativeRegridding
-using Terrarium
 using CUDA
 using Documenter
 using DocumenterCitations
@@ -56,7 +55,6 @@ examples = [
             credentials=["CDSAPI_KEY"]),
     Example("Breeze over slab land", "breeze_over_slab_land"; build_always=true, gpu=false),
     # Example("Differentiable ERA5-forced slab land", "era5_forced_slab_land"; build_always=false, gpu=false),
-    Example("ERA5-forced Terrarium land", "era5_forced_terrarium_land"; build_always=false, gpu=false),
     Example("ERA5 downscaling with Breeze", "breeze_downscaling_era5"; build_always=true, gpu=true,
             credentials=["CDSAPI_KEY"]),
     # The MODIS examples need NASA Earthdata credentials (EARTHDATA_USERNAME / EARTHDATA_PASSWORD),
@@ -142,7 +140,6 @@ filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), developer_examp
 # `Downloads.download` methods, so loading both overwrites one and duplicates its docstrings.
 extension_names = (:NumericalEarthBreezeExt,
                    :NumericalEarthSpeedyWeatherExt,
-                   :NumericalEarthTerrariumExt,
                    :NumericalEarthVerosExt)
 
 # `@autodocs` blocks evaluate `Modules = [...]` in `Main`, so bind each extension there by name.

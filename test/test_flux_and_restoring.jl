@@ -2,8 +2,7 @@ include("runtests_setup.jl")
 
 using CUDA
 using Oceananigans.BoundaryConditions: DiscreteBoundaryFunction
-using NumericalEarth.Oceans: MultipleFluxes, FreshwaterExchange, net_flux
-using NumericalEarth.EarthSystemModels.InterfaceComputations: net_fluxes
+using NumericalEarth.Oceans: MultipleFluxes, FreshwaterExchange, net_flux, net_flux_coefficient
 
 # A constant top-cell tendency `G`, mimicking the part of a `DatasetRestoring`
 # that the `MultipleFluxes` BC actually evaluates: `r * μ * (ψ_dataset - ψ)`.
@@ -44,14 +43,11 @@ end
             @test u_top.condition.explicit_flux isa Field
             @test u_top.condition.implicit_coefficient isa Field
 
-            # net_fluxes unwraps to the writable flux fields the coupled solver writes into
-            nf = net_fluxes(ocean)
-            @test nf.S isa Field
-            @test nf.T isa Field
-            @test nf.S === S_top.condition.func.flux_field
-            @test nf.T === T_top.condition.func.flux_field
-            @test nf.u === u_top.condition.explicit_flux
-            @test nf.u_coefficient === u_top.condition.implicit_coefficient
+            # The coupling writes into the flux fields `net_flux` finds
+            @test net_flux(S_top.condition) === S_top.condition.func.flux_field
+            @test net_flux(T_top.condition) === T_top.condition.func.flux_field
+            @test net_flux(u_top.condition) === u_top.condition.explicit_flux
+            @test net_flux_coefficient(u_top.condition) === u_top.condition.implicit_coefficient
         end
 
         @testset "wrapped path: salinity restoring" begin
@@ -71,11 +67,9 @@ end
             @test fr.flux_field isa Field
             @test size(fr.flux_field) == (8, 8, 1)
 
-            # net_fluxes peeks through DiscreteBoundaryFunction → MultipleFluxes
-            nf = net_fluxes(ocean)
-            @test nf.S isa Field
-            @test nf.S === fr.flux_field
-            @test nf.T === T_top.condition.func.flux_field
+            # `net_flux` peeks through DiscreteBoundaryFunction → MultipleFluxes
+            @test net_flux(S_top.condition) === fr.flux_field
+            @test net_flux(T_top.condition) === T_top.condition.func.flux_field
 
             # J_solver = 0 by default and the freshwater volume flux is still zero, so only G survives
             fields = ocean.model.tracers
