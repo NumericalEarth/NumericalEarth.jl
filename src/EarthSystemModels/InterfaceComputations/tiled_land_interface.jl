@@ -204,8 +204,8 @@ end
     end
 end
 
-land_surface_fluxes(interface::TiledLandInterface, bulk_temperature, Pˡ) =
-    land_surface_fluxes(interface.state, interface, bulk_temperature, Pˡ)
+land_surface_fluxes(interface::TiledLandInterface, bulk_temperature) =
+    land_surface_fluxes(interface.state, interface, bulk_temperature)
 radiative_surface(interface::TiledLandInterface, direct_albedo, diffuse_albedo, emissivity) =
     radiative_surface(interface.state, direct_albedo, diffuse_albedo, emissivity)
 

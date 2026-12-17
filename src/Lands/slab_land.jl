@@ -359,19 +359,20 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, land::SlabLand)
     (isnothing(P) && isnothing(E) &&
      isnothing(Jv) && isnothing(Es) && isnothing(Pl)) && return nothing
 
+    interface_fluxes = land_surface_fluxes(atmosphere_land_interface, land.temperature)
     Pˡ = liquid_precipitation(coupled_model.interfaces.exchanger.atmosphere.state)
-    interface_fluxes = land_surface_fluxes(atmosphere_land_interface, land.temperature, Pˡ)
+    throughfall = get(interface_fluxes, :throughfall, Pˡ)
 
-    launch!(arch, grid, :xy, _assemble_slab_land_fluxes!, P, E, Jv, Es, Pl, interface_fluxes)
+    launch!(arch, grid, :xy, _assemble_slab_land_fluxes!, P, E, Jv, Es, Pl, interface_fluxes, throughfall)
     return nothing
 end
 
-@kernel function _assemble_slab_land_fluxes!(P, E, Jv, Es, Pl, interface_fluxes)
+@kernel function _assemble_slab_land_fluxes!(P, E, Jv, Es, Pl, interface_fluxes, throughfall)
     i, j = @index(Global, NTuple)
     @inbounds begin
         𝒬 = interface_fluxes.energy[i, j, 1]
         Jᵛ = interface_fluxes.vapor[i, j, 1]
-        Pᵗʰʳᵘ = interface_fluxes.throughfall[i, j, 1]
+        Pᵗʰʳᵘ = throughfall[i, j, 1]
     end
     maybe_write!(Es, i, j, 𝒬)
     maybe_write!(P,  i, j, Pᵗʰʳᵘ + max(0, -Jᵛ))

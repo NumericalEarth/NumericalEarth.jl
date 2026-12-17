@@ -452,10 +452,10 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Surface energy loss and vapor flux consumed by land, positive upward (W m⁻² and kg m⁻² s⁻¹),
-and the liquid water reaching the land under the rain `Pˡ`, positive downward (kg m⁻² s⁻¹).
+Surface energy loss and water fluxes consumed by land, positive upward (W m⁻² and kg m⁻² s⁻¹),
+and under a canopy the throughfall, positive downward (kg m⁻² s⁻¹).
 """
-land_surface_fluxes(interface::AtmosphereInterface, Tˡᵃ, Pˡ) = land_surface_fluxes(interface.state, interface, Tˡᵃ, Pˡ)
+land_surface_fluxes(interface::AtmosphereInterface, Tˡᵃ) = land_surface_fluxes(interface.state, interface, Tˡᵃ)
 
 # TODO: Use KernelFunctionOperation after Oceananigans reconciles its Reactant traced
 # scalar type with the unwrapped element type produced by GPU adaptation.
@@ -472,15 +472,15 @@ Adapt.@adapt_structure LandSurfaceEnergyFlux
 @inline Base.getindex(𝒬::LandSurfaceEnergyFlux, i, j, k) =
     surface_energy_loss(i, j, 𝒬.grid, 𝒬.interface_temperature, 𝒬.fluxes, 𝒬.land_temperature, 𝒬.ground_conductance)
 
-function land_surface_fluxes(state, interface, Tˡᵃ, Pˡ)
+function land_surface_fluxes(state, interface, Tˡᵃ)
     Tⁱⁿ = state.temperature
     fluxes = interface.fluxes
     Λᵍʳⁿᵈ = ground_conductance(interface)
     energy = LandSurfaceEnergyFlux(Tⁱⁿ.grid, Tⁱⁿ, fluxes, Tˡᵃ, Λᵍʳⁿᵈ)
-    return (; energy, vapor=fluxes.water_vapor, throughfall=Pˡ)
+    return (; energy, vapor=fluxes.water_vapor)
 end
 
-land_surface_fluxes(canopy::CanopyState, interface, Tˡᵃ, Pˡ) =
+land_surface_fluxes(canopy::CanopyState, interface, Tˡᵃ) =
     (; energy=-canopy.ground_heat_flux, vapor=canopy.land_vapor_flux, throughfall=canopy.throughfall)
 
 @inline surface_energy_loss(i, j, grid, Tⁱⁿ, fluxes, Tˡᵃ, ::Nothing) =
