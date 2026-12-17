@@ -134,8 +134,6 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, model::Hydrostati
     Sᵒᶜ = model.tracers.S
     kᴺ = size(model.grid, 3)
     arch = architecture(model.grid)
-    # Over the halo columns too, which the interface flux kernels visit: the ocean's own tracer
-    # halos are already filled, so this needs no separate fill of `Tᵉˣ`.
     launch!(arch, grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     return nothing
 end
