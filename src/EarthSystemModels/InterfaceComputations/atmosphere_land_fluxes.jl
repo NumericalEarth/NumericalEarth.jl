@@ -130,25 +130,24 @@ end
     return Ψⁱⁿ
 end
 
-# Without a step of the canopy water store, all the rain reaches the ground.
 @inline function store_interface_diagnostics!(interface_state, i, j, c::CanopyInterface{Nothing}, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     @inbounds begin
         interface_state.temperature[i, j, 1]       = solution.Tᵃᶜᵃⁿ
         interface_state.specific_humidity[i, j, 1] = solution.qᵃᶜᵃⁿ
     end
-    return store_canopy_solution!(interface_state, i, j, solution, Ψˡᵃ.Pˡ, Ψⁱⁿ, Ψₐ, ℙₐ)
+    return store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, ℙₐ)
 end
 
 # A prognostic node is held fixed.
 @inline function store_interface_diagnostics!(interface_state, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
-    return store_canopy_solution!(interface_state, i, j, solution, Ψˡᵃ.Pˡ, Ψⁱⁿ, Ψₐ, ℙₐ)
+    return store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, ℙₐ)
 end
 
-@inline function store_canopy_solution!(interface_state, i, j, solution, Pᵗʰʳᵘ, Ψⁱⁿ, Ψₐ, ℙₐ)
+@inline function store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, ℙₐ)
     @inbounds begin
-        interface_state.throughfall[i, j, 1]            = Pᵗʰʳᵘ
+        interface_state.throughfall[i, j, 1]            = solution.Pᵗʰʳᵘ
         interface_state.canopy[i, j, 1]                 = solution.Tˡᵉᵃᶠ
         interface_state.ground[i, j, 1]                 = solution.Tᵍʳⁿᵈ
         interface_state.effective[i, j, 1]              = solution.effective_temperature
@@ -168,19 +167,16 @@ end
     return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ)
 end
 
-# The node advances by its exact relaxation toward the equilibrium the skins were solved against,
-# and the canopy water store by its interception, evaporation and drip. The returned state carries
-# the step-mean node of the fluxes.
+# The node advances by its exact relaxation toward the equilibrium the skins were solved against.
+# The returned state carries the step-mean node of the fluxes.
 @inline function step_interface_state!(interface_state, i, j, c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, Δt)
     solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
-    Mᶜⁿᵖʸ⁺ = canopy_water_capacity(c, Ψˡᵃ.leaf_area_index)
-    Mᶜⁿᵖʸ, Pᵗʰʳᵘ = canopy_store_update(Ψˡᵃ.Mᶜⁿᵖʸ, Ψˡᵃ.Pˡ, solution.Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, solution.fⁱⁿᵗ, Δt)
     @inbounds begin
         interface_state.temperature[i, j, 1]          = advance_canopy_air(Ψⁱⁿ.temperature, solution.equilibrium_temperature, solution.Σgᵀ, solution.Cᵀ, Δt)
         interface_state.specific_humidity[i, j, 1]    = advance_canopy_air(Ψⁱⁿ.specific_humidity, solution.equilibrium_humidity, solution.Σgᵛ, solution.Cᵛ, Δt)
-        interface_state.canopy_water_storage[i, j, 1] = Mᶜⁿᵖʸ
+        interface_state.canopy_water_storage[i, j, 1] = solution.Mᶜⁿᵖʸⁿ⁺¹
     end
-    return store_canopy_solution!(interface_state, i, j, solution, Pᵗʰʳᵘ, Ψⁱⁿ, Ψₐ, ℙₐ)
+    return store_canopy_solution!(interface_state, i, j, solution, Ψⁱⁿ, Ψₐ, ℙₐ)
 end
 
 # Backward Euler for skin heat capacity, with Newton refinement of radiation and vapor fluxes.

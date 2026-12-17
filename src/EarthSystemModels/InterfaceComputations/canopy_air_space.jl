@@ -422,9 +422,6 @@ land_state_accessors(c::CanopyInterface) =
     return ifelse(Mᶜⁿᵖʸ⁺ > 0, min(Mᶜⁿᵖʸ / Mᶜⁿᵖʸ⁺, one(FT))^convert(FT, 2//3), zero(FT))
 end
 
-# Canopy water capacity Mᶜⁿᵖʸ⁺ = c λˡᵉᵃᶠ, zero for a dry canopy.
-@inline canopy_water_capacity(c, λˡᵉᵃᶠ) = something(c.capacity_per_leaf_area, 0) * λˡᵉᵃᶠ
-
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ` and its wet-canopy part `gʷᵉᵗ`: stomata in series with
 # the leaf boundary layer on the dry fraction 1 − fʷᵉᵗ, the leaf boundary layer alone on the
 # wet fraction fʷᵉᵗ. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which both scale with it, so a
@@ -452,7 +449,9 @@ end
 end
 
 # The store intercepts fⁱⁿᵗ Pˡ and evaporates Jʷᵉᵗ; water above the capacity Mᶜⁿᵖʸ⁺ drips, and the
-# throughfall closes the budget Pˡ = (Mᶜⁿᵖʸⁿ⁺¹ − Mᶜⁿᵖʸ)/Δt + Jʷᵉᵗ + Pᵗʰʳᵘ.
+# throughfall closes the budget Pˡ = (Mᶜⁿᵖʸⁿ⁺¹ − Mᶜⁿᵖʸ)/Δt + Jʷᵉᵗ + Pᵗʰʳᵘ. Without a step the store
+# is held and all the rain reaches the ground.
+@inline canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, fⁱⁿᵗ, ::Nothing) = Mᶜⁿᵖʸ, Pˡ
 @inline function canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, fⁱⁿᵗ, Δt)
     Mᶜⁿᵖʸⁿ⁺¹ = clamp(Mᶜⁿᵖʸ + Δt * (fⁱⁿᵗ * Pˡ - Jʷᵉᵗ), 0, Mᶜⁿᵖʸ⁺)
     Pᵗʰʳᵘ    = Pˡ - Jʷᵉᵗ - (Mᶜⁿᵖʸⁿ⁺¹ - Mᶜⁿᵖʸ) / Δt
@@ -529,8 +528,9 @@ $(TYPEDSIGNATURES)
 
 Solve the leaf and ground energy balances by quasi-Newton iteration, using the analytical
 step-mean canopy-air temperature and humidity over `Δt` at fixed effective conductances
-and sources, and the wet-canopy evaporation capped over `Δt`. Without `Δt` the stored
-canopy-air state is held fixed and the evaporation is not capped. Without canopy-air storage,
+and sources, and the canopy water store advanced over `Δt` with its evaporation capped.
+Without `Δt` the stored canopy-air state and water store are held fixed and the evaporation
+is not capped. Without canopy-air storage,
 the node balances its heat and vapor fluxes instantaneously.
 The leaf-conductance derivative is evaluated by a one-sided difference.
 """
@@ -587,9 +587,10 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     effective_albedo = (1 - transmittance) * αˡᵉᵃᶠ + transmittance * αᵍʳⁿᵈ
 
     # The canopy water store wets the fraction fʷᵉᵗ of the leaves and intercepts the rain not transmitted.
-    Mᶜⁿᵖʸ = convert(FT, Ψˡᵃ.Mᶜⁿᵖʸ)
-    canopy_water = (; Mᶜⁿᵖʸ, fʷᵉᵗ = wetted_fraction(Mᶜⁿᵖʸ, convert(FT, canopy_water_capacity(c, λˡᵉᵃᶠ))),
-                      Pⁱⁿᵗ = (1 - transmittance) * convert(FT, Ψˡᵃ.Pˡ))
+    Mᶜⁿᵖʸ  = convert(FT, Ψˡᵃ.Mᶜⁿᵖʸ)
+    Mᶜⁿᵖʸ⁺ = convert(FT, something(c.capacity_per_leaf_area, 0) * λˡᵉᵃᶠ)
+    Pˡ     = convert(FT, Ψˡᵃ.Pˡ)
+    canopy_water = (; Mᶜⁿᵖʸ, fʷᵉᵗ = wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺), Pⁱⁿᵗ = (1 - transmittance) * Pˡ)
 
     # Thermal node: its conductances are fixed through the temperature iteration. The node is the
     # equilibrium mean of its sources blended with the start-of-step node by the memory `m`,
@@ -666,6 +667,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     𝒬ᵛᵍʳⁿᵈ = ℒ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ)
     𝒬ᵍʳⁿᵈ  = Λᵍʳⁿᵈ * (Tᵍʳⁿᵈ - Tˡᵃ)
     Jʷᵉᵗ  = gʷᵉᵗ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ)
+    Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ = canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, 1 - transmittance, Δt)
 
     return (; Tˡᵉᵃᶠ = convert(FT, Tˡᵉᵃᶠ), Tᵍʳⁿᵈ = convert(FT, Tᵍʳⁿᵈ),
               Tᵃᶜᵃⁿ = convert(FT, Tᵃᶜᵃⁿ), qᵃᶜᵃⁿ = convert(FT, qᵃᶜᵃⁿ),
@@ -673,7 +675,8 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
               effective_albedo = convert(FT, effective_albedo),
               𝒬ᵀˡᵉᵃᶠ = convert(FT, 𝒬ᵀˡᵉᵃᶠ), 𝒬ᵀᵍʳⁿᵈ = convert(FT, 𝒬ᵀᵍʳⁿᵈ),
               𝒬ᵛˡᵉᵃᶠ = convert(FT, 𝒬ᵛˡᵉᵃᶠ), 𝒬ᵛᵍʳⁿᵈ = convert(FT, 𝒬ᵛᵍʳⁿᵈ),
-              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), fⁱⁿᵗ = convert(FT, 1 - transmittance), ℒ = convert(FT, ℒ),
+              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), ℒ = convert(FT, ℒ),
+              Mᶜⁿᵖʸⁿ⁺¹ = convert(FT, Mᶜⁿᵖʸⁿ⁺¹), Pᵗʰʳᵘ = convert(FT, Pᵗʰʳᵘ),
               Σgᵀ = convert(FT, Σgᵀ), Σgᵛ = convert(FT, Σgᵛ),
               equilibrium_temperature = convert(FT, equilibrium_temperature), equilibrium_humidity = convert(FT, equilibrium_humidity),
               Cᵀ = convert(FT, Cᵀ), Cᵛ = convert(FT, Cᵛ))
