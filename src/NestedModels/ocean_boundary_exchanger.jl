@@ -6,6 +6,8 @@ using ..Oceans: PrescribedOcean
 using ..EarthSystemModels: BoundaryPrescribedComponent
 
 using Oceananigans.BoundaryConditions: net_inflow_value
+using Oceananigans.Fields: interior
+using Oceananigans.Grids: connected_range
 using Oceananigans.Operators: Δxᶜᶠᶜ, Δyᶠᶜᶜ
 
 parent_ocean_sources(ocean::PrescribedOcean) = (u = ocean.velocities.u,
@@ -100,8 +102,12 @@ function face_geometry(grid, side, depth_mean, normal_velocity, p)
     cell = boundary_index(Center(), side, N)
     new_field() = band_field(grid, depth_mean_location(side), depth_mean.current.indices)
     area, weight, factor = new_field(), new_field(), new_field()
-    Nx, Ny, _ = size(grid)
-    params = dim == 1 ? KernelParameters((1, Ny), (face - 1, 0)) : KernelParameters((Nx, 1), (0, face - 1))
+    # Along the side, the own faces and the halo faces shared with a neighbouring rank (1:N on a single rank): the depth
+    # means are sampled there too, and the Flather condition fills them, so their copies get the owner's shift
+    t = 3 - dim
+    r = connected_range(topology(grid, t), size(grid, t), halo_size(grid)[t])
+    params = dim == 1 ? KernelParameters((1, length(r)), (face - 1, first(r) - 1)) :
+                        KernelParameters((length(r), 1), (first(r) - 1, face - 1))
     launch!(architecture(grid), grid, params, _compute_face_geometry!, area, weight, factor, grid, Val(dim),
             normal_velocity, face, cell, convert(eltype(grid), p))
     return (; area, weight, factor)
@@ -119,14 +125,15 @@ adjust_exterior_transport!(depth_means, ::Nothing) = nothing
 
 # ū ← ū - sᵢ (Q - T) Hᵖ⁻¹ / W on every open side i, with sᵢ = ±1 its inflow sign, Q = Σᵢ sᵢ Σ ū H Δ the exterior
 # net inflow, W = Σᵢ Σ Hᵖ Δ and T the target net inflow. Each column's transport then changes by sᵢ (Q - T) Hᵖ Δ / W,
-# distributed as the child's pin distributes its own correction, and the exterior net inflow becomes T.
+# distributed as the child's pin distributes its own correction, and the exterior net inflow becomes T. Q and W sum the
+# own faces only (each face once, on its owner); the shift applies to the halo copies as well.
 function adjust_exterior_transport!(depth_means, correction::ExteriorNetInflow)
     sides = keys(depth_means)
     areas, weights, factors = correction.face_areas, correction.face_weights, correction.depth_factors
     arch = architecture(correction.grid)
     # A rank that holds none of the open sides has `sides = ()`, but still joins the reductions
-    Q = all_reduce(+, sum(side -> inflow_sign(side) * sum(Base.parent(depth_means[side].current) .* Base.parent(areas[side])), sides; init = zero(correction.grid)), arch)
-    W = all_reduce(+, sum(side -> sum(Base.parent(weights[side])), sides; init = zero(correction.grid)), arch)
+    Q = all_reduce(+, sum(side -> inflow_sign(side) * sum(interior(depth_means[side].current) .* interior(areas[side])), sides; init = zero(correction.grid)), arch)
+    W = all_reduce(+, sum(side -> sum(interior(weights[side])), sides; init = zero(correction.grid)), arch)
     shift = (Q - net_inflow_value(correction.net_inflow)) / W
     for side in sides
         Base.parent(depth_means[side].current) .-= inflow_sign(side) * shift .* Base.parent(factors[side])
