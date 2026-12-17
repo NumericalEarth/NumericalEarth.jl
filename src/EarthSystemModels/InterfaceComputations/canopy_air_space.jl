@@ -429,7 +429,8 @@ end
 # the leaf boundary layer on the dry fraction 1 − fʷᵉᵗ, the leaf boundary layer alone on the
 # wet fraction fʷᵉᵗ. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which both scale with it, so a
 # leafless canopy has no leaf path.
-@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt)
+@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, canopy_water, Δq, Δt)
+    (; fʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ) = canopy_water
     gᵈʳʸ = ifelse(gᶜⁿᵖʸ + gˡᵇˡ > 0, gᶜⁿᵖʸ * gˡᵇˡ / (gᶜⁿᵖʸ + gˡᵇˡ), zero(gᶜⁿᵖʸ))
     gʷᵉᵗ = limited_wet_conductance(fʷᵉᵗ * gˡᵇˡ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt)
     return (1 - fʷᵉᵗ) * gᵈʳʸ + gʷᵉᵗ, gʷᵉᵗ
@@ -443,15 +444,10 @@ end
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ`, its wet-canopy part `gʷᵉᵗ`, and the leaf-saturated
 # humidity `qˡᵉᵃᶠ` at the leaf temperature; the stomata and the wet cap see the node
-# humidity `qᵃᶜᵃⁿ`. The canopy intercepts the rain Pˡ not transmitted through it.
-@inline function leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, Δt)
-    FT = typeof(gˡᵇˡ)
+# humidity `qᵃᶜᵃⁿ`.
+@inline function leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
     gᶜⁿᵖʸ, qˡᵉᵃᶠ = canopy_conductance_terms(c.canopy_humidity, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
-    Mᶜⁿᵖʸ  = convert(FT, Ψˡᵃ.Mᶜⁿᵖʸ)
-    Mᶜⁿᵖʸ⁺ = convert(FT, canopy_water_capacity(c, Ψˡᵃ.leaf_area_index))
-    fʷᵉᵗ  = wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)
-    Pⁱⁿᵗ  = (1 - transmittance) * convert(FT, Ψˡᵃ.Pˡ)
-    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, Δt)
+    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, canopy_water, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, Δt)
     return gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ
 end
 
@@ -596,6 +592,11 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     ground_absorbed_shortwave = transmittance * (1 - αᵍʳⁿᵈ) * downwelling_shortwave
     effective_albedo = (1 - transmittance) * αˡᵉᵃᶠ + transmittance * αᵍʳⁿᵈ
 
+    # The canopy water store wets the fraction fʷᵉᵗ of the leaves and intercepts the rain not transmitted.
+    Mᶜⁿᵖʸ = convert(FT, Ψˡᵃ.Mᶜⁿᵖʸ)
+    canopy_water = (; Mᶜⁿᵖʸ, fʷᵉᵗ = wetted_fraction(Mᶜⁿᵖʸ, convert(FT, canopy_water_capacity(c, λˡᵉᵃᶠ))),
+                      Pⁱⁿᵗ = (1 - transmittance) * convert(FT, Ψˡᵃ.Pˡ))
+
     # Thermal node: its conductances are fixed through the temperature iteration. The node is the
     # equilibrium mean of its sources blended with the start-of-step node by the memory `m`,
     # so its sensitivity to source `i` is (1 − m) gᵢ/Σg.
@@ -611,11 +612,11 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     maximum_temperature_step = convert(FT, 25)
 
     for _ in 1:c.inner_iterations
-        gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, Δt)
+        gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
         # The leaf vapor conductance depends on the leaf temperature through the stomata and the
         # wet-canopy cap; its slope is a one-sided difference at the same node humidity.
         δT = sqrt(eps(FT)) * Tˡᵉᵃᶠ
-        gˡᵉᵃᶠᵛ⁺, _, _ = leaf_vapor_terms(c, Tˡᵉᵃᶠ + δT, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, Δt)
+        gˡᵉᵃᶠᵛ⁺, _, _ = leaf_vapor_terms(c, Tˡᵉᵃᶠ + δT, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
         ∂gˡᵉᵃᶠᵛ∂Tˡᵉᵃᶠ  = (gˡᵉᵃᶠᵛ⁺ - gˡᵉᵃᶠᵛ) / δT
         gᵍʳⁿᵈᵛ, qᵍʳⁿᵈ, dqᵍʳⁿᵈ = soil_vapor_terms(c.soil_humidity, Tᵍʳⁿᵈ, qᵃᶜᵃⁿ, evaporating_conductance, condensing_conductance,
                                                  Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
@@ -653,7 +654,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     end
 
     # The node and the flux partition at the final leaf and ground temperatures.
-    gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, Δt)
+    gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
     gᵍʳⁿᵈᵛ, qᵍʳⁿᵈ, _ = soil_vapor_terms(c.soil_humidity, Tᵍʳⁿᵈ, qᵃᶜᵃⁿ, evaporating_conductance, condensing_conductance,
                                         Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
     Σgᵛ = gᵃᵛ + gˡᵉᵃᶠᵛ + gᵍʳⁿᵈᵛ
