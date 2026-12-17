@@ -451,22 +451,16 @@ end
     return gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ
 end
 
-# One step of the store Mᶜⁿᵖʸ, to Mᶜⁿᵖʸⁿ⁺¹ ∈ [0, Mᶜⁿᵖʸ⁺], under the rain Pˡ, of which it intercepts Pⁱⁿᵗ = fⁱⁿᵗ Pˡ,
-# and the wet-canopy evaporation Jʷᵉᵗ ≤ Mᶜⁿᵖʸ/Δt + Pⁱⁿᵗ, which keeps M̃ᶜⁿᵖʸ = Mᶜⁿᵖʸ + Δt (Pⁱⁿᵗ − Jʷᵉᵗ)
-# non-negative. Water above the capacity drips, Jᵈʳⁱᵖ = max(M̃ᶜⁿᵖʸ − Mᶜⁿᵖʸ⁺, 0)/Δt, and reaches the
-# ground with the rain the canopy does not intercept,
-#
-#     Mᶜⁿᵖʸⁿ⁺¹ = min(M̃ᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺),     Pᵗʰʳᵘ = (1 − fⁱⁿᵗ) Pˡ + Jᵈʳⁱᵖ = Pˡ − Jʷᵉᵗ − (Mᶜⁿᵖʸⁿ⁺¹ − Mᶜⁿᵖʸ)/Δt.
+# The store intercepts fⁱⁿᵗ Pˡ and evaporates Jʷᵉᵗ; water above the capacity Mᶜⁿᵖʸ⁺ drips, and the
+# throughfall closes the budget Pˡ = (Mᶜⁿᵖʸⁿ⁺¹ − Mᶜⁿᵖʸ)/Δt + Jʷᵉᵗ + Pᵗʰʳᵘ.
 @inline function canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, fⁱⁿᵗ, Δt)
     Mᶜⁿᵖʸⁿ⁺¹ = clamp(Mᶜⁿᵖʸ + Δt * (fⁱⁿᵗ * Pˡ - Jʷᵉᵗ), 0, Mᶜⁿᵖʸ⁺)
     Pᵗʰʳᵘ    = Pˡ - Jʷᵉᵗ - (Mᶜⁿᵖʸⁿ⁺¹ - Mᶜⁿᵖʸ) / Δt
     return Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ
 end
 
-# A change of cover from fⁿ to fⁿ⁺¹ under a store Mᶜⁿᵖʸ per unit vegetated area, fⁿMᶜⁿᵖʸ per unit
-# cell area. Removed leaves carry their water to the soil as the cover-change drainage
-# Jᶜᵒᵛ = max(fⁿ − fⁿ⁺¹, 0) Mᶜⁿᵖʸ/Δt per unit cell area, and new leaves start dry, so the store becomes
-# Mᶜⁿᵖʸⁿ⁺¹ = min(fⁿ, fⁿ⁺¹) Mᶜⁿᵖʸ/fⁿ⁺¹ and fⁿ Mᶜⁿᵖʸ = fⁿ⁺¹ Mᶜⁿᵖʸⁿ⁺¹ + Δt Jᶜᵒᵛ.
+# Removed leaves shed their water to the soil and new leaves start dry, so a cover change from fⁿ to
+# fⁿ⁺¹ keeps fⁿ Mᶜⁿᵖʸ = fⁿ⁺¹ Mᶜⁿᵖʸⁿ⁺¹ + Δt Jᶜᵒᵛ, with Mᶜⁿᵖʸ per unit vegetated area.
 @inline function cover_change_update(fⁿMᶜⁿᵖʸ, Mᶜⁿᵖʸ, fⁿ⁺¹, Δt)
     Jᶜᵒᵛ     = max(fⁿMᶜⁿᵖʸ - fⁿ⁺¹ * Mᶜⁿᵖʸ, 0) / Δt
     Mᶜⁿᵖʸⁿ⁺¹ = min(fⁿMᶜⁿᵖʸ, fⁿ⁺¹ * Mᶜⁿᵖʸ) / ifelse(fⁿ⁺¹ > 0, fⁿ⁺¹, one(fⁿ⁺¹))
