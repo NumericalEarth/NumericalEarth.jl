@@ -3,17 +3,18 @@ include("runtests_setup.jl")
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     FrictionVelocityRootSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
-    MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
+    MomentumRoughnessLength, ScalarRoughnessLength, ConvectiveGustiness, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions
 
-# Skin temperature (K) of a bare soil tile and the imbalance of its energy budget (W m⁻²).
-function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing, column...)
+# Skin temperature (K) of a bare soil tile, the imbalance of its energy budget (W m⁻²), and its friction velocity (m s⁻¹).
+function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance = nothing,
+                        subgrid_velocities = ConvectiveGustiness{FT}(), column...)
     conductivity, thickness = 0.625, 0.05
     soil = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT; wet_soil_resistance),
                            ground_heat_flux = SoilConductiveFlux(FT(conductivity), FT(thickness)))
     fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
-                                    water_vapor_roughness_length = ℓˢ, solver_stop_criteria)
+                                    water_vapor_roughness_length = ℓˢ, subgrid_velocities, solver_stop_criteria)
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes), column...)
     skin = model.interfaces.atmosphere_land_interface.bare
     radiation = model.interfaces.exchanger.radiation.state
@@ -25,7 +26,7 @@ function bare_soil_skin(arch, FT, solver_stop_criteria; ℓ, ℓˢ = ℓ / 10, w
     net_radiation = - (1 - α) * scalar(radiation.ℐꜜˢʷ) - ϵ * (scalar(radiation.ℐꜜˡʷ) + σ * T^4)
     ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
     turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
-    return T, net_radiation - ground_heat_flux - turbulent_heat_flux
+    return T, net_radiation - ground_heat_flux - turbulent_heat_flux, scalar(skin.fluxes.friction_velocity)
 end
 
 # A single column of ocean beneath a steady atmosphere and steady downwelling radiation.
@@ -83,7 +84,7 @@ end
 
 @testset "FrictionVelocityRootSolver closes the energy balance of a massless land skin in calm air" begin
     # Rough surfaces under light wind: sunny over cool wet soil, hot and dry over drier soil, and at night. Then
-    # still, sunny air over a surface whose roughness lengths depend on u★.
+    # still, sunny air over a surface whose roughness lengths depend on u★, and without gustiness.
     calm_columns = ((; ℓ = 1.0, wind = 0.3,  shortwave = 1000.0, air_temperature = 305.0, air_specific_humidity = 0.002,
                        land_temperature = 295.0, water = 150.0),
                     (; ℓ = 1.5, wind = 0.04, shortwave = 200.0,  air_temperature = 318.0, air_specific_humidity = 0.012,
@@ -92,7 +93,9 @@ end
                        land_temperature = 305.0, water = 150.0),
                     (; ℓ = MomentumRoughnessLength(Float64), ℓˢ = ScalarRoughnessLength(Float64), wind = 0.0,
                        shortwave = 1000.0, air_temperature = 305.0, air_specific_humidity = 0.006,
-                       land_temperature = 315.0, water = 45.0))
+                       land_temperature = 315.0, water = 45.0),
+                    (; ℓ = 0.1, wind = 0.0, subgrid_velocities = nothing, shortwave = 1000.0, air_temperature = 290.0,
+                       air_specific_humidity = 0.004, land_temperature = 290.0, water = 1.0))
 
     for arch in test_architectures, column in calm_columns, wet_soil_resistance in (nothing, ExponentialSoilResistance(Float64))
         T, imbalance = bare_soil_skin(arch, Float64, FrictionVelocityRootSolver(Float64); wet_soil_resistance, column...)
@@ -108,6 +111,20 @@ end
         @test T isa Float32
         @test imbalance ≈ 0 atol=5e-2
         @test T ≈ Tᶠ atol=1e-2
+    end
+end
+
+@testset "FrictionVelocityRootSolver agrees with the massless-skin solver toward free convection" begin
+    # Light wind over dry soil in strong sunshine, where the momentum transfer coefficient falls toward free
+    # convection, without gustiness and with a constant gustiness.
+    column = (; ℓ = 0.1, wind = 0.75, shortwave = 1000.0, air_temperature = 290.0, air_specific_humidity = 0.004,
+                land_temperature = 290.0, water = 1.0)
+    for arch in test_architectures, (FT, subgrid_velocities, tolerance) in ((Float64, nothing, 1e-6), (Float64, 0.5, 1e-6),
+                                                                           (Float32, nothing, 1e-4))
+        T, _, u★ = bare_soil_skin(arch, FT, FrictionVelocityRootSolver(FT); subgrid_velocities, column...)
+        Tᶠ, _, u★ᶠ = bare_soil_skin(arch, FT, nothing; subgrid_velocities, column...)
+        @test T ≈ Tᶠ rtol=tolerance
+        @test u★ ≈ u★ᶠ rtol=10tolerance
     end
 end
 
