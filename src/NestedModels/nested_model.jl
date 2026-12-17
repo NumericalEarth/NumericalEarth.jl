@@ -111,8 +111,25 @@ Step `simulation` with its own Δt until its clock reaches `time`, shortening th
 """
 function step_until!(simulation::Simulation, time)
     simulation.stop_time = time
-    while component_model(simulation).clock.time < simulation.stop_time
-        time_step!(simulation)
+    clock = component_model(simulation).clock
+    stop_time = simulation.stop_time
+    while clock.time < stop_time
+        # Successive Float32 stop times can be one ulp farther apart than the intended step.
+        # Let alignment reach the target in this step so scheduled outputs see the exchange.
+        Δt = simulation.Δt
+        remaining = stop_time - clock.time
+        if stop_time isa AbstractFloat && Δt < remaining < 2Δt && remaining - Δt <= eps(stop_time)
+            adjusted_step = typeof(Δt)(remaining, RoundUp)
+            simulation.Δt = adjusted_step
+            try
+                time_step!(simulation)
+            finally
+                # Preserve a new step size selected by a callback.
+                simulation.Δt == adjusted_step && (simulation.Δt = Δt)
+            end
+        else
+            time_step!(simulation)
+        end
     end
     return nothing
 end

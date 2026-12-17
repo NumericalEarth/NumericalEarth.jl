@@ -1425,6 +1425,23 @@ end
     @test nested.clock.iteration == 3
 end
 
+@testset "NestedModel: rounding Float32 exchange times does not add child steps" begin
+    grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
+    parent = Simulation(NonhydrostaticModel(grid); Δt = Inf, verbose = false)
+    child = Simulation(NonhydrostaticModel(grid); Δt = 0.1, verbose = false)
+    nested = NestedModel(parent, child)
+    times = Float64[]
+    add_callback!(child, sim -> push!(times, time(sim)), TimeInterval(Float64(0.3f0)))
+
+    for n in 1:3
+        time_step!(nested, 0.1)
+        @test child.model.clock.iteration == n
+        @test child.model.clock.time == parent.model.clock.time == Float32(nested.clock.time)
+    end
+    @test last(times) == child.model.clock.time
+    @test child.Δt == 0.1f0
+end
+
 @testset "NestedModel: an incommensurate child Δt still lands on the exchange time" begin
     nested = exchange_test_nest(parent_Δt = 1.0, child_Δt = 0.3)
     child = nested.child
