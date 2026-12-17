@@ -124,8 +124,7 @@ and a column `RectilinearGrid` for `Column` regions.
 The grid is built on the child architecture of `arch`, so with a `Distributed` architecture every rank reads and
 inpaints the whole dataset and then regrids onto its own subdomain.
 """
-native_grid(metadata::Metadata, arch=CPU(); halo=(3, 3, 3)) =
-    construct_native_grid(metadata, metadata.region, child_architecture(arch); halo)
+native_grid(metadata::Metadata, arch=CPU(); halo=(3, 3, 3)) = construct_native_grid(metadata, metadata.region, child_architecture(arch); halo)
 
 # A z-restricted download (`BoundingBox`/`Column` with `z`) yields a file with
 # fewer levels than the dataset's full water column. When `z_interfaces` returns
@@ -396,7 +395,7 @@ end
 
 interpolation_kernel(grid, ℓz) = _interpolate!
 interpolation_kernel(::AbstractMutableGrid, ℓz) = _interpolate_physical!
-interpolation_kernel(::AbstractMutableGrid, ::Nothing) = _interpolate!
+interpolation_kernel(::AbstractMutableGrid, ::Nothing) = _interpolate!   # no vertical node to deform
 
 # Halos on physical boundaries and in z lie outside the source and are filled by `fill_halo_regions!`
 interpolation_range(grid, ℓ, topo, N, H) = 1:N
