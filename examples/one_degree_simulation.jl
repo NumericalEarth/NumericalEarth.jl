@@ -82,11 +82,14 @@ land = JRA55PrescribedLand(grid; spread_radius = nothing, maximum_spread_cells =
 # ### Ocean simulation
 #
 # The penetrating shortwave radiation is absorbed in two bands, whose attenuation follows the SeaWiFS
-# monthly chlorophyll climatology, cycled every year, as in [manizza2005bio](@citet). The surface salinity is restored to the World Ocean
+# monthly chlorophyll climatology, cycled every 365 days, as in [manizza2005bio](@citet). (The twelve 2000 months span 366 days,
+# because 2000 is a leap year; left to itself the cycle would repeat every 366 days and slip a day behind the calendar each year.)
+# The surface salinity is restored to the World Ocean
 # Atlas monthly climatology with a piston velocity of 0.254 m day⁻¹, which over the 1.5 m top cell
 # corresponds to a restoring rate of 0.254 / 1.5 day⁻¹. The restoring is applied as a surface salt flux
 # whose global mean is removed, so that it neither adds nor removes salt.
 
+using Oceananigans.OutputReaders: Cyclical
 using NumericalEarth.DataWrangling: SeaWiFSMonthly,
                                     SurfaceFluxRestoring,
                                     ConservativeSurfaceFluxRestoring,
@@ -94,7 +97,7 @@ using NumericalEarth.DataWrangling: SeaWiFSMonthly,
 
 chlorophyll_dates    = (DateTime(2000, 1, 1), DateTime(2000, 12, 1))
 chlorophyll_metadata = Metadata(:chlorophyll; dataset = SeaWiFSMonthly(), dates = chlorophyll_dates)
-chlorophyll          = FieldTimeSeries(chlorophyll_metadata, grid)
+chlorophyll          = FieldTimeSeries(chlorophyll_metadata, grid; time_indexing = Cyclical(365days))
 radiative_forcing    = TwoColorRadiation(grid; chlorophyll)
 
 piston_velocity    = 0.254 / days # m s⁻¹
@@ -215,6 +218,7 @@ coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation,
                                  atmosphere_sea_ice_interface_specific_humidity)
 
 simulation = Simulation(coupled_model; Δt=90minutes, stop_time=90days)
+Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 
 # The salinity restoring flux, and with it its global mean, is recomputed from the ocean state every time step.
 

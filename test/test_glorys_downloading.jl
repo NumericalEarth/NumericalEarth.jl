@@ -77,6 +77,36 @@ end
     @test size(interior(field), 3) == size(grid, 3)
 end
 
+@testset "GLORYS native cells are centred on the file's points" begin
+    # Every native cell centre is at a point of the file and holds the file's value there
+    region = BoundingBox(longitude=(200, 202), latitude=(35, 37))
+    md = Metadatum(:temperature; dataset=GLORYSDaily(), region)
+    download(md)
+    field = Field(md; inpainting=nothing)
+    grid = field.grid
+
+    λf, φf, depth, data = NumericalEarth.DataWrangling.NCDatasets.Dataset(metadata_path(md)) do ds
+        Float64.(ds["longitude"][:]), Float64.(ds["latitude"][:]), Float64.(ds["depth"][:]),
+        Float64.(coalesce.(ds[NumericalEarth.DataWrangling.dataset_variable_name(md)][:, :, :, 1], NaN))
+    end
+
+    λn = Array(λnodes(grid, Center()))
+    φn = Array(φnodes(grid, Center()))
+    zn = Array(znodes(grid, Center()))
+    file_i = [findfirst(λ -> abs(mod(λ - λᵢ + 180, 360) - 180) < 1e-4, λf) for λᵢ in λn]
+    file_j = [findfirst(φ -> abs(φ - φⱼ) < 1e-4, φf) for φⱼ in φn]
+    @test all(!isnothing, file_i)
+    @test all(!isnothing, file_j)
+    @test -reverse(zn) ≈ depth[1:length(zn)]
+
+    Nz = size(grid, 3)
+    native = Array(interior(field))
+    same = [isnan(data[file_i[i], file_j[j], 1]) ? isnan(native[i, j, Nz]) :
+                                                  native[i, j, Nz] ≈ data[file_i[i], file_j[j], 1]
+            for i in eachindex(λn), j in eachindex(φn)]
+    @test all(same)
+end
+
 @testset "Download and set GLORYS free_surface" begin
     for arch in test_architectures
         region = BoundingBox(longitude=(200, 202), latitude=(35, 37))

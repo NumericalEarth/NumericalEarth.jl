@@ -33,7 +33,7 @@ using Oceananigans.OutputReaders: FieldTimeSeries, Cyclical, Clamp, AbstractInMe
 using Oceananigans.Units: Time
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, boundary_strips
-using NumericalEarth.NestedModels: exchange_state!
+using NumericalEarth.NestedModels: initialize_on!
 
 #####
 ##### An in-memory backend whose resident window is filled by the StateExchanger (not by `set!`).
@@ -166,7 +166,8 @@ function compute_child_prognostics!(prognostic, parent_atmosphere, pˢᵗ, const
                                    moisture_name)
     grid = parent_atmosphere.temperature.grid
     arch = architecture(grid)
-    FT = eltype(grid)
+    # Inside a compiled program the grid's element type is traced; the kernel's `ZeroField`s take the plain one
+    FT = Oceananigans.Grids.unwrapped_eltype(eltype(grid))
 
     equilibrium_moisture = moisture_name === :ρqᵉ   # host-side, so the kernel takes an isbits `Bool`
 
@@ -181,8 +182,9 @@ function compute_child_prognostics!(prognostic, parent_atmosphere, pˢᵗ, const
                 pˢᵗ, constants, equilibrium_moisture)
     end
 
-    for fts in prognostic
-        fill_halo_regions!(fts)
+    # slice by slice: the `FieldTimeSeries` method fills through `asyncmap`, which does not trace
+    for fts in prognostic, n in time_indices(fts)
+        fill_halo_regions!(fts[n])
     end
 
     return prognostic
@@ -239,12 +241,19 @@ function state_exchanger(parent_atmosphere, pˢᵗ, constants;
     # 4-species contract (qᶜˡ, qʳ, qᶜⁱ, qˢ) holds regardless of how many species the source carries.
     condensates = merge((qᶜˡ = nothing, qʳ = nothing, qᶜⁱ = nothing, qˢ = nothing), something(condensates, (;)))
 
-    prognostic = child_prognostic_state(parent_atmosphere, pˢᵗ, constants, condensates, moisture_name;
-                                        time_indices_in_memory)
+    prognostic = child_prognostic_field_time_series(parent_atmosphere; time_indices_in_memory)
     exchanger  = StateExchanger(parent_atmosphere, prognostic, constants, pˢᵗ, condensates, moisture_name)
-    exchange_state!(exchanger, @allowscalar first(parent_atmosphere.temperature.times))   # position the parent's windows
+    initialize_on!(architecture(prognostic.ρᵈ.grid), Oceananigans.initialize!, exchanger)
     return exchanger
 end
+
+# Fill the resident window from the parent levels it brackets: kernels only, so it compiles.
+function Oceananigans.initialize!(ex::StateExchanger)
+    compute_child_prognostics!(ex.prognostic, ex.parent, ex.pˢᵗ, ex.constants, ex.condensates, ex.moisture_name)
+    return nothing
+end
+
+NumericalEarth.NestedModels.initialize_exchanger!(ex::StateExchanger) = Oceananigans.initialize!(ex)
 
 # The derived child prognostics of `parent_atmosphere`, filled over the initial resident window.
 function child_prognostic_state(parent_atmosphere, pˢᵗ, constants, condensates, moisture_name;
@@ -286,28 +295,30 @@ end
 
 # Advance the derived resident window (and the parent's own FTS windows) to hold every level the child
 # interpolates between `start_time` and `end_time`, recomputing the derived prognostics only when the
-# window moves (`force` fills it once at construction).
-NumericalEarth.NestedModels.exchange_state!(ex::StateExchanger, time; force=false) = exchange_state!(ex, time, time; force)
+# window moves.
+NumericalEarth.NestedModels.exchange_state!(ex::StateExchanger, time) = NumericalEarth.NestedModels.exchange_state!(ex, time, time)
 
-function NumericalEarth.NestedModels.exchange_state!(ex::StateExchanger, start_time, end_time; force=false)
+function NumericalEarth.NestedModels.exchange_state!(ex::StateExchanger, start_time, end_time)
     parent = ex.parent
     p = ex.prognostic
+
+    N = length(p.ρᵈ.times)
+    window = length(p.ρᵈ.backend)
+    window >= N && return nothing
 
     # Host copy of the times: a single time stays a device array (only 2+ evenly spaced times become a range)
     times = on_architecture(CPU(), p.ρᵈ.times)
     _, n_start, _ = interpolating_time_indices(p.ρᵈ.time_indexing, times, start_time)
     _, n_end, _   = interpolating_time_indices(p.ρᵈ.time_indexing, times, end_time)
-    N = length(times)
-    window = length(p.ρᵈ.backend)
 
-    # A full window never moves. A streaming window starts at the bracket of `start_time` and must reach
+    # A streaming window starts at the bracket of `start_time` and must reach
     # the level above the bracket of `end_time`.
-    window >= N || n_end - n_start + 2 <= window ||
+    n_end - n_start + 2 <= window ||
         throw(ArgumentError("the exchange interval [$start_time, $end_time] spans more parent levels than " *
                             "the $window held in memory; increase `time_indices_in_memory` or shorten the " *
                             "exchange interval."))
 
-    start = window >= N ? 1 : clamp(n_start, 1, max(1, N - window + 1))
+    start = clamp(n_start, 1, N - window + 1)
 
     # Hold the child window's levels `start:start+window-1` in the parent's own (possibly limited-memory)
     # FTS windows; they also bracket the parent's clock, which sits at `end_time`.
@@ -324,9 +335,8 @@ function NumericalEarth.NestedModels.exchange_state!(ex::StateExchanger, start_t
 
     # The window's values are a pure function of the resident parent levels, so they change only
     # when the bracket moves; on every intra-interval child step the recompute would reproduce identical
-    # values. Skip it unless the bracket moved (or this is the initial fill) to spare the hot path two
-    # parent-grid kernels + halo fills per step.
-    (moved || force) && compute_child_prognostics!(p, parent, ex.pˢᵗ, ex.constants, ex.condensates,
-                                                   ex.moisture_name)
+    # values. Skip it unless the bracket moved to spare the hot path two parent-grid kernels + halo
+    # fills per step.
+    moved && compute_child_prognostics!(p, parent, ex.pˢᵗ, ex.constants, ex.condensates, ex.moisture_name)
     return nothing
 end

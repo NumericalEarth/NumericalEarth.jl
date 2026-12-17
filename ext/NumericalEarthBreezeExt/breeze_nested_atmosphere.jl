@@ -22,13 +22,13 @@ using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, EarthSystem
                                         relaxation_zone_width, default_relaxation_width, remove_default_stop_callbacks!
 using NumericalEarth.DataWrangling: default_download_directory, default_horizontal_padding, matching_single_level_dataset
 using NumericalEarth.NestedModels: NestedModel, parent_boundary_conditions, parent_forcings, blend_parent_terrain!,
-                                   VectorComponent, ParentSnapshots, interpolate_from_parent!
+                                   VectorComponent, ParentSnapshots, interpolate_from_parent!, initialize_on!
 
 using Oceananigans:
     Oceananigans,
+    prognostic_fields,
     WENO,
     KernelFunctionOperation,
-    @at,
     ValueBoundaryCondition,
     NormalFlowBoundaryCondition,
     Field,
@@ -48,8 +48,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, geographic
 using Oceananigans.TurbulenceClosures: closure_required_tracers
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: KernelParameters
-using Oceananigans.OutputReaders: FieldTimeSeries
+using Oceananigans.Utils: ExplicitTimeDiscretization, KernelParameters
 using Oceananigans.Simulations: Callback, add_callback!
 
 using GPUArraysCore: @allowscalar
@@ -63,8 +62,7 @@ using Breeze:
     SpecificForcing,
     TKEBasedTurbulenceClosure,
     materialize_terrain!,
-    moisture_prognostic_name,
-    moisture_specific_name
+    moisture_prognostic_name
 
 using Breeze.AtmosphereModels: prognostic_field_names, continuity_density
 
@@ -74,7 +72,7 @@ using Breeze.AtmosphereModels: prognostic_field_names, continuity_density
     (ξnode(i, j, k, grid, ℓx, ℓy, ℓz), ηnode(i, j, k, grid, ℓx, ℓy, ℓz), rnode(i, j, k, grid, ℓx, ℓy, ℓz))
 
 # The height of a terrain-following grid's lowest face.
-NumericalEarth.Grids.surface_elevation(grid::TerrainFollowingGrid) =
+NumericalEarth.DataWrangling.surface_elevation(grid::TerrainFollowingGrid) =
     KernelFunctionOperation{Center, Center, Nothing}(znode, grid, Center(), Center(), Face()) |> Field
 
 #####
@@ -100,10 +98,10 @@ state_exchanger(parent::LiveParentAtmosphere, pˢᵗ, constants; moisture_name, 
 default_parent_condensates(::LiveParentAtmosphere) = nothing
 resident_time_indices(::LiveParentAtmosphere) = nothing
 
-NumericalEarth.Grids.surface_elevation(parent::LiveParentAtmosphere) =
+NumericalEarth.DataWrangling.surface_elevation(parent::LiveParentAtmosphere) =
     surface_elevation(first(Oceananigans.fields(parent)).grid)
 
-NumericalEarth.Grids.surface_elevation(coupled_model::EarthSystemModel) =
+NumericalEarth.DataWrangling.surface_elevation(coupled_model::EarthSystemModel) =
     surface_elevation(component_model(coupled_model.atmosphere))
 
 # A live parent given as a model steps once per exchange, as a child model does.
@@ -115,20 +113,15 @@ end
 
 parent_simulation(parent) = parent
 
-# A live parent covers the child, so the child starts from it; a prescribed parent's child is
-# initialized by the caller.
-initialize_from_parent!(nested_model, parent, prognostic; balancer) = nested_model
-initialize_from_parent!(nested_model, ::LiveParentAtmosphere, prognostic; balancer) =
-    initialize_nested_child!(nested_model; balancer, prognostic)
-
 # Default child microphysics: 1-moment bulk mixed-phase (rain + snow) precipitation with
 # saturation-adjustment cloud formation when Breeze's `CloudMicrophysics` extension is loaded,
 # else the Breeze-native warm-phase saturation-adjustment scheme. Resolved at call time, so a
 # caller that `using CloudMicrophysics` gets `OneMomentCloudMicrophysics` automatically.
-function default_nested_microphysics()
+function default_nested_microphysics(FT = Oceananigans.defaults.FloatType)
     ext = Base.get_extension(Breeze, :BreezeCloudMicrophysicsExt)
-    isnothing(ext) && return SaturationAdjustment(equilibrium = WarmPhaseEquilibrium())
-    return ext.OneMomentCloudMicrophysics(cloud_formation = SaturationAdjustment(equilibrium = MixedPhaseEquilibrium()))
+    isnothing(ext) && return SaturationAdjustment(FT; equilibrium = WarmPhaseEquilibrium())
+    cloud_formation = SaturationAdjustment(FT; equilibrium = MixedPhaseEquilibrium(FT))
+    return ext.OneMomentCloudMicrophysics(FT; cloud_formation)
 end
 
 # Ramp shapes (isbits callables) for a nudging zone: weight vs. normalized distance from the wall, s ∈ [0, 1].
@@ -171,13 +164,24 @@ function boundary_strip_regions(grid, width, sides)
     w = relaxation_zone_width(grid, width)
     Wx = ceil(Int, w / ((λ₂ - λ₁) / Nx))
     Wy = ceil(Int, w / ((φ₂ - φ₁) / Ny))
-    i₁ = :west in sides ? Wx + 1 : 1
-    i₂ = :east in sides ? Nx - Wx : Nx
+    boundaries = domain_boundaries(grid)
+    i₁ = (:west in sides && boundaries.west) ? Wx + 1 : 1
+    i₂ = (:east in sides && boundaries.east) ? Nx - Wx : Nx
     regions = (west  = KernelParameters(1:Wx, 1:Ny, 1:Nz),
                east  = KernelParameters(Nx-Wx+1:Nx, 1:Ny, 1:Nz),
                south = KernelParameters(i₁:i₂, 1:Wy, 1:Nz),
                north = KernelParameters(i₁:i₂, Ny-Wy+1:Ny, 1:Nz))
     return regions[sides]
+end
+
+# Whether each side of this rank's grid is a domain boundary, as opposed to a seam with another rank
+function domain_boundaries(grid)
+    NestedModels = NumericalEarth.NestedModels
+    on_boundary(dim, side) = NestedModels.on_domain_boundary(Oceananigans.Grids.topology(grid, dim), side)
+    return (west  = on_boundary(1, NestedModels.LeftBoundary),
+            east  = on_boundary(1, NestedModels.RightBoundary),
+            south = on_boundary(2, NestedModels.LeftBoundary),
+            north = on_boundary(2, NestedModels.RightBoundary))
 end
 
 @kernel function _add_forcing!(G, grid, forcing, clock, model_fields)
@@ -190,16 +194,28 @@ function relax_boundary_strips!(model, strips)
     arch = architecture(grid)
     model_fields = Oceananigans.fields(model)
     for strip in strips, name in keys(strip.forcings)
+        strip.on_domain_boundary || continue
         launch!(arch, grid, strip.region, _add_forcing!,
                 model.timestepper.Gⁿ[name], grid, strip.forcings[name], model.clock, model_fields)
     end
     return nothing
 end
 
+# `Relaxation` has a trailing time discretization field since CliMA/Oceananigans.jl#6548 (Oceananigans 0.119).
+time_discretization_argument(time_discretization) = fieldcount(Relaxation) == 7 ? (time_discretization,) : ()
+
+# The lateral boundary relaxation is explicit. An implicit one hands its decay to the vertical tridiagonal
+# solve, which sees neither the tendency callback of `boundary_relaxation` nor through a `SpecificForcing`,
+# so the decay would be dropped and only the pull toward the target would remain.
+validate_relaxation_time_discretization(::ExplicitTimeDiscretization) = nothing
+validate_relaxation_time_discretization(time_discretization) =
+    throw(ArgumentError("relaxation_time_discretization must be ExplicitTimeDiscretization(), got " *
+                        "$(time_discretization): the lateral boundary relaxation is not integrated implicitly yet."))
+
 # Lateral boundary relaxation toward the strips' derived prognostics, applied over each strip's region by a
 # tendency callback. Momentum and energy relax the specific state weighted by the child's own coupling
 # density; moisture relaxes its density.
-function boundary_relaxation(child, prognostic, rate, mask, width)
+function boundary_relaxation(child, prognostic, rate, mask, width, time_discretization)
     child_fields = Oceananigans.prognostic_fields(child)
     moisture_name = moisture_prognostic_name(child.microphysics)
     ρᵈ = continuity_density(child.dynamics)
@@ -209,19 +225,21 @@ function boundary_relaxation(child, prognostic, rate, mask, width)
     fts_target(target::VectorComponent) = target
 
     relaxation(field, target) = Relaxation(rate, field, mask, fts_target(target),
-                                           Oceananigans.instantiated_location(field), nothing)
+                                           Oceananigans.instantiated_location(field), nothing,
+                                           time_discretization_argument(time_discretization)...)
     specific(name, field, target) = SpecificForcing(relaxation(field, target), ρᵈ,
                                                     Oceananigans.instantiated_location(child_fields[name]))
 
     sides = keys(prognostic.θ)
     regions = boundary_strip_regions(child.grid, width, sides)
+    boundaries = domain_boundaries(child.grid)
     names = (:ρθ, :ρu, :ρv, moisture_name)
     strips = NamedTuple{sides}(
         (forcings = NamedTuple{names}((specific(:ρθ, θ, prognostic.θ[side]),
                                        specific(:ρu, child.velocities.u, VectorComponent{:u}(prognostic.u[side], prognostic.v[side])),
                                        specific(:ρv, child.velocities.v, VectorComponent{:v}(prognostic.u[side], prognostic.v[side])),
                                        relaxation(child_fields[moisture_name], prognostic.ρqᵛᵉ[side]))),
-         region = regions[side])
+         region = regions[side], on_domain_boundary = boundaries[side])
         for side in sides)
 
     return Callback(relax_boundary_strips!; callsite = TendencyCallsite(), parameters = strips)
@@ -248,17 +266,6 @@ end
 boundary_relaxation_mask(grid::OrthogonalSphericalShellGrid, width; ramp = SmoothStepRamp()) =
     throw(ArgumentError("boundary_relaxation_mask requires a ConformalConicGrid or a LatitudeLongitudeGrid, got a $(nameof(typeof(grid.conformal_mapping))) mapping"))
 
-# Cubic-ramp (smoothstep) Rayleigh mask over the top `depth` metres of the domain, for the ρw lid sponge.
-# `z_top` is read once host-side under `@allowscalar`: a `znode` on a terrain-following GPU grid
-# indexes the (device) terrain arrays, which is otherwise disallowed. `s` is the normalized distance
-# below the lid (0 at the top), so the shared ramp contract (1 at s=0) puts the strongest damping at
-# the model top.
-function lid_sponge_mask(grid, depth; ramp = SmoothStepRamp())
-    z_top = @allowscalar znode(1, 1, size(grid, 3) + 1, grid, Center(), Center(), Face())
-    d = convert(eltype(grid), depth)
-    return (λ, φ, z) -> (s = clamp((z_top - z) / d, zero(z), one(z)); ramp(s))
-end
-
 # Default lid-sponge depth: the top ~25% of the vertical extent (≈5 km for a ~19.5 km column, base ≈15 km).
 # Thin enough to leave the deep-convective layer (~12–16 km) undamped, yet deep enough to absorb genuine
 # vertically-propagating gravity/acoustic reflection off the rigid top — the wall-mode source is removed
@@ -272,9 +279,17 @@ default_lid_depth(grid) = convert(eltype(grid), grid.Lz / 4)
 # damping. Entries of `time_discretization_kwargs` override both and set any other split-explicit option. When given,
 # `base_pressure`/`reference_potential_temperature` anchor the hydrostatic reference and the
 # perturbation-form pressure-gradient reference profile.
+#
+# The sponge damps ρw implicitly, inside the acoustic column solve, over the lid layer AND over the
+# lateral relaxation zone (`sponge_mask`). The lateral relaxation drives a persistent vertical-velocity
+# wave up the inflow walls that a lid-only sponge catches too late (at the wall/lid corner, where the run
+# NaNs). An explicit `Relaxation` on ρw at `damping_rate` would cap the outer step at
+# `damping_rate × Δt ≲ 2.5` (12.5 s at the default 1/5 s⁻¹), far below the advective limit; the implicit
+# sponge is unconditionally stable.
 function default_nested_dynamics(grid; base_pressure, reference_potential_temperature, damping_rate, damping_depth,
-                                 time_discretization_kwargs)
-    time_discretization = SplitExplicitTimeDiscretization(; sponge = UpperSponge(; damping_rate, depth = damping_depth),
+                                 time_discretization_kwargs, sponge_mask = nothing)
+    mask = sponge_mask isa Number ? Returns(sponge_mask) : sponge_mask
+    time_discretization = SplitExplicitTimeDiscretization(; sponge = UpperSponge(; damping_rate, depth = damping_depth, mask),
                                                           time_discretization_kwargs...)
     kw = (;)
     isnothing(base_pressure)                   || (kw = merge(kw, (; base_pressure)))
@@ -355,7 +370,10 @@ one, or an `EarthSystemModel` (e.g. an `AtmosphereLandModel`) whose atmosphere i
 telescope, each level with its own surface. The parent is stepped as a `Simulation` with unbounded Δt,
 one step per exchange, and the child interpolates between the parent's states at consecutive exchange
 times (see `ParentSnapshots`). The child's boundary conditions and relaxation sample those states, its
-terrain blends toward the parent's, and it starts from the parent's state, balanced unless `balancer = false`.
+terrain blends toward the parent's, and it starts from the parent's state, with optional adiabatic balance (`balancer = true`).
+
+`relaxation_time_discretization` is the time discretization of the lateral boundary relaxation. Only
+`ExplicitTimeDiscretization()`, the default, is supported.
 
 Liquid/ice inputs to the combine default to the parent's hydrometeors — total liquid `qᶜˡ + qʳ`
 (cloud liquid + rain) and total ice `qᶜⁱ + qˢ` (cloud ice + snow) — but may be supplied from any
@@ -363,11 +381,16 @@ source via `parent_condensates`, a `NamedTuple` with `qᶜˡ`/`qʳ`/`qᶜⁱ`/`q
 `nothing` entry — or the whole `parent_condensates` — is treated as absent (⇒ omitted; with all four
 absent, `qᵗ = qᵛ`).
 
+The child is initialized from the parent at construction, on `ReactantState` as one `@jit` program
+(see `initialize_nested_child!`); `initialize = false` leaves it uninitialized, as it is by default
+for a `BoundaryPrescribedComponent` parent, which holds only the strips. `balancer = true` then runs
+Breeze's adiabatic balance, which is eager and so not for `ReactantState`.
+
 Provides sensible, overridable physics defaults: `microphysics` (1-moment mixed-phase when
 `CloudMicrophysics` is loaded), `momentum_advection = WENO(order=9)`, `coriolis = SphericalCoriolis()`,
 prognostic-TKE vertical mixing `closure = TKEBasedTurbulenceClosure()`, and a compressible split-explicit
-`dynamics` with an `UpperSponge` over the top `damping_depth` m at `damping_rate`; a matching ρw Rayleigh
-lid sponge (`Relaxation` toward zero) is added to `forcing`. Pass
+`dynamics` with an implicit `UpperSponge` that damps ρw at `damping_rate` over the top `damping_depth` m
+and over the lateral relaxation zone (`relaxation_mask`). Pass
 `base_pressure`/`reference_potential_temperature` to anchor the default dynamics, and
 `time_discretization_kwargs` to set options of its `SplitExplicitTimeDiscretization`, e.g.
 `(; damping = NoDivergenceDamping())` (default: Breeze's divergence damping). Any
@@ -400,6 +423,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     relaxation_rate = nothing,
     relaxation_width = default_relaxation_width,
     relaxation_mask = boundary_relaxation_mask(child_grid, relaxation_width),
+    relaxation_time_discretization = ExplicitTimeDiscretization(),
     sides = (:west, :east, :south, :north),
     thermodynamic_constants = ThermodynamicConstants(eltype(child_grid)),
     base_pressure = nothing,
@@ -412,7 +436,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     bottom_drag_coefficient = nothing,  # constant Cᴰ or a Breeze `PolynomialCoefficient`; `nothing` disables
     drag_surface_temperature = nothing, # surface temperature entering the drag's surface density
     parent_condensates = default_parent_condensates(parent_atmosphere),
-    microphysics = default_nested_microphysics(),
+    microphysics = default_nested_microphysics(eltype(child_grid)),
     closure = TKEBasedTurbulenceClosure(eltype(child_grid)),
     momentum_advection = WENO(order = 9),
     scalar_advection = default_nested_scalar_advection(microphysics, closure),
@@ -421,12 +445,15 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     damping_depth = default_lid_depth(child_grid),
     time_discretization_kwargs = NamedTuple(),
     dynamics = default_nested_dynamics(child_grid; base_pressure, reference_potential_temperature, damping_rate, damping_depth,
-                                       time_discretization_kwargs),
+                                       time_discretization_kwargs, sponge_mask = relaxation_mask),
     boundary_conditions = NamedTuple(),
     forcing = NamedTuple(),
     time_indices_in_memory = resident_time_indices(parent_atmosphere),
-    balancer = true,
+    initialize = !(parent_atmosphere isa BoundaryPrescribedComponent),
+    balancer = false,
     kw...)
+
+    validate_relaxation_time_discretization(relaxation_time_discretization)
 
     if !isnothing(terrain)
         blend_width = something(terrain_blend_width, default_terrain_blend_width(child_grid, terrain_blend_length))
@@ -491,7 +518,8 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     # specific form would gain a `θ Δρᵈ / ρᵈ` cross-term and the density-weighted form would be unbiased.
     # The wrap is explicit and keyed by the density-weighted prognostic rather than left to Breeze's
     # specific-key dispatch, so a caller's own `θ`/`u`/`v` forcing combines with the relaxation instead
-    # of replacing it in the `merge` below.
+    # of replacing it in the `merge` below. `parent_forcings` builds its `Relaxation`s with the keyword
+    # constructor, whose time discretization is explicit, the one `relaxation_time_discretization` allowed.
     relax_mask = relaxation_mask isa Number ? Returns(relaxation_mask) : relaxation_mask
     boundary_parent = parent_atmosphere isa BoundaryPrescribedComponent
     relax = if isnothing(relaxation_rate) || boundary_parent
@@ -505,16 +533,6 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
         merge(map(SpecificForcing, specific), moist)
     end
 
-    # ρw Rayleigh sponge over BOTH the top `damping_depth` meters AND the lateral relaxation zone. The
-    # lateral boundary relaxation drives a persistent vertical-velocity wave up the (inflow) lateral walls
-    # (nudging the horizontal mass/momentum harder makes it worse); `ρw` is otherwise undamped there, so
-    # the wave amplifies up the wall column until a top-only sponge catches it too late — at the wall/lid
-    # corner, where ρ collapses and the run NaNs past ~2 h. Damping `ρw` toward zero across the wall zone,
-    # where the parent's large-scale `w` is negligible, absorbs the creep at its source. One `Relaxation`
-    # on `ρw` with the pointwise max of the lid and lateral boundary relaxation masks.
-    lid_mask = lid_sponge_mask(child_grid, damping_depth)
-    sponge_mask = (λ, φ, z) -> max(lid_mask(λ, φ, z), relax_mask(λ, φ, z))
-    lid_sponge = (; ρw = Relaxation(rate = damping_rate, mask = sponge_mask))
 
     # initialize = false: the resting-state construction default would survive into
     # `initialize_nested_child!` and destabilize the adiabatic balance twin — the child's full
@@ -522,18 +540,20 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     child = NumericalEarth.Atmospheres.atmosphere_model(child_grid;
         thermodynamic_constants, microphysics, momentum_advection, scalar_advection, coriolis, closure, dynamics,
         boundary_conditions = merge_boundary_conditions(child_bcs, NamedTuple(boundary_conditions)),
-        forcing = merge(lid_sponge, relax, NamedTuple(forcing)),
+        forcing = merge(relax, NamedTuple(forcing)),
         initialize = false,
         kw...)
 
     nested_model = NestedModel(parent_simulation(parent_atmosphere), child, exchanger)
 
     if !isnothing(relaxation_rate) && boundary_parent
-        relaxation = boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width)
+        relaxation = boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width,
+                                          relaxation_time_discretization)
         add_callback!(nested_model.child, relaxation; name = :boundary_relaxation)
     end
 
-    return initialize_from_parent!(nested_model, parent_atmosphere, prognostic; balancer)
+    initialize && initialize_nested_child!(nested_model; balancer, prognostic)
+    return nested_model
 end
 
 # Domain-mean dataset mean-sea-level pressure at `date`, regridded onto the child grid.
@@ -577,7 +597,9 @@ the child grid (a static snapshot, not the dataset's diurnal cycle). `parent_atm
 strips: pass a `PrescribedAtmosphere` over the whole padded box to hold the parent in full, at the
 cost of its memory and of reading the interior the child never relaxes toward. `balancer` controls the
 post-initialization adiabatic (DFI) balance: `true` (default) runs it, `false` skips it, and an
-`AdiabaticBalancer(Δt=…)` runs a custom (e.g. gentler) excursion. Remaining keyword arguments flow to
+`AdiabaticBalancer(Δt=…)` runs a custom (e.g. gentler) excursion. On `ReactantState` the initialization
+runs as one `@jit` program; the balance is eager there, so pass `balancer = false`. With `initialize = false`
+the child is left uninitialized. Remaining keyword arguments flow to
 `nested_atmosphere_model(parent, child_grid; kw...)`.
 """
 function NumericalEarth.NestedModels.nested_atmosphere_model(child_grid, parent_dataset; dates,
@@ -592,6 +614,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(child_grid, parent_
     bottom_drag_coefficient = nothing,
     drag_surface_temperature = nothing,
     balancer = true,
+    initialize = true,
     kw...)
 
     snapshot = PrescribedAtmosphere(BoundingBox(child_grid; padding = parent_padding), [first(dates)], parent_dataset;
@@ -609,10 +632,12 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(child_grid, parent_
                                                                        relaxation_width, base_pressure,
                                                                        bottom_drag_coefficient, drag_surface_temperature,
                                                                        parent_surface_elevation = surface_elevation(snapshot),
-                                                                       kw...)
+                                                                       initialize = false, kw...)
 
-    initial_state = child_prognostic_state(snapshot, nested_model.exchanger)
-    initialize_nested_child!(nested_model; balancer, prognostic = initial_state)
+    if initialize
+        initial_state = child_prognostic_state(snapshot, nested_model.exchanger)
+        initialize_nested_child!(nested_model; balancer, prognostic = initial_state)
+    end
     return nested_model
 end
 
@@ -629,46 +654,65 @@ vector_component(::Val{C}, eastward::NamedTuple, northward::NamedTuple) where C 
 @inline rotated_x_component(i, j, k, grid, uᵉ, vᵉ) = @inbounds intrinsic_vector(i, j, k, grid, uᵉ, vᵉ)[1]
 @inline rotated_y_component(i, j, k, grid, uᵉ, vᵉ) = @inbounds intrinsic_vector(i, j, k, grid, uᵉ, vᵉ)[2]
 
-child_momentum(prognostic, child_grid) =
-    (interpolate_to_child(prognostic.ρu, child_grid, (Face, Center, Center)),
-     interpolate_to_child(prognostic.ρv, child_grid, (Center, Face, Center)))
-
-# Rotate at cell centers with `intrinsic_vector`, then interpolate to the staggered locations.
-function child_momentum(prognostic, child_grid::OrthogonalSphericalShellGrid)
-    ρuᵉ = interpolate_to_child(prognostic.ρu, child_grid)
-    ρvᵉ = interpolate_to_child(prognostic.ρv, child_grid)
-    ρuᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_x_component, child_grid, ρuᵉ, ρvᵉ)
-    ρvᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_y_component, child_grid, ρuᵉ, ρvᵉ)
-    return Field(@at (Face, Center, Center) ρuᶜ), Field(@at (Center, Face, Center) ρvᶜ)
+function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid, t₀)
+    interpolate_from_parent!(ρu, prognostic.ρu[Time(t₀)])
+    interpolate_from_parent!(ρv, prognostic.ρv[Time(t₀)])
+    return nothing
 end
 
-interpolate_to_child(source, child_grid, loc = (Center, Center, Center)) =
-    interpolate_from_parent!(Field{loc...}(child_grid), initial_snapshot(source))
+# Rotate at cell centers with `intrinsic_vector`, then interpolate to the staggered locations.
+function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid::OrthogonalSphericalShellGrid, t₀)
+    ρuᵉ = interpolate_to_child(prognostic.ρu, child_grid, t₀)
+    ρvᵉ = interpolate_to_child(prognostic.ρv, child_grid, t₀)
+    ρuᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_x_component, child_grid, ρuᵉ, ρvᵉ)
+    ρvᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_y_component, child_grid, ρuᵉ, ρvᵉ)
+    set!(ρu, ρuᶜᶜᶜ)
+    set!(ρv, ρvᶜᶜᶜ)
+    return nothing
+end
 
-initial_snapshot(fts::FieldTimeSeries) = fts[Time(@allowscalar first(fts.times))]
-initial_snapshot(field) = field
+function interpolate_to_child(fts, child_grid, t₀, loc = (Center, Center, Center))
+    field = Field{loc...}(child_grid)
+    interpolate_from_parent!(field, fts[Time(t₀)])
+    return field
+end
 
-# Initialize the nested child from the parent-derived `prognostic` (by default the exchanger's, the SAME
-# state that drives the lateral boundaries), interpolated to the child interior — so the interior IC and the prescribed
-# boundary agree at the walls (no standing pressure/density jump). Recompute the Exner reference from the
-# domain-mean state, graft ρw ← ρw − ρw̃ so the flow follows the terrain, and spin ρw into nonhydrostatic
-# balance. `set!(…; balancer = true)` runs Breeze's adiabatic (FV3 `na_init`) balance on a stripped,
-# memory-sharing twin (no microphysics/sponge/forcing) at an automatically-derived acoustic-CFL step.
+# Initialize the nested model from its parent, in one call: set the child from the parent-derived
+# `prognostic` (by default the exchanger's, filled when the exchanger is built: the SAME state that drives
+# the lateral boundaries), interpolated straight into the child's prognostic fields — so
+# the interior IC and the prescribed boundary agree at the walls (no standing pressure/density jump). `set!`
+# of those same fields reconciles the densities and recomputes the Exner reference from the domain-mean
+# state; then graft ρw ← ρw − ρw̃ so the flow follows the terrain. Kernels only up to the balancer (on a
+# grid whose momentum needs no rotation), so on `ReactantState` it runs as one `@jit` program.
+# `balancer = true` then spins ρw into nonhydrostatic balance with Breeze's adiabatic (FV3 `na_init`)
+# balance on a stripped, memory-sharing twin (no microphysics/sponge/forcing) at an
+# automatically-derived acoustic-CFL step — eager.
+#
+# This is not `Oceananigans.initialize!(nested_model)`: `run!` calls that at every start (every call of a
+# compiled `run!`), and putting the initial condition there would reset the child to the parent each time,
+# losing whatever was set on it before the run (a perturbation, a control variable) and a run continued in
+# chunks. `initialize!` keeps to what is safe to repeat: the exchanger's window and the child's own setup.
 function initialize_nested_child!(nested_model; balancer = true, prognostic = nested_model.exchanger.prognostic)
+    initialize_on!(architecture(component_model(nested_model.child).grid), initialize_nested_child!, nested_model, balancer, prognostic)
+    return nested_model
+end
+
+# Positional, so `prognostic` reaches a `@jit` program as an argument rather than a constant keyword.
+function initialize_nested_child!(nested_model, balancer, prognostic)
     child = component_model(nested_model.child)
-    child_grid = child.grid
+    fields = prognostic_fields(child)
+    moisture_name = moisture_prognostic_name(child.microphysics)
+    t₀ = @allowscalar first(prognostic.ρᵈ.times)
 
-    ρᵈ   = interpolate_to_child(prognostic.ρᵈ, child_grid)
-    ρθ   = interpolate_to_child(prognostic.ρθ, child_grid)
-    ρqᵛᵉ = interpolate_to_child(prognostic.ρqᵛᵉ, child_grid)
-    ρu, ρv = child_momentum(prognostic, child_grid)
+    ρᵈ, ρu, ρv, ρθ = fields.ρᵈ, fields.ρu, fields.ρv, fields.ρθ
+    ρqᵛᵉ = fields[moisture_name]
+    interpolate_from_parent!(ρᵈ,   prognostic.ρᵈ[Time(t₀)])
+    interpolate_from_parent!(ρθ,   prognostic.ρθ[Time(t₀)])
+    interpolate_from_parent!(ρqᵛᵉ, prognostic.ρqᵛᵉ[Time(t₀)])
+    interpolate_child_momentum!(ρu, ρv, prognostic, child.grid, t₀)
 
-    ρ   = Field(ρᵈ + ρqᵛᵉ)
-    qᵛᵉ = Field(ρqᵛᵉ / ρ)
-    θˡⁱ = Field(ρθ / ρᵈ)
-
-    moisture = NamedTuple{(moisture_specific_name(child.microphysics),)}((qᵛᵉ,))
-    set!(nested_model; ρ, ρu, ρv, θˡⁱ, moisture..., compute_reference_state = true)
+    moisture = NamedTuple{(moisture_name,)}((ρqᵛᵉ,))
+    set!(nested_model; ρᵈ, ρu, ρv, ρθ, moisture..., compute_reference_state = true)
 
     # Consistent-w: graft ρw ← ρw − ρw̃ so the contravariant w̃ ≈ 0 (the initial flow follows the ground).
     update_state!(nested_model)
@@ -681,7 +725,7 @@ function initialize_nested_child!(nested_model; balancer = true, prognostic = ne
     # Adiabatic (DFI) balance at Breeze's auto acoustic-CFL step. `balancer=false` skips it (to isolate
     # whether the interpolated IC steps stably on its own); pass an `AdiabaticBalancer(Δt=…)` for a
     # gentler excursion when the default 0.85·Δz/c DFI drives a pathological IC cell's pressure negative.
-    set!(nested_model; balancer)
+    balancer === false || set!(nested_model; balancer)
 
-    return nested_model
+    return nothing
 end

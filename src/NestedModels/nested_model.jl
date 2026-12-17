@@ -11,17 +11,13 @@
 # `cell_advection_timescale`, ...) are forwarded to the child's model with explicit methods, not via
 # `Base.getproperty`. The child is a `Simulation`, so it keeps its own Δt, callbacks, and output.
 
-import Oceananigans
-import Oceananigans: AbstractModel, fields, prognostic_state, restore_prognostic_state!, prognostic_fields, set!
-import Oceananigans.Architectures: architecture
-import Oceananigans.TimeSteppers: time_step!, update_state!
-import Oceananigans.Simulations: iteration
-
+using Oceananigans: Oceananigans, AbstractModel, fields, prognostic_state, restore_prognostic_state!, prognostic_fields, set!
+using Oceananigans.Architectures: architecture
 using Oceananigans.Simulations: ModelCallsite
-using Oceananigans.TimeSteppers: tick!
+using Oceananigans.TimeSteppers: tick!, time_step!, update_state!
 
 """
-    NestedModel(parent, child, exchanger=nothing)
+$(TYPEDSIGNATURES)
 
 Pair a `parent` (a `Simulation` or a prescribed component, such as a 3D `PrescribedAtmosphere`) with a
 `child` `Simulation`. A `child` given as a model is wrapped in a `Simulation` with unbounded Δt, so
@@ -58,11 +54,24 @@ exchange_state!(exchangers::NamedTuple, time) = foreach(exchanger -> exchange_st
 exchange_state!(exchangers::NamedTuple, start_time, end_time) =
     foreach(exchanger -> exchange_state!(exchanger, start_time, end_time), exchangers)
 
+# Fill an exchanger's derived state before the first step; a strip parent carries one exchanger per side.
+initialize_exchanger!(exchanger) = nothing
+initialize_exchanger!(exchangers::NamedTuple) = foreach(initialize_exchanger!, exchangers)
+
+# Run `initialize!(args...)` on `arch`; on `ReactantState` (NumericalEarthReactantExt) as one `@jit` program.
+initialize_on!(arch, initialize!, args...) = initialize!(args...)
+
+function Oceananigans.initialize!(nm::NestedModel)
+    initialize_exchanger!(nm.exchanger)
+    Oceananigans.initialize!(component_model(nm.child))
+    return nothing
+end
+
 # Model-protocol dispatches, forwarded explicitly to the child's model.
-fields(nm::NestedModel)            = fields(component_model(nm.child))
-prognostic_fields(nm::NestedModel) = prognostic_fields(component_model(nm.child))
-architecture(nm::NestedModel)      = architecture(component_model(nm.child))
-iteration(nm::NestedModel)         = nm.clock.iteration
+Oceananigans.fields(nm::NestedModel)                     = fields(component_model(nm.child))
+Oceananigans.prognostic_fields(nm::NestedModel)          = prognostic_fields(component_model(nm.child))
+Oceananigans.Architectures.architecture(nm::NestedModel) = architecture(component_model(nm.child))
+Oceananigans.Simulations.iteration(nm::NestedModel)      = nm.clock.iteration
 
 Oceananigans.Diagnostics.default_nan_checker(nm::NestedModel) =
     Oceananigans.Diagnostics.default_nan_checker(component_model(nm.child))
@@ -74,17 +83,17 @@ model_callbacks(sim::Simulation) = Tuple(cb for cb in values(sim.callbacks) if c
 
 # Refresh the parent-derived child state first so the child's boundary conditions / forcings see current
 # values. The child's own model callbacks run alongside any passed in.
-function update_state!(nm::NestedModel, callbacks=[]; kwargs...)
+function Oceananigans.TimeSteppers.update_state!(nm::NestedModel, callbacks=[]; kwargs...)
     exchange_state!(nm.exchanger, nm.clock.time)
     return update_state!(component_model(nm.child), (callbacks..., model_callbacks(nm.child)...); kwargs...)
 end
 
 # Setting the initial state targets the child's prognostics.
-set!(nm::NestedModel, args...; kwargs...) = set!(component_model(nm.child), args...; kwargs...)
+Oceananigans.Fields.set!(nm::NestedModel, args...; kwargs...) = set!(component_model(nm.child), args...; kwargs...)
 
 # Refresh the exchanger over the exchange interval, so the parent data the child interpolates is resident
 # before the child steps.
-function time_step!(nm::NestedModel, Δt; callbacks=())
+function Oceananigans.TimeSteppers.time_step!(nm::NestedModel, Δt; callbacks=())
     isempty(callbacks) || throw(ArgumentError("NestedModel does not run model callbacks; add them to the child Simulation instead."))
     start_time = nm.clock.time
     tick!(nm.clock, Δt)
@@ -134,11 +143,12 @@ function copy_clock!(clock, source)
     return nothing
 end
 
-prognostic_state(nm::NestedModel) = (clock  = prognostic_state(nm.clock),
-                                     parent = prognostic_state(nm.parent),
-                                     child  = prognostic_state(nm.child))
+Oceananigans.prognostic_state(nm::NestedModel) =
+    (clock  = prognostic_state(nm.clock),
+     parent = prognostic_state(nm.parent),
+     child  = prognostic_state(nm.child))
 
-function restore_prognostic_state!(nm::NestedModel, state)
+function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     restore_prognostic_state!(nm.clock, state.clock)
     restore_prognostic_state!(nm.parent, state.parent)
     restore_prognostic_state!(nm.child, state.child)
@@ -146,7 +156,7 @@ function restore_prognostic_state!(nm::NestedModel, state)
     return nm
 end
 
-restore_prognostic_state!(nm::NestedModel, ::Nothing) = nm
+Oceananigans.restore_prognostic_state!(nm::NestedModel, ::Nothing) = nm
 Base.summary(nm::NestedModel) = string("NestedModel(", summary(nm.parent), " → ", summary(component_model(nm.child)), ")")
 
 function Base.show(io::IO, nm::NestedModel)
