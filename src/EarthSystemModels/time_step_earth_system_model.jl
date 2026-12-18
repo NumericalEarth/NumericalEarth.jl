@@ -59,7 +59,7 @@ function Oceananigans.TimeSteppers.time_step!(coupled_model::EarthSystemModel, �
     # - Store fractional ice-free / ice-covered _time_ for more
     #   accurate flux computation?
     tick!(coupled_model.clock, Δt)
-    update_state!(coupled_model)
+    update_state!(coupled_model; atmosphere_net_fluxes = end_of_step_net_fluxes(atmosphere))
 
     return nothing
 end
@@ -76,7 +76,18 @@ function compute_land_fluxes!(coupled_model, Δt)
     return nothing
 end
 
-function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel, callbacks=[])
+"""
+    end_of_step_net_fluxes(atmosphere)
+
+Whether `time_step!` of the coupled model assembles the net fluxes of `atmosphere` from the state at the end
+of the step. `compute_land_fluxes!` assembles them again at the start of the next step, before the atmosphere
+reads them, so an atmosphere for which the assembly is expensive may return `false`: between two steps its net
+fluxes are then those that the last step applied. `update_state!(coupled_model)` and
+`update_net_fluxes!(coupled_model, atmosphere)` assemble them from the current state in any case.
+"""
+end_of_step_net_fluxes(atmosphere) = true
+
+function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel, callbacks=[]; atmosphere_net_fluxes = true)
 
     radiation  = coupled_model.radiation
     atmosphere = coupled_model.atmosphere
@@ -118,7 +129,7 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
 
     # Phase 3: assemble net component fluxes (turbulent only)
     update_net_fluxes!(coupled_model, radiation)
-    update_net_fluxes!(coupled_model, atmosphere)
+    atmosphere_net_fluxes && update_net_fluxes!(coupled_model, atmosphere)
     update_net_fluxes!(coupled_model, sea_ice)
     update_net_fluxes!(coupled_model, ocean)
 

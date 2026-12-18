@@ -34,10 +34,14 @@ mutable struct CompressibleExchange{S, L}
     radiation                  # YinYangGrayRadiation or nothing
     column_physics             # nothing, or `column_physics(model, Δt)` applied after the dynamics of each coupling step
     per_column_exchange_height :: Bool  # pressure-level atmosphere: exchange at the height of each column's lowest level (see its adapter)
+    end_of_step_net_fluxes :: Bool      # assemble the net fluxes and the radiative surface also at the end of each coupling step
 end
 
 CompressibleExchange(surface_fluxes, ledger, radiation, column_physics) =
-    CompressibleExchange(surface_fluxes, ledger, radiation, column_physics, false)
+    CompressibleExchange(surface_fluxes, ledger, radiation, column_physics, false, false)
+
+NumericalEarth.EarthSystemModels.end_of_step_net_fluxes(atmosphere::Simulation{<:YinYangCompressibleAtmosphere}) =
+    exchange_of(atmosphere.model).end_of_step_net_fluxes
 
 Base.summary(exchange::CompressibleExchange) =
     string("CompressibleExchange(radiation = ", isnothing(exchange.radiation) ? "nothing" : summary(exchange.radiation),

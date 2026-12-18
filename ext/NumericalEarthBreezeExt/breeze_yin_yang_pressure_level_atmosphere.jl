@@ -211,5 +211,8 @@ end
 NumericalEarth.EarthSystemModels.InterfaceComputations.net_fluxes(atmosphere::YinYangPressureLevelAtmosphere) =
     exchange_of(atmosphere).surface_fluxes
 
+NumericalEarth.EarthSystemModels.end_of_step_net_fluxes(atmosphere::Simulation{<:YinYangPressureLevelAtmosphere}) =
+    exchange_of(atmosphere.model).end_of_step_net_fluxes
+
 NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmosphere::YinYangPressureLevelAtmosphere) =
     yin_yang_update_net_fluxes!(coupled_model, atmosphere)

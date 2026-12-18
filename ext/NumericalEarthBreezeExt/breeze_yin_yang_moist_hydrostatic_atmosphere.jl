@@ -85,6 +85,7 @@ mutable struct MoistHydrostaticExchange{S, L}
     const ledger :: L          # what the sources added to each column, accumulated (two-dimensional)
     radiation                  # YinYangGrayRadiation or nothing
     column_physics_substeps :: Int
+    end_of_step_net_fluxes :: Bool  # assemble the net fluxes and the radiative surface also at the end of each coupling step
 end
 
 Base.summary(exchange::MoistHydrostaticExchange) =
@@ -114,7 +115,7 @@ function surface_coupling(dynamics::HydrostaticDynamics, grid, microphysics::Bre
 end
 
 function attach_coupled_radiation(model::MoistHydrostaticAtmosphere, coupling)
-    exchange = MoistHydrostaticExchange(coupling.surface_fluxes, surface_exchange_ledger(model.grid), nothing, 1)
+    exchange = MoistHydrostaticExchange(coupling.surface_fluxes, surface_exchange_ledger(model.grid), nothing, 1, false)
     # The adapter applies the column physics of the model itself, after the dynamics, once per coupling step
     column_physics_in_time_step!(model, false)
     return @set model.radiation = exchange
@@ -598,6 +599,9 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.net_fluxes(atmosphere::Mo
         net.water_vapor[i, j, 1] = ℵᵒᶜᵢ * ((1 - ℵˢⁱᵢ) * ao_fluxes.water_vapor[i, j, 1] + ℵˢⁱᵢ * ai_fluxes.water_vapor[i, j, 1]) + (1 - ℵᵒᶜᵢ) * al_fluxes.water_vapor[i, j, 1]
     end
 end
+
+NumericalEarth.EarthSystemModels.end_of_step_net_fluxes(atmosphere::Simulation{<:MoistHydrostaticAtmosphere}) =
+    exchange_of(atmosphere.model).end_of_step_net_fluxes
 
 NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmosphere::MoistHydrostaticAtmosphere) =
     yin_yang_update_net_fluxes!(coupled_model, atmosphere)
