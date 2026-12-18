@@ -1496,10 +1496,15 @@ end
     @test nested.parent.model.clock.time == nested.child.model.clock.time == 1
 end
 
-@testset "NestedSimulation: picks up from a checkpoint" begin
+@testset "NestedSimulation: picks up from a checkpoint (adaptive = $adaptive)" for adaptive in (false, true)
     dir = mktempdir()
     function nested_simulation(stop_time)
         nested = exchange_test_nest(parent_Δt = 0.5, child_Δt = 0.25)
+        if adaptive
+            for sim in (nested.parent, nested.child)
+                conjure_time_step_wizard!(sim, IterationInterval(1); cfl = 0.4)
+            end
+        end
         set!(nested.parent.model, u = (x, y, z) -> sin(2π * x) * z, v = (x, y, z) -> cos(2π * y))
         set!(nested.child.model, u = (x, y, z) -> cos(2π * y) * z, v = (x, y, z) -> sin(2π * x))
         return Simulation(nested; Δt = 1.0, stop_time, verbose = false)
@@ -1521,13 +1526,18 @@ end
     nested = simulation.model
     @test nested.clock.iteration == 3
     @test nested.parent.model.clock.time == nested.child.model.clock.time == 3
-    @test nested.child.model.clock.iteration == 12
+    if !adaptive
+        @test nested.child.model.clock.iteration == 12
+    end
 
-    # The restart is exact: every level matches an uninterrupted run
-    for level in (:parent, :child), name in (:u, :v, :w)
-        restarted = getproperty(nested, level).model
-        uninterrupted = getproperty(reference.model, level).model
-        @test interior(fields(restarted)[name]) == interior(fields(uninterrupted)[name])
+    for level in (:parent, :child)
+        restarted = getproperty(nested, level)
+        uninterrupted = getproperty(reference.model, level)
+        @test restarted.Δt == uninterrupted.Δt
+        @test restarted.model.clock.iteration == uninterrupted.model.clock.iteration
+        for name in (:u, :v, :w)
+            @test interior(fields(restarted.model)[name]) == interior(fields(uninterrupted.model)[name])
+        end
     end
 end
 
