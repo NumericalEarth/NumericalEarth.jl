@@ -293,7 +293,9 @@ jobs:
   distributed_tests:
     name: Distributed (CPU) - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
+    # Each MPI script starts (and compiles in) a fresh Julia at -O0 with coverage: ~55 min to the checkpoint
+    # test alone, so 80 min no longer fits the checkpoint, coupled-interface, FieldTimeSeries and nested scripts
+    timeout-minutes: 150
     # The distributed tests download ECCO, ORCA and GLORYS data
     env:
       ECCO_USERNAME: ${{ secrets.ECCO_USERNAME }}
