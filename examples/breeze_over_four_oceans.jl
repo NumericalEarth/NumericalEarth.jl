@@ -368,6 +368,22 @@ Nt = length(times)
 Nzᵒᶜ = size(ocean_grid, 3)
 Nzⁿʰ = size(nh_ocean_grid, 3)
 
+# Color and axis limits span each field over the whole run, so nothing is clipped.
+
+T_full_range = extrema(interior(T_ocean_ts))
+T_nh_range   = extrema(interior(T_nh_ts))
+
+surface_temperatures = vcat(vec(interior(sst_slab_ts)), Tᵒᶜ,
+                            vec(interior(T_ocean_ts, :, 1, Nzᵒᶜ, :)) .+ celsius_to_kelvin,
+                            vec(interior(T_nh_ts, :, 1, Nzⁿʰ, :)) .+ celsius_to_kelvin)
+sst_range = extrema(surface_temperatures)
+
+mean_ocean_temperatures = vcat(vec(mean(interior(T_ocean_ts), dims=1)),
+                               vec(mean(interior(T_nh_ts), dims=1)),
+                               vec(mean(interior(sst_slab_ts), dims=1)) .- celsius_to_kelvin,
+                               Tᵒᶜ - celsius_to_kelvin)
+mean_T_range = extrema(mean_ocean_temperatures)
+
 # Coordinate arrays for manual line plots.
 
 x_ocean = xnodes(ocean_grid, Center())
@@ -393,8 +409,10 @@ ax_qˡ_nh = Axis(fig[1, 4], title="Cloud water — atmos (NH)", ylabel="z (m)")
 ax_w_nh  = Axis(fig[2, 4], title="w (m/s) — atmos (NH)",     ylabel="z (m)")
 ax_Tp    = Axis(fig[3, 4], title="⟨T⟩(z)", xlabel="T (°C)",  ylabel="z (m)")
 
-ax_θp = Axis(fig[1, 5], title="⟨θ⟩(z)", xlabel="θ (K)",   ylabel="z (m)", limits=((θᵃᵗ-1, θᵃᵗ+4), nothing))
-ax_up = Axis(fig[2, 5], title="⟨u⟩(z)", xlabel="u (m/s)", ylabel="z (m)", limits=((-10, 25), nothing))
+ax_θp = Axis(fig[1, 5], title="⟨θ⟩(z)", xlabel="θ (K)",   ylabel="z (m)", limits=((θᵃᵗ-1, θᵃᵗ+4), nothing),
+             xticks=θᵃᵗ:2:θᵃᵗ+4)
+ax_up = Axis(fig[2, 5], title="⟨u⟩(z)", xlabel="u (m/s)", ylabel="z (m)", limits=((-10, 25), nothing),
+             xticks=-10:10:20)
 
 colsize!(fig.layout, 5, Relative(0.10))
 
@@ -452,11 +470,11 @@ heatmap!(ax_u_p, un_p; colormap=:balance,  colorrange=(-30, 30))
 
 heatmap!(ax_θ,  θn;  colormap=:thermal,          colorrange=(θᵃᵗ - 1, θᵃᵗ + 3))
 heatmap!(ax_u,  un;  colormap=:balance,          colorrange=(-30, 30))
-heatmap!(ax_oT, oTn; colormap=:thermal,          colorrange=(T₀ - 1.5, T₀ + 0.5))
+heatmap!(ax_oT, oTn; colormap=:thermal,          colorrange=T_full_range)
 
 heatmap!(ax_qˡ, qˡn; colormap=Reverse(:Blues_4), colorrange=(0, 5e-4))
 heatmap!(ax_w,  wn;  colormap=:balance,          colorrange=(-25, 25))
-heatmap!(ax_oT_nh, oTn_nh; colormap=:thermal,    colorrange=(T₀ - 1.5, T₀ + 0.5))
+heatmap!(ax_oT_nh, oTn_nh; colormap=:thermal,    colorrange=T_nh_range)
 
 heatmap!(ax_qˡ_nh, qˡn_nh; colormap=Reverse(:Blues_4), colorrange=(0, 5e-4))
 heatmap!(ax_w_nh,  wn_nh;  colormap=:balance,          colorrange=(-25, 25))
@@ -465,14 +483,12 @@ hlines!(ax_sst, Tᵒᶜ;                       color=:black, linewidth=2, label=
 lines!(ax_sst, sstn_slab;                  color=:red,   linewidth=2, label="Slab (10m)")
 lines!(ax_sst, x_ocean, ocean_sst_kelvin;  color=:blue,  linewidth=2, label="Hydrostatic")
 lines!(ax_sst, x_nh, nh_sst_kelvin;        color=:green, linewidth=2, label="NH")
-axislegend(ax_sst, position=:rb)
-ylims!(ax_sst, Tᵒᶜ - 0.7, Tᵒᶜ + 0.2)
+ylims!(ax_sst, sst_range[1] - 0.1, sst_range[2] + 0.1)
 
 lines!(ax_θp, θ_avg_prescribed; color=:black, linewidth=1.5, label="Prescribed")
 lines!(ax_θp, θ_avg_slab;       color=:red,   linewidth=1.5, label="Slab")
 lines!(ax_θp, θ_avg_full;       color=:blue,  linewidth=1.5, label="Hydro")
 lines!(ax_θp, θ_avg_nh;         color=:green, linewidth=1.5, label="NH")
-axislegend(ax_θp, position=:rt)
 
 lines!(ax_up, u_avg_prescribed; color=:black, linewidth=1.5)
 lines!(ax_up, u_avg_slab;       color=:red,   linewidth=1.5)
@@ -483,8 +499,10 @@ lines!(ax_Tp, T_avg_ocean;                              color=:blue,  linewidth=
 lines!(ax_Tp, T_avg_nh;                                 color=:green, linewidth=1.5, label="NH")
 lines!(ax_Tp, sst_avg_celsius,        [-50.0, 0.0];     color=:red,   linewidth=1.5, label="Slab")
 lines!(ax_Tp, prescribed_avg_celsius,  [-50.0, 0.0];    color=:black, linewidth=1.5, label="Prescribed")
-axislegend(ax_Tp, position=:lb)
-xlims!(ax_Tp, T₀ - 1, T₀ + 0.5)
+xlims!(ax_Tp, mean_T_range[1] - 0.1, mean_T_range[2] + 0.1)
+
+# All panels share one color per ocean model, so one legend serves them all.
+Legend(fig[3, 5], ax_sst, framevisible=false)
 
 title = @lift "Atmosphere–ocean coupling comparison, t = " * prettytime(times[$n])
 Label(fig[0, 1:5], title, fontsize=16)
