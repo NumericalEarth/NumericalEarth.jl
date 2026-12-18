@@ -93,17 +93,20 @@ struct AboveDisplacement{FT}
 end
 
 convert_height(FT, height::Number) = convert(FT, height)
-convert_height(FT, height::AboveDisplacement) = AboveDisplacement(convert(FT, height.height))
+convert_height(FT, above_displacement::AboveDisplacement) = AboveDisplacement(convert(FT, above_displacement.height))
 
 @inline geometric_height(i, j, interface_state, height::Number) = height
 
-@inline geometric_height(i, j, interface_state, height::AboveDisplacement) =
-    height.height + state2dindex(interface_state.flux_formulation.zero_plane_displacement, i, j)
+@inline function geometric_height(i, j, interface_state, above_displacement::AboveDisplacement)
+    d = state2dindex(interface_state.flux_formulation.zero_plane_displacement, i, j)
+    return above_displacement.height + d
+end
 
 validate_height(flux_formulation, height::Number) = validate_zero_plane_displacement(flux_formulation, height)
 
-validate_height(flux_formulation, height::AboveDisplacement) =
-    height.height > 0 || throw(ArgumentError("AboveDisplacement heights must be positive, found $(height.height) m"))
+validate_height(flux_formulation, above_displacement::AboveDisplacement) =
+    above_displacement.height > 0 ||
+        throw(ArgumentError("AboveDisplacement heights must be positive, found $(above_displacement.height) m"))
 
 @inline function similarity_theory_x_velocity(i, j, k, grid, interface_state, height)
     z = geometric_height(i, j, interface_state, height)
