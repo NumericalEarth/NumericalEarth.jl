@@ -42,29 +42,32 @@ struct UniformRedistribution end
 ##### `surface_force_and_torque` and the reading of a `DeferredValidation` copy to the host.
 #####
 
-# The sum of `array` in the one-element array `slot`. On the CPU it is Base's pairwise sum; on a GPU it is the
-# reduction that `sum(array)` runs, with the result left on the device.
-sum_into!(slot::AbstractArray, array) = (@inbounds slot[1] = sum(array); nothing)
-sum_into!(slot::AbstractGPUArray, array) = (sum!(identity, slot, array); nothing)
-
-# Σ f(arrays...) over the cells of a region, left in `geometry.integrals[n]`. The integrand is stored and then
-# summed, so that the sum is pairwise: a sequential sum of 1e5 terms is accurate to 1e-13 only, which is the
-# level of closure asked of the corrections.
-function integrate!(geometry, n, f, arrays...)
-    geometry.workspaces[n] .= f.(arrays...)
-    sum_into!(geometry.integrals[n], geometry.workspaces[n])
-    return nothing
-end
-
-# The sums of the integrands that a kernel wrote into the first `count` workspaces
-function sum_integrands!(geometry, count)
-    for n in 1:count
-        sum_into!(geometry.integrals[n], geometry.workspaces[n])
+# The sums over the cells of the levels `levels` of `workspace`, in the same levels of `integrals`. On the CPU
+# each is Base's pairwise sum; on a GPU they are one reduction, with the results left on the device, which
+# sums each level in an order that depends on the number of levels: the last digits of an integral do.
+function sum_levels!(integrals::AbstractArray, workspace, levels)
+    for n in levels
+        @inbounds integrals[1, 1, n] = sum(view(workspace, :, :, n))
     end
     return nothing
 end
 
-integrate_total_area!(geometry) = sum_into!(geometry.total_area, geometry.area)
+sum_levels!(integrals::AbstractGPUArray, workspace, levels) =
+    (sum!(identity, view(integrals, :, :, levels), view(workspace, :, :, levels)); nothing)
+
+integrand(geometry, n) = view(geometry.workspace, :, :, n:n)
+integral(geometry, n) = view(geometry.integrals, :, :, n:n)
+
+# Σ f(arrays...) over the cells of a region, left in level `n` of `geometry.integrals`. The integrand is stored
+# and then summed, so that the sum is not sequential: a sequential sum of 1e5 terms is accurate to 1e-13 only,
+# which is the level of closure asked of the corrections.
+function integrate!(geometry, n, f, arrays...)
+    integrand(geometry, n) .= f.(arrays...)
+    sum_levels!(geometry.integrals, geometry.workspace, n:n)
+    return nothing
+end
+
+integrate_total_area!(geometry) = sum_levels!(geometry.total_area, geometry.area, 1:1)
 
 # The sum over the regions of one-element arrays, as the argument of a broadcast
 over_regions(slots::Tuple{Any}) = slots[1]
@@ -83,7 +86,7 @@ function integrate_surface!(geometries::Tuple, field, n)
     for r in eachindex(geometries)
         integrate!(geometries[r], n, *, geometries[r].area, regional_interior(field, r))
     end
-    return map(geometry -> geometry.integrals[n], geometries)
+    return map(geometry -> integral(geometry, n), geometries)
 end
 
 surface_integral(geometries::Tuple, field) = sum(host_value, integrate_surface!(geometries, field, 1))
@@ -301,37 +304,37 @@ function integrate_force_and_torque!(geometries, grid, cartesian)
         A = geometry.area
         x, y, z = geometry.radial
         X, Y, Z = map(component -> regional_interior(component, r), cartesian)
-        integrate!(geometry, 1, *, A, X)
-        integrate!(geometry, 2, *, A, Y)
-        integrate!(geometry, 3, *, A, Z)
-        integrate!(geometry, 4, torque_x, A, y, z, Y, Z)
-        integrate!(geometry, 5, torque_x, A, z, x, Z, X)
-        integrate!(geometry, 6, torque_x, A, x, y, X, Y)
+        integrand(geometry, 1) .= A .* X
+        integrand(geometry, 2) .= A .* Y
+        integrand(geometry, 3) .= A .* Z
+        integrand(geometry, 4) .= torque_x.(A, y, z, Y, Z)
+        integrand(geometry, 5) .= torque_x.(A, z, x, Z, X)
+        integrand(geometry, 6) .= torque_x.(A, x, y, X, Y)
+        sum_levels!(geometry.integrals, geometry.workspace, 1:6)
     end
     return CenteredComponents()
 end
 
 @inline regional_force_and_torque(I, ::CenteredComponents) =
-    @inbounds (SVector(I[1][1], I[2][1], I[3][1]), SVector(I[4][1], I[5][1], I[6][1]))
+    @inbounds (SVector(I[1], I[2], I[3]), SVector(I[4], I[5], I[6]))
 
 @inline regional_force_and_torque(I, ::StaggeredComponents) =
-    @inbounds (SVector(I[1][1], I[2][1], I[3][1]) + SVector(I[4][1], I[5][1], I[6][1]),
-               SVector(I[7][1], I[8][1], I[9][1]) - SVector(I[10][1], I[11][1], I[12][1]))
+    @inbounds (SVector(I[1], I[2], I[3]) + SVector(I[4], I[5], I[6]),
+               SVector(I[7], I[8], I[9]) - SVector(I[10], I[11], I[12]))
 
 @inline function add_region(force, torque, I, components)
     regional_force, regional_torque = regional_force_and_torque(I, components)
     return force + regional_force, torque + regional_torque
 end
 
-# The net force and torque from the integrals of each region: a tuple, over the regions, of tuples of
-# one-element arrays. Called on the host and in the kernel that solves for the rigid shift.
+# The net force and torque from the integrals of each region: a tuple, over the regions, of their arrays. Called on the host and in the kernel that solves for the rigid shift.
 @inline net_force_and_torque(integrals::Tuple{Any}, components) =
     add_region(zero(SVector{3, Float64}), zero(SVector{3, Float64}), integrals[1], components)
 
 @inline net_force_and_torque(integrals::Tuple{Any, Any}, components) =
     add_region(net_force_and_torque((integrals[1],), components)..., integrals[2], components)
 
-host_integrals(geometries) = map(geometry -> map(Array, geometry.integrals), geometries)
+host_integrals(geometries) = map(geometry -> Array(geometry.integrals), geometries)
 
 # The 6 × 6 matrix that maps the parameters (a, b) of the rigid shift δ = P a + b × r̂, with P = I - r̂ r̂ᵀ the
 # tangential projection, to its net force and net torque per unit radius:
@@ -470,27 +473,27 @@ end
 # The integrands of a C-grid pair are products alone, which round the same in one kernel as in twelve
 @kernel function _staggered_force_and_torque_integrands!(geometry, u, v)
     i, j = @index(Global, NTuple)
-    w = geometry.workspaces
+    w = geometry.workspace
     @inbounds begin
         Aᵘ, Aᵛ = geometry.x_face_area[i, j, 1], geometry.y_face_area[i, j, 1]
         uᵢ, vᵢ = u[i, j, 1], v[i, j, 1]
         eᵘ, nᵘ, eᵛ, nᵛ = geometry.x_face_east, geometry.x_face_north, geometry.y_face_east, geometry.y_face_north
 
         # force: Σ Aᵘ u eᵘ + Σ Aᵛ v nᵛ
-        w[1][i, j, 1] = triple_product(Aᵘ, uᵢ, eᵘ[1][i, j, 1])
-        w[2][i, j, 1] = triple_product(Aᵘ, uᵢ, eᵘ[2][i, j, 1])
-        w[3][i, j, 1] = triple_product(Aᵘ, uᵢ, eᵘ[3][i, j, 1])
-        w[4][i, j, 1] = triple_product(Aᵛ, vᵢ, nᵛ[1][i, j, 1])
-        w[5][i, j, 1] = triple_product(Aᵛ, vᵢ, nᵛ[2][i, j, 1])
-        w[6][i, j, 1] = triple_product(Aᵛ, vᵢ, nᵛ[3][i, j, 1])
+        w[i, j, 1] = triple_product(Aᵘ, uᵢ, eᵘ[1][i, j, 1])
+        w[i, j, 2] = triple_product(Aᵘ, uᵢ, eᵘ[2][i, j, 1])
+        w[i, j, 3] = triple_product(Aᵘ, uᵢ, eᵘ[3][i, j, 1])
+        w[i, j, 4] = triple_product(Aᵛ, vᵢ, nᵛ[1][i, j, 1])
+        w[i, j, 5] = triple_product(Aᵛ, vᵢ, nᵛ[2][i, j, 1])
+        w[i, j, 6] = triple_product(Aᵛ, vᵢ, nᵛ[3][i, j, 1])
 
         # torque: Σ Aᵘ u nᵘ - Σ Aᵛ v eᵛ
-        w[7][i, j, 1] = triple_product(Aᵘ, uᵢ, nᵘ[1][i, j, 1])
-        w[8][i, j, 1] = triple_product(Aᵘ, uᵢ, nᵘ[2][i, j, 1])
-        w[9][i, j, 1] = triple_product(Aᵘ, uᵢ, nᵘ[3][i, j, 1])
-        w[10][i, j, 1] = triple_product(Aᵛ, vᵢ, eᵛ[1][i, j, 1])
-        w[11][i, j, 1] = triple_product(Aᵛ, vᵢ, eᵛ[2][i, j, 1])
-        w[12][i, j, 1] = triple_product(Aᵛ, vᵢ, eᵛ[3][i, j, 1])
+        w[i, j, 7] = triple_product(Aᵘ, uᵢ, nᵘ[1][i, j, 1])
+        w[i, j, 8] = triple_product(Aᵘ, uᵢ, nᵘ[2][i, j, 1])
+        w[i, j, 9] = triple_product(Aᵘ, uᵢ, nᵘ[3][i, j, 1])
+        w[i, j, 10] = triple_product(Aᵛ, vᵢ, eᵛ[1][i, j, 1])
+        w[i, j, 11] = triple_product(Aᵛ, vᵢ, eᵛ[2][i, j, 1])
+        w[i, j, 12] = triple_product(Aᵛ, vᵢ, eᵛ[3][i, j, 1])
     end
 end
 
@@ -500,7 +503,7 @@ function integrate_staggered_force_and_torque!(geometries, (u, v))
         region = getregion(u.grid, r)
         launch!(architecture(region), region, :xy, _staggered_force_and_torque_integrands!,
                 geometries[r], getregion(u.data, r), getregion(v.data, r))
-        sum_integrands!(geometries[r], 12)
+        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:12)
     end
     return StaggeredComponents()
 end

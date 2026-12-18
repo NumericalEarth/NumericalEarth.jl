@@ -15,8 +15,8 @@ struct RegionGeometry{A, V, F, B, W, S}
     y_face_north :: F # the y-direction unit vector at (Center, Face), or `nothing`
     x_face_area :: B  # owned area at (Face, Center): the mean of the two adjacent cells', or `nothing`
     y_face_area :: B  # owned area at (Center, Face): the mean of the two adjacent cells', or `nothing`
-    workspaces :: W   # integrands of the integrals of one measurement, each summed pairwise
-    integrals :: S    # the integrals: one-element arrays on the architecture of the region (`integrate!`)
+    workspace :: W    # integrands of the integrals of one measurement, one level for each
+    integrals :: S    # the integrals, one level for each, on the architecture of the region (`integrate!`)
     total_area :: A   # Σ area, a one-element array on the architecture of the region
 end
 
@@ -91,11 +91,11 @@ function RegionGeometry(grid, owned_fraction; face_vectors=false)
     end
 
     count = integral_count(face_vectors)
-    workspaces = ntuple(n -> zero(area), count)
-    integrals = ntuple(n -> zeros(FT, 1, 1, 1), count)
+    workspace = zeros(FT, Nx, Ny, count)
+    integrals = zeros(FT, 1, 1, count)
 
     geometry = RegionGeometry(area, radial, east, north, x_face_east, x_face_north, y_face_east, y_face_north,
-                              x_face_area, y_face_area, workspaces, integrals, zeros(FT, 1, 1, 1))
+                              x_face_area, y_face_area, workspace, integrals, zeros(FT, 1, 1, 1))
     update_face_areas!(geometry)
 
     return geometry
