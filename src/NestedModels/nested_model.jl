@@ -14,15 +14,15 @@
 using Oceananigans: Oceananigans, AbstractModel, fields, prognostic_state, restore_prognostic_state!, prognostic_fields, set!
 using Oceananigans.Architectures: architecture
 using Oceananigans.Simulations: ModelCallsite
-using Oceananigans.TimeSteppers: tick!, time_step!, update_state!
+using Oceananigans.TimeSteppers: tick!, time_step!, unit_time, update_state!
 
 """
 $(TYPEDSIGNATURES)
 
-Pair a `parent` (a `Simulation` or a prescribed component, such as a 3D `PrescribedAtmosphere`) with a
-`child` `Simulation`. A `child` given as a model is wrapped in a `Simulation` with unbounded Δt, so
-it takes one step per exchange interval (the `NestedModel`'s Δt), unless outputs or scheduled
-callbacks fall inside the interval.
+Pair a `parent` and a `child` simulation. The parent may also be a prescribed component,
+such as a 3D `PrescribedAtmosphere`. A parent or child given as a model is wrapped in a
+`Simulation` with unbounded Δt, so it takes one step per exchange interval (the `NestedModel`'s
+Δt), unless outputs or scheduled callbacks fall inside the interval.
 
 `time_step!(nested, Δt)` exchanges the parent's state with the child every `Δt`: the parent is brought
 to the next exchange time, then the child steps until it reaches the same time. Each `Simulation` steps
@@ -36,6 +36,11 @@ mutable struct NestedModel{P, S, X, C, TS, A} <: AbstractModel{TS, A}
 end
 
 function NestedModel(parent, child::Simulation{<:AbstractModel{TS, A}}, exchanger=nothing) where {TS, A}
+    if parent isa AbstractModel
+        parent = Simulation(parent; Δt = Inf, verbose = false)
+        remove_default_stop_callbacks!(parent)
+    end
+
     remove_default_stop_callbacks!(child)
     clock = deepcopy(component_model(child).clock)
     return NestedModel{typeof(parent), typeof(child), typeof(exchanger), typeof(clock), TS, A}(parent, child, exchanger, clock)
@@ -114,11 +119,13 @@ function step_until!(simulation::Simulation, time)
     clock = component_model(simulation).clock
     stop_time = simulation.stop_time
     while clock.time < stop_time
-        # Successive Float32 stop times can be one ulp farther apart than the intended step.
-        # Let alignment reach the target in this step so scheduled outputs see the exchange.
         Δt = simulation.Δt
-        remaining = stop_time - clock.time
-        if stop_time isa AbstractFloat && Δt < remaining < 2Δt && remaining - Δt <= eps(stop_time)
+        remaining = unit_time(stop_time - clock.time)
+        # Even without schedule alignment, a step must end at or before the exchange.
+        clip = !simulation.align_time_step && remaining < Δt
+        # Successive Float32 stop times can be one ulp farther apart than the intended step.
+        roundoff = stop_time isa AbstractFloat && Δt < remaining < 2Δt && remaining - Δt <= eps(stop_time)
+        if clip || roundoff
             adjusted_step = typeof(Δt)(remaining, RoundUp)
             simulation.Δt = adjusted_step
             try

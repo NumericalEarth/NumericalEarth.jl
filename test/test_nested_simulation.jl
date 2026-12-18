@@ -1425,6 +1425,27 @@ end
     @test nested.clock.iteration == 3
 end
 
+@testset "NestedSimulation advances two models without explicit simulations" begin
+    grid = RectilinearGrid(size = (2, 2, 2), extent = (1, 1, 1))
+    parent = NonhydrostaticModel(grid)
+    child = NonhydrostaticModel(grid)
+    simulation = NestedSimulation(parent, child; Δt = 0.1, stop_iteration = 2, verbose = false)
+    run!(simulation)
+    @test parent.clock.time == child.clock.time == time(simulation) == 0.2
+    @test parent.clock.iteration == child.clock.iteration == 2
+end
+
+@testset "NestedModel lands on exchanges with schedule alignment disabled" begin
+    nested = exchange_test_nest(parent_Δt = 0.4, child_Δt = 0.3)
+    nested.parent.align_time_step = nested.child.align_time_step = false
+    for n in 1:2
+        time_step!(nested, 1.0)
+        @test time(nested.parent) == time(nested.child) == nested.clock.time == n
+    end
+    @test nested.parent.Δt == 0.4
+    @test nested.child.Δt == 0.3
+end
+
 @testset "NestedModel: rounding Float32 exchange times does not add child steps" begin
     grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
     parent = Simulation(NonhydrostaticModel(grid); Δt = Inf, verbose = false)

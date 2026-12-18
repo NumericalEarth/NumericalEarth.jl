@@ -19,7 +19,7 @@ using NumericalEarth:
 
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, EarthSystemModel, boundary_strips, component_model,
-                                        relaxation_zone_width, default_relaxation_width, remove_default_stop_callbacks!
+                                        relaxation_zone_width, default_relaxation_width
 using NumericalEarth.DataWrangling: default_download_directory, default_horizontal_padding, matching_single_level_dataset
 using NumericalEarth.NestedModels: NestedModel, parent_boundary_conditions, parent_forcings, blend_parent_terrain!,
                                    VectorComponent, ParentSnapshots, interpolate_from_parent!, initialize_on!
@@ -103,15 +103,6 @@ NumericalEarth.DataWrangling.surface_elevation(parent::LiveParentAtmosphere) =
 
 NumericalEarth.DataWrangling.surface_elevation(coupled_model::EarthSystemModel) =
     surface_elevation(component_model(coupled_model.atmosphere))
-
-# A live parent given as a model steps once per exchange, as a child model does.
-function parent_simulation(parent::LiveParentAtmosphere)
-    simulation = Simulation(parent; Δt = Inf, verbose = false)
-    remove_default_stop_callbacks!(simulation)
-    return simulation
-end
-
-parent_simulation(parent) = parent
 
 # Default child microphysics: 1-moment bulk mixed-phase (rain + snow) precipitation with
 # saturation-adjustment cloud formation when Breeze's `CloudMicrophysics` extension is loaded,
@@ -544,7 +535,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
         initialize = false,
         kw...)
 
-    nested_model = NestedModel(parent_simulation(parent_atmosphere), child, exchanger)
+    nested_model = NestedModel(parent_atmosphere, child, exchanger)
 
     if !isnothing(relaxation_rate) && boundary_parent
         relaxation = boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width,
