@@ -31,6 +31,7 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AltitudeCorrection,
     atmosphere_land_interface,
+    AboveDisplacement,
     surface_layer_diagnostics,
     SurfacePartition,
     SimilarityTheoryFluxes,
