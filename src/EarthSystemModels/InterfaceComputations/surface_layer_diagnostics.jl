@@ -153,8 +153,8 @@ specific humidity at `specific_humidity_height`, all in meters. The heights defa
 observation heights, `velocity_height = 10` and `temperature_height = specific_humidity_height
 = 2`, and `interface` defaults to `model.interfaces.atmosphere_land_interface`.
 
-For tiled land, each variable is the area-weighted mean of the two tile profiles.
-Pass `interface.vegetated` or `interface.bare` to obtain an individual tile's profile.
+For tiled or snow-covered land, each variable is the area-weighted mean of the two tile profiles.
+Pass a tile, such as `interface.vegetated` or `interface.snow`, to obtain its profile.
 
 Each variable is the similarity profile evaluated with the scales that `interface` stored at
 the last flux solve,
@@ -265,6 +265,18 @@ function surface_layer_diagnostics(model, interface::TiledLandInterface; kw...)
         KernelFunctionOperation{Center, Center, Nothing}(tiled_surface_layer_profile, grid,
                                                          vegetated_profile, bare_profile,
                                                          interface.cover_fraction, model.clock)
+    end
+end
+
+function surface_layer_diagnostics(model, interface::SnowCoveredLandInterface; kw...)
+    snow = surface_layer_diagnostics(model, interface.snow; kw...)
+    snow_free = surface_layer_diagnostics(model, interface.snow_free; kw...)
+    grid = model.interfaces.exchanger.grid
+
+    return map(snow, snow_free) do snow_profile, snow_free_profile
+        KernelFunctionOperation{Center, Center, Nothing}(tiled_surface_layer_profile, grid,
+                                                         snow_profile, snow_free_profile,
+                                                         interface.state.snow_cover_fraction, model.clock)
     end
 end
 

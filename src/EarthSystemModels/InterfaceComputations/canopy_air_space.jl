@@ -718,6 +718,7 @@ struct CanopyState{F}
     wet_canopy_latent_heat :: F   # wet-canopy latent heat ℒ·Jʷᵉᵗ (W m⁻², up)
     land_vapor_flux        :: F   # soil evaporation + transpiration, drawn from the land water store
     transpiration          :: F   # leaf transpiration 𝒬ᵛˡᵉᵃᶠ/ℒ − Jʷᵉᵗ, drawn from the soil
+    ground_vapor_flux      :: F   # ground evaporation 𝒬ᵛᵍʳⁿᵈ/ℒ
     canopy_water_storage   :: F   # canopy water store Mᶜⁿᵖʸ (kg m⁻²)
     throughfall            :: F   # liquid water reaching the ground Pᵗʰʳᵘ (kg m⁻² s⁻¹, down)
 end

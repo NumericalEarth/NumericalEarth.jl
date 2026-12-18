@@ -77,18 +77,20 @@ EarthSystemModels.surface_temperature(interface::TiledLandInterface) = interface
 EarthSystemModels.surface_temperature(interface::TiledLandInterface, ocean_interface) =
     EarthSystemModels.surface_temperature(interface)
 
-function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInterface)
-    compute_atmosphere_land_fluxes!(coupled_model, interface.vegetated)
-    compute_atmosphere_land_fluxes!(coupled_model, interface.bare)
-    blend_tiles!(coupled_model, interface)
+function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInterface;
+                                         surface = land_surface_inputs(coupled_model))
+    compute_atmosphere_land_fluxes!(coupled_model, interface.vegetated; surface)
+    compute_atmosphere_land_fluxes!(coupled_model, interface.bare; surface)
+    blend_tiles!(coupled_model, interface, surface)
     return nothing
 end
 
 # A tile without prognostic state keeps its diagnosed fluxes.
-function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt)
-    has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt)
-    has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt)
-    blend_tiles!(coupled_model, interface)
+function step_atmosphere_land_interface!(coupled_model, interface::TiledLandInterface, Δt;
+                                         surface = land_surface_inputs(coupled_model))
+    has_prognostic_state(interface.vegetated) && step_atmosphere_land_interface!(coupled_model, interface.vegetated, Δt; surface)
+    has_prognostic_state(interface.bare)      && step_atmosphere_land_interface!(coupled_model, interface.bare, Δt; surface)
+    blend_tiles!(coupled_model, interface, surface)
     haskey(prognostic_fields(interface.vegetated), :Mᶜⁿᵖʸ) && change_vegetated_cover!(coupled_model, interface, Δt)
     return nothing
 end
@@ -115,9 +117,10 @@ end
     end
 end
 
-function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandInterface)
-    initialize_atmosphere_land_state!(coupled_model, interface.vegetated)
-    initialize_atmosphere_land_state!(coupled_model, interface.bare)
+function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandInterface;
+                                           surface = land_surface_inputs(coupled_model))
+    initialize_atmosphere_land_state!(coupled_model, interface.vegetated; surface)
+    initialize_atmosphere_land_state!(coupled_model, interface.bare; surface)
     return nothing
 end
 
@@ -128,7 +131,7 @@ function initialize_land_interface!(coupled_model, interface::TiledLandInterface
     return nothing
 end
 
-function blend_tiles!(coupled_model, interface)
+function blend_tiles!(coupled_model, interface, surface = land_surface_inputs(coupled_model))
     exchanger = coupled_model.interfaces.exchanger
     grid  = exchanger.grid
     arch  = architecture(grid)
@@ -140,9 +143,9 @@ function blend_tiles!(coupled_model, interface)
     launch!(arch, grid, :xy, _blend_tiled_land_fluxes!,
             interface.fluxes, interface.state,
             interface.vegetated.fluxes, interface.vegetated.state,
-            interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), exchanger.land.state.T,
-            liquid_precipitation(exchanger.atmosphere.state), cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
-            kernel_radiation_properties(coupled_model.radiation, exchanger.radiation), radiation_state)
+            interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), surface.land_state.T,
+            surface.liquid_precipitation, cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
+            surface.radiation_properties, radiation_state)
 
     return nothing
 end
@@ -184,6 +187,7 @@ end
         blended_state.wet_canopy_latent_heat[i, j, 1] = vegetated_state.wet_canopy_latent_heat[i, j, 1]
         blended_state.land_vapor_flux[i, j, 1]       = f * vegetated_state.land_vapor_flux[i, j, 1] + (1 - f) * bare_fluxes.water_vapor[i, j, 1]
         blended_state.transpiration[i, j, 1]         = vegetated_state.transpiration[i, j, 1]
+        blended_state.ground_vapor_flux[i, j, 1]     = f * vegetated_state.ground_vapor_flux[i, j, 1] + (1 - f) * bare_fluxes.water_vapor[i, j, 1]
         blended_state.canopy_water_storage[i, j, 1]  = f * vegetated_state.canopy_water_storage[i, j, 1]
 
         # (1 − f) Pˡ + f Pᵗʰʳᵘ, written to return Pˡ exactly when Pᵗʰʳᵘ = Pˡ.

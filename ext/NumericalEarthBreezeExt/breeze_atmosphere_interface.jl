@@ -102,6 +102,8 @@ end
 NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmos::BreezeAtmosphereSim, exchange_grid; kw...) =
     NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(component_model(atmos), exchange_grid; kw...)
 
+NumericalEarth.EarthSystemModels.resolves_precipitation_phase(::Union{BreezeAtmosphere, BreezeAtmosphereSim}) = false
+
 #####
 ##### Interpolate atmospheric state onto exchange grid
 #####
