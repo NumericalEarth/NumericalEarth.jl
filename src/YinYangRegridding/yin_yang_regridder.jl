@@ -128,7 +128,9 @@ function YinYangRegridder(yin_yang_grid::YinYangGrid, latitude_longitude_grid::L
     foreach(integrate_total_area!, yin_yang_geometry)
     foreach(integrate_total_area!, latitude_longitude_geometry)
 
-    corrections = (shift = on_architecture(arch, zeros(Float64, 1, 1, 1)),
+    corrections = (shift = on_architecture(arch, zeros(Float64, 1, 1, grouped_integral_capacity)),
+                   bounds = on_architecture(arch, zeros(Float64, 1, 1, 2 * bounds_capacity)),
+                   bounds_partial = on_architecture(arch, zeros(Float64, bounds_blocks, 2 * bounds_capacity)),
                    rescaling = on_architecture(arch, fill((1.0, no_violation), 1, 1, 1)),
                    rigid_shift = on_architecture(arch, zeros(FT, 6)),
                    zero_bits = on_architecture(arch, zeros(UInt64, 1)))

@@ -173,7 +173,7 @@ validate_vector_correction(::GlobalRescaling) =
 
 # Regrid the vector `source` onto `destination` as a Cartesian 3-vector with `operator`, closing the force and
 # torque with `correction` in the representation of `destination`
-function regrid_vector!(destination, regridder, source, operator, correction)
+function regrid_vector!(destination, regridder, source, operator, correction; halos = true)
     locations = vector_locations(regridder, destination) # validate before anything is written
     validate_vector_correction(correction)
     source_cartesian = cartesian_scratch(regridder, first(source))
@@ -200,7 +200,7 @@ function regrid_vector!(destination, regridder, source, operator, correction)
         correct_staggered_force_and_torque!(destination, corrections, geometries, shift_operator, target, correction)
     end
 
-    fill_vector_halos!(destination, locations)
+    halos && fill_vector_halos!(destination, locations)
 
     return destination
 end
@@ -211,5 +211,5 @@ interpolate_to_yin_yang!(destination::Tuple{YinYangField, YinYangField}, regridd
                          source::Tuple{LatitudeLongitudeField, LatitudeLongitudeField}) =
     regrid_vector!(destination, regridder, source, BilinearInterpolation(), nothing)
 
-transfer_flux!(destination::FieldPair, regridder::YinYangRegridder, source::FieldPair; correction = nothing) =
-    regrid_vector!(destination, regridder, source, AreaWeightedAverage(), correction)
+transfer_flux!(destination::FieldPair, regridder::YinYangRegridder, source::FieldPair; correction = nothing, halos = true) =
+    regrid_vector!(destination, regridder, source, AreaWeightedAverage(), correction; halos)

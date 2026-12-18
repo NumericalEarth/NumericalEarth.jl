@@ -37,23 +37,10 @@ struct UniformRedistribution end
 #####
 ##### A reduction to a number on the host waits for the device and copies from it. The corrections therefore
 ##### keep their integrals, bounds, shifts and factors in one-element arrays on the architecture of the fields:
-##### written by the reductions that `sum`, `minimum` and `maximum` run, combined by broadcasts over those
+##### written by the reductions of `sum_levels!` and `interior_bounds`, combined by broadcasts over those
 ##### arrays, and read by the broadcasts and kernels that apply them. Only `surface_integral`,
 ##### `surface_force_and_torque` and the reading of a `DeferredValidation` copy to the host.
 #####
-
-# The sums over the cells of the levels `levels` of `workspace`, in the same levels of `integrals`. On the CPU
-# each is Base's pairwise sum; on a GPU they are one reduction, with the results left on the device, which
-# sums each level in an order that depends on the number of levels: the last digits of an integral do.
-function sum_levels!(integrals::AbstractArray, workspace, levels)
-    for n in levels
-        @inbounds integrals[1, 1, n] = sum(view(workspace, :, :, n))
-    end
-    return nothing
-end
-
-sum_levels!(integrals::AbstractGPUArray, workspace, levels) =
-    (sum!(identity, view(integrals, :, :, levels), view(workspace, :, :, levels)); nothing)
 
 integrand(geometry, n) = view(geometry.workspace, :, :, n:n)
 integral(geometry, n) = view(geometry.integrals, :, :, n:n)
@@ -63,7 +50,7 @@ integral(geometry, n) = view(geometry.integrals, :, :, n:n)
 # which is the level of closure asked of the corrections.
 function integrate!(geometry, n, f, arrays...)
     integrand(geometry, n) .= f.(arrays...)
-    sum_levels!(geometry.integrals, geometry.workspace, n:n)
+    sum_levels!(geometry.integrals, geometry.workspace, n:n, geometry.partial)
     return nothing
 end
 
@@ -100,23 +87,6 @@ of the sphere counts once; on the latitude-longitude grid it is `Σ Az c`. The o
 by one factor, within 1e-13 of one, so that they sum to the area of the latitude-longitude grid.
 """
 surface_integral(regridder::YinYangRegridder, field) = surface_integral(region_geometries(regridder, field), field)
-
-# The lowest and highest values of the interior of each of `fields`, which share a grid, over its regions: a
-# one-element array, on their architecture, of a tuple with one `(lowest, highest)` per field. Minima and maxima
-# do not depend on the order of the reduction, so one reduction gives them for all the fields and regions.
-@inline widen_bounds(a, b) = (min(a[1], b[1]), max(a[2], b[2]))
-@inline widen_each(a, b) = map(widen_bounds, a, b)
-
-@inline bounds_of_each(::Val{1}, x...) = map(value -> (value, value), x)
-@inline bounds_of_each(::Val{2}) = ()
-@inline bounds_of_each(regions::Val{2}, x, y, others...) = ((min(x, y), max(x, y)), bounds_of_each(regions, others...)...)
-
-function interior_bounds(fields::Tuple, geometries::Tuple)
-    regions = Val(length(geometries))
-    interiors = mapreduce(field -> ntuple(r -> regional_interior(field, r), regions), (a, b) -> (a..., b...), fields)
-    init = map(field -> (typemax(eltype(field)), typemin(eltype(field))), fields)
-    return mapreduce((x...) -> bounds_of_each(regions, x...), widen_each, interiors...; dims = (1, 2, 3), init)
-end
 
 #####
 ##### What the checks of `GlobalRescaling` find
@@ -208,29 +178,16 @@ end
 # What a correction requires of the source, checked before the destination is written
 validate_correctable(regridder, source, correction) = nothing
 
-@inline finite_and_value(x) = (isfinite(x), x)
-@inline all_finite_and_lowest(a, b) = (a[1] & b[1], min(a[2], b[2]))
-
-function finite_and_lowest(array)
-    T = eltype(array)
-    return mapreduce(finite_and_value, all_finite_and_lowest, array; dims = ntuple(identity, ndims(array)), init = (true, typemax(T)))
-end
-
-over_regions_finite_and_lowest(checks::Tuple{Any}) = checks[1]
-over_regions_finite_and_lowest(checks::Tuple{Any, Any}) = Broadcast.broadcasted(all_finite_and_lowest, checks[1], checks[2])
-
 # A source with negative values can average to a non-negative field with a positive integral
-@inline function source_violation(check)
-    finite, lowest = check
-    finite || return (1.0, 0.0, 0.0)
+@inline function source_violation(lowest, highest)
+    isfinite(lowest) & isfinite(highest) || return (1.0, 0.0, 0.0)
     lowest ≥ 0 || return (2.0, Float64(lowest), 0.0)
     return no_violation
 end
 
 function validate_correctable(regridder, source, ::GlobalRescaling)
-    geometries = region_geometries(regridder, source)
-    checks = ntuple(r -> finite_and_lowest(regional_interior(source, r)), length(geometries))
-    record_violation!(regridder.validation, Broadcast.broadcasted(source_violation, over_regions_finite_and_lowest(checks)))
+    bounds = interior_bounds((source,), regridder)
+    record_violation!(regridder.validation, Broadcast.broadcasted(source_violation, view(bounds, :, :, 1:1), view(bounds, :, :, 2:2)))
     settle_validation!(regridder, eltype(source))
     return nothing
 end
@@ -254,8 +211,7 @@ function correct_integral!(destination, regridder, source, ::GlobalRescaling)
     geometries = region_geometries(regridder, destination)
     target = integrate_surface!(region_geometries(regridder, source), source, 1)
     actual = integrate_surface!(geometries, destination, 2)
-    bounds = interior_bounds((destination,), geometries)
-    lowest = Broadcast.broadcasted(bounds -> bounds[1][1], bounds)
+    lowest = view(interior_bounds((destination,), regridder), :, :, 1:1)
 
     outcome = regridder.corrections.rescaling
     outcome .= rescaling.(over_regions(target), over_regions(actual), lowest)
@@ -275,12 +231,91 @@ function correct_integral!(destination, regridder, source, ::UniformRedistributi
     actual = integrate_surface!(geometries, destination, 2)
     area = map(geometry -> geometry.total_area, geometries)
 
-    shift = regridder.corrections.shift
+    shift = view(regridder.corrections.shift, :, :, 1:1)
     shift .= (over_regions(target) .- over_regions(actual)) ./ over_regions(area)
 
     for r in eachindex(geometries)
         regional_interior(destination, r) .+= shift
     end
+
+    return nothing
+end
+
+# Σ A c of each of `fields` over each region, left in levels `levels` of the integrals of its geometry: the
+# integrands of all the fields, then one reduction
+@kernel function _scalar_integrands!(workspace, area, fields, first_level)
+    i, j = @index(Global, NTuple)
+    scalar_integrands!(workspace, area, fields, i, j, first_level)
+end
+
+@inline scalar_integrands!(workspace, area, ::Tuple{}, i, j, level) = nothing
+
+@inline function scalar_integrands!(workspace, area, fields::Tuple, i, j, level)
+    @inbounds workspace[i, j, level] = area[i, j, 1] * first(fields)[i, j, 1]
+    return scalar_integrands!(workspace, area, Base.tail(fields), i, j, level + 1)
+end
+
+function integrate_surfaces!(geometries::Tuple, fields::Tuple, first_level)
+    for r in eachindex(geometries)
+        region = getregion(first(fields).grid, r)
+        launch!(architecture(region), region, :xy, _scalar_integrands!, geometries[r].workspace, geometries[r].area,
+                regional_data(fields, r), first_level)
+        levels = first_level:first_level + length(fields) - 1
+        sum_levels!(geometries[r].integrals, geometries[r].workspace, levels, geometries[r].partial)
+    end
+
+    levels = first_level:first_level + length(fields) - 1
+    return map(geometry -> view(geometry.integrals, :, :, levels), geometries)
+end
+
+@kernel function _add_shifts!(regions, shift)
+    i, j = @index(Global, NTuple)
+    add_shifts!(regions, shift, i, j)
+end
+
+@inline add_shifts!(::Tuple{}, shift, i, j) = nothing
+
+@inline function add_shifts!(regions::Tuple, shift, i, j)
+    add_regional_shifts!(first(regions), shift, i, j, 1)
+    return add_shifts!(Base.tail(regions), shift, i, j)
+end
+
+@inline add_regional_shifts!(::Tuple{}, shift, i, j, f) = nothing
+
+@inline function add_regional_shifts!(fields::Tuple, shift, i, j, f)
+    @inbounds first(fields)[i, j, 1] += shift[f]
+    return add_regional_shifts!(Base.tail(fields), shift, i, j, f + 1)
+end
+
+# The corrections of several scalars to a destination of the same grid: the shifts of all of them from
+# one reduction of their sources' integrals and one of their destinations'. A correction is each field's own.
+correct_integrals!(destinations, regridder, sources, corrections) =
+    foreach((destination, source, correction) -> correct_integral!(destination, regridder, source, correction),
+            destinations, sources, corrections)
+
+const GroupedCorrections = Tuple{UniformRedistribution, UniformRedistribution, Vararg{UniformRedistribution}}
+
+function correct_integrals!(destinations::Tuple, regridder, sources::Tuple, corrections::GroupedCorrections)
+    count = length(destinations)
+
+    if count > grouped_integral_capacity
+        foreach((destination, source, correction) -> correct_integral!(destination, regridder, source, correction),
+                destinations, sources, corrections)
+        return nothing
+    end
+
+    geometries = region_geometries(regridder, first(destinations))
+    target = integrate_surfaces!(region_geometries(regridder, first(sources)), sources, 1)
+    actual = integrate_surfaces!(geometries, destinations, count + 1)
+    area = map(geometry -> geometry.total_area, geometries)
+
+    shift = view(regridder.corrections.shift, :, :, 1:count)
+    shift .= (over_regions(target) .- over_regions(actual)) ./ over_regions(area)
+
+    grid = first(destinations).grid
+    region = getregion(grid, 1)
+    regions = ntuple(r -> regional_data(destinations, r), Val(length(geometries)))
+    launch!(architecture(region), region, :xy, _add_shifts!, regions, shift)
 
     return nothing
 end
@@ -319,7 +354,7 @@ function integrate_force_and_torque!(geometries, grid, cartesian)
         region = getregion(grid, r)
         launch!(architecture(region), region, :xy, _force_and_torque_integrands!, geometries[r],
                 map(component -> getregion(component.data, r), cartesian)...)
-        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:6)
+        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:6, geometries[r].partial)
     end
     return CenteredComponents()
 end
@@ -511,7 +546,7 @@ function integrate_staggered_force_and_torque!(geometries, (u, v))
         region = getregion(u.grid, r)
         launch!(architecture(region), region, :xy, _staggered_force_and_torque_integrands!,
                 geometries[r], getregion(u.data, r), getregion(v.data, r))
-        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:12)
+        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:12, geometries[r].partial)
     end
     return StaggeredComponents()
 end

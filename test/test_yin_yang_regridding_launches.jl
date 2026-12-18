@@ -232,6 +232,35 @@ end
         test_scalars(interpolation!, BilinearInterpolation(), latlon, yin_yang, no_corrections)
     end
 
+    @testset "Grouped integrals, halos and sums in scratch" begin
+        uniform = (UniformRedistribution(), UniformRedistribution(), UniformRedistribution())
+
+        for (source_grid, destination_grid) in ((yin_yang, latlon), (latlon, yin_yang))
+            sources = ntuple(_ -> column(source_grid), 3)
+            randomize!(rng, sources)
+            destinations = ntuple(_ -> column(destination_grid), 3)
+            references = ntuple(_ -> column(destination_grid), 3)
+            interiors = ntuple(_ -> column(destination_grid), 3)
+
+            foreach((reference, source, correction) ->
+                        reference_regrid_scalar!(reference, regridder, source, AreaWeightedAverage(), correction),
+                    references, sources, uniform)
+
+            transfer_fluxes!(destinations, regridder, sources; corrections = uniform)
+            @test same_bits(stored(destinations), stored(references))
+
+            transfer_fluxes!(interiors, regridder, sources; corrections = uniform, halos = false)
+            @test all(map((a, b) -> all(isequal.(YYR.regional_interior(a, 1), YYR.regional_interior(b, 1))), interiors, references))
+        end
+
+        workspace = rand(rng, FT, 40, 20, 3)
+        partial = zeros(FT, YYR.sum_blocks, 3)
+        integrals = zeros(FT, 1, 1, 3)
+        YYR.scratch_sum_levels!(integrals, workspace, 2:3, partial)
+        @test integrals[1, 1, 1] == 0
+        @test all(n -> isapprox(integrals[1, 1, n], sum(Float64.(workspace[:, :, n])); rtol = 100 * eps(FT)), 2:3)
+    end
+
     function test_vector(transfer!, operator, source, destination, correction)
         randomize!(rng, source)
         first(source) isa LatitudeLongitudeField || fill_halo_regions!(source)

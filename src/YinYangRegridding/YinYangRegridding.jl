@@ -39,12 +39,13 @@ using Oceananigans.Utils: getregion, launch!, KernelParameters
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: AbstractGPUArray
-using KernelAbstractions: @kernel, @index
+using KernelAbstractions: @kernel, @index, get_backend
 using StaticArrays: SVector, SMatrix, lu
 
 using ..NumericalEarth: SIGNATURES
 
 include("regridding_tables.jl")
+include("reductions.jl")
 include("region_geometry.jl")
 include("yin_yang_regridder.jl")
 include("flux_corrections.jl")

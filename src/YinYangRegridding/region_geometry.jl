@@ -4,7 +4,7 @@
 ##### rotation axis and whose x-axis crosses the equator at longitude 0.
 #####
 
-struct RegionGeometry{A, V, F, B, W, S}
+struct RegionGeometry{A, V, F, B, W, S, P}
     area :: A         # owned area of each cell (m²): the cell area times its owned fraction
     radial :: V       # (x, y, z) components of the radial unit vector at (Center, Center)
     east :: V         # (x, y, z) components of the region's x-direction unit vector at (Center, Center)
@@ -18,6 +18,7 @@ struct RegionGeometry{A, V, F, B, W, S}
     workspace :: W    # integrands of the integrals of one measurement, one level for each
     integrals :: S    # the integrals, one level for each, on the architecture of the region (`integrate!`)
     total_area :: A   # Σ area, a one-element array on the architecture of the region
+    partial :: P      # the partial sums of the reduction that sums the levels of `workspace` (`sum_levels!`)
 end
 
 # The integrals of one measurement: 6 for the force and torque of a vector at cell centers, 12 for a C-grid pair
@@ -93,9 +94,10 @@ function RegionGeometry(grid, owned_fraction; face_vectors=false)
     count = integral_count(face_vectors)
     workspace = zeros(FT, Nx, Ny, count)
     integrals = zeros(FT, 1, 1, count)
+    partial = zeros(FT, sum_blocks, count)
 
     geometry = RegionGeometry(area, radial, east, north, x_face_east, x_face_north, y_face_east, y_face_north,
-                              x_face_area, y_face_area, workspace, integrals, zeros(FT, 1, 1, 1))
+                              x_face_area, y_face_area, workspace, integrals, zeros(FT, 1, 1, 1), partial)
     update_face_areas!(geometry)
 
     return geometry

@@ -26,27 +26,29 @@ end
 fill_scalar_halos!(fields::YinYangFields) = fill_halo_regions!(fields)
 fill_scalar_halos!(fields::LatitudeLongitudeFields) = foreach(fill_halo_regions!, fields)
 
-# `regions` holds, for each region, the data of the fields there
+# `regions` holds, for each region, the data of the fields there; element `2f - 1` and `2f` of `bounds` are the
+# range of field `f`
 @kernel function _clamp_within_bounds!(regions, bounds)
     i, j = @index(Global, NTuple)
-    clamp_regions_within_bounds!(regions, @inbounds(bounds[1]), i, j)
+    clamp_regions_within_bounds!(regions, bounds, i, j)
 end
 
 @inline clamp_regions_within_bounds!(::Tuple{}, bounds, i, j) = nothing
 
 @inline function clamp_regions_within_bounds!(regions::Tuple, bounds, i, j)
-    clamp_within_bounds!(first(regions), bounds, i, j)
+    clamp_within_bounds!(first(regions), bounds, i, j, 1)
     return clamp_regions_within_bounds!(Base.tail(regions), bounds, i, j)
 end
 
-@inline clamp_within_bounds!(::Tuple{}, ::Tuple{}, i, j) = nothing
+@inline clamp_within_bounds!(::Tuple{}, bounds, i, j, f) = nothing
 
-@inline function clamp_within_bounds!(fields::Tuple, bounds::Tuple, i, j)
+@inline function clamp_within_bounds!(fields::Tuple, bounds, i, j, f)
     field = first(fields)
+    @inbounds lowest, highest = convert(eltype(field), bounds[2f - 1]), convert(eltype(field), bounds[2f])
     for k in axes(field, 3)
-        @inbounds field[i, j, k] = clamp(field[i, j, k], first(bounds)...)
+        @inbounds field[i, j, k] = clamp(field[i, j, k], lowest, highest)
     end
-    return clamp_within_bounds!(Base.tail(fields), Base.tail(bounds), i, j)
+    return clamp_within_bounds!(Base.tail(fields), bounds, i, j, f + 1)
 end
 
 # Fill the halos of scalars, then clamp them to the range of the interior of each. Oceananigans fills the halos
@@ -64,7 +66,7 @@ end
 function fill_bounded_halos!(fields::Tuple, regridder)
     fill_scalar_halos!(fields)
     geometries = region_geometries(regridder, first(fields))
-    bounds = interior_bounds(fields, geometries)
+    bounds = interior_bounds(fields, regridder)
     region = getregion(first(fields).grid, 1)
     data = ntuple(r -> regional_data(fields, r), Val(length(geometries)))
     every_column = KernelParameters(axes(first(first(data)), 1), axes(first(first(data)), 2))
@@ -75,14 +77,13 @@ end
 
 # Regrid the scalars `sources` onto `destinations` with `operator`, each as it is regridded alone: the fields
 # share the launches of the tables, of the halo fill and of the clamp
-function regrid_scalars!(destinations, regridder, sources, operator, corrections)
+function regrid_scalars!(destinations, regridder, sources, operator, corrections; halos = true)
     foreach(field -> validate_centered(regridder, field), destinations)
     foreach(field -> validate_centered(regridder, field), sources)
     foreach((source, correction) -> validate_correctable(regridder, source, correction), sources, corrections)
     regrid_interior!(destinations, regridder, sources, operator)
-    foreach((destination, source, correction) -> correct_integral!(destination, regridder, source, correction),
-            destinations, sources, corrections)
-    fill_bounded_halos!(destinations, regridder)
+    correct_integrals!(destinations, regridder, sources, corrections)
+    halos && fill_bounded_halos!(destinations, regridder)
     return destinations
 end
 
@@ -171,8 +172,8 @@ Bounds
   filled again.
 - Vector components are not bounded.
 """
-function transfer_flux!(destination::Field, regridder::YinYangRegridder, source::Field; correction = nothing)
-    regrid_scalars!((destination,), regridder, (source,), AreaWeightedAverage(), (correction,))
+function transfer_flux!(destination::Field, regridder::YinYangRegridder, source::Field; correction = nothing, halos = true)
+    regrid_scalars!((destination,), regridder, (source,), AreaWeightedAverage(), (correction,); halos)
     return destination
 end
 
@@ -184,10 +185,11 @@ Transfer each of the fluxes `sources` onto the field of `destinations` at the sa
 `corrections` at that position, and with fewer kernel launches: the fields share those of the averages, of
 the halo fill and of the clamp of the halos. `sources` are scalars on one grid of `regridder` and
 `destinations` scalars on the other. A violation of `GlobalRescaling` is raised before any destination is written.
+With `halos = false` the halos of the destinations are neither filled nor clamped: a caller that reads the interior only saves the launches.
 """
 transfer_fluxes!(destinations::Tuple, regridder::YinYangRegridder, sources::Tuple;
-                 corrections = map(Returns(nothing), sources)) =
-    regrid_scalars!(destinations, regridder, sources, AreaWeightedAverage(), corrections)
+                 corrections = map(Returns(nothing), sources), halos = true) =
+    regrid_scalars!(destinations, regridder, sources, AreaWeightedAverage(), corrections; halos)
 
 """
 $(SIGNATURES)
@@ -195,5 +197,5 @@ $(SIGNATURES)
 Interpolate each of the scalars `sources` onto the field of `destinations` at the same position, as
 `interpolate_to_yin_yang!(destination, regridder, source)` does one at a time, with fewer kernel launches.
 """
-interpolate_scalars_to_yin_yang!(destinations::Tuple, regridder::YinYangRegridder, sources::Tuple) =
-    regrid_scalars!(destinations, regridder, sources, BilinearInterpolation(), map(Returns(nothing), sources))
+interpolate_scalars_to_yin_yang!(destinations::Tuple, regridder::YinYangRegridder, sources::Tuple; halos = true) =
+    regrid_scalars!(destinations, regridder, sources, BilinearInterpolation(), map(Returns(nothing), sources); halos)
