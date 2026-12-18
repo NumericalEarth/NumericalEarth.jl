@@ -295,22 +295,31 @@ end
 struct CenteredComponents end
 struct StaggeredComponents end
 
+@kernel function _force_and_torque_integrands!(geometry, X, Y, Z)
+    i, j = @index(Global, NTuple)
+    w = geometry.workspace
+    @inbounds begin
+        A = geometry.area[i, j, 1]
+        x, y, z = geometry.radial[1][i, j, 1], geometry.radial[2][i, j, 1], geometry.radial[3][i, j, 1]
+        Xᵢ, Yᵢ, Zᵢ = X[i, j, 1], Y[i, j, 1], Z[i, j, 1]
+
+        w[i, j, 1] = A * Xᵢ
+        w[i, j, 2] = A * Yᵢ
+        w[i, j, 3] = A * Zᵢ
+        w[i, j, 4] = torque_x(A, y, z, Yᵢ, Zᵢ)
+        w[i, j, 5] = torque_x(A, z, x, Zᵢ, Xᵢ)
+        w[i, j, 6] = torque_x(A, x, y, Xᵢ, Yᵢ)
+    end
+end
+
 # Leave the integrals of the net force Σ A τ and of the net torque per unit radius Σ A r̂ × τ of `cartesian`
-# on `grid` in the geometries. Each integrand is one broadcast: a kernel that held several would let the
-# compiler of a GPU contract their products and differences differently (see `unfused_product`).
+# on `grid` in the geometries
 function integrate_force_and_torque!(geometries, grid, cartesian)
     for r in eachindex(geometries)
-        geometry = geometries[r]
-        A = geometry.area
-        x, y, z = geometry.radial
-        X, Y, Z = map(component -> regional_interior(component, r), cartesian)
-        integrand(geometry, 1) .= A .* X
-        integrand(geometry, 2) .= A .* Y
-        integrand(geometry, 3) .= A .* Z
-        integrand(geometry, 4) .= torque_x.(A, y, z, Y, Z)
-        integrand(geometry, 5) .= torque_x.(A, z, x, Z, X)
-        integrand(geometry, 6) .= torque_x.(A, x, y, X, Y)
-        sum_levels!(geometry.integrals, geometry.workspace, 1:6)
+        region = getregion(grid, r)
+        launch!(architecture(region), region, :xy, _force_and_torque_integrands!, geometries[r],
+                map(component -> getregion(component.data, r), cartesian)...)
+        sum_levels!(geometries[r].integrals, geometries[r].workspace, 1:6)
     end
     return CenteredComponents()
 end
@@ -470,7 +479,6 @@ end
 
 @inline triple_product(a, b, c) = a * b * c
 
-# The integrands of a C-grid pair are products alone, which round the same in one kernel as in twelve
 @kernel function _staggered_force_and_torque_integrands!(geometry, u, v)
     i, j = @index(Global, NTuple)
     w = geometry.workspace
