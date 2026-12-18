@@ -1,21 +1,6 @@
 #####
-##### NestedModel: an Oceananigans `AbstractModel` that pairs a child model
-##### with a parent state and ticks the parent's clock during `time_step!`.
+##### NestedModel: a child model paired with the parent state that drives its boundaries
 #####
-#
-# The child carries the actual prognostic state and the NormalFlow BCs / interior
-# `Relaxation` forcings that reference the parent's `FieldTimeSeries`. Wrapping
-# the child in `NestedModel` lifts the parent-sync into the integrator itself
-# (where it belongs — it's not output behavior), so a plain
-# `Simulation(NestedModel(parent, child))` just works.
-#
-# The Oceananigans model-protocol calls (`fields`, `prognostic_fields`, `architecture`, `iteration`,
-# `update_state!`, `cell_advection_timescale`, ...) are forwarded to the child with explicit methods —
-# NOT via `Base.getproperty`, which would silently forward typos and is discouraged (see AGENTS.md).
-# `Simulation`/`run!` reads `model.clock` as a field, so `NestedModel` holds the child's clock directly
-# (a shared reference). `time_step!` carries the new behavior: refresh the exchanger, step the child,
-# then advance the parent to match. Child-specific state (`velocities`, `grid`, `dynamics`, ...) is
-# reached explicitly through `nested.child`.
 
 using Oceananigans: Oceananigans, AbstractModel, fields, prognostic_state, restore_prognostic_state!, prognostic_fields, set!
 using Oceananigans.Advection: cell_advection_timescale
@@ -24,7 +9,7 @@ using Oceananigans.Simulations: iteration
 using Oceananigans.TimeSteppers: time_step!, update_state!
 
 """
-    NestedModel(parent, child::AbstractModel)
+$(TYPEDSIGNATURES)
 
 Pair a `child` Oceananigans model with a `parent` state (e.g. a 3D
 `PrescribedAtmosphere`). The result is itself an `AbstractModel` whose
@@ -55,6 +40,9 @@ NestedModel(parent, child::AbstractModel{TS, A}, exchanger=nothing, child_callba
 exchange_state!(exchanger, time) = nothing
 exchange_state!(exchangers::NamedTuple, time) = foreach(exchanger -> exchange_state!(exchanger, time), exchangers)
 
+# After a checkpoint restore the exchanger re-brackets at the restored `time`; no-op by default.
+restart_exchange!(exchanger, time) = nothing
+
 # Fill an exchanger's derived state before the first step; a strip parent carries one exchanger per side.
 initialize_exchanger!(exchanger) = nothing
 initialize_exchanger!(exchangers::NamedTuple) = foreach(initialize_exchanger!, exchangers)
@@ -72,6 +60,7 @@ end
 Oceananigans.fields(nm::NestedModel)                     = fields(nm.child)
 Oceananigans.prognostic_fields(nm::NestedModel)          = prognostic_fields(nm.child)
 Oceananigans.Architectures.architecture(nm::NestedModel) = architecture(nm.child)
+Base.eltype(nm::NestedModel)                             = eltype(nm.child)
 Oceananigans.Simulations.iteration(nm::NestedModel)      = iteration(nm.child)
 
 # Adaptive Δt: the wizard's `AdvectiveCFL` queries the simulation model, which is the
@@ -88,15 +77,7 @@ end
 # Setting the initial state targets the child's prognostics.
 Oceananigans.Fields.set!(nm::NestedModel, args...; kwargs...) = set!(nm.child, args...; kwargs...)
 
-# Ordering: refresh the exchanger FIRST — it advances the parent's own FTS windows and fills the
-# derived 2-level window — so the parent data the child interpolates over `[t, t+Δt]` is resident
-# *before* the child steps. Bracket the step END (`t + Δt`), not `t`: the exchanger positions a
-# 2-level window around the passed time, so refreshing at `t` leaves the whole step extrapolated
-# whenever `t` lands on a parent time level (every hourly ERA5 crossing). Refreshing at `t + Δt`
-# keeps the step's late stages in-window; at most a ≤Δt start-side extrapolation remains on the
-# crossing step (a 2-level window cannot span a parent interval). Then step the child, and bring the
-# parent to the child's new time (`advance_parent!`). `Simulation` calls
-# `time_step!(model, Δt; callbacks=...)`.
+# The exchanger brackets the end of the step, so the child integrates inside the parent window.
 function Oceananigans.TimeSteppers.time_step!(nm::NestedModel, Δt; callbacks=())
     exchange_state!(nm.exchanger, nm.clock.time + Δt)
     time_step!(nm.child, Δt; callbacks = (callbacks..., nm.child_callbacks...))
@@ -135,9 +116,26 @@ function copy_clock!(clock, source)
     return nothing
 end
 
-# Checkpointing: only the child has prognostic state.
+# Checkpointing: only the child has prognostic state; the parent is rebuilt at the restored time.
 Oceananigans.prognostic_state(nm::NestedModel) = prognostic_state(nm.child)
-Oceananigans.restore_prognostic_state!(nm::NestedModel, state) = restore_prognostic_state!(nm.child, state)
+
+function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
+    restore_prognostic_state!(nm.child, state)
+    restore_parent!(nm.parent, nm.child.clock)
+    restart_exchange!(nm.exchanger, nm.child.clock.time)
+    return nm
+end
+
+restore_parent!(parent::Union{AbstractPrescribedComponent, BoundaryPrescribedComponent}, clock) = advance_parent!(parent, clock)
+
+# A parent with its own dynamics is not checkpointed with the child.
+function restore_parent!(parent, clock)
+    parent.clock.time == clock.time ||
+        throw(ArgumentError("The parent of this NestedModel has its own dynamics and is at t = $(parent.clock.time), " *
+                            "but the restored child is at t = $(clock.time). Restore the parent to the same time first."))
+    return nothing
+end
+
 Base.summary(nm::NestedModel) = string("NestedModel(", summary(nm.parent), " → ", summary(nm.child), ")")
 
 function Base.show(io::IO, nm::NestedModel)

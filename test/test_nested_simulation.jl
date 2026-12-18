@@ -4,7 +4,7 @@ using NumericalEarth
 using NumericalEarth.NestedModels: parent_boundary_conditions, nested_atmosphere_model, Interpolated, blend_parent_terrain!
 using NumericalEarth.DataWrangling: BoundingBox
 using Oceananigans
-using Oceananigans: prognostic_fields, instantiated_location
+using Oceananigans: prognostic_fields, instantiated_location, prognostic_state, restore_prognostic_state!
 using Oceananigans.OutputReaders: interpolating_time_indices, memory_index, OnDisk, InMemory, Cyclical
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: Time
@@ -299,6 +299,11 @@ end
     @test parent.clock.time ≈ child.clock.time
     @test all(isfinite, Array(interior(child.velocities.u)))
     @test all(isfinite, Array(interior(child.tracers.c)))
+
+    # A live parent is not checkpointed with the child, so a restore it cannot follow is refused
+    state = prognostic_state(nested.model)
+    time_step!(parent, 0.001)
+    @test_throws ArgumentError restore_prognostic_state!(nested.model, state)
 end
 
 # A "rolling FieldTimeSeries" drives a child from a live parent field: a 2-slot FTS whose slots

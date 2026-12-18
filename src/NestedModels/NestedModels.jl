@@ -24,12 +24,13 @@ function total_density end
 function reconstruct_parent_state end
 
 using Oceananigans
+using Oceananigans.Architectures: architecture
 using Oceananigans.Forcings: Relaxation
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, FieldBoundaryConditions
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Units: Time
-using Oceananigans.Utils: SIGNATURES
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent, BoundaryPrescribedComponent, boundary_strips
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger
