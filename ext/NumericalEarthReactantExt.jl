@@ -6,7 +6,8 @@ using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
-using NumericalEarth.EarthSystemModels: EarthSystemModels, compute_land_fluxes!, initialize_land_surface!
+using NumericalEarth.EarthSystemModels: EarthSystemModels
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
@@ -42,14 +43,6 @@ function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
     return nothing
 end
 
-function EarthSystemModels.maybe_initialize_land_surface!(model::ReactantESM)
-    @trace track_numbers=false if model.clock.iteration == 0
-        compute_land_fluxes!(model, 0)
-        initialize_land_surface!(model.land)
-    end
-    return nothing
-end
-
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::TT) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::Reactant.ConcreteRNumber{FT}, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
 EarthSystemModels.same_time_type(::FT, ::Reactant.ConcreteRNumber{TT}) where {FT,TT} = FT == TT
@@ -82,6 +75,16 @@ function NestedModels.copy_clock!(clock::TracedClock, source, Δt)
     assign!(clock.iteration, source.iteration + 1)
     assign!(clock.last_Δt, Δt)
     assign!(clock.last_stage_Δt, Δt)
+    return nothing
+end
+
+# A traced step length cannot be compared on the host.
+InterfaceComputations.step_length_changed(::TracedClock, Δt) = true
+
+function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+    end
     return nothing
 end
 

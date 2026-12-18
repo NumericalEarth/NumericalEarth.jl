@@ -72,6 +72,9 @@ function Oceananigans.Simulations.reset_clock!(model::ESM)
     # Keep prescribed atmospheric forcing synchronized during component resets.
     update_state!(model.atmosphere)
 
+    # Prognostic interface state is kept, as the state of every component is.
+    model.interfaces.initialized = true
+
     return nothing
 end
 
@@ -86,6 +89,24 @@ end
 function Oceananigans.TimeSteppers.reconcile_state!(model::ESM)
     initialize!(model)
     update_state!(model)
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the prognostic state of the atmosphere--land interface, e.g.
+`set!(model; atmosphere_land_interface = (; T = 288, q = 0.01))`, and diagnose the fluxes from it.
+Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
+[`CanopyInterface`](@ref) with a `canopy_air_depth`, and `T` for an
+[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
+takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
+`Oceananigans.set!` accepts. The set state replaces the massless initial state.
+"""
+function Oceananigans.set!(model::ESM; atmosphere_land_interface)
+    InterfaceComputations.set_interface_state!(model.interfaces.atmosphere_land_interface; atmosphere_land_interface...)
+    model.interfaces.initialized = true
+    reconcile_state!(model)
     return nothing
 end
 
