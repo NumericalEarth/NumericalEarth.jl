@@ -7,7 +7,8 @@ using NumericalEarth.DataWrangling: longitude_interfaces, latitude_interfaces, z
                                     default_inpainting, is_three_dimensional,
                                     WeightPercent, GramPerCubicCentimeter, native_grid
 using NumericalEarth.DataWrangling.OpenLandMap: assemble_raster_window, raster_window_indices,
-                                                cog_window_to_netcdf, validate_wgs84_longitude_latitude,
+                                                cog_window_to_netcdf, read_cog_window, cog_window_coordinates,
+                                                validate_wgs84_longitude_latitude,
                                                 validate_geographic_northup
 
 using ArchGDAL
@@ -176,6 +177,74 @@ end
         @test size(data, 3) == 3
         @test isequal(data[:, :, 1], data[:, :, 3])   # isequal: NaN == NaN elementwise
     end
+end
+
+@testset "OpenLandMapSoilDB NetCDF written in strips" begin
+    dir = mktempdir()
+    nx, ny = 10, 8
+    x0, y0, dx, dy = -5.0, 4.0, 0.1, -0.1
+    raw = UInt8[i + 10 * (j - 1) for i in 1:nx, j in 1:ny]
+    raw[3, 2] = 255
+
+    tif = write_synthetic_tile(joinpath(dir, "tile.tif");
+                               nx, ny, x0, y0, dx, dy, scale = 0.5, offset = 2.0, nodata = 255, raw)
+    bbox = BoundingBox(longitude = (x0 + 0.15, x0 + 0.75), latitude = (y0 - 0.65, y0 - 0.15))
+
+    longitude, latitude, window = read_cog_window(tif, bbox)
+    _, strip_latitude, strip = read_cog_window(tif, bbox; rows = 2:4)
+    @test isequal(strip, window[:, 2:4])
+    @test strip_latitude == latitude[2:4]
+
+    whole = joinpath(dir, "whole.nc")
+    cog_window_to_netcdf(fill(tif, 3), whole, "clay", bbox)
+
+    # Three rows per strip, so the last strip is shorter than the others.
+    for strip_bytes in (3 * length(longitude) * 3 * sizeof(Float32), 1)
+        strips = joinpath(dir, "strips_$strip_bytes.nc")
+        cog_window_to_netcdf(fill(tif, 3), strips, "clay", bbox; strip_bytes)
+        NCDataset(whole) do expected
+            NCDataset(strips) do ds
+                @test isequal(ds["clay"][:, :, :], expected["clay"][:, :, :])
+                @test ds["lat"][:] == expected["lat"][:]
+            end
+        end
+    end
+
+    # A source that fails partway leaves no file at the cached path.
+    mercator = write_synthetic_tile(joinpath(dir, "mercator.tif");
+                                    nx, ny, x0, y0, dx, dy, scale = 1.0, offset = 0.0,
+                                    nodata = 255, raw, epsg = 3857)
+    failed = joinpath(dir, "failed.nc")
+    @test_throws ErrorException cog_window_to_netcdf([tif, mercator], failed, "clay", bbox)
+    @test !isfile(failed)
+end
+
+@testset "OpenLandMapSoilDB overview level" begin
+    dir = mktempdir()
+    nx, ny = 64, 32
+    x0, y0, dx, dy = -112.0005, 36.0005, 0.00025, -0.00025
+    raw = Float32[(i % 11) + 3 * (j % 5) for i in 1:nx, j in 1:ny]
+
+    tif = write_synthetic_tile(joinpath(dir, "overview.tif");
+                               nx, ny, x0, y0, dx, dy, scale = 1.0, offset = 0.0,
+                               nodata = -1.0, raw, dtype = Float32)
+    ArchGDAL.read(tif; flags = ArchGDAL.OF_UPDATE) do ds
+        ArchGDAL.buildoverviews!(ds, Cint[2]; resampling = "AVERAGE")
+    end
+
+    bbox = BoundingBox(longitude = (x0, x0 + nx * dx), latitude = (y0 + ny * dy, y0))
+    longitude, latitude, data = read_cog_window(tif, bbox; level = 1)
+
+    # Each overview cell averages a 2 × 2 block of native cells and sits at the block's center.
+    native = reverse(raw, dims = 2)
+    @test data ≈ [sum(native[2i-1:2i, 2j-1:2j]) / 4 for i in 1:nx÷2, j in 1:ny÷2]
+    @test longitude[1] ≈ x0 + dx
+    @test latitude[end] ≈ y0 + dy
+    @test (longitude, latitude) == cog_window_coordinates(tif, bbox; level = 1)
+
+    @test size(OpenLandMapSoilDB(level = 6), :clay_fraction) == (22500, 8250, 3)
+    @test metadata_filename(OpenLandMapSoilDB(level = 6), :clay_fraction, nothing, bbox) !=
+          metadata_filename(OpenLandMapSoilDB(), :clay_fraction, nothing, bbox)
 end
 
 @testset "OpenLandMapSoilDB windowed COG reader rejects a non-EPSG:4326 source" begin
