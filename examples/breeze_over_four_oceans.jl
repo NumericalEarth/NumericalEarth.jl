@@ -11,7 +11,9 @@
 # The atmosphere drives convective turbulence over a warm ocean surface. The coupling
 # framework computes turbulent surface fluxes (sensible heat, latent heat, and momentum)
 # using Monin--Obukhov similarity theory. These fluxes cool the ocean and heat
-# the atmosphere, creating a two-way feedback loop.
+# the atmosphere, creating a two-way feedback loop. All-sky RRTMGP radiation closes
+# the surface energy budget: the oceans absorb sunlight and the atmosphere's downwelling
+# longwave, and emit their own.
 #
 # By comparing the four models, we can see how ocean vertical mixing and stratification
 # affect the SST response to atmospheric forcing — or in the prescribed case, how the
@@ -21,6 +23,8 @@ using NumericalEarth
 using Breeze
 using Oceananigans
 using Oceananigans.Units
+using RRTMGP # activates Breeze's radiative-transfer extension (RadiativeTransferModel)
+using Dates: DateTime
 using Printf
 using Statistics: mean
 
@@ -51,13 +55,14 @@ Tᵒᶜ = 290 # K
 U₀ = 10 # m/s
 coriolis = FPlane(latitude=33)
 
-reference_state = ReferenceState(grid, ThermodynamicConstants(); potential_temperature=θᵃᵗ)
+constants = ThermodynamicConstants()
+reference_state = ReferenceState(grid, constants; potential_temperature=θᵃᵗ)
 dynamics = AnelasticDynamics(reference_state)
 
-prescribed_ocean_atmos = atmosphere_simulation(grid; dynamics, coriolis)
-slab_ocean_atmos       = atmosphere_simulation(grid; dynamics, coriolis)
-full_ocean_atmos       = atmosphere_simulation(grid; dynamics, coriolis)
-nh_ocean_atmos         = atmosphere_simulation(grid; dynamics, coriolis)
+prescribed_ocean_atmos = atmosphere_simulation(grid; dynamics, coriolis, thermodynamic_constants=constants)
+slab_ocean_atmos       = atmosphere_simulation(grid; dynamics, coriolis, thermodynamic_constants=constants)
+full_ocean_atmos       = atmosphere_simulation(grid; dynamics, coriolis, thermodynamic_constants=constants)
+nh_ocean_atmos         = atmosphere_simulation(grid; dynamics, coriolis, thermodynamic_constants=constants)
 
 # ## Atmospheric initial conditions
 #
@@ -142,6 +147,24 @@ nh_ocean_grid = RectilinearGrid(grid.architecture,
 nh_ocean = ocean_simulation(nh_ocean_grid; model=:nonhydrostatic, coriolis, Δt=2)
 set!(nh_ocean.model, T=Tᵢ, S=35)
 
+# ## Radiation
+#
+# Each coupled model gets its own all-sky RRTMGP `RadiativeTransferModel`, which sees the
+# clouds that form in the convecting boundary layer. The run starts at 9 am local time on
+# the equinox at the latitude of the Coriolis parameter, so the sun climbs through the run.
+# The radiative fluxes are recomputed every 10 minutes. The coupled model emits from each
+# ocean's surface temperature, and the responsive oceans absorb the net surface radiation.
+
+solar_position = ApparentSolarPosition(coordinate = (0, 33), epoch = DateTime(2024, 3, 20, 9))
+
+all_sky_radiation() = RadiativeTransferModel(grid, AllSkyOptics(), constants;
+                                             solar_position,
+                                             surface_albedo = 0.06,
+                                             surface_emissivity = 0.97,
+                                             schedule = TimeInterval(10minutes),
+                                             liquid_effective_radius = ConstantRadiusParticles(10e-6),
+                                             ice_effective_radius = ConstantRadiusParticles(30e-6))
+
 # ## Coupled models
 #
 # We disable gustiness in the similarity theory flux computation so the surface
@@ -149,15 +172,14 @@ set!(nh_ocean.model, T=Tᵢ, S=35)
 
 atmosphere_ocean_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)
 
-prescribed_interfaces = ComponentInterfaces(prescribed_ocean_atmos, prescribed_ocean; atmosphere_ocean_fluxes)
-slab_interfaces       = ComponentInterfaces(slab_ocean_atmos, slab_ocean; atmosphere_ocean_fluxes)
-full_interfaces       = ComponentInterfaces(full_ocean_atmos, ocean; atmosphere_ocean_fluxes)
-nh_interfaces         = ComponentInterfaces(nh_ocean_atmos, nh_ocean; atmosphere_ocean_fluxes)
-
-prescribed_model = AtmosphereOceanModel(prescribed_ocean_atmos, prescribed_ocean; interfaces = prescribed_interfaces)
-slab_model       = AtmosphereOceanModel(slab_ocean_atmos, slab_ocean; interfaces = slab_interfaces)
-full_model       = AtmosphereOceanModel(full_ocean_atmos, ocean; interfaces = full_interfaces)
-nh_model         = AtmosphereOceanModel(nh_ocean_atmos, nh_ocean; interfaces = nh_interfaces)
+prescribed_model = AtmosphereOceanModel(prescribed_ocean_atmos, prescribed_ocean; atmosphere_ocean_fluxes,
+                                        radiation = all_sky_radiation())
+slab_model = AtmosphereOceanModel(slab_ocean_atmos, slab_ocean; atmosphere_ocean_fluxes,
+                                  radiation = all_sky_radiation())
+full_model = AtmosphereOceanModel(full_ocean_atmos, ocean; atmosphere_ocean_fluxes,
+                                  radiation = all_sky_radiation())
+nh_model = AtmosphereOceanModel(nh_ocean_atmos, nh_ocean; atmosphere_ocean_fluxes,
+                                radiation = all_sky_radiation())
 
 Δt = 5seconds
 stop_time = 4hours
