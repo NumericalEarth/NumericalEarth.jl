@@ -247,7 +247,8 @@ function distributed_earth_system_checkpointing_script()
                                                     halo = (6, 6, 6))
 
     y_arch = Distributed(CPU(), partition=Partition(1, mpi_ranks))
-    underlying_tripolar_grid = TripolarGrid(y_arch; size = (40, 12 * mpi_ranks, 4), z = (-100, 0), halo = (6, 6, 6))
+    # An immersed grid needs one more halo cell than the ocean model's (6, 6, 4)
+    underlying_tripolar_grid = TripolarGrid(y_arch; size = (40, 12 * mpi_ranks, 4), z = (-100, 0), halo = (7, 7, 7))
 
     # Land over the two north poles (the grid singularities) and south of the southernmost latitude
     λp = underlying_tripolar_grid.conformal_mapping.first_pole_longitude
