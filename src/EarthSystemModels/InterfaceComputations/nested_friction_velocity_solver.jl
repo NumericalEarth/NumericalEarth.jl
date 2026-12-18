@@ -128,8 +128,12 @@ end
 ##### Inner search: the stability of a stationary layer on a search line
 #####
 
+# The limits of log u★, computed once here because the GPU compiler does not fold `log` of a literal.
+const log_friction_velocity_limits = (log(1e-8), log(1e2))
+
 # Friction velocity at stability ξ = asinh(ζ) on the search line x, between 10⁻⁸ and 10² m s⁻¹.
-@inline line_friction_velocity(x::FT, ξ) where FT = exp(clamp(x + ξ, convert(FT, log(1e-8)), convert(FT, log(1e2))))
+@inline line_friction_velocity(x::FT, ξ) where FT =
+    exp(clamp(x + ξ, convert(FT, log_friction_velocity_limits[1]), convert(FT, log_friction_velocity_limits[2])))
 
 # The momentum mismatch m(ξ) = log(u★ / (Ξu U)) of a layer with stability ζ = sinh(ξ) and the friction velocity
 # u★ of the search line there, with the buoyancy scale b★ = ζ u★² / (ϰ Δhᵈ) in the gustiness.
@@ -353,8 +357,8 @@ end
     u★⁰ = convert(FT, max(Ξu⁰ * U⁰, convert(FT, 1e-3)))
 
     # The lines that cross the stabilities of the search at friction velocities from 10⁻⁸ to 10² m s⁻¹.
-    xᵐⁱⁿ = convert(FT, log(1e-8)) - residual.ξᵐᵃˣ
-    xᵐᵃˣ = convert(FT, log(1e2))  - residual.ξᵐⁱⁿ
+    xᵐⁱⁿ = convert(FT, log_friction_velocity_limits[1]) - residual.ξᵐᵃˣ
+    xᵐᵃˣ = convert(FT, log_friction_velocity_limits[2]) - residual.ξᵐⁱⁿ
 
     _, fx, _, state = bracketed_root(residual, log(u★⁰), state, ImpliedFrictionVelocityStep(residual),
                                      xᵐⁱⁿ, xᵐᵃˣ, 4, convert(FT, 2), solver_stop_criteria(fluxes), false)
