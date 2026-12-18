@@ -2,26 +2,51 @@
 ##### Scalars at cell centers
 #####
 
-# Regrid the interior of `source` onto the interior of `destination`: no correction, no halo fill
-function regrid_interior!(destination::LatitudeLongitudeField, regridder, source::YinYangField, operator)
+const YinYangFields = Tuple{YinYangField, Vararg{YinYangField}}
+const LatitudeLongitudeFields = Tuple{LatitudeLongitudeField, Vararg{LatitudeLongitudeField}}
+
+regional_data(fields::Tuple, r) = map(field -> getregion(field.data, r), fields)
+
+# Regrid the interiors of `sources` onto the interiors of `destinations`, with one launch per panel:
+# no correction, no halo fill
+function regrid_interior!(destinations::LatitudeLongitudeFields, regridder, sources::YinYangFields, operator)
     tables = tables_to_latitude_longitude(regridder)
     for r in 1:2
-        apply_regridding_table!(destination.data, destination.grid, getregion(source.data, r), tables[r];
-                                accumulate = r == 2)
+        apply_regridding_table!(map(field -> field.data, destinations), first(destinations).grid, regional_data(sources, r),
+                                tables[r]; accumulate = r == 2)
     end
     return nothing
 end
 
-function regrid_interior!(destination::YinYangField, regridder, source::LatitudeLongitudeField, operator)
+function regrid_interior!(destinations::YinYangFields, regridder, sources::LatitudeLongitudeFields, operator)
     tables = tables_to_yin_yang(regridder, operator)
     for r in 1:2
-        apply_regridding_table!(getregion(destination.data, r), getregion(destination.grid, r), source.data, tables[r])
+        apply_regridding_table!(regional_data(destinations, r), getregion(first(destinations).grid, r),
+                                map(field -> field.data, sources), tables[r])
     end
     return nothing
 end
 
-# Fill the halos of a scalar, then clamp them to the range of its interior. Oceananigans fills the halos of a
-# Yin-Yang panel by cubic interpolation from the other panel, which is not convex: a 0/1 mask overshoots to
+fill_scalar_halos!(fields::YinYangFields) = fill_halo_regions!(fields)
+fill_scalar_halos!(fields::LatitudeLongitudeFields) = foreach(fill_halo_regions!, fields)
+
+@kernel function _clamp_within_bounds!(fields, bounds)
+    i, j = @index(Global, NTuple)
+    clamp_within_bounds!(fields, @inbounds(bounds[1]), i, j)
+end
+
+@inline clamp_within_bounds!(::Tuple{}, ::Tuple{}, i, j) = nothing
+
+@inline function clamp_within_bounds!(fields::Tuple, bounds::Tuple, i, j)
+    field = first(fields)
+    for k in axes(field, 3)
+        @inbounds field[i, j, k] = clamp(field[i, j, k], first(bounds)...)
+    end
+    return clamp_within_bounds!(Base.tail(fields), Base.tail(bounds), i, j)
+end
+
+# Fill the halos of scalars, then clamp them to the range of the interior of each. Oceananigans fills the halos
+# of a Yin-Yang panel by cubic interpolation from the other panel, which is not convex: a 0/1 mask overshoots to
 # [-0.13, 1.13] there. Across the poles of a latitude-longitude grid the halos hold `2 c̄ - c`, which leaves the
 # range of the field as well. Physics that reads halo columns must not see a fraction outside [0, 1].
 #
@@ -30,21 +55,36 @@ end
 # atmosphere do (`bounded_fraction` in `NumericalEarthBreezeExt`), and the radiation mosaic and the blended
 # skin temperature read the interior only.
 #
-# The range stays on the architecture of the field (`interior_bounds`), where the clamp reads it.
-function fill_bounded_halos!(field, regridder)
-    fill_halo_regions!(field)
-    geometries = region_geometries(regridder, field)
-    bounds = interior_bounds(field, geometries)
+# The ranges stay on the architecture of the fields (`interior_bounds`), where the clamp reads them. `fields`
+# share a grid: one reduction gives the ranges of all of them, and one kernel per region clamps them.
+function fill_bounded_halos!(fields::Tuple, regridder)
+    fill_scalar_halos!(fields)
+    geometries = region_geometries(regridder, first(fields))
+    bounds = interior_bounds(fields, geometries)
+    grid = first(fields).grid
+
     for r in eachindex(geometries)
-        data = parent(getregion(field, r))
-        data .= clamp_within.(data, bounds...)
+        region = getregion(grid, r)
+        data = regional_data(fields, r)
+        every_column = KernelParameters(axes(first(data), 1), axes(first(data), 2))
+        launch!(architecture(region), region, every_column, _clamp_within_bounds!, data, bounds)
     end
+
     return nothing
 end
 
-# Clamp to the range of one region, or of both
-@inline clamp_within(x, b) = clamp(x, b[1], b[2])
-@inline clamp_within(x, b₁, b₂) = clamp(x, min(b₁[1], b₂[1]), max(b₁[2], b₂[2]))
+# Regrid the scalars `sources` onto `destinations` with `operator`, each as it is regridded alone: the fields
+# share the launches of the tables, of the halo fill and of the clamp
+function regrid_scalars!(destinations, regridder, sources, operator, corrections)
+    foreach(field -> validate_centered(regridder, field), destinations)
+    foreach(field -> validate_centered(regridder, field), sources)
+    foreach((source, correction) -> validate_correctable(regridder, source, correction), sources, corrections)
+    regrid_interior!(destinations, regridder, sources, operator)
+    foreach((destination, source, correction) -> correct_integral!(destination, regridder, source, correction),
+            destinations, sources, corrections)
+    fill_bounded_halos!(destinations, regridder)
+    return destinations
+end
 
 """
 $(SIGNATURES)
@@ -72,10 +112,7 @@ Bounds
 - Vector components are not bounded.
 """
 function interpolate_to_yin_yang!(destination::YinYangField, regridder::YinYangRegridder, source::LatitudeLongitudeField)
-    validate_centered(regridder, destination)
-    validate_centered(regridder, source)
-    regrid_interior!(destination, regridder, source, BilinearInterpolation())
-    fill_bounded_halos!(destination, regridder)
+    regrid_scalars!((destination,), regridder, (source,), BilinearInterpolation(), (nothing,))
     return destination
 end
 
@@ -135,11 +172,28 @@ Bounds
 - Vector components are not bounded.
 """
 function transfer_flux!(destination::Field, regridder::YinYangRegridder, source::Field; correction = nothing)
-    validate_centered(regridder, destination)
-    validate_centered(regridder, source)
-    validate_correctable(regridder, source, correction)
-    regrid_interior!(destination, regridder, source, AreaWeightedAverage())
-    correct_integral!(destination, regridder, source, correction)
-    fill_bounded_halos!(destination, regridder)
+    regrid_scalars!((destination,), regridder, (source,), AreaWeightedAverage(), (correction,))
     return destination
 end
+
+"""
+$(SIGNATURES)
+
+Transfer each of the fluxes `sources` onto the field of `destinations` at the same position, as
+`transfer_flux!(destination, regridder, source; correction)` does one at a time with the correction of
+`corrections` at that position, and with fewer kernel launches: the fields share those of the averages, of
+the halo fill and of the clamp of the halos. `sources` are scalars on one grid of `regridder` and
+`destinations` scalars on the other. A violation of `GlobalRescaling` is raised before any destination is written.
+"""
+transfer_fluxes!(destinations::Tuple, regridder::YinYangRegridder, sources::Tuple;
+                 corrections = map(Returns(nothing), sources)) =
+    regrid_scalars!(destinations, regridder, sources, AreaWeightedAverage(), corrections)
+
+"""
+$(SIGNATURES)
+
+Interpolate each of the scalars `sources` onto the field of `destinations` at the same position, as
+`interpolate_to_yin_yang!(destination, regridder, source)` does one at a time, with fewer kernel launches.
+"""
+interpolate_scalars_to_yin_yang!(destinations::Tuple, regridder::YinYangRegridder, sources::Tuple) =
+    regrid_scalars!(destinations, regridder, sources, BilinearInterpolation(), map(Returns(nothing), sources))

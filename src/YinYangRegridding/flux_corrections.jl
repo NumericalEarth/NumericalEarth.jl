@@ -98,22 +98,22 @@ by one factor, within 1e-13 of one, so that they sum to the area of the latitude
 """
 surface_integral(regridder::YinYangRegridder, field) = surface_integral(region_geometries(regridder, field), field)
 
-# The lowest and highest values of `array`, in a one-element array on its architecture. Minima and maxima
-# do not depend on the order of the reduction, so one reduction gives both.
-@inline both_bounds(x) = (x, x)
+# The lowest and highest values of the interior of each of `fields`, which share a grid, over its regions: a
+# one-element array, on their architecture, of a tuple with one `(lowest, highest)` per field. Minima and maxima
+# do not depend on the order of the reduction, so one reduction gives them for all the fields and regions.
 @inline widen_bounds(a, b) = (min(a[1], b[1]), max(a[2], b[2]))
+@inline widen_each(a, b) = map(widen_bounds, a, b)
 
-function interior_bounds(array)
-    T = eltype(array)
-    return mapreduce(both_bounds, widen_bounds, array; dims = ntuple(identity, ndims(array)), init = (typemax(T), typemin(T)))
+@inline bounds_of_each(::Val{1}, x...) = map(value -> (value, value), x)
+@inline bounds_of_each(::Val{2}) = ()
+@inline bounds_of_each(regions::Val{2}, x, y, others...) = ((min(x, y), max(x, y)), bounds_of_each(regions, others...)...)
+
+function interior_bounds(fields::Tuple, geometries::Tuple)
+    regions = Val(length(geometries))
+    interiors = mapreduce(field -> ntuple(r -> regional_interior(field, r), regions), (a, b) -> (a..., b...), fields)
+    init = map(field -> (typemax(eltype(field)), typemin(eltype(field))), fields)
+    return mapreduce((x...) -> bounds_of_each(regions, x...), widen_each, interiors...; dims = (1, 2, 3), init)
 end
-
-interior_bounds(field, geometries::Tuple) = ntuple(r -> interior_bounds(regional_interior(field, r)), length(geometries))
-
-# The lowest value over the regions, as the argument of a broadcast
-lowest_bound(bounds::Tuple{Any}) = Broadcast.broadcasted(first, bounds[1])
-lowest_bound(bounds::Tuple{Any, Any}) = Broadcast.broadcasted(min, Broadcast.broadcasted(first, bounds[1]),
-                                                                   Broadcast.broadcasted(first, bounds[2]))
 
 #####
 ##### What the checks of `GlobalRescaling` find
@@ -251,10 +251,11 @@ function correct_integral!(destination, regridder, source, ::GlobalRescaling)
     geometries = region_geometries(regridder, destination)
     target = integrate_surface!(region_geometries(regridder, source), source, 1)
     actual = integrate_surface!(geometries, destination, 2)
-    bounds = interior_bounds(destination, geometries)
+    bounds = interior_bounds((destination,), geometries)
+    lowest = Broadcast.broadcasted(bounds -> bounds[1][1], bounds)
 
     outcome = regridder.corrections.rescaling
-    outcome .= rescaling.(over_regions(target), over_regions(actual), lowest_bound(bounds))
+    outcome .= rescaling.(over_regions(target), over_regions(actual), lowest)
     record_violation!(regridder.validation, Broadcast.broadcasted(last, outcome))
     settle_validation!(regridder, eltype(destination))
 

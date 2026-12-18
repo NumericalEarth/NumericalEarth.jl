@@ -50,9 +50,16 @@ function RegriddingTable(FT, destination_cells, source_Nx, destinations, sources
     return RegriddingTable(first_entry, source_i, source_j, FT[weights[p] for p in order])
 end
 
-@kernel function _apply_regridding_table!(destination, source, table, Nx, accumulate)
+@kernel function _apply_regridding_table!(destinations, sources, table, Nx, accumulate)
     i, j = @index(Global, NTuple)
     n = i + (j - 1) * Nx
+    regrid_cell!(destinations, sources, i, j, n, table, accumulate)
+end
+
+@inline regrid_cell!(::Tuple{}, ::Tuple{}, i, j, n, table, accumulate) = nothing
+
+@inline function regrid_cell!(destinations::Tuple, sources::Tuple, i, j, n, table, accumulate)
+    destination, source = first(destinations), first(sources)
 
     @inbounds begin
         value = zero(eltype(destination))
@@ -61,13 +68,15 @@ end
         end
         destination[i, j, 1] = ifelse(accumulate, destination[i, j, 1] + value, value)
     end
+
+    return regrid_cell!(Base.tail(destinations), Base.tail(sources), i, j, n, table, accumulate)
 end
 
-# Apply `table` to the lowest level of `source`, a region's data, writing or accumulating into the lowest
-# level of `destination` on `destination_grid`.
-function apply_regridding_table!(destination, destination_grid, source, table; accumulate=false)
+# Apply `table` to the lowest level of each of `sources`, the data of fields on one region, writing or
+# accumulating into the lowest level of each of `destinations` on `destination_grid`: one launch for all of them.
+function apply_regridding_table!(destinations::Tuple, destination_grid, sources::Tuple, table; accumulate=false)
     arch = architecture(destination_grid)
     Nx = size(destination_grid, 1)
-    launch!(arch, destination_grid, :xy, _apply_regridding_table!, destination, source, table, Nx, accumulate)
+    launch!(arch, destination_grid, :xy, _apply_regridding_table!, destinations, sources, table, Nx, accumulate)
     return nothing
 end

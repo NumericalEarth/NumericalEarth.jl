@@ -66,8 +66,6 @@ end
     end
 end
 
-regional_data(fields::Tuple, r) = map(field -> getregion(field.data, r), fields)
-
 function validate_vector_locations(regridder, components, allowed)
     locations = map(horizontal_location, components)
     locations in allowed ||
@@ -106,14 +104,14 @@ function remove_radial_component!(cartesian, grid, geometries)
     return nothing
 end
 
-# Project the tangent vector `cartesian` onto the basis of `components` and fill the halos that can be filled
+# Project the tangent vector `cartesian` onto the basis of `components`, whose halos are left as they are
 function cartesian_to_horizontal!(components, regridder, cartesian)
     u, v = components
     locations = vector_locations(regridder, components)
     geometries = region_geometries(regridder, u)
 
     # The face values average the cell centers on both sides, including those across the panel edges
-    locations == staggered_pair && foreach(fill_halo_regions!, cartesian)
+    locations == staggered_pair && fill_halo_regions!(cartesian)
 
     for r in eachindex(geometries)
         region = getregion(u.grid, r)
@@ -128,8 +126,6 @@ function cartesian_to_horizontal!(components, regridder, cartesian)
                     uʳ, vʳ, regional_data(cartesian, r)..., geometries[r])
         end
     end
-
-    fill_vector_halos!(components, locations)
 
     return nothing
 end
@@ -189,9 +185,7 @@ function regrid_vector!(destination, regridder, source, operator, correction)
 
     target = measure_target!(source_cartesian, regridder, source, correction)
 
-    for d in 1:3
-        regrid_interior!(cartesian[d], regridder, source_cartesian[d], operator)
-    end
+    regrid_interior!(cartesian, regridder, source_cartesian, operator)
 
     remove_radial_component!(cartesian, grid, geometries)
 
@@ -204,8 +198,9 @@ function regrid_vector!(destination, regridder, source, operator, correction)
         cartesian_to_horizontal!(destination, regridder, cartesian)
         shift_operator = regridder.rigid_shift_operators.yin_yang_staggered
         correct_staggered_force_and_torque!(destination, corrections, geometries, shift_operator, target, correction)
-        isnothing(correction) || fill_vector_halos!(destination, locations)
     end
+
+    fill_vector_halos!(destination, locations)
 
     return destination
 end

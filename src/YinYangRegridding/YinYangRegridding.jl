@@ -35,7 +35,7 @@ using Oceananigans.Grids: Center, Face, Periodic, LatitudeLongitudeGrid, topolog
 using Oceananigans.MultiRegion: YinYangGrid, owned_weights
 using Oceananigans.Operators: Azᶜᶜᵃ, ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
-using Oceananigans.Utils: getregion, launch!
+using Oceananigans.Utils: getregion, launch!, KernelParameters
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: AbstractGPUArray
