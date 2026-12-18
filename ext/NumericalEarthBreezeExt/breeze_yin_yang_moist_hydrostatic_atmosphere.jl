@@ -67,7 +67,7 @@ using DocStringExtensions: TYPEDEF
 using NumericalEarth.EarthSystemModels.InterfaceComputations: maybe_write!
 
 using NumericalEarth.YinYangRegridding: YinYangRegridder, GlobalRescaling, UniformRedistribution, transfer_flux!,
-                                        interpolate_to_yin_yang!, validation_interval
+                                        transfer_fluxes!, interpolate_scalars_to_yin_yang!, validation_interval
 
 const MoistHydrostaticAtmosphere = MoistHydrostaticModel
 
@@ -531,12 +531,8 @@ function exchange_lowest_level_state!(exchanger, atmosphere, coupled_model)
     state = exchanger.state
 
     transfer_flux!((state.u, state.v), regridder, (yin_yang.u, yin_yang.v))
-    transfer_flux!(state.T, regridder, yin_yang.T)
-    transfer_flux!(state.p, regridder, yin_yang.p)
-    transfer_flux!(state.q, regridder, yin_yang.q)
-
     height = coupled_model.interfaces.properties.surface_layer_height
-    transfer_flux!(height, regridder, yin_yang.height)
+    transfer_fluxes!((state.T, state.p, state.q, height), regridder, (yin_yang.T, yin_yang.p, yin_yang.q, yin_yang.height))
     check_lowest_height!(exchanger.regridder.lowest_height, regridder, height)
 
     exchange_precipitation!(coupled_model.interfaces.atmosphere_land_interface, state, regridder, yin_yang)
@@ -573,8 +569,8 @@ function exchange_downwelling_radiation!(radiation::YinYangGrayRadiation, couple
         throw(ArgumentError("The coupled model has no radiation component to hold the downwelling fluxes of the " *
                             "atmosphere: build it with `radiation = PrescribedRadiation(exchange_grid)`."))
 
-    transfer_flux!(latitude_longitude.downwelling_shortwave, regridder, radiation.downwelling.shortwave)
-    transfer_flux!(latitude_longitude.downwelling_longwave, regridder, radiation.downwelling.longwave)
+    transfer_fluxes!((latitude_longitude.downwelling_shortwave, latitude_longitude.downwelling_longwave), regridder,
+                     (radiation.downwelling.shortwave, radiation.downwelling.longwave))
 
     parent(radiation_exchanger.state.ℐꜜˢʷ) .= parent(latitude_longitude.downwelling_shortwave)
     parent(radiation_exchanger.state.ℐꜜˡʷ) .= parent(latitude_longitude.downwelling_longwave)
@@ -625,8 +621,8 @@ function yin_yang_update_net_fluxes!(coupled_model, atmosphere)
 
     correction = UniformRedistribution()
     transfer_flux!((net.ρu, net.ρv), regridder, (latitude_longitude.x_momentum, latitude_longitude.y_momentum); correction)
-    transfer_flux!(net.ρE, regridder, latitude_longitude.sensible_heat; correction)
-    transfer_flux!(net.ρqᵛᵉ, regridder, latitude_longitude.water_vapor; correction)
+    transfer_fluxes!((net.ρE, net.ρqᵛᵉ), regridder, (latitude_longitude.sensible_heat, latitude_longitude.water_vapor);
+                     corrections = (correction, correction))
 
     publish_radiative_surface!(exchange_of(atmosphere).radiation, coupled_model, regridder, latitude_longitude)
 
@@ -865,9 +861,9 @@ function publish_radiative_surface!(radiation::YinYangGrayRadiation, coupled_mod
             exchange_grid,
             coupled_model.clock)
 
-    interpolate_to_yin_yang!(radiation.surface.temperature, regridder, latitude_longitude.surface_temperature)
-    interpolate_to_yin_yang!(radiation.surface.emissivity, regridder, latitude_longitude.surface_emissivity)
-    interpolate_to_yin_yang!(radiation.surface.albedo, regridder, latitude_longitude.surface_albedo)
+    interpolate_scalars_to_yin_yang!((radiation.surface.temperature, radiation.surface.emissivity, radiation.surface.albedo), regridder,
+                                     (latitude_longitude.surface_temperature, latitude_longitude.surface_emissivity,
+                                      latitude_longitude.surface_albedo))
 
     return nothing
 end
