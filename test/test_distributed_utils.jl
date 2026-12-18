@@ -465,6 +465,200 @@ end
     run_mpi_script("distributed_earth_system_checkpointing.jl", distributed_earth_system_checkpointing_script())
 end
 
+function distributed_coupled_interfaces_script()
+    return raw"""
+    include("runtests_setup.jl")
+
+    using MPI
+    MPI.Init()
+
+    using Oceananigans.DistributedComputations
+    using Oceananigans.DistributedComputations: cpu_architecture, reconstruct_global_field
+    using SeawaterPolynomials.TEOS10: θ_from_Θ
+    using NumericalEarth.SeaIces: sea_ice_dynamics
+    using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
+
+    # After a coupled step, the exchanger holds the ocean's surface potential temperature over the whole interface range,
+    # the rows of halo next to each rank edge included
+    @testset "Distributed exchanger ocean state" begin
+        for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
+            arch = Distributed(CPU(); partition)
+            grid = LatitudeLongitudeGrid(arch; size = (40, 40, 4), longitude = (0, 20), latitude = (10, 30), z = (-100, 0),
+                                         halo = (7, 7, 7))
+
+            ocean = ocean_simulation(grid; closure = nothing, Δt = 60)
+            set!(ocean.model, T = (λ, φ, z) -> 20 + 5 * cosd(20λ) * cosd(20φ), S = 35)
+
+            atmosphere = PrescribedAtmosphere(grid, [0.0, 86400.0])
+            for n in 1:2
+                set!(atmosphere.velocities.u[n], 10)
+                set!(atmosphere.temperature[n], 290)
+            end
+
+            model = OceanOnlyModel(ocean; atmosphere, radiation = PrescribedRadiation(grid))
+            time_step!(model, 60)
+
+            T, S = ocean.model.tracers.T, ocean.model.tracers.S
+
+            Tᵉˣ = model.interfaces.exchanger.ocean.state.T
+            Nx, Ny, Nz = size(grid)
+            @test all(Tᵉˣ[i, j, 1] == θ_from_Θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
+        end
+    end
+
+    function ocean_sea_ice_model(grid; dynamics = false)
+        ocean = ocean_simulation(grid; closure = nothing, Δt = 60, free_surface = SplitExplicitFreeSurface(grid; substeps = 20))
+        set!(ocean.model, T = (λ, φ, z) -> -2.5 + 0.1λ, S = 34, u = 0.1)
+
+        ice_dynamics = dynamics ? sea_ice_dynamics(grid, ocean; solver = SplitExplicitSolver(grid; substeps = 8)) : nothing
+        sea_ice = sea_ice_simulation(grid, ocean; dynamics = ice_dynamics)
+        patch(λ, φ) = exp(-(λ - 10)^2 - (φ - 55)^2)
+        set!(sea_ice.model, h = patch, ℵ = (λ, φ) -> min(1, 1.2patch(λ, φ)))
+
+        atmosphere_grid = LatitudeLongitudeGrid(size = (24, 14), longitude = (-1, 23), latitude = (49, 63),
+                                                topology = (Bounded, Bounded, Flat))
+        atmosphere = PrescribedAtmosphere(atmosphere_grid, [0.0, 86400.0])
+        for n in 1:2
+            set!(atmosphere.velocities.u[n], 10)
+            set!(atmosphere.velocities.v[n], -5)
+            set!(atmosphere.temperature[n], 253)
+        end
+
+        return OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation = PrescribedRadiation(atmosphere_grid))
+    end
+
+    ocean_sea_ice_grid(arch) = LatitudeLongitudeGrid(arch; size = (80, 80, 4), longitude = (0, 20), latitude = (50, 60),
+                                                     z = (-100, 0), halo = (7, 7, 7))
+
+    # The part of a serial field held by the rank that holds `field`
+    rank_window(serial, field) = Oceananigans.DistributedComputations.partition(interior(serial),
+                                                                                cpu_architecture(field.grid.architecture),
+                                                                                size(interior(field)))
+
+    # A supercooled ocean under an ice patch that crosses the rank edges
+    @testset "Distributed ocean-sea ice initial fluxes" begin
+        serial = ocean_sea_ice_model(ocean_sea_ice_grid(CPU()))
+        τˢ = serial.interfaces.net_fluxes.ocean
+
+        for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
+            model = ocean_sea_ice_model(ocean_sea_ice_grid(Distributed(CPU(); partition)))
+            τ = model.interfaces.net_fluxes.ocean
+            @test interior(τ.u) == rank_window(τˢ.u, τ.u)
+            @test interior(τ.v) == rank_window(τˢ.v, τ.v)
+        end
+    end
+
+    # The ice-ocean drag coefficients on the velocity faces off the walls, with elasto-visco-plastic sea-ice dynamics
+    @testset "Distributed ice-ocean drag" begin
+        serial = ocean_sea_ice_model(ocean_sea_ice_grid(CPU()); dynamics = true)
+        λˣˢ = interior(serial.interfaces.sea_ice_ocean_interface.fluxes.x_momentum_coefficient)
+        λʸˢ = interior(serial.interfaces.sea_ice_ocean_interface.fluxes.y_momentum_coefficient)
+
+        for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
+            model = ocean_sea_ice_model(ocean_sea_ice_grid(Distributed(CPU(); partition)); dynamics = true)
+            fluxes = model.interfaces.sea_ice_ocean_interface.fluxes
+            λˣ = interior(reconstruct_global_field(fluxes.x_momentum_coefficient))
+            λʸ = interior(reconstruct_global_field(fluxes.y_momentum_coefficient))
+            @test λˣ[2:end-1, :, :] == λˣˢ[2:end-1, :, :]
+            @test λʸ[:, 2:end-1, :] == λʸˢ[:, 2:end-1, :]
+        end
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+    """
+end
+
+function distributed_field_time_series_script()
+    return raw"""
+    include("runtests_setup.jl")
+
+    using MPI
+    MPI.Init()
+
+    using NumericalEarth.DataWrangling: all_dates, local_serial_grid, series_boundary_conditions, interpolate_physical!
+    using Oceananigans.BoundaryConditions: fill_halo_regions!
+    using Oceananigans.OutputReaders: update_field_time_series!
+    using Oceananigans.Architectures: architecture
+    using Oceananigans.Grids: halo_size, node, MutableVerticalDiscretization
+    using Oceananigans.DistributedComputations
+    using Oceananigans.DistributedComputations: all_reduce
+
+    @testset "Dataset FieldTimeSeries advanced on one rank" begin
+        arch = Distributed(CPU(), partition = Partition(4, 1))
+        grid = LatitudeLongitudeGrid(arch; size = (16, 8, 4), longitude = (0, 80), latitude = (-20, 20), z = (-1000, 0))
+        dates = all_dates(SyntheticOcean(), :temperature)[1:4]
+        metadata = Metadata(:temperature; dataset = SyntheticOcean(), dates)
+        kw = (; time_indices_in_memory = 2, cache_inpainted_data = false)
+
+        # Mid-run, only some ranks may advance a series (eg open-boundary data on boundary ranks)
+        alone = FieldTimeSeries(metadata, grid; kw...)
+        @test architecture(alone.grid) isa CPU
+        @test size(alone.grid) == size(grid)
+
+        arch.local_rank == 0 && update_field_time_series!(alone, 3)
+        @test all_reduce(min, arch.field_count[], arch) == all_reduce(max, arch.field_count[], arch)
+
+        immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-500))
+        immersed = FieldTimeSeries(metadata, immersed_grid; kw...)
+        @test immersed.grid isa ImmersedBoundaryGrid
+        @test architecture(immersed.grid) isa CPU
+
+        # The interpolated halo facing a neighbour matches what a halo exchange delivers
+        together = FieldTimeSeries(metadata, grid; kw...)
+        exchanged = CenterField(grid)
+        interior(exchanged) .= interior(together[3])
+        fill_halo_regions!(exchanged)
+        Nx, Ny, Nz = size(grid)
+        east_halo = (Nx+1:Nx+halo_size(grid)[1], 1:Ny, 1:Nz)
+
+        if arch.local_rank == 0
+            @test interior(alone[3]) ≈ interior(exchanged)
+            @test alone[3].data[east_halo...] ≈ exchanged.data[east_halo...]
+        end
+    end
+
+    @testset "Rank-local interpolation onto a mutable grid" begin
+        arch = Distributed(CPU(), partition = Partition(2, 2))
+        distributed_grid = LatitudeLongitudeGrid(arch; size = (16, 8, 4), halo = (3, 3, 3), longitude = (0, 80), latitude = (-20, 20),
+                                                 z = MutableVerticalDiscretization((-1000, 0)))
+        grid = local_serial_grid(distributed_grid)
+        @test grid.z.ηⁿ === distributed_grid.z.ηⁿ
+
+        source_grid = LatitudeLongitudeGrid(CPU(); size = (60, 40, 4), longitude = (-30, 110), latitude = (-40, 40), z = (-1000, 0))
+        source = CenterField(source_grid)
+        set!(source, (λ, φ, z) -> λ + 2φ)
+        fill_halo_regions!(source)
+
+        for loc in ((Face(), Center(), Center()), (Center(), Face(), Center()), (Face(), Face(), Center()))
+            field = Field(loc, grid; boundary_conditions = series_boundary_conditions(grid, loc))
+            interpolate_physical!(field, source)
+
+            Nx, Ny, Nz = size(grid)
+            Hx, Hy, _ = halo_size(grid)
+            expected(is, js) = [node(i, j, 1, grid, loc...)[1] + 2 * node(i, j, 1, grid, loc...)[2] for i in is, j in js]
+
+            @test field.data[1:Nx, 1:Ny, 1] ≈ expected(1:Nx, 1:Ny)
+
+            # Halos facing a neighbour are interpolated, not exchanged
+            arch.local_index[1] == 1 && @test field.data[Nx+1:Nx+Hx, 1:Ny, 1] ≈ expected(Nx+1:Nx+Hx, 1:Ny)
+            arch.local_index[2] == 1 && @test field.data[1:Nx, Ny+1:Ny+Hy, 1] ≈ expected(1:Nx, Ny+1:Ny+Hy)
+        end
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+    """
+end
+
+@testset "Distributed coupled interfaces match serial" begin
+    run_mpi_script("distributed_coupled_interfaces.jl", distributed_coupled_interfaces_script())
+end
+
+@testset "Distributed dataset FieldTimeSeries" begin
+    run_mpi_script("distributed_field_time_series.jl", distributed_field_time_series_script())
+end
+
 function distributed_nested_atmosphere_script()
     return raw"""
     include("runtests_setup.jl")
@@ -511,7 +705,7 @@ function distributed_nested_atmosphere_script()
                                             relaxation_width = width, base_pressure = 1e5, coriolis = nothing,
                                             parent_condensates = nothing)
             prognostic = ext.child_prognostic_state(snapshot, model.exchanger)
-            ext.initialize_nested_child!(model, nothing, first(times), ""; balancer = false, prognostic)
+            ext.initialize_nested_child!(model; balancer = false, prognostic)
             for _ in 1:4
                 time_step!(model, 0.5)
             end
