@@ -30,8 +30,9 @@ tiled_canopy_model(arch, FT = Float64; cover_fraction, wind = 3.0, interface_kw.
         model = tiled_canopy_model(arch; cover_fraction)
         interface = model.interfaces.atmosphere_land_interface
 
-        for include_subgrid_velocities in (false, true)
-            heights = (; velocity_height = 2, temperature_height = 5, specific_humidity_height = 5, include_subgrid_velocities)
+        for include_subgrid_velocities in (false, true), heights_above_displacement in (false, true)
+            heights = (; velocity_height = 2, temperature_height = 5, specific_humidity_height = 5,
+                         include_subgrid_velocities, heights_above_displacement)
             diagnostics = (surface_layer_diagnostics(model; heights...),
                            surface_layer_diagnostics(model, interface.vegetated; heights...),
                            surface_layer_diagnostics(model, interface.bare; heights...))

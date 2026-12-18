@@ -209,6 +209,18 @@ end
                                                fluxes = displaced_fluxes(zero_plane_displacement))
 
         @test value(diagnostics_at(field_model, 5.0).u) ≈ uᵃᵗ * log((5 - d) / ℓ) / log((h - d) / ℓ)
+
+        # Heights measured from the displacement are the geometric heights `z + d`.
+        above_displacement(model, z) = surface_layer_diagnostics(model; velocity_height = z,
+                                                                        temperature_height = z,
+                                                                        specific_humidity_height = z,
+                                                                        heights_above_displacement = true)
+        for m in (model, field_model), z in (2.0, 5.0), name in (:u, :T, :q)
+            @test value(above_displacement(m, z)[name]) ≈ value(diagnostics_at(m, z + d)[name])
+        end
+
+        @test value(above_displacement(model, 2.0).u) ≈ uᵃᵗ * log(2 / ℓ) / log((h - d) / ℓ)
+        @test_throws ArgumentError above_displacement(model, 0.0)
     end
 end
 
