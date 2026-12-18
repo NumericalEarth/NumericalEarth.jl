@@ -51,30 +51,61 @@ end
 ##### Area means over the valid cells of a field with gaps
 #####
 
+# The horizontal cells `field` spans, as a `Flat`-z latitude-longitude grid of their own: the whole
+# grid for a field, its window for a view. Regridding between such grids integrates over exactly
+# the cells the fields hold.
+function window_columns(field)
+    grid = horizontal_lattice(field.grid)
+    i = window_indices(field.indices[1], 1:size(grid, 1))
+    j = window_indices(field.indices[2], 1:size(grid, 2))
+    λᶠ = on_architecture(CPU(), grid.λᶠᵃᵃ)
+    φᶠ = on_architecture(CPU(), grid.φᵃᶠᵃ)
+    return LatitudeLongitudeGrid(architecture(grid), eltype(grid);
+                                 size = (length(i), length(j)),
+                                 longitude = Array(λᶠ[first(i):last(i)+1]),
+                                 latitude = Array(φᶠ[first(j):last(j)+1]),
+                                 halo = (1, 1),
+                                 topology = (Bounded, Bounded, Flat))
+end
+
+horizontal_lattice(grid::LatitudeLongitudeGrid) = grid
+horizontal_lattice(grid::ImmersedBoundaryGrid) = horizontal_lattice(grid.underlying_grid)
+
 """
     $(TYPEDSIGNATURES)
 
 Set each cell of `target` to the area-weighted mean of the finite values of `source` under it:
 `source` is regridded conservatively and normalized by the area its finite cells cover rather
-than by the target cell's area. A cell with no finite value under it is `NaN`.
+than by the target cell's area. A cell with no finite value under it is `NaN`. Both fields live
+on latitude-longitude grids, either may be a window of its grid, and the mean is taken layer by
+layer, so they hold equally many vertical layers.
 """
 function valid_area_mean!(target, source)
-    source_grid = relabeled_source_grid(source.grid, target.grid)
-    valid = Field{Center, Center, Nothing}(source_grid)
-    valid_values = Field{Center, Center, Nothing}(source_grid)
+    target_columns = window_columns(target)
+    source_columns = relabeled_source_grid(window_columns(source), target_columns)
 
-    target_columns = horizontal_grid(target.grid)
+    valid = Field{Center, Center, Nothing}(source_columns)
+    valid_values = Field{Center, Center, Nothing}(source_columns)
     valid_area_fraction = Field{Center, Center, Nothing}(target_columns)
     regridded_values = Field{Center, Center, Nothing}(target_columns)
 
-    interior(valid) .= isfinite.(interior(source))
-    interior(valid_values) .= ifelse.(isfinite.(interior(source)), interior(source), zero(eltype(source)))
-    regrid!(valid_area_fraction, valid)
-    regrid!(regridded_values, valid_values)
+    source_layers = interior(source)
+    target_layers = interior(target)
+    size(source_layers, 3) == size(target_layers, 3) ||
+        throw(ArgumentError("valid_area_mean! averages layer by layer, but the source has " *
+                            "$(size(source_layers, 3)) layers and the target $(size(target_layers, 3))."))
 
-    indices = (target.indices[1], target.indices[2], :)
-    # A cell with no valid area divides zero by zero.
-    interior(target) .= interior(regridded_values, indices...) ./ interior(valid_area_fraction, indices...)
+    for k in axes(source_layers, 3)
+        layer = view(source_layers, :, :, k:k)
+        interior(valid) .= isfinite.(layer)
+        interior(valid_values) .= ifelse.(isfinite.(layer), layer, zero(eltype(source)))
+        regrid!(valid_area_fraction, valid)
+        regrid!(regridded_values, valid_values)
+
+        # A cell with no valid area divides zero by zero.
+        view(target_layers, :, :, k:k) .= interior(regridded_values) ./ interior(valid_area_fraction)
+    end
+
     fill_halo_regions!(target)
     return target
 end
