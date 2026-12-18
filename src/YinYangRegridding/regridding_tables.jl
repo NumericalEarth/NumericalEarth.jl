@@ -50,33 +50,45 @@ function RegriddingTable(FT, destination_cells, source_Nx, destinations, sources
     return RegriddingTable(first_entry, source_i, source_j, FT[weights[p] for p in order])
 end
 
-@kernel function _apply_regridding_table!(destinations, sources, table, Nx, accumulate)
-    i, j = @index(Global, NTuple)
-    n = i + (j - 1) * Nx
-    regrid_cell!(destinations, sources, i, j, n, table, accumulate)
-end
-
-@inline regrid_cell!(::Tuple{}, ::Tuple{}, i, j, n, table, accumulate) = nothing
-
-@inline function regrid_cell!(destinations::Tuple, sources::Tuple, i, j, n, table, accumulate)
-    destination, source = first(destinations), first(sources)
-
-    @inbounds begin
-        value = zero(eltype(destination))
-        for p in table.first_entry[n]:table.first_entry[n + 1] - 1
-            value += table.weight[p] * source[table.source_i[p], table.source_j[p], 1]
-        end
-        destination[i, j, 1] = ifelse(accumulate, destination[i, j, 1] + value, value)
+# Σₚ weight[p] * source[...] over the entries of destination cell `n`, in the float type `T` of the destination
+@inline function table_value(T, source, table, n)
+    value = zero(T)
+    @inbounds for p in table.first_entry[n]:table.first_entry[n + 1] - 1
+        value += table.weight[p] * source[table.source_i[p], table.source_j[p], 1]
     end
-
-    return regrid_cell!(Base.tail(destinations), Base.tail(sources), i, j, n, table, accumulate)
+    return value
 end
 
-# Apply `table` to the lowest level of each of `sources`, the data of fields on one region, writing or
-# accumulating into the lowest level of each of `destinations` on `destination_grid`: one launch for all of them.
-function apply_regridding_table!(destinations::Tuple, destination_grid, sources::Tuple, table; accumulate=false)
-    arch = architecture(destination_grid)
-    Nx = size(destination_grid, 1)
-    launch!(arch, destination_grid, :xy, _apply_regridding_table!, destinations, sources, table, Nx, accumulate)
-    return nothing
+# The lowest level of each of `destinations`, on one region, from those of the fields `yin` and `yang` at the
+# same position, with the table of each panel
+@kernel function _regrid_from_panels!(destinations, yin, yang, tables, Nx)
+    i, j = @index(Global, NTuple)
+    regrid_from_panels!(destinations, yin, yang, tables, i, j, i + (j - 1) * Nx)
+end
+
+@inline regrid_from_panels!(::Tuple{}, ::Tuple{}, ::Tuple{}, tables, i, j, n) = nothing
+
+@inline function regrid_from_panels!(destinations::Tuple, yin::Tuple, yang::Tuple, tables, i, j, n)
+    destination = first(destinations)
+    T = eltype(destination)
+    @inbounds destination[i, j, 1] = table_value(T, first(yin), tables[1], n) + table_value(T, first(yang), tables[2], n)
+    return regrid_from_panels!(Base.tail(destinations), Base.tail(yin), Base.tail(yang), tables, i, j, n)
+end
+
+# The lowest level of each of the fields `yin` and `yang` from that of the field of `sources`, on one region,
+# at the same position, with the table of each panel
+@kernel function _regrid_to_panels!(yin, yang, sources, tables, Nx)
+    i, j = @index(Global, NTuple)
+    regrid_to_panels!(yin, yang, sources, tables, i, j, i + (j - 1) * Nx)
+end
+
+@inline regrid_to_panels!(::Tuple{}, ::Tuple{}, ::Tuple{}, tables, i, j, n) = nothing
+
+@inline function regrid_to_panels!(yin::Tuple, yang::Tuple, sources::Tuple, tables, i, j, n)
+    c¹, c², source = first(yin), first(yang), first(sources)
+    @inbounds begin
+        c¹[i, j, 1] = table_value(eltype(c¹), source, tables[1], n)
+        c²[i, j, 1] = table_value(eltype(c²), source, tables[2], n)
+    end
+    return regrid_to_panels!(Base.tail(yin), Base.tail(yang), Base.tail(sources), tables, i, j, n)
 end

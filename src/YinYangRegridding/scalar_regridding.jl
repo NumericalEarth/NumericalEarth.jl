@@ -7,32 +7,36 @@ const LatitudeLongitudeFields = Tuple{LatitudeLongitudeField, Vararg{LatitudeLon
 
 regional_data(fields::Tuple, r) = map(field -> getregion(field.data, r), fields)
 
-# Regrid the interiors of `sources` onto the interiors of `destinations`, with one launch per panel:
-# no correction, no halo fill
+# Regrid the interiors of `sources` onto the interiors of `destinations`, with one launch for all the fields
+# and both panels: no correction, no halo fill
 function regrid_interior!(destinations::LatitudeLongitudeFields, regridder, sources::YinYangFields, operator)
-    tables = tables_to_latitude_longitude(regridder)
-    for r in 1:2
-        apply_regridding_table!(map(field -> field.data, destinations), first(destinations).grid, regional_data(sources, r),
-                                tables[r]; accumulate = r == 2)
-    end
+    grid = first(destinations).grid
+    launch!(architecture(grid), grid, :xy, _regrid_from_panels!, map(field -> field.data, destinations),
+            regional_data(sources, 1), regional_data(sources, 2), tables_to_latitude_longitude(regridder), size(grid, 1))
     return nothing
 end
 
 function regrid_interior!(destinations::YinYangFields, regridder, sources::LatitudeLongitudeFields, operator)
-    tables = tables_to_yin_yang(regridder, operator)
-    for r in 1:2
-        apply_regridding_table!(regional_data(destinations, r), getregion(first(destinations).grid, r),
-                                map(field -> field.data, sources), tables[r])
-    end
+    yin = getregion(first(destinations).grid, 1)
+    launch!(architecture(yin), yin, :xy, _regrid_to_panels!, regional_data(destinations, 1), regional_data(destinations, 2),
+            map(field -> field.data, sources), tables_to_yin_yang(regridder, operator), size(yin, 1))
     return nothing
 end
 
 fill_scalar_halos!(fields::YinYangFields) = fill_halo_regions!(fields)
 fill_scalar_halos!(fields::LatitudeLongitudeFields) = foreach(fill_halo_regions!, fields)
 
-@kernel function _clamp_within_bounds!(fields, bounds)
+# `regions` holds, for each region, the data of the fields there
+@kernel function _clamp_within_bounds!(regions, bounds)
     i, j = @index(Global, NTuple)
-    clamp_within_bounds!(fields, @inbounds(bounds[1]), i, j)
+    clamp_regions_within_bounds!(regions, @inbounds(bounds[1]), i, j)
+end
+
+@inline clamp_regions_within_bounds!(::Tuple{}, bounds, i, j) = nothing
+
+@inline function clamp_regions_within_bounds!(regions::Tuple, bounds, i, j)
+    clamp_within_bounds!(first(regions), bounds, i, j)
+    return clamp_regions_within_bounds!(Base.tail(regions), bounds, i, j)
 end
 
 @inline clamp_within_bounds!(::Tuple{}, ::Tuple{}, i, j) = nothing
@@ -56,19 +60,15 @@ end
 # skin temperature read the interior only.
 #
 # The ranges stay on the architecture of the fields (`interior_bounds`), where the clamp reads them. `fields`
-# share a grid: one reduction gives the ranges of all of them, and one kernel per region clamps them.
+# share a grid: one reduction gives the ranges of all of them, and one kernel clamps them on all its regions.
 function fill_bounded_halos!(fields::Tuple, regridder)
     fill_scalar_halos!(fields)
     geometries = region_geometries(regridder, first(fields))
     bounds = interior_bounds(fields, geometries)
-    grid = first(fields).grid
-
-    for r in eachindex(geometries)
-        region = getregion(grid, r)
-        data = regional_data(fields, r)
-        every_column = KernelParameters(axes(first(data), 1), axes(first(data), 2))
-        launch!(architecture(region), region, every_column, _clamp_within_bounds!, data, bounds)
-    end
+    region = getregion(first(fields).grid, 1)
+    data = ntuple(r -> regional_data(fields, r), Val(length(geometries)))
+    every_column = KernelParameters(axes(first(first(data)), 1), axes(first(first(data)), 2))
+    launch!(architecture(region), region, every_column, _clamp_within_bounds!, data, bounds)
 
     return nothing
 end
