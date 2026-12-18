@@ -96,7 +96,7 @@ Superscripts generally denote the _type_ or _phase_ of a quantity, while subscri
 | ``\mathrm{int}`` | `ⁱⁿᵗ` | interception | ``f^{\mathrm{int}}`` (caught fraction of rain) |
 | ``\mathrm{thru}`` | `ᵗʰʳᵘ` | throughfall | ``P^{\mathrm{thru}}`` (rain reaching the soil beneath the canopy) |
 | ``\mathrm{drip}`` | `ᵈʳⁱᵖ` | drip | ``J^{\mathrm{drip}}`` (drainage from a full canopy store) |
-| ``\mathrm{dfct}`` | `ᵈᶠᶜᵗ` | deficit | ``J^{\mathrm{dfct}}`` (evaporation the canopy store could not supply) |
+| ``\mathrm{cov}`` | `ᶜᵒᵛ` | cover change | ``J^{\mathrm{cov}}`` (drainage from removed leaves) |
 | ``\mathrm{pond}`` | `ᵖᵒⁿᵈ` | surface pond | ``M^{\mathrm{pond}}`` (ponded surface water), ``\tau^{\mathrm{pond}}`` (pond drainage time scale) |
 | ``\mathrm{over}`` | `ᵒᵛᵉʳ` | overland flow | ``R^{\mathrm{over}}`` (surface runoff) |
 | ``\mathrm{tra}`` | `ᵗʳᵃ` | transpiration | ``J^{\mathrm{tra}}`` (transpiration flux) |
@@ -166,7 +166,7 @@ component-superscript rule above.
 | ``Λ^{\mathrm{grnd}}`` | `ground_heat_flux` | ground conductance | Ground↔bulk conduction coefficient ``Λ^{\mathrm{grnd}} = κ^T/ℓ^T`` of a `SoilConductiveFlux` (W m⁻² K⁻¹) |
 | ``-\Pi^{fc}`` | `field_capacity_head` | field-capacity suction head | Suction (negative pressure head) at which transpiration becomes unstressed (``β = 1``), for `PlantAvailableWaterStress` (m) |
 | ``-\Pi^{wp}`` | `wilting_point_head` | wilting-point suction head | Suction (negative pressure head) at which transpiration ceases (``β = 0``), for `PlantAvailableWaterStress` (m) |
-| ``f`` | `cover_fraction` | vegetated cover fraction | Vegetated fraction of a cell: the area weight of the vegetated tile of a `TiledLandInterface`, and the cover an `InterceptingHydrology` store occupies (–) |
+| ``f`` | `cover_fraction` | vegetated cover fraction | Vegetated fraction of a cell: the area weight of the vegetated tile of a `TiledLandInterface`, and the cover its canopy water store occupies (–) |
 | ``w^{\mathrm{ucan}}`` | `undercanopy_transfer_velocity` | undercanopy transfer velocity | Ground↔canopy-air transfer velocity of a `CanopyInterface`: the flux per unit difference across the path, ``J = \rho^{\mathrm{at}} w^{\mathrm{ucan}} (q^{\mathrm{grnd}} - q^{\mathrm{acan}})``, as ``u_\star \Xi_q`` is for the canopy-air↔atmosphere exchange. A bulk transfer coefficient times a wind speed, not a diffusivity (m s⁻¹) |
 | ``T^{\mathrm{deep}}`` | `deep_temperature` | deep climatological temperature | Prescribed deep/climatological target temperature for force-restore (K) |
 | ``τ^{\mathrm{deep}}`` | `deep_time_scale` | deep-restore time scale | Time scale of surface relaxation toward ``T^{\mathrm{deep}}`` (s) |
@@ -208,7 +208,7 @@ Symbols introduced by [`VariablySaturatedHydrology`](@ref),
 | ``T_0`` | `reference_temperature` | viscosity reference temperature | Temperature at which ``K_0`` holds and the viscosity factor ``\Theta(T)`` on ``K`` is unity (K) |
 | ``J^{Es}`` | `surface_energy_flux` | surface energy flux | Signed surface energy flux, positive upward (out of the slab) (W m⁻²) |
 | ``J^{lb}`` | `deep_liquid_water_flux` | deep-boundary liquid water flux | Liquid water mass flux across the slab bottom, positive upward (into the slab, capillary rise / groundwater return); drainage is ``J^{lb} < 0`` (kg m⁻² s⁻¹) |
-| ``P^l`` | `Pˡ`, `liquid_water_precipitation_flux` | liquid precipitation | Rain reaching the land surface, positive into the land (kg m⁻² s⁻¹) |
+| ``P^l`` | `Pˡ`, `liquid_water_precipitation_flux` | liquid precipitation | Rain reaching the land surface, positive into the land; beneath a canopy water store, the land's `liquid_water_precipitation_flux` is the throughfall ``P^{\mathrm{thru}}`` (kg m⁻² s⁻¹) |
 | ``J^{ls}`` | `surface_liquid_water_flux` | surface liquid water flux | Liquid water mass flux at the surface, ``J^{ls} = -P^l + R^{\mathrm{over}}`` without a surface water store, positive upward (out of the slab); infiltration is ``J^{ls} < 0`` (kg m⁻² s⁻¹) |
 | ``R^{\mathrm{over}}`` | `surface_runoff` | surface runoff | Liquid leaving the column at the surface, ``\ge 0``: the infiltration excess, or the share of the surface water store drained over the step (kg m⁻² s⁻¹) |
 | ``M^{\mathrm{pond}}`` | `surface_water_storage` | surface water store | Infiltration excess ponded at the surface, draining on `drainage_time_scale` (kg m⁻²) |
@@ -236,7 +236,7 @@ Symbols introduced by [`VariablySaturatedHydrology`](@ref),
 ### Canopy and canopy air space
 
 Symbols introduced by [`CanopyConductanceHumidity`](@ref), [`CanopyInterface`](@ref),
-[`InterceptingHydrology`](@ref), and [`TiledLandInterface`](@ref).
+and [`TiledLandInterface`](@ref).
 
 | Math | Code | Property | Description |
 |:----:|:----:|:---------|:------------|
@@ -267,12 +267,13 @@ Symbols introduced by [`CanopyConductanceHumidity`](@ref), [`CanopyInterface`](@
 | ``\alpha^{\mathrm{leaf}}``, ``\alpha^{\mathrm{grnd}}`` | `leaf_albedo`, `ground_albedo` | albedos | Shortwave albedo of the canopy and of the ground below it (–) |
 | ``r^{\mathrm{soi}}`` | – | ground surface resistance | Moist-soil evaporation resistance of an [`ExponentialSoilResistance`](@ref) (s m⁻¹) |
 | ``r^{\mathrm{grnd}}``, ``C^{\mathrm{grnd}}`` | `transfer_coefficient` | ground-surface resistance, transfer coefficient | Bulk ground evaporation resistance of a [`GroundSurfaceResistance`](@ref) (s m⁻¹) and its transfer coefficient (–) |
-| ``M^{\mathrm{cnpy}}``, ``M^{\mathrm{cnpy}+}`` | `canopy_water_storage` | canopy water store | Intercepted water on the foliage and its capacity ``M^{\mathrm{cnpy}+} = c \lambda^{\mathrm{leaf}}``, both per unit vegetated area, with ``c`` the capacity per unit leaf area (`capacity_per_leaf_area`) (kg m⁻²) |
+| ``M^{\mathrm{cnpy}}``, ``M^{\mathrm{cnpy}+}`` | `Mᶜⁿᵖʸ`, `canopy_water_storage` | canopy water store | Intercepted water on the foliage and its capacity ``M^{\mathrm{cnpy}+} = c \lambda^{\mathrm{leaf}}``, both per unit vegetated area, with ``c`` the capacity per unit leaf area (`capacity_per_leaf_area`); a `TiledLandInterface` publishes ``f M^{\mathrm{cnpy}}``, per unit cell area (kg m⁻²) |
 | ``f^{\mathrm{int}}`` | – | interception fraction | Caught fraction of rain, ``1 - e^{-K \Omega \lambda^{\mathrm{leaf}}}`` (–) |
 | ``P^{\mathrm{int}}``, ``P^{\mathrm{thru}}`` | `Pⁱⁿᵗ`, `throughfall` | intercepted rain, throughfall | Rain caught by the canopy, ``f^{\mathrm{int}} P^l``, and the liquid water reaching the soil beneath it (kg m⁻² s⁻¹) |
-| ``J^{\mathrm{drip}}``, ``J^{\mathrm{dfct}}`` | `Jᵈʳⁱᵖ`, `Jᵈᶠᶜᵗ` | canopy drip, evaporation deficit | Water draining from a full canopy store, and wet-canopy evaporation the store could not supply, over one step (kg m⁻² s⁻¹) |
+| ``J^{\mathrm{drip}}`` | – | canopy drip | Water draining from a full canopy store over one step (kg m⁻² s⁻¹) |
+| ``J^{\mathrm{cov}}`` | `Jᶜᵒᵛ` | cover-change drainage | Water carried to the soil by the leaves a shrinking vegetated cover removes, per unit cell area (kg m⁻² s⁻¹) |
 | ``f^{\mathrm{wet}}`` | – | wet-canopy fraction | Deardorff wetted-leaf fraction ``(M^{\mathrm{cnpy}}/M^{\mathrm{cnpy}+})^{2/3}`` (–) |
-| ``g^{\mathrm{wet}}`` | – | wet-canopy vapor conductance | Wetted fraction of the leaf boundary-layer conductance, capped so that ``J^{\mathrm{wet}} \le M^{\mathrm{cnpy}}/\Delta t`` over the time step ``\Delta t`` being taken (kg m⁻² s⁻¹) |
+| ``g^{\mathrm{wet}}`` | – | wet-canopy vapor conductance | Wetted fraction of the leaf boundary-layer conductance, capped so that ``J^{\mathrm{wet}} \le M^{\mathrm{cnpy}}/\Delta t + P^{\mathrm{int}}`` over the time step ``\Delta t`` being taken (kg m⁻² s⁻¹) |
 | ``J^{\mathrm{wet}}``, ``\mathcal{Q}^{v\,\mathrm{wet}}`` | – | wet-canopy evaporation | Evaporation of intercepted water (kg m⁻² s⁻¹) and its latent heat (W m⁻²) |
 | ``\Delta U`` | – | surface wind speed | Wind speed relative to the surface at the surface-layer reference height (m s⁻¹) |
 | ``R^v`` | – | vapor gas constant | Specific gas constant of water vapor (J kg⁻¹ K⁻¹) |

@@ -7,18 +7,15 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity, CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation,
     SoilConductiveFlux, SoilSkinTemperature
 
-checkpoint_canopy(; canopy_air_depth = nothing) = CanopyInterface(Float64; canopy_air_depth, soil_humidity = bare_soil_humidity(Float64),
+checkpoint_canopy(; canopy_air_depth = nothing, capacity_per_leaf_area = nothing) =
+    CanopyInterface(Float64; canopy_air_depth, capacity_per_leaf_area, soil_humidity = bare_soil_humidity(Float64),
     canopy_humidity = CanopyConductanceHumidity(Float64; leaf_area_index = 4.0, moisture_stress = CriticalSaturation(0.5),
                                                 absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(Float64)),
     ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
 
 checkpoint_skin(; heat_capacity = nothing) = SoilSkinTemperature(1.5, 0.05; heat_capacity)
 arrays(fields) = map(f -> Array(interior(f)), fields)
-
-function node_state(model)
-    state = model.interfaces.atmosphere_land_interface.state
-    return arrays((; state.temperature, state.specific_humidity))
-end
+state_arrays(state) = arrays(map(name -> getproperty(state, name), fieldnames(typeof(state))))
 
 # Step `m1`, restore its checkpoint into the fresh `m2`, step both, and return each model's (latent, sensible) heat flux.
 function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
@@ -58,13 +55,15 @@ end
 @testset "Prognostic land surface checkpointing" begin
     cases = (checkpoint_canopy(canopy_air_depth = 10),
              (temperature=checkpoint_skin(heat_capacity = 1e5), specific_humidity=bare_soil_humidity(Float64)),
-             checkpoint_canopy())
+             checkpoint_canopy(),
+             checkpoint_canopy(canopy_air_depth = 10, capacity_per_leaf_area = 0.1))
     for arch in test_architectures, closure in cases
-        m1, m2 = ntuple(_ -> coupled_land_model(arch; atmosphere_land_interface_state=closure), 2)
+        m1, m2 = ntuple(_ -> coupled_land_model(arch; atmosphere_land_interface_state=closure, rain=1e-4), 2)
         (LE1, H1), (LE2, H2) = roundtrip!(m1, m2)
         @test LE2 ≈ LE1
         @test H2 ≈ H1
-        @test node_state(m2) == node_state(m1)
+        interface_state(m) = state_arrays(m.interfaces.atmosphere_land_interface.state)
+        @test interface_state(m2) == interface_state(m1)
     end
 end
 
@@ -93,7 +92,8 @@ end
         m1, m2 = ntuple(_ -> tiled_land_model(arch; vegetated = checkpoint_canopy(canopy_air_depth = 10), cover_fraction = 0.6), 2)
         fluxes1, fluxes2 = roundtrip!(m1, m2)
         @test fluxes1 == fluxes2
-        @test node_state(m2) == node_state(m1)
+        vegetated_state(m) = state_arrays(m.interfaces.atmosphere_land_interface.vegetated.state)
+        @test vegetated_state(m2) == vegetated_state(m1)
     end
 end
 

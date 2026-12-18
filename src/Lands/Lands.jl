@@ -23,8 +23,6 @@ export AbstractLand,
        NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
        NoRunoff, InfiltrationCapacityRunoff,
        VariablySaturatedHydrology,
-       # Canopy interception store
-       InterceptingHydrology,
        # Pedotransfer functions + depth-layer combination
        WeynantsPedotransfer, HYPRESPedotransfer,
        soil_hydraulic_parameters, soil_hydraulic_properties,
@@ -58,7 +56,7 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, ZeroField, interior, regrid!, compute!,
+using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, interior, regrid!, compute!,
                            dimension_faces
 using Oceananigans.Grids: grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
                           znodes, λnode, φnode, λnodes, φnodes, hack_cosd, hack_sind
@@ -75,8 +73,7 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
                                                  interface_kernel_parameters, ComponentExchanger,
-                                                 canopy_transmittance, land_surface_fluxes,
-                                                 convert_if_number, maybe_write!
+                                                 land_surface_fluxes, liquid_precipitation, maybe_write!
 
 # Extended by external land models
 """
@@ -132,10 +129,6 @@ include("hydrology/hydraulic_functions.jl")
 include("hydrology/deep_liquid_water_fluxes.jl")
 include("hydrology/runoff_models.jl")
 include("hydrology/variably_saturated_hydrology.jl")
-
-# Canopy interception store — wraps a soil hydrology (throughfall + wet-canopy
-# evaporation), depends on `merge_unique` from the container above.
-include("hydrology/intercepting_hydrology.jl")
 
 include("soil_interface_closures.jl")
 

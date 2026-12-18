@@ -98,10 +98,12 @@ $(TYPEDSIGNATURES)
 Set the prognostic state of the atmosphere--land interface, e.g.
 `set!(model; atmosphere_land_interface = (; T = 288, q = 0.01))`, and diagnose the fluxes from it.
 Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
-[`CanopyInterface`](@ref) with a `canopy_air_depth`, and `T` for an
+[`CanopyInterface`](@ref) with a `canopy_air_depth`, `Mᶜⁿᵖʸ` (the canopy water store, per unit
+vegetated area) for a `CanopyInterface` with a `capacity_per_leaf_area`, and `T` for an
 [`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
 takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
-`Oceananigans.set!` accepts. The set state replaces the massless initial state.
+`Oceananigans.set!` accepts. The set state replaces the initial state, the solution of a
+massless interface over an empty canopy water store.
 """
 function Oceananigans.set!(model::ESM; atmosphere_land_interface)
     InterfaceComputations.set_interface_state!(model.interfaces.atmosphere_land_interface; atmosphere_land_interface...)
