@@ -46,7 +46,7 @@ function soil_skin_column(arch, FT, solver; ℓ, ℓθ = ℓ / 10, ℓq = ℓ / 
                              air_temperature = 290.0, land_temperature = 290.0, water = 5.0, column...)
     skin = model.interfaces.atmosphere_land_interface.bare
     inputs = atmosphere_land_solve_inputs(model, skin.formulation)
-    Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs)
+    Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs, skin.state)
     return skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ = inputs.atmosphere_properties)
 end
 

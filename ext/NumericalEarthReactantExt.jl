@@ -78,9 +78,6 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     return nothing
 end
 
-# A traced step length cannot be compared on the host.
-InterfaceComputations.step_length_changed(::TracedClock, Δt) = true
-
 function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
     @trace track_numbers=false if clock.iteration == 0
         InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
