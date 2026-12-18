@@ -167,6 +167,47 @@ function pressure_level_lowest_height(atmosphere)
     return sum(Φ .- Φˢ) / (g * length(Φ))
 end
 
+# The same on the device, in the arrays of `lowest_height_scratch`: the mean of the first panel, left in `mean`
+struct LowestHeightScratch{W, P, S}
+    difference :: W
+    partial :: P
+    total :: S
+    mean :: S
+end
+
+const lowest_height_scratches = IdDict{Any, Any}()
+
+function lowest_height_scratch(grid)
+    region = getregion(grid, 1)
+    arch = architecture(region)
+    FT = eltype(grid)
+    Nx, Ny, _ = size(region)
+    device(array) = Oceananigans.Architectures.on_architecture(arch, array)
+    return get!(lowest_height_scratches, grid) do
+        LowestHeightScratch(device(zeros(FT, Nx, Ny, 1)), device(zeros(FT, sum_blocks, 1)),
+                            device(zeros(FT, 1, 1, 1)), device(zeros(FT, 1, 1, 1)))
+    end
+end
+
+@kernel function _geopotential_difference!(difference, Φ, Φˢ)
+    i, j = @index(Global, NTuple)
+    @inbounds difference[i, j, 1] = Φ[i, j, 1] - Φˢ[i, j, 1]
+end
+
+function pressure_level_lowest_height_on_device(atmosphere)
+    dynamics = atmosphere.dynamics
+    g = atmosphere.thermodynamic_constants.gravitational_acceleration
+    scratch = lowest_height_scratch(atmosphere.grid)
+    region = getregion(atmosphere.grid, 1)
+
+    launch!(architecture(region), region, :xy, _geopotential_difference!, scratch.difference,
+            getregion(dynamics.geopotential, 1), getregion(dynamics.surface_geopotential, 1))
+    sum_levels!(scratch.total, scratch.difference, 1:1, scratch.partial)
+    scratch.mean .= scratch.total ./ (g * size(region, 1) * size(region, 2))
+
+    return scratch.mean
+end
+
 function NumericalEarth.EarthSystemModels.surface_layer_height(atmosphere::YinYangPressureLevelAtmosphere, exchange_grid)
     height = Field{Center, Center, Nothing}(exchange_grid)
     fill!(height, pressure_level_lowest_height(atmosphere))
@@ -193,7 +234,7 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
                     getregion(dynamics.surface_geopotential, r), g)
         end
     else
-        height = convert(eltype(grid), pressure_level_lowest_height(atmosphere))
+        height = pressure_level_lowest_height_on_device(atmosphere)
 
         for r in yin_yang_regions
             region = getregion(grid, r)

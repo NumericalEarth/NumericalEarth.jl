@@ -35,10 +35,11 @@ mutable struct CompressibleExchange{S, L}
     column_physics             # nothing, or `column_physics(model, Δt)` applied after the dynamics of each coupling step
     per_column_exchange_height :: Bool  # pressure-level atmosphere: exchange at the height of each column's lowest level (see its adapter)
     end_of_step_net_fluxes :: Bool      # assemble the net fluxes and the radiative surface also at the end of each coupling step
+    fill_panel_halos :: Bool            # fill the halos of the net fluxes and of the radiative surface on the panels, which nothing reads
 end
 
 CompressibleExchange(surface_fluxes, ledger, radiation, column_physics) =
-    CompressibleExchange(surface_fluxes, ledger, radiation, column_physics, false, false)
+    CompressibleExchange(surface_fluxes, ledger, radiation, column_physics, false, false, false)
 
 NumericalEarth.EarthSystemModels.end_of_step_net_fluxes(atmosphere::Simulation{<:YinYangCompressibleAtmosphere}) =
     exchange_of(atmosphere.model).end_of_step_net_fluxes
@@ -190,6 +191,13 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmosp
 # The faces are copied to the host: indexing them on a GPU grid is scalar indexing (job 20035)
 lowest_level_height(grid::YinYangGrid) = (z = Array(znodes(getregion(grid, 1), Face())); (z[2] - z[1]) / 2)
 
+# The height of the lowest level, on the architecture of the grid, one value for each grid
+const lowest_level_heights = IdDict{Any, Any}()
+
+lowest_level_height_on_device(grid) =
+    get!(() -> Oceananigans.Architectures.on_architecture(architecture(grid), fill(convert(eltype(grid), lowest_level_height(grid)), 1, 1, 1)),
+         lowest_level_heights, grid)
+
 function NumericalEarth.EarthSystemModels.surface_layer_height(atmosphere::YinYangCompressibleAtmosphere, exchange_grid)
     height = Field{Center, Center, Nothing}(exchange_grid)
     fill!(height, lowest_level_height(atmosphere.grid))
@@ -204,7 +212,7 @@ end
         state.T[i, j, 1] = T[i, j, 1]
         state.q[i, j, 1] = qᵛ[i, j, 1]
         state.p[i, j, 1] = p[i, j, 1]
-        state.height[i, j, 1] = height
+        state.height[i, j, 1] = height[1]
     end
 end
 
@@ -214,7 +222,7 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
     u, v, _ = atmosphere.velocities
     p = Breeze.AtmosphereModels.dynamics_pressure(atmosphere.dynamics)
     qᵛ = atmosphere.microphysical_fields.qᵛ
-    height = convert(eltype(grid), lowest_level_height(grid))
+    height = lowest_level_height_on_device(grid)
 
     for r in yin_yang_regions
         region = getregion(grid, r)

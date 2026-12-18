@@ -67,7 +67,8 @@ using DocStringExtensions: TYPEDEF
 using NumericalEarth.EarthSystemModels.InterfaceComputations: maybe_write!
 
 using NumericalEarth.YinYangRegridding: YinYangRegridder, GlobalRescaling, UniformRedistribution, transfer_flux!,
-                                        transfer_fluxes!, interpolate_scalars_to_yin_yang!, validation_interval
+                                        transfer_fluxes!, interpolate_scalars_to_yin_yang!, validation_interval,
+                                        interior_bounds, sum_levels!, sum_blocks
 
 const MoistHydrostaticAtmosphere = MoistHydrostaticModel
 
@@ -86,6 +87,7 @@ mutable struct MoistHydrostaticExchange{S, L}
     radiation                  # YinYangGrayRadiation or nothing
     column_physics_substeps :: Int
     end_of_step_net_fluxes :: Bool  # assemble the net fluxes and the radiative surface also at the end of each coupling step
+    fill_panel_halos :: Bool        # fill the halos of the net fluxes and of the radiative surface on the panels, which nothing reads
 end
 
 Base.summary(exchange::MoistHydrostaticExchange) =
@@ -115,7 +117,7 @@ function surface_coupling(dynamics::HydrostaticDynamics, grid, microphysics::Bre
 end
 
 function attach_coupled_radiation(model::MoistHydrostaticAtmosphere, coupling)
-    exchange = MoistHydrostaticExchange(coupling.surface_fluxes, surface_exchange_ledger(model.grid), nothing, 1, false)
+    exchange = MoistHydrostaticExchange(coupling.surface_fluxes, surface_exchange_ledger(model.grid), nothing, 1, false, false)
     # The adapter applies the column physics of the model itself, after the dynamics, once per coupling step
     column_physics_in_time_step!(model, false)
     return @set model.radiation = exchange
@@ -447,23 +449,17 @@ mutable struct LowestHeightCheck{S}
     pending :: Int      # exchanges since the last reading
 end
 
-# The height of the exchange must be positive in every column. Reading its minimum copies from the device,
-# which waits for it. When the validation of the regridder is deferred (`defer_validation!`), the lowest height
-# since the last reading stays on the device and is read once in as many exchanges: the error is then raised
-# up to that many exchanges after the one that failed.
+# The height of the exchange must be positive in every column. The lowest height since the last reading stays on
+# the device and is read once in `validation_interval(regridder)` exchanges (`defer_validation!`): the error is then
+# raised up to that many exchanges after the one that failed.
 function check_lowest_height!(check::LowestHeightCheck, regridder, height)
-    interval = validation_interval(regridder)
+    check.lowest .= min.(check.lowest, view(interior_bounds((height,), regridder), :, :, 1:1))
+    check.pending += 1
+    check.pending < validation_interval(regridder) && return nothing
 
-    if interval == 1
-        lowest = minimum(height)
-    else
-        check.lowest .= min.(check.lowest, minimum(interior(height); dims = (1, 2, 3)))
-        check.pending += 1
-        check.pending < interval && return nothing
-        check.pending = 0
-        lowest = Array(check.lowest)[1]
-        fill!(check.lowest, Inf)
-    end
+    check.pending = 0
+    lowest = Array(check.lowest)[1]
+    fill!(check.lowest, Inf)
 
     lowest > 0 ||
         throw(DomainError(lowest, "the lowest level of the hydrostatic atmosphere is not above the ground: " *
@@ -573,8 +569,8 @@ function exchange_downwelling_radiation!(radiation::YinYangGrayRadiation, couple
     transfer_fluxes!((latitude_longitude.downwelling_shortwave, latitude_longitude.downwelling_longwave), regridder,
                      (radiation.downwelling.shortwave, radiation.downwelling.longwave))
 
-    parent(radiation_exchanger.state.ℐꜜˢʷ) .= parent(latitude_longitude.downwelling_shortwave)
-    parent(radiation_exchanger.state.ℐꜜˡʷ) .= parent(latitude_longitude.downwelling_longwave)
+    copyto!(parent(radiation_exchanger.state.ℐꜜˢʷ), parent(latitude_longitude.downwelling_shortwave))
+    copyto!(parent(radiation_exchanger.state.ℐꜜˡʷ), parent(latitude_longitude.downwelling_longwave))
 
     return nothing
 end
@@ -623,17 +619,18 @@ function yin_yang_update_net_fluxes!(coupled_model, atmosphere)
     launch!(architecture(exchange_grid), exchange_grid, :xy, _assemble_centered_net_atmosphere_fluxes!,
             latitude_longitude, ao_fluxes, ai_fluxes, al_fluxes, ℵᵒᶜ, ℵˢⁱ, exchange_grid)
 
+    halos = exchange_of(atmosphere).fill_panel_halos
     correction = UniformRedistribution()
-    transfer_flux!((net.ρu, net.ρv), regridder, (latitude_longitude.x_momentum, latitude_longitude.y_momentum); correction)
+    transfer_flux!((net.ρu, net.ρv), regridder, (latitude_longitude.x_momentum, latitude_longitude.y_momentum); correction, halos)
     transfer_fluxes!((net.ρE, net.ρqᵛᵉ), regridder, (latitude_longitude.sensible_heat, latitude_longitude.water_vapor);
-                     corrections = (correction, correction))
+                     corrections = (correction, correction), halos)
 
-    publish_radiative_surface!(exchange_of(atmosphere).radiation, coupled_model, regridder, latitude_longitude)
+    publish_radiative_surface!(exchange_of(atmosphere).radiation, coupled_model, regridder, latitude_longitude, halos)
 
     return nothing
 end
 
-publish_radiative_surface!(::Nothing, coupled_model, regridder, latitude_longitude) = nothing
+publish_radiative_surface!(::Nothing, coupled_model, regridder, latitude_longitude, halos) = nothing
 
 # The land's radiating surface on the exchange grid: the interface temperature of the land, with the albedo
 # and emissivity that the land absorbs the downwelling radiation with. Without land its fraction is zero.
@@ -850,7 +847,7 @@ end
 # The lower boundary of the radiation: the mosaic of land, open ocean and sea ice on the exchange grid, at the
 # interface temperatures of this `update_state!`, interpolated to the panels. The fractions are those that
 # weight the net fluxes of the atmosphere, and the land's albedo and emissivity are those it absorbs with.
-function publish_radiative_surface!(radiation::YinYangGrayRadiation, coupled_model, regridder, latitude_longitude)
+function publish_radiative_surface!(radiation::YinYangGrayRadiation, coupled_model, regridder, latitude_longitude, halos)
     interfaces = coupled_model.interfaces
     exchange_grid = interfaces.exchanger.grid
     FT = eltype(exchange_grid)
@@ -867,7 +864,7 @@ function publish_radiative_surface!(radiation::YinYangGrayRadiation, coupled_mod
 
     interpolate_scalars_to_yin_yang!((radiation.surface.temperature, radiation.surface.emissivity, radiation.surface.albedo), regridder,
                                      (latitude_longitude.surface_temperature, latitude_longitude.surface_emissivity,
-                                      latitude_longitude.surface_albedo))
+                                      latitude_longitude.surface_albedo); halos)
 
     return nothing
 end
