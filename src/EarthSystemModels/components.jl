@@ -68,6 +68,13 @@ function default_sea_ice end
 #####
 
 function thermodynamics_parameters end
+
+"""
+$(TYPEDSIGNATURES)
+
+Whether the rain and snow fluxes of `atmosphere` distinguish liquid from frozen precipitation.
+"""
+resolves_precipitation_phase(atmosphere) = true
 function molmass_dryair end
 function surface_layer_height end
 function boundary_layer_height end

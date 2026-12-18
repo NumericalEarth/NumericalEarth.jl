@@ -64,6 +64,9 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    SnowCoveredLandInterface,
+    Snowpack,
+    LinearRainSnowRamp,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
     AltitudeCorrection,
@@ -85,7 +88,8 @@ using ..EarthSystemModels: EarthSystemModels,
                            thermodynamics_parameters,
                            molmass_dryair,
                            surface_layer_height,
-                           boundary_layer_height
+                           boundary_layer_height,
+                           resolves_precipitation_phase
 
 using ...DataWrangling: DataWrangling, stateindex
 
@@ -225,6 +229,8 @@ include("atmosphere_ocean_fluxes.jl")
 include("atmosphere_sea_ice_fluxes.jl")
 include("atmosphere_land_fluxes.jl")
 include("tiled_land_interface.jl")
+include("snowpack.jl")
+include("snow_covered_land_interface.jl")
 include("sea_ice_ocean_fluxes.jl")
 include("surface_layer_diagnostics.jl")
 include("checkpointing.jl")

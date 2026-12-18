@@ -79,13 +79,16 @@ end
 # Gray optics transmits the direct beam only.
 blue_sky_albedo(rtm::GrayBreezeRTM) = rtm.surface_radiation.direct_surface_albedo
 
-# Two-stream optics reflect the direct and diffuse beams with their own albedos;
+# Two-stream optics reflect the direct and diffuse beams with their own albedos; where they differ,
 # their blend is the ratio of upwelling to downwelling shortwave at the surface face k = 1.
-blue_sky_albedo(rtm::BreezeRTM) =
-    KernelFunctionOperation{Center, Center, Nothing}(reflected_shortwave_fraction,
-                                                     rtm.downwelling_shortwave_flux.grid,
-                                                     rtm.upwelling_shortwave_flux,
-                                                     rtm.downwelling_shortwave_flux)
+function blue_sky_albedo(rtm::BreezeRTM)
+    surface = rtm.surface_radiation
+    surface.direct_surface_albedo === surface.diffuse_surface_albedo && return surface.direct_surface_albedo
+    return KernelFunctionOperation{Center, Center, Nothing}(reflected_shortwave_fraction,
+                                                            rtm.downwelling_shortwave_flux.grid,
+                                                            rtm.upwelling_shortwave_flux,
+                                                            rtm.downwelling_shortwave_flux)
+end
 
 @inline reflected_shortwave_fraction(i, j, k, grid, ℐꜛˢʷ, ℐꜜˢʷ) =
     @inbounds ifelse(ℐꜜˢʷ[i, j, 1] < 0, - ℐꜛˢʷ[i, j, 1] / ℐꜜˢʷ[i, j, 1], zero(grid))
