@@ -312,6 +312,9 @@ end
     return convert(FT, log(u★ / (Ξu * U))), (Ψ, x, ξ, x⁻, ξ⁻, T⁻, s)
 end
 
+# The limits of the search in log u★, computed once here because the GPU compiler does not fold `log` of a literal.
+const log_friction_velocity_limits = (log(1e-8), log(1e2))
+
 # The interface state with temperature formulation `t`, searched over friction velocities from 10⁻⁸ to 10² m s⁻¹.
 @inline function friction_velocity_root_interface_state(t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
     FT     = eltype(Ψⁱⁿ)
@@ -330,8 +333,8 @@ end
     Ξu⁰ = momentum_transfer_coefficient(fluxes, U⁰ / 20, U⁰, convert(FT, Inf), Ψⁱⁿ.temperature, Ψₐ.z, ℂᵃᵗ)
     u★⁰ = convert(FT, max(Ξu⁰ * U⁰, convert(FT, 1e-3)))
 
-    _, _, state = bracketed_root(residual, log(u★⁰), one(FT), state, convert(FT, log(1e-8)), convert(FT, log(1e2)),
-                                 fluxes.solver_stop_criteria)
+    _, _, state = bracketed_root(residual, log(u★⁰), one(FT), state, convert(FT, log_friction_velocity_limits[1]),
+                                 convert(FT, log_friction_velocity_limits[2]), fluxes.solver_stop_criteria)
     return state[1]
 end
 
