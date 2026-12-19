@@ -151,6 +151,7 @@ function sea_ice_simulation(grid, ocean=nothing;
     bottom_heat_flux = Field{Center, Center, Nothing}(grid)
     top_heat_flux    = Field{Center, Center, Nothing}(grid)
     snowfall         = Field{Center, Center, Nothing}(grid)
+    sublimation      = Field{Center, Center, Nothing}(grid)
 
     velocity_bcs = sea_ice_velocity_boundary_conditions(grid, lateral_boundary_condition)
     boundary_conditions = merge(velocity_bcs, boundary_conditions)
@@ -168,6 +169,7 @@ function sea_ice_simulation(grid, ocean=nothing;
                                 ice_thermodynamics,
                                 snow_thermodynamics,
                                 snowfall,
+                                sublimation,
                                 dynamics,
                                 timestepper,
                                 bottom_heat_flux,
@@ -243,7 +245,9 @@ function InterfaceComputations.net_fluxes(sea_ice::Simulation{<:SeaIceModel})
         (; u, v)
     end
 
-    net_top_sea_ice_fluxes = merge((; heat=sea_ice.model.external_heat_fluxes.top, snowfall=sea_ice.model.snowfall), net_momentum_fluxes)
+    net_top_sea_ice_fluxes = merge((; heat=sea_ice.model.external_heat_fluxes.top,
+                                      snowfall=sea_ice.model.snowfall,
+                                      sublimation=sea_ice.model.sublimation), net_momentum_fluxes)
     net_bottom_sea_ice_fluxes = (; heat=sea_ice.model.external_heat_fluxes.bottom)
 
     return (; bottom = net_bottom_sea_ice_fluxes, top = net_top_sea_ice_fluxes)
