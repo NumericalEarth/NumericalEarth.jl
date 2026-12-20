@@ -29,7 +29,7 @@ to the next exchange time, then the child steps until it reaches the same time. 
 with its own Δt and lands exactly on the exchange time, so the child never passes the parent.
 A checkpoint saves the next step size of each nested simulation. The outer simulation sets the
 exchange interval on pickup. Live atmospheric parents refresh their diagnostic fields before
-the first snapshot is taken after pickup.
+the first snapshot is taken after pickup. The first resumed child step includes its model callbacks.
 """
 mutable struct NestedModel{P, S, X, C, TS, A} <: AbstractModel{TS, A}
     parent    :: P
@@ -93,7 +93,14 @@ model_callbacks(sim::Simulation) = Tuple(cb for cb in values(sim.callbacks) if c
 # values. The child's own model callbacks run alongside any passed in.
 function Oceananigans.TimeSteppers.update_state!(nm::NestedModel, callbacks=[]; kwargs...)
     exchange_state!(nm.exchanger, nm.clock.time)
-    return update_state!(component_model(nm.child), (callbacks..., model_callbacks(nm.child)...); kwargs...)
+    child_callbacks = model_callbacks(nm.child)
+
+    # Lazy initialization would overwrite the first resumed tendencies without the child callbacks.
+    if !nm.child.initialized && !isempty(child_callbacks) && nm.clock.iteration > 0
+        Oceananigans.initialize!(nm.child)
+    end
+
+    return update_state!(component_model(nm.child), (callbacks..., child_callbacks...); kwargs...)
 end
 
 # Setting the initial state targets the child's prognostics.
@@ -190,6 +197,11 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     nm.child.Δt = get(state, :child_Δt, nm.child.Δt)
     refresh_parent_fields!(nm.exchanger, component_model(nm.parent))
     exchange_state!(nm.exchanger, nm.clock.time)
+
+    # Coupled surface fluxes need the restored child's diagnostic fields before the first exchange.
+    if nm.parent isa BoundaryPrescribedComponent
+        update_state!(component_model(nm.child))
+    end
     return nm
 end
 

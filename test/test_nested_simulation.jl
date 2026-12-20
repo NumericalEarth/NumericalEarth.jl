@@ -1294,16 +1294,37 @@ end
         name in (:ρθ, :ρu, :ρv) && @test difference(unrelaxed_model) > 1e-6 * scale
     end
 
-    # Running the strip child in two `run!` calls reproduces its continuous run.
-    rerun_model = nest(strips, 1/30)
-    ext.initialize_nested_child!(rerun_model; balancer = false, prognostic = initial_states[2])
-    simulation = Simulation(rerun_model; Δt = 0.5, stop_iteration = 4, verbose = false)
+    # Resume both in memory and from a checkpoint loaded into a fresh child.
+    function strip_simulation(stop_iteration)
+        model = nest(strips, 1/30)
+        ext.initialize_nested_child!(model; balancer = false, prognostic = initial_states[2])
+        return Simulation(model; Δt = 0.5, stop_iteration, verbose = false)
+    end
+
+    simulation = strip_simulation(4)
     run!(simulation)
+    restarted = strip_simulation(8)
+    mktempdir() do dir
+        filepath = joinpath(dir, "strips.jld2")
+        Oceananigans.OutputWriters.checkpoint(simulation; filepath)
+        set!(restarted; checkpoint=filepath)
+    end
+
+    # The surface exchange reads these fields before the first resumed step.
+    for name in (:θ, :u, :v)
+        expected = fields(simulation.model)[name]
+        actual = fields(restarted.model)[name]
+        @test maximum(abs, Field(actual - expected)) == 0
+    end
+    run!(restarted)
     simulation.stop_iteration = 8
     run!(simulation)
 
-    for (name, field) in pairs(prognostic_fields(strip_model.child.model))
-        @test maximum(abs, Field(prognostic_fields(rerun_model.child.model)[name] - field)) == 0
+    for resumed in (simulation, restarted)
+        for (name, field) in pairs(prognostic_fields(strip_model.child.model))
+            actual = prognostic_fields(resumed.model.child.model)[name]
+            @test maximum(abs, Field(actual - field)) == 0
+        end
     end
 end
 
