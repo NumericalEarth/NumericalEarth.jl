@@ -92,6 +92,15 @@ parent_prognostic(coupled_model::EarthSystemModel, moisture_name) =
 
 parent_prognostic(snapshots::ParentSnapshots) = snapshots.windows
 
+# The checkpoint holds momentum and potential temperature density. The live snapshots also
+# sample u, v and θ, which still have their construction values immediately after restore.
+function NumericalEarth.NestedModels.refresh_parent_fields!(::ParentSnapshots, parent::LiveParentAtmosphere)
+    atmosphere = parent isa EarthSystemModel ? component_model(parent.atmosphere) : parent
+    model = atmosphere isa NestedModel ? component_model(atmosphere.child) : atmosphere
+    model isa BreezeAtmosphere && update_state!(model; compute_tendencies=false)
+    return nothing
+end
+
 state_exchanger(parent::LiveParentAtmosphere, pˢᵗ, constants; moisture_name, kw...) =
     ParentSnapshots(parent_prognostic(parent, moisture_name), parent.clock.time)
 

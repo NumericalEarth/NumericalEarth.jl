@@ -1620,6 +1620,34 @@ end
     end
 end
 
+@testset "Live atmospheric parent supplies the same boundary data after pickup" begin
+    function live_nest()
+        nest = telescope_nest(live_telescope_root(4.0), 2.0)
+        nest.child.Δt = 0.25
+        return Simulation(nest; Δt=0.5, stop_iteration=3, verbose=false)
+    end
+
+    reference = live_nest()
+    time_step!(reference)
+    time_step!(reference)
+    resumed = live_nest()
+    mktempdir() do dir
+        filepath = joinpath(dir, "nest.jld2")
+        Oceananigans.OutputWriters.checkpoint(reference; filepath)
+        set!(resumed; checkpoint=filepath)
+    end
+
+    # The restored parent is the lower time level for the child's first exchange.
+    start = Time(reference.model.clock.time)
+    time_step!(reference)
+    run!(resumed)
+    for name in (:θ, :u, :v)
+        expected = reference.model.exchanger.windows[name][start]
+        actual = resumed.model.exchanger.windows[name][start]
+        @test interior(actual) ≈ interior(expected) atol=1e-12
+    end
+end
+
 function telescope_land(extent)
     grid = LatitudeLongitudeGrid(size = (8, 8), longitude = (-98 - extent / 2, -98 + extent / 2),
                                  latitude = (36 - extent / 2, 36 + extent / 2), halo = (5, 5),

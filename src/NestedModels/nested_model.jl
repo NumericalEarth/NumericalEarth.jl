@@ -28,7 +28,8 @@ such as a 3D `PrescribedAtmosphere`. A parent or child given as a model is wrapp
 to the next exchange time, then the child steps until it reaches the same time. Each `Simulation` steps
 with its own Δt and lands exactly on the exchange time, so the child never passes the parent.
 A checkpoint saves the next step size of each nested simulation. The outer simulation sets the
-exchange interval on pickup.
+exchange interval on pickup. Live atmospheric parents refresh their diagnostic fields before
+the first snapshot is taken after pickup.
 """
 mutable struct NestedModel{P, S, X, C, TS, A} <: AbstractModel{TS, A}
     parent    :: P
@@ -176,6 +177,8 @@ Oceananigans.prognostic_state(nm::NestedModel) =
      parent_Δt = nm.parent isa Simulation ? nm.parent.Δt : nothing,
      child_Δt = nm.child.Δt)
 
+refresh_parent_fields!(exchanger, parent) = nothing
+
 function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     restore_prognostic_state!(nm.clock, state.clock)
     restore_prognostic_state!(nm.parent, state.parent)
@@ -185,6 +188,7 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
         nm.parent.Δt = get(state, :parent_Δt, nm.parent.Δt)
     end
     nm.child.Δt = get(state, :child_Δt, nm.child.Δt)
+    refresh_parent_fields!(nm.exchanger, component_model(nm.parent))
     exchange_state!(nm.exchanger, nm.clock.time)
     return nm
 end
