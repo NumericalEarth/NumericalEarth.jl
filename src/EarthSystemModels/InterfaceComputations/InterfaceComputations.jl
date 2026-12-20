@@ -9,6 +9,7 @@ using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: KernelParameters, worksize
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
     ComponentInterfaces,
@@ -16,6 +17,9 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     MomentumRoughnessLength,
     ScalarRoughnessLength,
     CoefficientBasedFluxes,
@@ -64,6 +68,7 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AltitudeCorrection,
     atmosphere_land_interface,
+    AboveDisplacement,
     surface_layer_diagnostics,
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
@@ -71,7 +76,7 @@ export
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 
-using ...NumericalEarth: NumericalEarth, stateindex, SIGNATURES, TYPEDSIGNATURES
+using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,
                            default_gravitational_acceleration,
                            default_freshwater_density,
@@ -81,6 +86,8 @@ using ..EarthSystemModels: EarthSystemModels,
                            molmass_dryair,
                            surface_layer_height,
                            boundary_layer_height
+
+using ...DataWrangling: DataWrangling, stateindex
 
 #####
 ##### Functions extended by component models
@@ -182,7 +189,7 @@ end
     return ifelse(clamped, clamp(fractional_index, lowest, highest), fractional_index)
 end
 
-# 2-D (surface) specialization of `NumericalEarth.stateindex`, pinning k = 1
+# 2-D (surface) specialization of `DataWrangling.stateindex`, pinning k = 1
 @inline state2dindex(a, i, j) = stateindex(a, i, j, 1)
 @inline state2dindex(a, i, j, grid, time) = stateindex(a, i, j, 1, grid, time, (Center, Center, Nothing))
 
@@ -201,6 +208,7 @@ include("canopy_air_space.jl")
 include("compute_interface_state.jl")
 include("similarity_theory_turbulent_fluxes.jl")
 include("coefficient_based_turbulent_fluxes.jl")
+include("nested_friction_velocity_solver.jl")
 
 # State exchanger and interfaces
 include("state_exchanger.jl")

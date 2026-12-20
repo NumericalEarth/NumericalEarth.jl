@@ -6,7 +6,8 @@ using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
-using NumericalEarth.EarthSystemModels: EarthSystemModels, compute_land_fluxes!, initialize_land_surface!
+using NumericalEarth.EarthSystemModels: EarthSystemModels
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
@@ -21,6 +22,11 @@ const ReactantESM{R, A, L, I, O, F, C} = Union{
     EarthSystemModel{R, A, L, I, O, F, C, <:Distributed{ReactantState}},
 }
 
+function NestedModels.initialize_on!(::ReactantState, initialize!, args...)
+    @jit initialize!(args...)
+    return nothing
+end
+
 function Oceananigans.TimeSteppers.reconcile_state!(model::ReactantESM)
     @jit Oceananigans.initialize!(model.interfaces.exchanger, model)
     @jit Oceananigans.TimeSteppers.update_state!(model)
@@ -34,14 +40,6 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantESM, Δt, cal
 function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
     update_state!(model)
     time_step!(model, Δt)
-    return nothing
-end
-
-function EarthSystemModels.maybe_initialize_land_surface!(model::ReactantESM)
-    @trace track_numbers=false if model.clock.iteration == 0
-        compute_land_fluxes!(model, 0)
-        initialize_land_surface!(model.land)
-    end
     return nothing
 end
 
@@ -77,6 +75,13 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     assign!(clock.iteration, source.iteration)
     assign!(clock.last_Δt, source.last_Δt)
     assign!(clock.last_stage_Δt, source.last_stage_Δt)
+    return nothing
+end
+
+function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+    end
     return nothing
 end
 

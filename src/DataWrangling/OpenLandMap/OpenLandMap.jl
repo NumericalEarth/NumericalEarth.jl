@@ -4,20 +4,15 @@ export OpenLandMapSoilDB
 
 using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
-
-using Oceananigans: Oceananigans, Bounded, Center, Face, LatitudeLongitudeGrid
-using Oceananigans.Architectures: architecture
+using Oceananigans: Center
 using Oceananigans.DistributedComputations: @root
-using Oceananigans.Fields: Field, interior, set!
-using Oceananigans.Grids: λnodes, φnodes
+using Oceananigans.Utils: TYPEDSIGNATURES
 
-using NumericalEarth: TYPEDSIGNATURES
-using NumericalEarth.DataWrangling: DataWrangling,
-    AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
-    WeightPercent, GramPerCubicCentimeter,
-    metadata_path, dataset_variable_name, bounding_box_suffix,
-    default_download_directory, inpaint_mask!
-using NumericalEarth.Lands: Lands
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
+                       WeightPercent, GramPerCubicCentimeter,
+                       metadata_path, dataset_variable_name, bounding_box_suffix
+
+import Oceananigans
 
 download_OpenLandMap_cache::String = ""
 function __init__()
@@ -45,6 +40,9 @@ be loaded (`using ArchGDAL`); access is anonymous, no credentials needed.
 Coverage spans latitudes −56° to 76° (Antarctica excluded); permanent ice and
 sand deserts are masked to `NaN` (pass `inpainting` to `Field` to fill them).
 
+`OpenLandMapSoilDB(; level = 0)` reads the COGs' averaged overviews at `level > 0`, where
+each cell is a block of 2^`level` × 2^`level` native cells (30 m × 2^`level`).
+
 Data source: https://stac.openlandmap.org/ (CC-BY 4.0).
 
 ```jldoctest
@@ -61,7 +59,11 @@ metadatum.filename
 "OpenLandMap_clay_fraction_lon_-112.3_-111.9_lat_36.0_36.4.nc"
 ```
 """
-struct OpenLandMapSoilDB <: AbstractStaticDataset end
+struct OpenLandMapSoilDB <: AbstractStaticDataset
+    level :: Int
+end
+
+OpenLandMapSoilDB(; level = 0) = OpenLandMapSoilDB(level)
 
 const OpenLandMapSoilDBMetadatum = Metadatum{<:OpenLandMapSoilDB}
 
@@ -99,9 +101,9 @@ cog_url(source, depth) = string(OpenLandMap_s3_base, "/", source.directory, "/",
 DataWrangling.available_variables(::OpenLandMapSoilDB) = OpenLandMap_dataset_variable_names
 DataWrangling.default_download_directory(::OpenLandMapSoilDB) = download_OpenLandMap_cache
 
-# True COG extent (EPSG:4326 cell faces); Δλ = Δφ = 0.00025°. Coverage is
+# True COG extent (EPSG:4326 cell faces); Δλ = Δφ = 0.00025° × 2^level. Coverage is
 # latitudes −56° to 76°, not the full globe.
-Base.size(::OpenLandMapSoilDB, variable) = (1440004, 528004, 3)
+Base.size(dataset::OpenLandMapSoilDB, variable) = (1440004 >> dataset.level, 528004 >> dataset.level, 3)
 DataWrangling.longitude_interfaces(::OpenLandMapSoilDB) = (-180.0005, 180.0005)
 DataWrangling.latitude_interfaces(::OpenLandMapSoilDB)  = (-56.0005, 76.0005)
 
@@ -141,8 +143,9 @@ DataWrangling.default_inpainting(::OpenLandMapSoilDBMetadatum) = nothing
 ##### Regional-window filename (variable + region)
 #####
 
-DataWrangling.metadata_filename(::OpenLandMapSoilDB, name, date, region) =
-    string("OpenLandMap_", name, "_", bounding_box_suffix(region), ".nc")
+DataWrangling.metadata_filename(dataset::OpenLandMapSoilDB, name, date, region) =
+    string("OpenLandMap_", name, dataset.level == 0 ? "" : "_level_$(dataset.level)", "_",
+           bounding_box_suffix(region), ".nc")
 
 function DataWrangling.validate_dataset_coverage(grid, metadata::OpenLandMapSoilDBMetadatum)
     region = metadata.region
@@ -175,8 +178,8 @@ function Downloads.download(metadatum::OpenLandMapSoilDBMetadatum)
         source = OpenLandMap_cog_sources[metadatum.name]
         sources = ["/vsicurl/" * cog_url(source, depth) for depth in OpenLandMap_depths]
         name = dataset_variable_name(metadatum)
-        @info "Downloading OpenLandMap-soilDB (30 m) $(metadatum.name) over $(summary(metadatum.region))..."
-        cog_window_to_netcdf(sources, nc_path, name, metadatum.region)
+        @info "Downloading OpenLandMap-soilDB (30 m × 2^$(metadatum.dataset.level)) $(metadatum.name) over $(summary(metadatum.region))..."
+        cog_window_to_netcdf(sources, nc_path, name, metadatum.region; metadatum.dataset.level)
     end
     return nc_path
 end
@@ -196,39 +199,50 @@ end
 DataWrangling.windowed_retrieval(::OpenLandMapSoilDB) = true
 
 """
-    read_cog_window(source, bbox)
+    read_cog_window(source, bbox; rows = Colon(), level = 0)
 
 Read the `bbox` longitude/latitude window from a single-band EPSG:4326
 cloud-optimized GeoTIFF `source`, decode raw integers to physical units (mask
 nodata → `NaN`, then apply the band `scale`/`offset`), and return
 `(longitude, latitude, data)` with ascending, cell-center coordinates (latitude
-south-to-north, per CF convention).
+south-to-north, per CF convention). `rows` selects the window's rows, counted
+from 1 at its southern edge, and `level > 0` reads the overview averaging 2^`level` native
+cells along each axis.
 
 Implemented in `ext/NumericalEarthArchGDALExt/openlandmap.jl` when ArchGDAL is loaded; the
 fallback below fires only when the extension is not active.
 """
-read_cog_window(source, bbox) =
+read_cog_window(source, bbox; rows = Colon(), level = 0) =
     error("Reading OpenLandMap COGs requires the ArchGDAL package. Load it with `using ArchGDAL`.")
 
-# Window each depth COG in `sources` (deepest-first) over `bbox` and stack them
-# into a `(lon, lat, depth)` NetCDF at `nc_path`. All depths share one grid, so
-# the coordinate axes come from the first window.
-function cog_window_to_netcdf(sources, nc_path, variable_name, bbox)
-    windows   = [read_cog_window(source, bbox) for source in sources]
-    longitude = windows[1][1]
-    latitude  = windows[1][2]
-    Nx, Ny, Nz = length(longitude), length(latitude), length(windows)
+"""
+    cog_window_coordinates(source, bbox; level = 0)
 
-    data = Array{Float32}(undef, Nx, Ny, Nz)
-    for (k, (_, _, layer)) in enumerate(windows)
-        data[:, :, k] = layer
-    end
+Return the ascending cell-center `(longitude, latitude)` of the `bbox` window of the
+cloud-optimized GeoTIFF `source` at overview `level`, without reading its data.
+"""
+cog_window_coordinates(source, bbox; level = 0) =
+    error("Reading OpenLandMap COGs requires the ArchGDAL package. Load it with `using ArchGDAL`.")
+
+# Window each depth COG in `sources` (deepest-first) over `bbox` at overview `level` and stack them
+# into a `(lon, lat, depth)` NetCDF at `nc_path`, in bands of latitude rows holding at most
+# `strip_bytes` of data, so that the window is never resident. All depths share one grid.
+# The file is written beside `nc_path` and moved there once complete.
+function cog_window_to_netcdf(sources, nc_path, variable_name, bbox; level = 0, strip_bytes = 2^30)
+    longitude, latitude = cog_window_coordinates(first(sources), bbox; level)
+    Nx, Ny, Nz = length(longitude), length(latitude), length(sources)
+
+    # A strip at least one chunk tall spans whole chunks.
+    chunk = [min(512, Nx), min(512, Ny), Nz]
+    strip_rows = clamp(fld(strip_bytes, Nx * Nz * sizeof(Float32)), 1, Ny)
+    strip_rows >= chunk[2] && (strip_rows -= strip_rows % chunk[2])
 
     # Interval midpoints (m) from the dataset's depth faces, deepest first.
     z = DataWrangling.z_interfaces(OpenLandMapSoilDB())
     depth_centers = Nz == length(z) - 1 ? (z[1:end-1] .+ z[2:end]) ./ 2 : collect(1.0:Nz)
 
-    NCDataset(nc_path, "c") do ds
+    partial_path = nc_path * ".partial"
+    NCDataset(partial_path, "c") do ds
         defDim(ds, "lon", Nx)
         defDim(ds, "lat", Ny)
         defDim(ds, "depth", Nz)
@@ -239,14 +253,22 @@ function cog_window_to_netcdf(sources, nc_path, variable_name, bbox)
                            attrib = ["units" => "degrees_north", "long_name" => "latitude"])
         depth_var = defVar(ds, "depth", Float64, ("depth",);
                            attrib = ["units" => "m", "long_name" => "depth interval midpoint"])
-        chunk     = [min(512, Nx), min(512, Ny), Nz]
         data_var  = defVar(ds, variable_name, Float32, ("lon", "lat", "depth"); chunksizes = chunk)
 
-        lon_var[:]        = longitude
-        lat_var[:]        = latitude
-        depth_var[:]      = depth_centers
-        data_var[:, :, :] = data
+        lon_var[:]   = longitude
+        lat_var[:]   = latitude
+        depth_var[:] = depth_centers
+
+        for first_row in 1:strip_rows:Ny
+            rows = first_row:min(first_row + strip_rows - 1, Ny)
+            strip = Array{Float32}(undef, Nx, length(rows), Nz)
+            for (k, source) in enumerate(sources)
+                strip[:, :, k] = last(read_cog_window(source, bbox; rows, level))
+            end
+            data_var[:, rows, :] = strip
+        end
     end
+    mv(partial_path, nc_path; force = true)
 
     return nothing
 end
@@ -332,6 +354,23 @@ end
 """
 $(TYPEDSIGNATURES)
 
+Return the ascending pixel-center `(longitude, latitude)` of an `Nx × Ny` raster patch whose
+first pixel sits `column_offset` columns and `row_offset` rows (from zero, west to east and north
+to south) into the image of `geotransform`.
+"""
+function raster_window_coordinates(geotransform, column_offset, row_offset, Nx, Ny)
+    x0, dx, _, y0, _, dy = geotransform
+
+    # Pixel centers lie half a pixel inward from their western and northern edges.
+    longitude = [x0 + (column_offset + i - 0.5) * dx for i in 1:Nx]
+    latitude  = reverse([y0 + (row_offset + j - 0.5) * dy for j in 1:Ny])
+
+    return longitude, latitude
+end
+
+"""
+$(TYPEDSIGNATURES)
+
 Return `(longitude, latitude, data)` for a rectangular raster patch `raw`, whose
 first dimension runs west to east and second dimension runs north to south.
 The `geotransform` contains the full image's western and northern edges and pixel
@@ -344,67 +383,11 @@ Replace `missing_value` with `NaN`. Convert each remaining value `v` to
 `Float32(v * value_scale + value_offset)`.
 """
 function assemble_raster_window(raw, geotransform, column_offset, row_offset, value_scale, value_offset, missing_value)
-    x0, dx, _, y0, _, dy = geotransform
-    Nx, Ny = size(raw)
-
-    # Pixel centers lie half a pixel inward from their western and northern edges.
-    longitude = [x0 + (column_offset + i - 0.5) * dx for i in 1:Nx]
-    # Reverse north-first rows so latitude and data run south to north.
-    latitude  = reverse([y0 + (row_offset + j - 0.5) * dy for j in 1:Ny])
+    longitude, latitude = raster_window_coordinates(geotransform, column_offset, row_offset, size(raw)...)
+    # Reverse north-first rows so the data run south to north.
     data = reverse(decode_raster_values(raw, value_scale, value_offset, missing_value), dims = 2)
 
     return longitude, latitude, data
-end
-
-#####
-##### Hydraulic parameters straight from the dataset
-#####
-
-"""
-$(TYPEDSIGNATURES)
-
-Effective van Genuchten parameter fields for `grid` computed from `dataset`: the four
-texture variables (`:sand_fraction`, `:silt_fraction`, `:clay_fraction`, `:bulk_density`)
-are read over `region` onto a lattice with `grid`'s horizontal cells and the dataset's
-depth layers, their gaps are inpainted, and the per-layer pedotransfer reduction runs
-over `slab_depth`. Returns a NamedTuple of `porosity`, `residual_liquid_fraction`,
-`inverse_air_entry_head`, `pore_size_uniformity`, `matching_point_conductivity`, and
-`pore_connectivity_exponent`, each a `Field{Center, Center, Nothing}` on `grid`.
-`dir` is the download directory; remaining
-keyword arguments (`ptf`, `matching_heads`) pass to the reduction.
-"""
-function Lands.soil_hydraulic_properties(grid, dataset::OpenLandMapSoilDB;
-                                         slab_depth,
-                                         region = BoundingBox(grid),
-                                         dir = default_download_directory(dataset),
-                                         kw...)
-    z = DataWrangling.z_interfaces(dataset)
-    Nx, Ny, _ = size(grid)
-    lattice = LatitudeLongitudeGrid(architecture(grid), eltype(grid);
-                                    size = (Nx, Ny, length(z) - 1),
-                                    longitude = λnodes(grid, Face(), Center(), Center()),
-                                    latitude = φnodes(grid, Center(), Face(), Center()),
-                                    z,
-                                    topology = (Bounded, Bounded, Bounded))
-
-    texture = map((:sand_fraction, :silt_fraction, :clay_fraction, :bulk_density)) do name
-        field = Field(Metadatum(name; dataset, region, dir), lattice)
-        gaps  = Field{Center, Center, Center}(lattice, Bool)
-        interior(gaps) .= .!isfinite.(interior(field))
-        inpaint_mask!(field, gaps)
-        return field
-    end
-
-    layered = Lands.soil_hydraulic_properties(texture...; slab_depth, kw...)
-
-    surface = (porosity = Field{Center, Center, Nothing}(grid),
-               residual_liquid_fraction = Field{Center, Center, Nothing}(grid),
-               inverse_air_entry_head = Field{Center, Center, Nothing}(grid),
-               pore_size_uniformity = Field{Center, Center, Nothing}(grid),
-               matching_point_conductivity = Field{Center, Center, Nothing}(grid),
-               pore_connectivity_exponent = Field{Center, Center, Nothing}(grid))
-    set!(surface, layered)
-    return surface
 end
 
 end # module OpenLandMap
