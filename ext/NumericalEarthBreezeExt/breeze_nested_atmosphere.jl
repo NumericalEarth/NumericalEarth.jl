@@ -92,12 +92,14 @@ parent_prognostic(coupled_model::EarthSystemModel, moisture_name) =
 
 parent_prognostic(snapshots::ParentSnapshots) = snapshots.windows
 
-# The checkpoint holds momentum and potential temperature density. The live snapshots also
-# sample u, v and θ, which still have their construction values immediately after restore.
-function NumericalEarth.NestedModels.refresh_parent_fields!(::ParentSnapshots, parent::LiveParentAtmosphere)
-    atmosphere = parent isa EarthSystemModel ? component_model(parent.atmosphere) : parent
-    model = atmosphere isa NestedModel ? component_model(atmosphere.child) : atmosphere
-    model isa BreezeAtmosphere && update_state!(model; compute_tendencies=false)
+# Boundary snapshots and surface fluxes read winds and temperature diagnosed from the restored densities.
+# Leave the saved radiation fluxes untouched until the coupled surfaces have also been restored.
+function NumericalEarth.NestedModels.refresh_atmosphere_fields!(component::Union{BreezeAtmosphere, EarthSystemModel})
+    atmosphere = component isa EarthSystemModel ? component_model(component.atmosphere) : component
+    if atmosphere isa BreezeAtmosphere
+        atmosphere = @set atmosphere.radiation = nothing
+        update_state!(atmosphere; compute_tendencies=false)
+    end
     return nothing
 end
 

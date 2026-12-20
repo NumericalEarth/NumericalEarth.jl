@@ -1658,6 +1658,13 @@ end
         set!(resumed; checkpoint=filepath)
     end
 
+    # Surface exchange reads the child's diagnostic fields before its first step.
+    for name in (:θ, :u, :v)
+        expected = fields(reference.model)[name]
+        actual = fields(resumed.model)[name]
+        @test interior(actual) ≈ interior(expected) atol=1e-12
+    end
+
     # The restored parent is the lower time level for the child's first exchange.
     start = Time(reference.model.clock.time)
     time_step!(reference)
