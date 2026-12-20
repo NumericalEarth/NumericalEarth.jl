@@ -6,7 +6,7 @@ using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
 using Oceananigans: Center, Face
 using Oceananigans.Grids: LatitudeLongitudeGrid, znodes
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.ImmersedBoundaries: underlying_grid
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Utils: TYPEDSIGNATURES
 
@@ -145,22 +145,19 @@ Oceananigans.Fields.location(::OpenLandMapSoilDBMetadatum) = (Center, Center, Ce
 ##### Regridding onto a model grid
 #####
 
-# Texture and bulk density stand for the soil of a whole model cell, so a cell takes the area
-# mean of the dataset's cells under it rather than the value at its center.
+# Texture and bulk density stand for the soil of a whole model cell.
 function DataWrangling.interpolate_physical!(target, source, metadatum::OpenLandMapSoilDBMetadatum)
-    averages_by_area(target.grid, metadatum.dataset) || return DataWrangling.interpolate_physical!(target, source)
+    averages_by_area(underlying_grid(target), metadatum.dataset) || return DataWrangling.interpolate_physical!(target, source)
     return valid_area_mean!(target, source)
 end
 
 averages_by_area(grid, dataset) = false
-averages_by_area(grid::ImmersedBoundaryGrid, dataset) = averages_by_area(grid.underlying_grid, dataset)
 
 # The mean is taken layer by layer, so the grid's layers have to be the depth intervals.
-function averages_by_area(grid::LatitudeLongitudeGrid, dataset::OpenLandMapSoilDB)
-    layer_faces = znodes(grid, Center(), Center(), Face())
-    isnothing(layer_faces) && return false
+function averages_by_area(grid::LatitudeLongitudeGrid, dataset)
     depth_interval_faces = DataWrangling.z_interfaces(dataset)
-    return length(layer_faces) == length(depth_interval_faces) && Array(layer_faces) ≈ depth_interval_faces
+    return size(grid, 3) == length(depth_interval_faces) - 1 &&
+           Array(znodes(grid, Center(), Center(), Face())) ≈ depth_interval_faces
 end
 
 # Masked cells (ice, sand deserts, water, outside −56°–76°) stay NaN by default.

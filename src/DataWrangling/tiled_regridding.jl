@@ -137,8 +137,7 @@ function regrid_in_tiles!(target, metadata, native, tile_bytes = default_tile_by
         target_i = tile_indices(Nx, ni, tile_i)
         target_j = tile_indices(Ny, nj, tile_j)
 
-        # The tile's source spans its cells face to face, so a conservative regrid integrates
-        # over all of each cell and bilinear interpolation at the centers stays inside.
+        # Faces, so that each tile's source spans its target cells whole.
         west  = target_longitude[first(target_i)]
         east  = target_longitude[last(target_i) + 1]
         south = target_latitude[first(target_j)]

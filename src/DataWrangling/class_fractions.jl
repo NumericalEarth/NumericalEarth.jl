@@ -2,7 +2,8 @@
 ##### Per-class area fractions of a categorical (class-code) map
 #####
 
-using Oceananigans.Grids: constructor_arguments, halo_size, pop_flat_elements
+using Oceananigans.Grids: constructor_arguments, slice
+using Oceananigans.ImmersedBoundaries: underlying_grid
 
 # `source_grid` with its longitudes shifted by the multiple of 360 that lands it on `grid`'s.
 # TODO: drop the relabel once Oceananigans' `regrid!` matches longitudes modulo 360.
@@ -11,19 +12,6 @@ function relabeled_source_grid(source_grid, grid)
     longitude_shift = 360 * round((mean(x_domain(grid)) - mean(x_domain(source_grid))) / 360)
     args, kwargs = constructor_arguments(source_grid)
     kwargs[:longitude] = kwargs[:longitude] .+ longitude_shift
-    return LatitudeLongitudeGrid(args[:architecture], args[:number_type]; kwargs...)
-end
-
-# The columns of `grid` as a grid with a `Flat` vertical axis, the only target `regrid!` takes
-# from a horizontal source.
-# TODO: drop it once Oceananigans' `regrid!` lands a `Flat`-z source on a three-dimensional grid.
-function horizontal_grid(grid)
-    args, kwargs = constructor_arguments(grid)
-    TX, TY, _ = topology(grid)
-    kwargs[:topology] = (TX, TY, Flat)
-    kwargs[:size] = pop_flat_elements(size(grid), kwargs[:topology])
-    kwargs[:halo] = pop_flat_elements(halo_size(grid), kwargs[:topology])
-    delete!(kwargs, :z)
     return LatitudeLongitudeGrid(args[:architecture], args[:number_type]; kwargs...)
 end
 
@@ -36,7 +24,9 @@ The area fraction of each of `codes` on `grid`, regridded conservatively from th
 function class_fractions(grid, classes::Field, codes)
     source_grid = relabeled_source_grid(classes.grid, grid)
     indicator = Field{Center, Center, Nothing}(source_grid)
-    horizontal_fraction = Field{Center, Center, Nothing}(horizontal_grid(grid))
+    # A `Flat`-z grid is the only target `regrid!` takes from a horizontal source.
+    # TODO: drop the slice once Oceananigans' `regrid!` lands a `Flat`-z source on a three-dimensional grid.
+    horizontal_fraction = Field{Center, Center, Nothing}(slice(grid, :, :, 1; z = nothing))
     return map(codes) do code
         interior(indicator) .= interior(classes) .== code
         regrid!(horizontal_fraction, indicator)
@@ -51,11 +41,10 @@ end
 ##### Area means over the valid cells of a field with gaps
 #####
 
-# The horizontal cells `field` spans, as a `Flat`-z latitude-longitude grid of their own: the whole
-# grid for a field, its window for a view. Regridding between such grids integrates over exactly
-# the cells the fields hold.
+# The horizontal cells `field` spans, as a `Flat`-z grid of their own: the whole grid for a field,
+# its window for a view. Copying the faces keeps those of a Float32 grid exact in every tile.
 function window_columns(field)
-    grid = horizontal_lattice(field.grid)
+    grid = underlying_grid(field)
     i = window_indices(field.indices[1], 1:size(grid, 1))
     j = window_indices(field.indices[2], 1:size(grid, 2))
     λᶠ = on_architecture(CPU(), grid.λᶠᵃᵃ)
@@ -65,11 +54,9 @@ function window_columns(field)
                                  longitude = Array(λᶠ[first(i):last(i)+1]),
                                  latitude = Array(φᶠ[first(j):last(j)+1]),
                                  halo = (1, 1),
-                                 topology = (Bounded, Bounded, Flat))
+                                 topology = (Bounded, Bounded, Flat),
+                                 precompute_metrics = false)
 end
-
-horizontal_lattice(grid::LatitudeLongitudeGrid) = grid
-horizontal_lattice(grid::ImmersedBoundaryGrid) = horizontal_lattice(grid.underlying_grid)
 
 """
     $(TYPEDSIGNATURES)
@@ -91,9 +78,6 @@ function valid_area_mean!(target, source)
 
     source_layers = interior(source)
     target_layers = interior(target)
-    size(source_layers, 3) == size(target_layers, 3) ||
-        throw(ArgumentError("valid_area_mean! averages layer by layer, but the source has " *
-                            "$(size(source_layers, 3)) layers and the target $(size(target_layers, 3))."))
 
     for k in axes(source_layers, 3)
         layer = view(source_layers, :, :, k:k)

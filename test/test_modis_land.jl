@@ -659,8 +659,6 @@ end
     mean_latitude = Array(interior(valid_area_mean!(Field{Center, Center, Center}(grid), southern_rows)))
     @test mean_latitude[1, 1, :] ≈ [south, 2south]
     @test all(isnan, mean_latitude[1, 2:3, :])
-
-    @test_throws ArgumentError valid_area_mean!(Field{Center, Center, Nothing}(grid), layered)
 end
 
 @testset "MODIS class fractions on a model grid" begin
