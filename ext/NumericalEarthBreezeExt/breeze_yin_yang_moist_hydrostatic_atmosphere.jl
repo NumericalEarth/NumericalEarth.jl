@@ -2,10 +2,8 @@
 ##### Surface exchange and radiation of Breeze's moist `HydrostaticDynamics` on a `YinYangGrid`,
 ##### with the surfaces on a global latitude-longitude exchange grid
 #####
-##### PROVISIONAL (AMIP pilot adapter). This file is not yet included by `NumericalEarthBreezeExt`: it
-##### depends on `breeze_hydrostatic_atmosphere.jl`, and a driver evaluates it in the extension module with
-#####
-#####     Base.include(Base.get_extension(NumericalEarth, :NumericalEarthBreezeExt), <this file>)
+##### PROVISIONAL (AMIP pilot adapter). Included by `NumericalEarthBreezeExt` after `breeze_hydrostatic_atmosphere.jl`,
+##### on which it depends.
 #####
 ##### No bulk formula is defined here. The turbulent fluxes are those of `InterfaceComputations`, computed
 ##### on the exchange grid from the state of the lowest level; this file only moves state and fluxes between
@@ -634,9 +632,9 @@ publish_radiative_surface!(::Nothing, coupled_model, regridder, latitude_longitu
 
 # The land's radiating surface on the exchange grid: the interface temperature of the land, with the albedo
 # and emissivity that the land absorbs the downwelling radiation with. Without land its fraction is zero.
-mosaic_land_surface(::Nothing, coupled_model) = (temperature = 0, albedo = 0, emissivity = 0)
+yin_yang_mosaic_land_surface(::Nothing, coupled_model) = (temperature = 0, albedo = 0, emissivity = 0)
 
-function mosaic_land_surface(land_interface, coupled_model)
+function yin_yang_mosaic_land_surface(land_interface, coupled_model)
     exchanger = coupled_model.interfaces.exchanger.radiation
     properties = NumericalEarth.EarthSystemModels.InterfaceComputations.kernel_radiation_properties(coupled_model.radiation,
                                                                                                        exchanger).surface_properties
@@ -856,7 +854,7 @@ function publish_radiative_surface!(radiation::YinYangGrayRadiation, coupled_mod
     launch!(architecture(exchange_grid), exchange_grid, :xy, _mosaic_radiative_surface!,
             latitude_longitude,
             mosaic_sea_surface(coupled_model),
-            mosaic_land_surface(interfaces.atmosphere_land_interface, coupled_model),
+            yin_yang_mosaic_land_surface(interfaces.atmosphere_land_interface, coupled_model),
             optics,
             latitude_longitude.downwelling_shortwave,
             exchange_grid,

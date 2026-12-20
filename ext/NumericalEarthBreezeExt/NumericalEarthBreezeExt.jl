@@ -27,4 +27,14 @@ include("breeze_surface_albedo.jl")
     include("breeze_hydrostatic_atmosphere.jl")
 end
 
+# The Yin-Yang adapters of moist `HydrostaticDynamics` on a `PressureLevelGrid`: the pressure-level
+# adapter reuses the exchange of the moist hydrostatic adapter and the `CompressibleExchange` of the
+# compressible one, so all three are included, in this order
+@static if isdefined(Breeze, :HydrostaticDynamics) && isdefined(Breeze, :PressureLevelDiscretization) &&
+           isdefined(Breeze.HydrostaticEquations, :MoistHydrostaticModel)
+    include("breeze_yin_yang_moist_hydrostatic_atmosphere.jl")
+    include("breeze_yin_yang_compressible_atmosphere.jl")
+    include("breeze_yin_yang_pressure_level_atmosphere.jl")
+end
+
 end # module NumericalEarthBreezeExt

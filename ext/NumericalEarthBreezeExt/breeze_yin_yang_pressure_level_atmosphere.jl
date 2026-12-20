@@ -142,7 +142,9 @@ function Oceananigans.TimeSteppers.time_step!(atmosphere::Simulation{<:YinYangPr
     exchange = exchange_of(model)
     solve_radiation!(exchange.radiation, model)
     apply_surface_and_radiative_sources!(model, Δt)
-    time_step!(model, Δt)
+    # The model callbacks of the simulation (for example a conservation fixer at the `TracerTendencyCallsite`)
+    callbacks = Tuple(callback for callback in values(atmosphere.callbacks) if callback.callsite isa Oceananigans.Simulations.ModelCallsite)
+    time_step!(model, Δt; callbacks)
     apply_column_physics!(exchange.column_physics, model, Δt)
     return nothing
 end
