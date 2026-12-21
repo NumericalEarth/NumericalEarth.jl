@@ -559,6 +559,8 @@ function Oceananigans.prognostic_state(esm::EarthSystemModel)
             interfaces = prognostic_state(esm.interfaces))
 end
 
+refresh_atmosphere_fields!(model) = nothing
+
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
     # Backwards-compatible: older checkpoints may not have a `radiation` entry
@@ -570,6 +572,7 @@ function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)
     restore_prognostic_state!(esm.land, state.land)
     restore_prognostic_state!(esm.sea_ice, state.sea_ice)
+    refresh_atmosphere_fields!(component_model(esm.atmosphere))
     update_state!(esm)
     return esm
 end

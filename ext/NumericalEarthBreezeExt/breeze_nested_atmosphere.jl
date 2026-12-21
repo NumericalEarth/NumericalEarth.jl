@@ -92,14 +92,11 @@ parent_prognostic(coupled_model::EarthSystemModel, moisture_name) =
 
 parent_prognostic(snapshots::ParentSnapshots) = snapshots.windows
 
-# Boundary snapshots and surface fluxes read winds and temperature diagnosed from the restored densities.
-# Leave the saved radiation fluxes untouched until the coupled surfaces have also been restored.
-function NumericalEarth.NestedModels.refresh_atmosphere_fields!(component::Union{BreezeAtmosphere, EarthSystemModel})
-    atmosphere = component isa EarthSystemModel ? component_model(component.atmosphere) : component
-    if atmosphere isa BreezeAtmosphere
-        atmosphere = @set atmosphere.radiation = nothing
-        update_state!(atmosphere; compute_tendencies=false)
-    end
+# Boundary snapshots and surface fluxes need winds and temperature diagnosed from the
+# restored densities. Leave the saved radiative fluxes untouched during diagnosis.
+function NumericalEarth.EarthSystemModels.refresh_atmosphere_fields!(atmosphere::BreezeAtmosphere)
+    atmosphere = @set atmosphere.radiation = nothing
+    update_state!(atmosphere; compute_tendencies=false)
     return nothing
 end
 

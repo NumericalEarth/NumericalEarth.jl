@@ -184,8 +184,6 @@ Oceananigans.prognostic_state(nm::NestedModel) =
      parent_Δt = nm.parent isa Simulation ? nm.parent.Δt : nothing,
      child_Δt = nm.child.Δt)
 
-refresh_atmosphere_fields!(model) = nothing
-
 function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     restore_prognostic_state!(nm.clock, state.clock)
     restore_prognostic_state!(nm.parent, state.parent)
@@ -195,9 +193,9 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
         nm.parent.Δt = get(state, :parent_Δt, nm.parent.Δt)
     end
     nm.child.Δt = get(state, :child_Δt, nm.child.Δt)
-    refresh_atmosphere_fields!(component_model(nm.parent))
+    EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.parent))
     exchange_state!(nm.exchanger, nm.clock.time)
-    refresh_atmosphere_fields!(component_model(nm.child))
+    EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.child))
     return nm
 end
 
