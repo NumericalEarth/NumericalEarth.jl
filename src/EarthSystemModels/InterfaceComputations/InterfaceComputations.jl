@@ -15,6 +15,9 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     MomentumRoughnessLength,
     ScalarRoughnessLength,
     CoefficientBasedFluxes,
@@ -56,6 +59,7 @@ export
     GroundSurfaceResistance,
     TiledLandInterface,
     AltitudeCorrection,
+    AboveDisplacement,
     JarvisConductance,
     AbsorbedPhotosyntheticallyActiveRadiation,
     # Sea ice-ocean heat flux formulations
@@ -129,7 +133,7 @@ derived_state(formulation, component) = NamedTuple()
     validate_formulation(formulation, roles, grid)
 
 Throw when `formulation` cannot act on the exchange `grid` with its partners' `roles` (each role's values on the exchange
-grid); called once, when its coupling is built.
+grid); called once, when its interface is built.
 """
 validate_formulation(formulation, roles, grid) = nothing
 
@@ -137,9 +141,12 @@ validate_formulation(formulation, roles, grid) = nothing
     local_interface_formulation(formulation, i, j, grid, time)
 
 `formulation` with its spatially varying parameters (`Field`s and `FieldTimeSeries`, such as roughness lengths, leaf
-area index or canopy albedos) replaced by their values at cell `(i, j)` and `time`.
+area index or canopy albedos) replaced by their values at cell `(i, j)` and `time`. Over a step that ends at `next_time`,
+a parameter whose change the step accounts for (the vegetated cover of a `TiledLandInterface`) also takes its value
+then.
 """
 @inline local_interface_formulation(formulation, i, j, grid, time) = formulation
+@inline local_interface_formulation(formulation, i, j, grid, time, next_time) = local_interface_formulation(formulation, i, j, grid, time)
 
 # 2-D (surface) specialization of `DataWrangling.stateindex`, pinning k = 1
 @inline state2dindex(a, i, j) = stateindex(a, i, j, 1)
@@ -160,6 +167,7 @@ include("canopy_air_space.jl")
 include("compute_interface_state.jl")
 include("similarity_theory_turbulent_fluxes.jl")
 include("coefficient_based_turbulent_fluxes.jl")
+include("nested_friction_velocity_solver.jl")
 
 # Sea ice-ocean heat flux formulations
 include("friction_velocity.jl")

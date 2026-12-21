@@ -233,9 +233,11 @@ Low vegetation (grass, crops) has no separable canopy air layer and belongs to a
 single-source [`CanopyConductanceHumidity`](@ref) over the ground surface. Solves the
 leaf temperature `Tˡᵉᵃᶠ`, the ground temperature `Tᵍʳⁿᵈ`, and the canopy-air node
 `(Tᵃᶜᵃⁿ, qᵃᶜᵃⁿ)` inside the Monin–Obukhov fixed point (diagnostic node, the default),
-or couples to the land component's prognostic canopy-air reservoir. Pass it as the interface state
-formulation to solve temperature and specific humidity together. Over an
-[`InterceptingHydrology`](@ref NumericalEarth.Lands.InterceptingHydrology) the wetted fraction `fʷᵉᵗ = (Mᶜⁿᵖʸ/Mᶜⁿᵖʸ⁺)^{2/3}` of the leaf
+or advances it as prognostic state when given a `canopy_air_depth`. Pass it as the interface state
+formulation to solve temperature and specific humidity together. With a `capacity_per_leaf_area`
+`c`, the canopy holds a prognostic water store `Mᶜⁿᵖʸ ≤ Mᶜⁿᵖʸ⁺ = c λˡᵉᵃᶠ` that intercepts the
+fraction `1 − e^{−KΩλˡᵉᵃᶠ}` of the rain; water above the capacity drips, and the rest of the rain
+reaches the ground as throughfall. The wetted fraction `fʷᵉᵗ = (Mᶜⁿᵖʸ/Mᶜⁿᵖʸ⁺)^{2/3}` of the leaf
 ([Deardorff, 1978](@cite deardorff1978)) evaporates intercepted water at the potential
 rate through the leaf boundary layer alone; a dry canopy (`Mᶜⁿᵖʸ = 0`) has no wet branch.
 
@@ -261,6 +263,11 @@ Fields:
 - `ground_surface_resistance` : bulk ground-surface resistance in series on both ground
   vapor branches (a [`GroundSurfaceResistance`](@ref), the default, whose `Cᵍʳⁿᵈ` may be a
   per-cell `Field`, or a constant `Number` in s m⁻¹), or `nothing` for none.
+- `canopy_air_depth` : depth of the canopy air layer `hᵃᶜᵃⁿ` (m), a number or a per-cell `Field`,
+  which makes the canopy-air node prognostic. Default: `nothing`, a massless node.
+- `capacity_per_leaf_area` : canopy water capacity per unit leaf area `c` (kg m⁻²), a number or a
+  per-cell `Field`, which gives the canopy a prognostic water store, per unit vegetated area.
+  Default: `nothing`, a dry canopy.
 - `inner_iterations` : quasi-Newton iterations of the coupled leaf and ground temperature solve.
 
 The four optics slots accept a per-cell `Field{Center, Center, Nothing}` alongside a
@@ -293,7 +300,7 @@ local_interface_formulation(surface, 2, 1, grid, nothing).leaf_albedo
 0.35
 ```
 """
-struct CanopyInterface{S, C, RF, LA, GA, CE, GE, FT, U, L}
+struct CanopyInterface{D, S, C, RF, LA, GA, CE, GE, FT, U, L, W}
     soil_humidity                 :: S
     canopy_humidity               :: C
     ground_heat_flux              :: RF
@@ -306,6 +313,8 @@ struct CanopyInterface{S, C, RF, LA, GA, CE, GE, FT, U, L}
     leaf_boundary_layer_velocity  :: FT
     undercanopy_transfer_velocity :: U
     ground_surface_resistance     :: L
+    canopy_air_depth              :: D
+    capacity_per_leaf_area        :: W
     inner_iterations              :: Int
 end
 
@@ -322,6 +331,8 @@ function CanopyInterface(FT=Oceananigans.defaults.FloatType;
                              leaf_boundary_layer_velocity  = 0.02,
                              undercanopy_transfer_velocity = 0.013,
                              ground_surface_resistance     = GroundSurfaceResistance(FT),
+                             canopy_air_depth              = nothing,
+                             capacity_per_leaf_area        = nothing,
                              inner_iterations              = 10)
 
     # Convert only a scalar optics slot; a `Field` passes through and is materialized
@@ -335,6 +346,8 @@ function CanopyInterface(FT=Oceananigans.defaults.FloatType;
                                convert(FT, leaf_boundary_layer_velocity),
                                convert_if_number(FT, undercanopy_transfer_velocity),
                                ground_surface_resistance,
+                               convert_if_number(FT, canopy_air_depth),
+                               convert_if_number(FT, capacity_per_leaf_area),
                                inner_iterations)
 end
 
@@ -353,6 +366,9 @@ end
 @inline local_interface_formulation(r::GroundSurfaceResistance, i, j, grid, time) =
     GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j, grid, time))
 
+@inline local_interface_formulation(t::EnergyBalanceTemperature, i, j, grid, time) =
+    EnergyBalanceTemperature(t.coupling, state2dindex(t.heat_capacity, i, j, grid, time))
+
 @inline local_interface_formulation(c::CanopyInterface, i, j, grid, time) =
     CanopyInterface(c.soil_humidity, local_interface_formulation(c.canopy_humidity, i, j, grid, time),
                         local_interface_formulation(c.ground_heat_flux, i, j, grid, time),
@@ -363,12 +379,27 @@ end
                         c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
                         c.undercanopy_transfer_velocity,
                         local_interface_formulation(c.ground_surface_resistance, i, j, grid, time),
+                        state2dindex(c.canopy_air_depth, i, j, grid, time),
+                        state2dindex(c.capacity_per_leaf_area, i, j, grid, time),
                         c.inner_iterations)
 
-Base.summary(::CanopyInterface) = "CanopyInterface"
+# The same interface without heat capacity; a canopy keeps its water store.
+massless(formulation) = formulation
+massless(state::NamedTuple) = map(massless, state)
+massless(t::EnergyBalanceTemperature) = EnergyBalanceTemperature(t.coupling, nothing)
+massless(c::CanopyInterface) =
+    CanopyInterface(c.soil_humidity, c.canopy_humidity, c.ground_heat_flux, c.leaf_albedo, c.ground_albedo,
+                    c.maximum_canopy_emissivity, c.ground_emissivity, c.extinction, c.clumping,
+                    c.leaf_boundary_layer_velocity, c.undercanopy_transfer_velocity,
+                    c.ground_surface_resistance, nothing, c.capacity_per_leaf_area, c.inner_iterations)
+
+Base.summary(c::CanopyInterface) =
+    string("CanopyInterface(hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth), ", c=", prettysummary(c.capacity_per_leaf_area), ")")
 Base.show(io::IO, c::CanopyInterface) =
     print(io, "CanopyInterface(soil_humidity=", summary(c.soil_humidity),
-          ", canopy_humidity=", summary(c.canopy_humidity), ")")
+          ", canopy_humidity=", summary(c.canopy_humidity),
+          ", hᵃᶜᵃⁿ=", prettysummary(c.canopy_air_depth),
+          ", c=", prettysummary(c.capacity_per_leaf_area), ")")
 
 Adapt.@adapt_structure CanopyInterface
 
@@ -387,27 +418,46 @@ end
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ` and its wet-canopy part `gʷᵉᵗ`: stomata in series with
 # the leaf boundary layer on the dry fraction 1 − fʷᵉᵗ, the leaf boundary layer alone on the
-# wet fraction fʷᵉᵗ. The wet path is capped so the store cannot evaporate more than it holds
-# over the step, Jʷᵉᵗ = gʷᵉᵗ Δq ≤ Mᶜⁿᵖʸ/Δt. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which
-# both scale with it, so a leafless canopy has no leaf path.
-@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, Δq, Δt)
+# wet fraction fʷᵉᵗ. λˡᵉᵃᶠ enters through `gᶜⁿᵖʸ` and `gˡᵇˡ`, which both scale with it, so a
+# leafless canopy has no leaf path.
+@inline function leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, canopy_water, Δq, Δt)
+    (; fʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ) = canopy_water
     gᵈʳʸ = ifelse(gᶜⁿᵖʸ + gˡᵇˡ > 0, gᶜⁿᵖʸ * gˡᵇˡ / (gᶜⁿᵖʸ + gˡᵇˡ), zero(gᶜⁿᵖʸ))
-    gʷᵉᵗ = fʷᵉᵗ * gˡᵇˡ
-    gʷᵉᵗ = ifelse((Δt > 0) & (Δq > 0), min(gʷᵉᵗ, Mᶜⁿᵖʸ / (Δt * Δq)), gʷᵉᵗ)
+    gʷᵉᵗ = limited_wet_conductance(fʷᵉᵗ * gˡᵇˡ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt)
     return (1 - fʷᵉᵗ) * gᵈʳʸ + gʷᵉᵗ, gʷᵉᵗ
 end
+
+# Over a step Δt the wet path is capped so that the store evaporates no more than it holds and
+# intercepts, Jʷᵉᵗ Δt = gʷᵉᵗ Δq Δt ≤ Mᶜⁿᵖʸ + Pⁱⁿᵗ Δt. Without a step it is not capped.
+@inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, ::Nothing) = gʷᵉᵗ
+@inline limited_wet_conductance(gʷᵉᵗ, Mᶜⁿᵖʸ, Pⁱⁿᵗ, Δq, Δt) =
+    ifelse(Δq > 0, min(gʷᵉᵗ, max(0, Mᶜⁿᵖʸ + Pⁱⁿᵗ * Δt) / (Δt * Δq)), gʷᵉᵗ)
 
 # Leaf vapor conductance `gˡᵉᵃᶠᵛ`, its wet-canopy part `gʷᵉᵗ`, and the leaf-saturated
 # humidity `qˡᵉᵃᶠ` at the leaf temperature; the stomata and the wet cap see the node
 # humidity `qᵃᶜᵃⁿ`.
-@inline function leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Δt, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
-    FT = typeof(gˡᵇˡ)
+@inline function leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
     gᶜⁿᵖʸ, qˡᵉᵃᶠ = canopy_conductance_terms(c.canopy_humidity, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
-    Mᶜⁿᵖʸ  = convert(FT, Ψˡᵃ.canopy_water_storage)
-    Mᶜⁿᵖʸ⁺ = convert(FT, Ψˡᵃ.canopy_water_capacity)
-    fʷᵉᵗ  = wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)
-    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, fʷᵉᵗ, Mᶜⁿᵖʸ, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, Δt)
+    gˡᵉᵃᶠᵛ, gʷᵉᵗ = leaf_vapor_conductance(gᶜⁿᵖʸ, gˡᵇˡ, canopy_water, qˡᵉᵃᶠ - qᵃᶜᵃⁿ, Δt)
     return gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ
+end
+
+# The store intercepts fⁱⁿᵗ Pˡ and evaporates Jʷᵉᵗ; water above the capacity Mᶜⁿᵖʸ⁺ drips, and the
+# throughfall closes the budget Pˡ = (Mᶜⁿᵖʸⁿ⁺¹ − Mᶜⁿᵖʸ)/Δt + Jʷᵉᵗ + Pᵗʰʳᵘ. Without a step the store
+# is held and all the rain reaches the ground.
+@inline canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, fⁱⁿᵗ, ::Nothing) = Mᶜⁿᵖʸ, Pˡ
+@inline function canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, fⁱⁿᵗ, Δt)
+    Mᶜⁿᵖʸⁿ⁺¹ = clamp(Mᶜⁿᵖʸ + Δt * (fⁱⁿᵗ * Pˡ - Jʷᵉᵗ), 0, Mᶜⁿᵖʸ⁺)
+    Pᵗʰʳᵘ    = Pˡ - Jʷᵉᵗ - (Mᶜⁿᵖʸⁿ⁺¹ - Mᶜⁿᵖʸ) / Δt
+    return Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ
+end
+
+# Removed leaves shed their water to the soil and new leaves start dry, so a cover change from fⁿ to
+# fⁿ⁺¹ keeps fⁿ Mᶜⁿᵖʸ = fⁿ⁺¹ Mᶜⁿᵖʸⁿ⁺¹ + Δt Jᶜᵒᵛ, with Mᶜⁿᵖʸ per unit vegetated area.
+@inline function cover_change_update(fⁿMᶜⁿᵖʸ, Mᶜⁿᵖʸ, fⁿ⁺¹, Δt)
+    Jᶜᵒᵛ     = max(fⁿMᶜⁿᵖʸ - fⁿ⁺¹ * Mᶜⁿᵖʸ, 0) / Δt
+    Mᶜⁿᵖʸⁿ⁺¹ = min(fⁿMᶜⁿᵖʸ, fⁿ⁺¹ * Mᶜⁿᵖʸ) / ifelse(fⁿ⁺¹ > 0, fⁿ⁺¹, one(fⁿ⁺¹))
+    return Mᶜⁿᵖʸⁿ⁺¹, Jᶜᵒᵛ
 end
 
 # Ground vapor conductance `gᵍʳⁿᵈᵛ`, source humidity `qᵍʳⁿᵈ`, and the source's slope `dqᵍʳⁿᵈ` in the
@@ -430,12 +480,13 @@ end
 
 # Fraction of the start-of-step node value surviving in the step mean of the node
 # balance C dx/dt = Σg (x^{eq} − x): m = (τ/Δt)(1 − e^{−Δt/τ}) with τ = C/Σg. A massless
-# node (C = 0) or Δt = 0 gives 0, the diagnostic equilibrium.
+# node (C = 0) gives 0, the equilibrium; without a step, a node with capacity is held, m = 1.
+@inline node_memory(Σg, C, ::Nothing) = ifelse(C > 0, one(Σg), zero(Σg))
 @inline function node_memory(Σg, C, Δt)
     FT = typeof(Σg)
     τ  = C / max(Σg, eps(FT))
-    m  = -(τ / max(Δt, eps(FT))) * expm1(-Δt / τ)
-    return ifelse((Δt > 0) & (C > 0), m, zero(FT))
+    m  = -(τ / Δt) * expm1(-Δt / τ)
+    return ifelse(C > 0, m, zero(FT))
 end
 
 # Canopy-air node value: the conductance-weighted mean of its sources, blended with the
@@ -457,28 +508,27 @@ $(TYPEDSIGNATURES)
 
 Advance a prognostic canopy-air node value `x` toward its conductance-weighted
 `equilibrium` ``x^{eq}`` over `Δt`, the exact solution of ``C \\, dx/dt = Σg (x^{eq} - x)``
-at fixed conductances: ``x ← x^{eq} + (x - x^{eq}) e^{-Δt Σg / C}``. `Δt = 0` or
-`C = 0` return the equilibrium.
+at fixed conductances: ``x ← x^{eq} + (x - x^{eq}) e^{-Δt Σg / C}``. `C = 0` returns
+the equilibrium.
 """
 @inline function advance_canopy_air(x, equilibrium, Σg, C, Δt)
     FT = typeof(x)
-    decay = ifelse((Δt > 0) & (C > 0), exp(-Δt * Σg / max(C, eps(FT))), zero(FT))
+    decay = ifelse(C > 0, exp(-Δt * Σg / max(C, eps(FT))), zero(FT))
     return equilibrium + (x - equilibrium) * decay
 end
-
-@inline canopy_air_depth(::Nothing) = 0
-@inline canopy_air_depth(storage) = storage.layer_depth
 
 """
 $(TYPEDSIGNATURES)
 
 Solve the leaf and ground energy balances by quasi-Newton iteration, using the analytical
 step-mean canopy-air temperature and humidity over `Δt` at fixed effective conductances
-and sources. `Δt = 0` computes diagnostic equilibrium.
-Without canopy-air storage, the node balances its heat and vapor fluxes instantaneously.
+and sources, and the canopy water store advanced over `Δt` with its evaporation capped.
+Without `Δt` the stored canopy-air state and water store are held fixed and the evaporation
+is not capped. Without canopy-air storage,
+the node balances its heat and vapor fluxes instantaneously.
 The leaf-conductance derivative is evaluated by a one-sided difference.
 """
-@inline function canopy_air_space_solve(c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function canopy_air_space_solve(c::CanopyInterface, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt = nothing)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
     FT  = eltype(Ψⁱⁿ)
     pᵃᵗ = Ψₐ.p
@@ -511,7 +561,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
 
     # Canopy-air heat and vapor capacities (zero for a massless node) and the
     # start-of-step node.
-    hᵃᶜᵃⁿ = convert(FT, canopy_air_depth(Ψˡᵃ.surface_storage))
+    hᵃᶜᵃⁿ = convert(FT, something(c.canopy_air_depth, 0))
     Cᵀ    = ρᵃᵗ * cᵖᵐ * hᵃᶜᵃⁿ
     Cᵛ    = ρᵃᵗ * hᵃᶜᵃⁿ
     T⁻    = Ψⁱⁿ.temperature
@@ -530,6 +580,12 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     ground_absorbed_shortwave = transmittance * (1 - αᵍʳⁿᵈ) * downwelling_shortwave
     effective_albedo = (1 - transmittance) * αˡᵉᵃᶠ + transmittance * αᵍʳⁿᵈ
 
+    # The canopy water store wets the fraction fʷᵉᵗ of the leaves and intercepts the rain not transmitted.
+    Mᶜⁿᵖʸ  = convert(FT, Ψˡᵃ.Mᶜⁿᵖʸ)
+    Mᶜⁿᵖʸ⁺ = convert(FT, something(c.capacity_per_leaf_area, 0) * λˡᵉᵃᶠ)
+    Pˡ     = convert(FT, Ψˡᵃ.Pˡ)
+    canopy_water = (; Mᶜⁿᵖʸ, fʷᵉᵗ = wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺), Pⁱⁿᵗ = (1 - transmittance) * Pˡ)
+
     # Thermal node: its conductances are fixed through the temperature iteration. The node is the
     # equilibrium mean of its sources blended with the start-of-step node by the memory `m`,
     # so its sensitivity to source `i` is (1 − m) gᵢ/Σg.
@@ -545,11 +601,11 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     maximum_temperature_step = convert(FT, 25)
 
     for _ in 1:c.inner_iterations
-        gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Δt, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
+        gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
         # The leaf vapor conductance depends on the leaf temperature through the stomata and the
         # wet-canopy cap; its slope is a one-sided difference at the same node humidity.
         δT = sqrt(eps(FT)) * Tˡᵉᵃᶠ
-        gˡᵉᵃᶠᵛ⁺, _, _ = leaf_vapor_terms(c, Tˡᵉᵃᶠ + δT, qᵃᶜᵃⁿ, gˡᵇˡ, Δt, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
+        gˡᵉᵃᶠᵛ⁺, _, _ = leaf_vapor_terms(c, Tˡᵉᵃᶠ + δT, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
         ∂gˡᵉᵃᶠᵛ∂Tˡᵉᵃᶠ  = (gˡᵉᵃᶠᵛ⁺ - gˡᵉᵃᶠᵛ) / δT
         gᵍʳⁿᵈᵛ, qᵍʳⁿᵈ, dqᵍʳⁿᵈ = soil_vapor_terms(c.soil_humidity, Tᵍʳⁿᵈ, qᵃᶜᵃⁿ, evaporating_conductance, condensing_conductance,
                                                  Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
@@ -587,7 +643,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     end
 
     # The node and the flux partition at the final leaf and ground temperatures.
-    gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Δt, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance)
+    gˡᵉᵃᶠᵛ, gʷᵉᵗ, qˡᵉᵃᶠ = leaf_vapor_terms(c, Tˡᵉᵃᶠ, qᵃᶜᵃⁿ, gˡᵇˡ, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, transmittance, canopy_water, Δt)
     gᵍʳⁿᵈᵛ, qᵍʳⁿᵈ, _ = soil_vapor_terms(c.soil_humidity, Tᵍʳⁿᵈ, qᵃᶜᵃⁿ, evaporating_conductance, condensing_conductance,
                                         Ψⁱⁿ, Ψₐ, Ψˡᵃ, ℙₐ)
     Σgᵛ = gᵃᵛ + gˡᵉᵃᶠᵛ + gᵍʳⁿᵈᵛ
@@ -605,6 +661,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     𝒬ᵛᵍʳⁿᵈ = ℒ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ)
     𝒬ᵍʳⁿᵈ  = Λᵍʳⁿᵈ * (Tᵍʳⁿᵈ - Tˡᵃ)
     Jʷᵉᵗ  = gʷᵉᵗ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ)
+    Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ = canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, 1 - transmittance, Δt)
 
     return (; Tˡᵉᵃᶠ = convert(FT, Tˡᵉᵃᶠ), Tᵍʳⁿᵈ = convert(FT, Tᵍʳⁿᵈ),
               Tᵃᶜᵃⁿ = convert(FT, Tᵃᶜᵃⁿ), qᵃᶜᵃⁿ = convert(FT, qᵃᶜᵃⁿ),
@@ -613,20 +670,20 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
               𝒬ᵀˡᵉᵃᶠ = convert(FT, 𝒬ᵀˡᵉᵃᶠ), 𝒬ᵀᵍʳⁿᵈ = convert(FT, 𝒬ᵀᵍʳⁿᵈ),
               𝒬ᵛˡᵉᵃᶠ = convert(FT, 𝒬ᵛˡᵉᵃᶠ), 𝒬ᵛᵍʳⁿᵈ = convert(FT, 𝒬ᵛᵍʳⁿᵈ),
               𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), ℒ = convert(FT, ℒ),
+              Mᶜⁿᵖʸⁿ⁺¹ = convert(FT, Mᶜⁿᵖʸⁿ⁺¹), Pᵗʰʳᵘ = convert(FT, Pᵗʰʳᵘ),
               Σgᵀ = convert(FT, Σgᵀ), Σgᵛ = convert(FT, Σgᵛ),
               equilibrium_temperature = convert(FT, equilibrium_temperature), equilibrium_humidity = convert(FT, equilibrium_humidity),
               Cᵀ = convert(FT, Cᵀ), Cᵛ = convert(FT, Cᵛ))
 end
 
 # A diagnostic node is re-solved every iterate; one shared solve returns both node values.
-@inline function interface_temperature_and_humidity(c::CanopyInterface,
-                                                    Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt,
-                                                    storage::Nothing = Ψˡᵃ.surface_storage)
-    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, Δt)
+@inline function interface_temperature_and_humidity(c::CanopyInterface{Nothing},
+                                                    Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
+    solution = canopy_air_space_solve(c, Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ)
     return solution.Tᵃᶜᵃⁿ, solution.qᵃᶜᵃⁿ
 end
 
 # A prognostic node is model state, frozen through the fixed point.
 @inline interface_temperature_and_humidity(::CanopyInterface,
-                                           Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ, Δt, storage) =
+                                           Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ) =
     (Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity)

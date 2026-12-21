@@ -23,7 +23,7 @@ using Oceananigans.Utils: getvalue, launch!, SIGNATURES
 
 using ..EarthSystemModels: EarthSystemModel
 using ..EarthSystemModels.InterfaceComputations: TiledLandInterface, local_interface_formulation, surface_layer_profile,
-                                                 tile_profile_states, validate_surface_layer_profile,
+                                                 tile_profile_states, validate_surface_layer_profile, convert_height,
                                                  vegetated_state_names, bare_state_names
 using ..Oceans: MultipleFluxes, frazil, reference_density, heat_capacity
 

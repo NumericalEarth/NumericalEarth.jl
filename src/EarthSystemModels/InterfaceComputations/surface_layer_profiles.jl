@@ -69,16 +69,33 @@ end
 end
 
 """
+    AboveDisplacement(height)
+
+A surface-layer diagnostic height measured from the zero-plane displacement `d` instead of from the interface, so that
+it sits at the geometric height `height + d`. A plain number is measured from the interface.
+"""
+struct AboveDisplacement{FT}
+    height :: FT
+end
+
+convert_height(FT, height::Number) = convert(FT, height)
+convert_height(FT, above_displacement::AboveDisplacement) = AboveDisplacement(convert(FT, above_displacement.height))
+
+@inline geometric_height(ℱ, height::Number) = height
+@inline geometric_height(ℱ, above_displacement::AboveDisplacement) = above_displacement.height + ℱ.zero_plane_displacement
+
+"""
 $(SIGNATURES)
 
-The value of `variable` (`Val(:u)`, `Val(:v)`, `Val(:T)` or `Val(:q)`) at height `z` above the interface of
+The value of `variable` (`Val(:u)`, `Val(:v)`, `Val(:T)` or `Val(:q)`) at `height` above the interface (an `AboveDisplacement` above the zero-plane displacement) of
 `formulation`, from the scales its solve `stored` at the point and its `inputs`: the similarity profile
 `φ(z) = φₛ + φ★ Π(z - d, ℓ_φ, L★) / ϰ`. The temperature is in situ, the wind relative to the surface's own velocity
 plus that velocity; `include_subgrid_velocities` (a `Val`) builds the wind from the stored `u★` instead of the
 atmosphere's velocity difference.
 """
-@inline function surface_layer_profile(f::AtmosphereSurfaceFluxes, inputs, stored, variable, z, include_subgrid_velocities)
+@inline function surface_layer_profile(f::AtmosphereSurfaceFluxes, inputs, stored, variable, height, include_subgrid_velocities)
     ℱ      = f.turbulent_fluxes
+    z      = geometric_height(ℱ, height)
     scales = stored_similarity_scales(ℱ, inputs.upper, stored)
     return similarity_profile_value(variable, f, ℱ, scales, inputs, stored, z, include_subgrid_velocities)
 end
@@ -118,7 +135,7 @@ end
 # The cover blend of the tiles' profiles; a zero-area tile's profile can be `NaN` (below its roughness length), and
 # `0 * NaN = NaN`.
 @inline function surface_layer_profile(interface::TiledLandInterface, inputs, stored, variable, z, subgrid)
-    f         = clamp(interface.cover_fraction, 0, 1)
+    f         = clamp(first(interface.cover_fraction), 0, 1)
     vegetated = surface_layer_profile(interface.vegetated, inputs, tile_profile_states(Val(vegetated_state_names), stored), variable, z, subgrid)
     bare      = surface_layer_profile(interface.bare,      inputs, tile_profile_states(Val(bare_state_names),      stored), variable, z, subgrid)
     return ifelse(f == 0, bare, ifelse(f == 1, vegetated, f * vegetated + (1 - f) * bare))
@@ -145,6 +162,12 @@ function validate_surface_layer_profile(f::AtmosphereSurfaceFluxes, z)
     ℓu isa MomentumRoughnessLength && ℓu.wave_formulation isa WindDependentWaveFormulation &&
         throw(ArgumentError("surface_layer_diagnostics cannot resolve a WindDependentWaveFormulation roughness length from the stored scales"))
 
-    validate_zero_plane_displacement(ℱ, z)
+    validate_height(ℱ, z)
     return nothing
 end
+
+validate_height(ℱ, height::Number) = validate_zero_plane_displacement(ℱ, height)
+
+validate_height(ℱ, above_displacement::AboveDisplacement) =
+    above_displacement.height > 0 ||
+        throw(ArgumentError("AboveDisplacement heights must be positive, found $(above_displacement.height) m"))

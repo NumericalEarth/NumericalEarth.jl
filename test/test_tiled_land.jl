@@ -37,8 +37,9 @@ end
         set!(cover_fraction, 0.6)
         model = tiled_canopy_model(arch; cover_fraction)
 
-        for include_subgrid_velocities in (false, true)
-            heights = (; velocity_height = 2, temperature_height = 5, specific_humidity_height = 5, include_subgrid_velocities)
+        for include_subgrid_velocities in (false, true), height in (identity, AboveDisplacement)
+            heights = (; velocity_height = height(2), temperature_height = height(5),
+                         specific_humidity_height = height(5), include_subgrid_velocities)
             diagnostics = (surface_layer_diagnostics(model; heights...),
                            surface_layer_diagnostics(model; tile = :vegetated, heights...),
                            surface_layer_diagnostics(model; tile = :bare, heights...))

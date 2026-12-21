@@ -16,46 +16,51 @@ focus on atmosphere-ocean fluxes.
 Future expansions of this tutorial should cover atmosphere-sea ice fluxes, ocean-sea ice fluxes, ocean-land fluxes,
 and surface optical computations for radiation.
 
-## Land surface configuration and storage
+## Land surface configuration and prognostic state
 
 The `interface_state` of the `atmosphere_land` coupling's formulation specifies how to compute the interface state. For
 an ordinary surface it holds separate `temperature` and `specific_humidity` formulations in a named tuple. A
 `CanopyInterface` is the `interface_state` itself and solves the coupled canopy and ground balances. The computed
 temperatures, humidity, and fluxes are the outputs of the interface, in `model.interfaces.atmosphere_land.state`.
 
-`SlabLand` stores prognostic canopy-air state or ground temperature through `surface_storage`.
-Use `PrognosticCanopyAir` for canopy-air temperature and humidity, `PrognosticSkin` for
-ground temperature, or `nothing` (the default) for diagnostic interface balances.
+The atmosphere–land interface state is prognostic when its formulation has a capacity: a
+`canopy_air_depth` on a `CanopyInterface` for canopy-air temperature and humidity, a
+`capacity_per_leaf_area` on a `CanopyInterface` for the canopy water store, or a
+`heat_capacity` on an `EnergyBalanceTemperature` for ground temperature. Without a capacity (the
+default) the interface balances are diagnostic. The canopy water store intercepts rain and loses
+it to wet-canopy evaporation and drip; the land receives the throughfall as its liquid water
+input.
 
 ```@example interface_fluxes
 using NumericalEarth
 using Oceananigans
 
 land_grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
-land = SlabLand(land_grid; surface_storage=PrognosticCanopyAir())
+land = SlabLand(land_grid)
 set!(land; T=298, M=45)
 soil_humidity = DryLayerHumidity(
     dry_layer_depth = StorageBasedDryLayerDepth(maximum_dry_layer_depth = 0.015,
                                                dry_layer_onset_saturation = 0.5),
     vapor_exchange = DryLayerVaporPistonVelocity(minimum_dry_layer_depth = 1e-3,
                                                 molecular_diffusivity = 2.4e-5))
-canopy = CanopyInterface(; soil_humidity)
+canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
 interfaces = (; atmosphere_land = (; interface_state = canopy))
 land_model = EarthSystemModel((; atmosphere, land); interfaces)
 ```
 
-The interface solve computes step-mean canopy fluxes and an analytical canopy-air update
-using fixed effective conductances and source states over each time step. Prognostic ground
-temperature uses backward Euler with Newton refinement in the interface solve. The land
-step applies each candidate update once. Canopy-air and ground heat storage
-are checkpointed with the land. Checkpoints also preserve interface temperatures and flux
-partitions from the completed step so diagnostics remain consistent immediately after pickup.
+Each coupled time step first advances the interface state with `time_step!(model.interfaces.atmosphere_land, Δt)`,
+which computes step-mean canopy fluxes and an analytical canopy-air update using fixed effective conductances and
+source states over the step. Prognostic ground temperature uses backward Euler with Newton refinement. The components
+then step with those step-mean fluxes, and `update_state!` diagnoses the interface from the new state, holding the
+prognostic state fixed. Output writers and callbacks run after `update_state!`, so they see the diagnosed fluxes rather
+than the step-mean fluxes. The interface state is checkpointed with the interface.
 
 For vegetated and bare tiles, pass
 `interfaces = (; atmosphere_land = TiledLandInterface(; vegetated = canopy, cover_fraction = 0.6))`.
 The bare tile defaults to a soil skin sharing the canopy's ground heat flux and soil humidity.
-Pass the same `cover_fraction` to `InterceptingHydrology`. Separate tile roughnesses can be
+The canopy water store is kept per unit vegetated area: when the cover shrinks, the water on the
+removed leaves reaches the soil, and new leaves start dry. Separate tile roughnesses can be
 supplied through the `vegetated_fluxes` and `bare_fluxes` keywords.
 
 Soil retention curves, porosity, and water storage remain in land hydrology. The interface
@@ -211,7 +216,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransfe
 
 ly = LargeYeagerTransferCoefficients()
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = ly,
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 ```
 
 ### Similarity theory for neutral boundary layers
@@ -412,7 +417,7 @@ interfaces = (; atmosphere_ocean = (; turbulent_fluxes = coefficient_fluxes))
 coefficient_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 interfaces = (; atmosphere_ocean = (; turbulent_fluxes = ly_fluxes))
 ly_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 ```

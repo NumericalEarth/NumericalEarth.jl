@@ -251,8 +251,7 @@ saturation(h::VariablySaturatedHydrology, land) = land.saturation
     end
 end
 
-function time_step!(h::VariablySaturatedHydrology, land, Δt, time,
-                    liquid_input = land.fluxes.liquid_water_precipitation_flux)
+function time_step!(h::VariablySaturatedHydrology, land, Δt, time)
     arch = architecture(Grids.grid(land))
     launch!(arch, Grids.grid(land), :xy, _variably_saturated_step!,
             land.water_storage, land.saturation,
@@ -262,7 +261,7 @@ function time_step!(h::VariablySaturatedHydrology, land, Δt, time,
             land.diagnostics.subsurface_runoff,
             land.diagnostics.water_storage_tendency,
             land.fluxes.vapor_flux,
-            liquid_input,
+            land.fluxes.liquid_water_precipitation_flux,
             land.temperature,
             land.prognostic,
             h, h.deep_pressure_head, Δt, Grids.grid(land), time)

@@ -50,7 +50,7 @@ end
     make_land_grid(arch) = LatitudeLongitudeGrid(arch; latitude = (0, 1), longitude = (0, 1),
                                                  size = (1, 1), topology = (Bounded, Bounded, Flat))
 
-    function build_atmosphere_land_model(arch)
+    function build_atmosphere_land_model(arch; interface_kw...)
         grid  = make_land_grid(arch)
         atmos = PrescribedAtmosphere(grid, [0.0, 1.0e8])
         set!(atmos.velocities.u, 4)
@@ -67,8 +67,8 @@ end
                                            momentum_roughness_length    = 0.1,
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
-                                           solver_stop_criteria         = IC.FixedIterations(8))
-        return EarthSystemModel((; atmosphere = atmos, land); interfaces = (; atmosphere_land = (; turbulent_fluxes = fluxes)),
+                                           solver                       = IC.DefaultInterfaceSolver(IC.FixedIterations(8)))
+        return EarthSystemModel((; atmosphere = atmos, land); interfaces = (; atmosphere_land = (; turbulent_fluxes = fluxes, interface_kw...)),
                                 clock = Clock(grid))
     end
 
@@ -106,4 +106,34 @@ end
     end
 
     @test T_reactant ≈ T_cpu rtol=1e-4
+
+    # The first compiled step starts a prognostic skin from the massless interface,
+    # and a host `update_state!` after compiled steps keeps the stepped skin.
+    @testset "Prognostic skin" begin
+        interface_state = (; temperature = IC.SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5),
+                             specific_humidity = IC.BulkHumidity())
+        interface_temperature(model) = Array(interior(model.interfaces.atmosphere_land.state.interface_temperature))
+
+        cpu_skin_model = build_atmosphere_land_model(CPU(); interface_state)
+        for _ in 1:N
+            time_step!(cpu_skin_model, Δt)
+        end
+
+        function run_skin(model, Δt, n)
+            first_time_step!(model, Δt)
+            @trace track_numbers=false for _ in 1:(n - 1)
+                time_step!(model, Δt)
+            end
+            return nothing
+        end
+
+        skin_model = build_atmosphere_land_model(ReactantState(); interface_state)
+        compiled_skin_run = Reactant.@compile raise=true raise_first=true sync=true run_skin(skin_model, Δt, N)
+        compiled_skin_run(skin_model, Δt, N)
+        stepped_temperature = interface_temperature(skin_model)
+        @test stepped_temperature ≈ interface_temperature(cpu_skin_model) rtol=1e-4
+
+        Reactant.@jit update_state!(skin_model)
+        @test interface_temperature(skin_model) == stepped_temperature
+    end
 end

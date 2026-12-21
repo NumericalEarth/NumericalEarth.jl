@@ -68,6 +68,13 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     return nothing
 end
 
+function EarthSystemModels.initialize_interface_state!(clock::TracedClock, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        EarthSystemModels.compute_interface_state!(interface, EarthSystemModels.massless(interface.formulation), clock.time, nothing)
+    end
+    return nothing
+end
+
 assign!(number::Reactant.TracedRNumber, value) = (number.mlir_data = Reactant.promote_to(typeof(number), value).mlir_data)
 
 end # module NumericalEarthReactantExt

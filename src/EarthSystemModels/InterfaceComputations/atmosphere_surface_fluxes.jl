@@ -63,11 +63,13 @@ Base.summary(f::AtmosphereSurfaceFluxes) = string("AtmosphereSurfaceFluxes over 
 function validate_formulation(f::AtmosphereSurfaceFluxes, roles, grid)
     validate_flux_formulation(f.turbulent_fluxes, grid)
     validate_zero_plane_displacement(f.turbulent_fluxes, roles.upper.surface_layer_height)
-    if !haskey(roles.lower, :skin_heat_capacity) # A skin without heat capacity is massless
-        validate_massless_skin(temperature_formulation(f.interface_state), f.turbulent_fluxes)
-    end
+    validate_interface_solver(f.turbulent_fluxes, f.interface_state)
     return nothing
 end
+
+@inline compute_interface_state(ℙⁱⁿ::AtmosphereSurfaceFluxes{<:Any, <:SimilarityTheoryFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+    similarity_interface_state(ℙⁱⁿ.turbulent_fluxes.solver, temperature_formulation(ℙⁱⁿ.interface_state),
+                               ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
 #####
 ##### Input / Output naming, depending on the type of surface the atmosphere sees
@@ -151,8 +153,8 @@ surface_flux_names(::LandSurface, interface_state) = land_flux_names(temperature
 surface_output_names(surface, interface_state)       = ()
 surface_output_names(::LandSurface, interface_state) = land_output_names(temperature_formulation(interface_state))
 
-@inline surface_outputs(surface, interface_state, solution, fluxes) = NamedTuple()
-@inline surface_outputs(::LandSurface, interface_state, solution, fluxes) = land_outputs(temperature_formulation(interface_state), solution, fluxes)
+@inline surface_outputs(surface, interface_state, Ψⁱⁿ, solution, fluxes) = NamedTuple()
+@inline surface_outputs(::LandSurface, interface_state, Ψⁱⁿ, solution, fluxes) = land_outputs(temperature_formulation(interface_state), Ψⁱⁿ, solution, fluxes)
 
 """
     surface_albedo(albedo, point, T, inputs)
@@ -240,7 +242,7 @@ end
 
     fluxes = merge(fluxes, radiative_outputs(Ψᵣ, Tʳ, αʳ, ϵʳ))
 
-    return merge(fluxes, surface_outputs(f.surface, f.interface_state, solution, fluxes))
+    return merge(fluxes, surface_outputs(f.surface, f.interface_state, Ψⁱⁿ, solution, fluxes))
 end
 
 #####

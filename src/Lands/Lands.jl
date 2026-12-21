@@ -10,7 +10,7 @@ export AbstractLand,
        river_mouth_indices,
        routable_grid,
        # Composable container
-       SlabLand, PrognosticCanopyAir, PrognosticSkin,
+       SlabLand,
        # Energy-balance closures
        SlabEnergy,
        ForceRestoreEnergy,
@@ -23,8 +23,6 @@ export AbstractLand,
        NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
        NoRunoff, InfiltrationCapacityRunoff,
        VariablySaturatedHydrology,
-       # Canopy interception store
-       InterceptingHydrology,
        # Pedotransfer functions + depth-layer combination
        WeynantsPedotransfer, HYPRESPedotransfer,
        soil_hydraulic_parameters, soil_hydraulic_properties,
@@ -58,7 +56,7 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, ZeroField, interior, regrid!, compute!,
+using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, interior, regrid!, compute!,
                            dimension_faces, field
 using Oceananigans.Grids: Grids, grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
                           znodes, λnode, φnode, λnodes, φnodes, hack_cosd, hack_sind
@@ -73,9 +71,8 @@ using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, DegreesKelvin, store!, AtmosphereSurfaceFluxes,
                            LandSurface, NoFluxes, surface_radiative_properties
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
-                                                 CanopyInterface, EnergyBalanceTemperature,
                                                  ConstantTortuosity, PowerLawTortuosity,
-                                                 effective_vapor_diffusivity, canopy_transmittance,
+                                                 effective_vapor_diffusivity,
                                                  convert_if_number, RelativeVelocity, default_atmosphere_land_fluxes,
                                                  default_al_interface_state
 
@@ -128,11 +125,7 @@ include("hydrology/deep_liquid_water_fluxes.jl")
 include("hydrology/runoff_models.jl")
 include("hydrology/variably_saturated_hydrology.jl")
 
-# Canopy interception store — wraps a soil hydrology (throughfall + wet-canopy
-# evaporation), depends on `merge_unique` from the container above.
-include("hydrology/intercepting_hydrology.jl")
-
-include("surface_storage.jl")
+include("soil_interface_closures.jl")
 
 # Legacy PrescribedLand component (river / iceberg freshwater forcing).
 include("prescribed_land.jl")

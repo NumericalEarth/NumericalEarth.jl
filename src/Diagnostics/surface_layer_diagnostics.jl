@@ -28,7 +28,9 @@ Each variable is the similarity profile evaluated with the scales the interface 
 
 with the wind direction taken from the stored stress and, over the ocean, the surface current added back. The
 profiles are `NaN` inside the roughness sublayer `z - d ≤ ℓ_φ`, and evaluating them at or below the zero-plane
-displacement `d` is an error. The temperature is in situ: `θ_★` scales a potential temperature referenced to `z = 0`,
+displacement `d` is an error. A height wrapped in `AboveDisplacement` is measured from each cell's zero-plane
+displacement instead of from the interface: `temperature_height = AboveDisplacement(2)` evaluates `T` 2 m above `d`, at
+the geometric height `2 + d`, above cities or canopies whose displacement exceeds the observation heights. The temperature is in situ: `θ_★` scales a potential temperature referenced to `z = 0`,
 so the adiabatic increment `g z / cᵖᵐ` is subtracted at the geometric height `z`.
 
 Where the flux solve enhances the bulk velocity with subgrid velocities (convective gustiness, a mesoscale scale),
@@ -67,7 +69,7 @@ function surface_layer_diagnostics(model::EarthSystemModel, name::Symbol = :atmo
 
     return NamedTuple{keys(variables)}(Tuple(KernelFunctionOperation{Center, Center, Nothing}(surface_layer_value, grid, formulation,
                                                                                               inputs, stored, model.clock, Val(variable),
-                                                                                              convert(FT, z), subgrid)
+                                                                                              convert_height(FT, z), subgrid)
                                              for (variable, z) in pairs(variables)))
 end
 

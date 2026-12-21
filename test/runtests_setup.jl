@@ -73,8 +73,9 @@ function coupled_land_components(arch, FT = Float64;
                                                               z = (-1, 0), topology = (Flat, Flat, Bounded)),
                                  air_temperature = 300.0, air_specific_humidity = 0.008, wind = 3.0, pressure = 101325.0,
                                  rain = nothing, hydrology = BucketHydrology(FT; maximum_water_storage = 150.0),
-                                 land_temperature = 298.0, water = 45.0, surface_storage = nothing,
-                                 shortwave = 600.0, longwave = 350.0, α = 0.2, ϵ = 0.95, radiation = true)
+                                 land_temperature = 298.0, water = 45.0,
+                                 shortwave = 600.0, longwave = 350.0, α = 0.2, ϵ = 0.95, radiation = true,
+                                 surface_layer_height = 10, boundary_layer_height = 512)
     if radiation
         downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [zero(FT)])
         downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [zero(FT)])
@@ -86,22 +87,22 @@ function coupled_land_components(arch, FT = Float64;
         downwelling_longwave  = nothing
         radiative_properties  = nothing
     end
-    atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512,
+    atmosphere = PrescribedAtmosphere(grid; surface_layer_height, boundary_layer_height,
                                       downwelling_shortwave, downwelling_longwave)
     fill!(parent(atmosphere.temperature), air_temperature)
     fill!(parent(atmosphere.specific_humidity), air_specific_humidity)
     fill!(parent(atmosphere.velocities.u), wind)
     fill!(parent(atmosphere.pressure), pressure)
     isnothing(rain) || (fill!(parent(atmosphere.precipitation_flux.rain), rain); update_state!(atmosphere))
-    land = SlabLand(grid; hydrology, energy = SlabEnergy(FT), surface_storage)
+    land = SlabLand(grid; hydrology, energy = SlabEnergy(FT))
     set!(land; T = land_temperature)
     isnothing(water) || fill!(parent(land.water_storage), water)
     return grid, atmosphere, land, radiative_properties
 end
 
 const coupled_land_component_keys = (:grid, :air_temperature, :air_specific_humidity, :wind, :pressure, :rain,
-                                     :hydrology, :land_temperature, :water, :surface_storage, :shortwave, :longwave,
-                                     :α, :ϵ, :radiation)
+                                     :hydrology, :land_temperature, :water, :shortwave, :longwave,
+                                     :α, :ϵ, :surface_layer_height, :boundary_layer_height, :radiation)
 
 # An atmosphere–land model of `atmosphere` and `land`; the land's `radiative_properties` and `fields` replace those of the
 # atmosphere–land interface's formulation (`interface_state`, `turbulent_fluxes`, `altitude_correction`, ...).

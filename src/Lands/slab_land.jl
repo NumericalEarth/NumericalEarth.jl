@@ -3,11 +3,12 @@
 ##### `EarthSystemModel` (and direct atmosphere-side coupling).
 #####
 ##### A `SlabLand` is a 2D land model on an Oceananigans grid composed of
-##### bulk energy, hydrology, and optional surface storage:
+##### bulk energy and hydrology:
 #####
 #####   - `energy    :: AbstractEnergyBalance`     -- bulk temperature
 #####   - `hydrology :: AbstractHydrology`         -- water + moisture availability β ∈ [0, 1]
-#####   - `surface_storage`                        -- canopy-air or skin storage
+#####
+##### Canopy-air and skin storage belong to the atmosphere-land interface.
 #####
 ##### Aerodynamic roughness lengths are a property of the atmosphere-land flux
 ##### closure (`atmosphere_land_fluxes`), not of the land model.
@@ -92,7 +93,7 @@ initial_prognostic(::Union{AbstractEnergyBalance, AbstractHydrology}, ::Symbol, 
 
 Allocate the `NamedTuple` of closure-declared prognostic `Field`s beyond the
 container's own `temperature`/`water_storage` (e.g. an
-[`InterceptingHydrology`](@ref)'s `canopy_water_storage`), sized from each
+[`InfiltrationCapacityRunoff`](@ref)'s `surface_water_storage`), sized from each
 closure's `prognostic_variables`. Empty (`(;)`) when no closure declares any.
 """
 build_closure_prognostics(grid, energy, hydrology) = build_closure_fields(prognostic_variables, initial_prognostic, grid, energy, hydrology)
@@ -120,14 +121,13 @@ roughness lengths are a property of the atmosphere-land flux closure
 - `fluxes`                : `NamedTuple` of flux/forcing `Field`s the coupler writes.
 - `diagnostics`           : `NamedTuple` of closure-owned diagnostic `Field`s.
 - `prognostic`            : `NamedTuple` of *extra* prognostic `Field`s a closure declares
-                            beyond `temperature`/`water_storage` (e.g. a canopy water store);
+                            beyond `temperature`/`water_storage` (e.g. a surface pond);
                             `(;)` when none.
 - `energy`                : an `AbstractEnergyBalance` (parameters).
 - `hydrology`             : an `AbstractHydrology` (parameters).
-- `surface_storage`       : `PrognosticCanopyAir`, `PrognosticSkin`, or `nothing`.
 - `area_fraction`         : the share of each cell the land covers, `ℵˡᵃ`.
 """
-struct SlabLand{FT, G, Clk, T, W, B, F, D, P, E, H, S, A} <: AbstractLand
+struct SlabLand{FT, G, Clk, T, W, B, F, D, P, E, H, A} <: AbstractLand
     grid          :: G
     clock         :: Clk
     temperature   :: T
@@ -138,19 +138,18 @@ struct SlabLand{FT, G, Clk, T, W, B, F, D, P, E, H, S, A} <: AbstractLand
     prognostic    :: P
     energy        :: E
     hydrology     :: H
-    surface_storage :: S
     area_fraction :: A
 end
 
 # Inner-style typed constructor capturing FT.
 SlabLand{FT}(grid, clock, temperature, water_storage, saturation,
-             fluxes, diagnostics, prognostic, energy, hydrology, surface_storage, area_fraction) where FT =
+             fluxes, diagnostics, prognostic, energy, hydrology, area_fraction) where FT =
     SlabLand{FT, typeof(grid), typeof(clock),
              typeof(temperature), typeof(water_storage), typeof(saturation),
              typeof(fluxes), typeof(diagnostics), typeof(prognostic),
-             typeof(energy), typeof(hydrology), typeof(surface_storage), typeof(area_fraction)}(
+             typeof(energy), typeof(hydrology), typeof(area_fraction)}(
                  grid, clock, temperature, water_storage, saturation,
-                 fluxes, diagnostics, prognostic, energy, hydrology, surface_storage, area_fraction)
+                 fluxes, diagnostics, prognostic, energy, hydrology, area_fraction)
 
 """
 $(SIGNATURES)
@@ -159,27 +158,25 @@ Construct a `SlabLand` with the chosen closures. The prognostic
 `temperature` and `water_storage` fields and the diagnostic
 `saturation` field are allocated on `grid`; the flux
 accumulators the coupler writes are sized from each closure's
-`flux_variables` declaration. `surface_storage` optionally supplies canopy-air or skin prognostic storage.
-`area_fraction` is the share of each cell the land covers, a number or a field. Interface temperature and humidity
-formulations are configured on the coupled model.
+`flux_variables` declaration. `area_fraction` is the share of each cell the land covers, a number or a field.
+Interface temperature and humidity formulations, and canopy-air or skin storage, are configured on the coupled model.
 """
 function SlabLand(grid;
                   energy    = SlabEnergy(eltype(grid)),
                   hydrology = BucketHydrology(eltype(grid)),
-                  surface_storage = nothing,
                   clock     = Clock(grid),
                   area_fraction = 1)
 
-    temperature     = CenterField(grid)
-    water_storage   = CenterField(grid)
-    saturation      = CenterField(grid)
-    fluxes          = build_flux_accumulators(grid, energy, hydrology)
-    diagnostics     = build_diagnostic_accumulators(grid, energy, hydrology)
-    prognostic      = build_closure_prognostics(grid, energy, hydrology)
-    FT              = eltype(grid)
-    ℵ               = field((Center(), Center(), nothing), convert_if_number(FT, area_fraction), grid)
+    temperature   = CenterField(grid)
+    water_storage = CenterField(grid)
+    saturation    = CenterField(grid)
+    fluxes        = build_flux_accumulators(grid, energy, hydrology)
+    diagnostics   = build_diagnostic_accumulators(grid, energy, hydrology)
+    prognostic    = build_closure_prognostics(grid, energy, hydrology)
+    FT            = eltype(grid)
+    ℵ             = field((Center(), Center(), nothing), convert_if_number(FT, area_fraction), grid)
     return SlabLand{FT}(grid, clock, temperature, water_storage, saturation,
-                        fluxes, diagnostics, prognostic, energy, hydrology, surface_storage, ℵ)
+                        fluxes, diagnostics, prognostic, energy, hydrology, ℵ)
 end
 
 Base.eltype(::SlabLand{FT}) where FT = FT
@@ -197,7 +194,6 @@ function Base.show(io::IO, land::SlabLand)
               "├── grid:                  ", summary(Grids.grid(land)), '\n',
               "├── energy:                ", summary(land.energy), '\n',
               "├── hydrology:             ", summary(land.hydrology), '\n',
-              "├── surface_storage:       ", summary(land.surface_storage), '\n',
               "├── temperature:           ", summary(land.temperature), '\n',
               "├── water_storage:         ", summary(land.water_storage), '\n',
               "├── saturation:            ", summary(land.saturation), '\n',
@@ -226,13 +222,11 @@ cancellation — and hence energy conservation under water exchange at the slab
 temperature — is exact only when both use the mass flux hydrology actually
 applied this step.
 
-Hydrology caches start-of-step properties before the clock is ticked; subsequent
-closures see `land.clock.time = t + Δt`. Time-dependent property providers should
-therefore evaluate at the post-step time (consistent with `Atmospheres`),
+The closures see `land.clock.time = t + Δt`. Time-dependent property providers should
+therefore evaluate at the post-step time (consistent with `Atmospheres` and `Radiations`),
 and every `FieldTimeSeries` among them is brought into memory at that time.
 """
 function Oceananigans.TimeSteppers.time_step!(land::SlabLand, Δt)
-    prepare_time_step!(land.hydrology, land)
     tick!(land.clock, Δt)
     # The clock accumulates in Float64; the closures' kernels see the time at the grid's precision
     time = clock_convert(kernel_time_type(land.clock), land.clock.time)
@@ -271,7 +265,7 @@ $(SIGNATURES)
 Set the slab's prognostic bulk temperature `T` and water storage `M` and refresh
 diagnostics in one call (so `saturation` is consistent with `M` afterward).
 Either keyword can be omitted to leave that field untouched. Extra
-closure-declared prognostics are set by name, e.g. `set!(land; canopy_water_storage = 0.2)`.
+closure-declared prognostics are set by name, e.g. `set!(land; surface_water_storage = 0.2)`.
 Each value is anything `Oceananigans.set!` accepts — a `Number`, `Field`,
 `AbstractOperation`, function `(λ, φ, z)`, or array — so the initial state can stay
 abstract, e.g. `set!(land; T = ERA5_T2m[1] - Γ * (z_land - z_era5), M = 75)`.
@@ -293,7 +287,7 @@ end
 # Math-named NamedTuple of the prognostic fields (`saturation` is diagnostic).
 # Bare symbols within the land namespace; the `ˡᵃ` superscript is reserved for
 # cross-component contexts (coupling, the all-components notation table). Extra
-# closure-declared prognostics (e.g. `canopy_water_storage`) are appended verbatim.
+# closure-declared prognostics (e.g. `surface_water_storage`) are appended verbatim.
 Oceananigans.prognostic_fields(land::SlabLand) =
     merge((; T = land.temperature, M = land.water_storage), land.prognostic)
 
@@ -333,42 +327,34 @@ Oceananigans.restore_prognostic_state!(land::SlabLand, ::Nothing) = land
 surface_temperature(land::SlabLand) = surface_temperature(land.energy, land)
 surface_saturation(land::SlabLand)  = saturation(land.hydrology, land)
 
-# Capacity of the canopy water store, `ZeroField` for a hydrology without one.
-canopy_water_capacity(hydrology, land) = ZeroField()
-
 Grids.grid(land::SlabLand) = land.grid
 
 #####
 ##### What the slab land presents and receives
 #####
 
-EarthSystemModels.surface_state(land::SlabLand) =
-    merge((temperature           = surface_temperature(land),
-           saturation            = surface_saturation(land),
-           canopy_water_storage  = get(land.prognostic, :canopy_water_storage, ZeroField()),
-           canopy_water_capacity = canopy_water_capacity(land.hydrology, land),
-           temperature_units     = DegreesKelvin()),
-          storage_state(land.surface_storage),
-          (; area_fraction = land.area_fraction))
+EarthSystemModels.surface_state(land::SlabLand) = (temperature       = surface_temperature(land),
+                                                   saturation        = surface_saturation(land),
+                                                   temperature_units = DegreesKelvin(),
+                                                   area_fraction     = land.area_fraction)
 
-EarthSystemModels.boundaries(::SlabLand) = (atmosphere_land = (:surface_energy, :surface_vapor, :canopy_evaporation),
-                                            atmosphere      = (:rainfall,))
+EarthSystemModels.boundaries(::SlabLand) = (; atmosphere_land = (:surface_energy, :surface_vapor, :throughfall))
 
 """
 $(SIGNATURES)
 
 Fill the flux accumulators the land closures declare from what the land receives: `surface_energy_flux` (positive
-upward, out of the slab), `precipitation` (rainfall and condensation, positive into the slab), `evaporation` (the
-positive part of the upward vapor flux), `vapor_flux` (the vapor drawn from the land water store, positive upward),
-`canopy_evaporation`, and `liquid_water_precipitation_flux` (rainfall, positive downward). The coupling's fluxes, per
-unit area of the cell, are divided by the land's `area_fraction`; this is exact where the ocean does not clip it.
+upward, out of the slab), `precipitation` (throughfall and condensation, positive into the slab), `evaporation` (the
+positive part of the upward vapor flux), `vapor_flux` (the vapor drawn from the land water store, positive upward), and
+`liquid_water_precipitation_flux` (the throughfall, the rain that reaches the ground past a canopy water store, positive
+downward). The interface's fluxes, per unit area of the cell, are divided by the land's `area_fraction`; this is exact
+where the ocean does not clip it.
 """
 function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
     J = (surface_energy_flux             = get(land.fluxes, :surface_energy_flux, nothing),
          precipitation                   = get(land.fluxes, :precipitation, nothing),
          evaporation                     = get(land.fluxes, :evaporation, nothing),
          vapor_flux                      = get(land.fluxes, :vapor_flux, nothing),
-         canopy_evaporation              = get(land.fluxes, :canopy_evaporation, nothing),
          liquid_water_precipitation_flux = get(land.fluxes, :liquid_water_precipitation_flux, nothing))
     launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries, land.area_fraction)
     return nothing
@@ -380,20 +366,18 @@ end
     atmosphere_land = received.atmosphere_land
 
     @inbounds begin
-        ℵ    = area_fraction[i, j, 1]
-        ℵ⁻¹  = ifelse(ℵ > 0, 1 / ℵ, zero(ℵ))
-        𝒬    = atmosphere_land.surface_energy[i, j, 1] * ℵ⁻¹
-        Jᵛ   = atmosphere_land.surface_vapor[i, j, 1] * ℵ⁻¹
-        Jʷᵉᵗ = atmosphere_land.canopy_evaporation[i, j, 1] * ℵ⁻¹
-        rain = received.atmosphere.rainfall[i, j, 1]
+        ℵ     = area_fraction[i, j, 1]
+        ℵ⁻¹   = ifelse(ℵ > 0, 1 / ℵ, zero(ℵ))
+        𝒬     = atmosphere_land.surface_energy[i, j, 1] * ℵ⁻¹
+        Jᵛ    = atmosphere_land.surface_vapor[i, j, 1] * ℵ⁻¹
+        Pᵗʰʳᵘ = atmosphere_land.throughfall[i, j, 1] * ℵ⁻¹
     end
 
     store!(J.surface_energy_flux,             i, j, 𝒬)
-    store!(J.precipitation,                   i, j, rain + max(0, -Jᵛ))
+    store!(J.precipitation,                   i, j, Pᵗʰʳᵘ + max(0, -Jᵛ))
     store!(J.evaporation,                     i, j, max(0, Jᵛ))
     store!(J.vapor_flux,                      i, j, Jᵛ)
-    store!(J.canopy_evaporation,              i, j, Jʷᵉᵗ)
-    store!(J.liquid_water_precipitation_flux, i, j, rain)
+    store!(J.liquid_water_precipitation_flux, i, j, Pᵗʰʳᵘ)
 end
 
 function EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphere, land::SlabLand)

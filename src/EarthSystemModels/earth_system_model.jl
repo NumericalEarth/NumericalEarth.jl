@@ -121,6 +121,12 @@ function Oceananigans.Simulations.reset_clock!(model::EarthSystemModel)
     for component in model.components
         reset_clock!(component)
     end
+
+    # The prognostic state of the interfaces is kept, as the state of every component is.
+    for interface in model.interfaces
+        interface.initialized = true
+    end
+
     return nothing
 end
 
@@ -517,28 +523,12 @@ Oceananigans.prognostic_state(model::EarthSystemModel) = (clock      = prognosti
                                                           components = prognostic_state(model.components),
                                                           interfaces = prognostic_state(model.interfaces))
 
-Oceananigans.prognostic_state(interface::ComponentInterface) = prognostic_state(interface.state)
-
-Oceananigans.restore_prognostic_state!(interface::ComponentInterface, state::NamedTuple) = restore_prognostic_state!(interface.state, state)
-
+# The coupling point of the restored state.
 function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
     restore_prognostic_state!(model.clock, state.clock)
     restore_prognostic_state!(model.components, state.components)
     restore_prognostic_state!(model.interfaces, state.interfaces)
-
-    # The coupling point of the restored interface state, which is not computed again.
-    foreach_name(model.components) do _, name
-        compute_values!(model, name)
-    end
-
-    foreach_name(model.components) do _, name
-        compute_boundaries!(model, name)
-    end
-
-    foreach_name(model.components) do _, name
-        apply_boundaries!(model, name)
-    end
-
+    update_state!(model)
     return model
 end
 

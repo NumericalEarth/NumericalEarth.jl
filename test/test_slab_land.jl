@@ -220,11 +220,10 @@ end
         fluxes = land.fluxes
 
         # What the land receives, as constant boundaries.
-        apply(; surface_energy = 0, surface_vapor = 0, rainfall = 0) =
-            apply_boundaries!(land, (atmosphere_land = (surface_energy     = ConstantField(surface_energy),
-                                                        surface_vapor      = ConstantField(surface_vapor),
-                                                        canopy_evaporation = ZeroField()),
-                                     atmosphere      = (; rainfall = ConstantField(rainfall))))
+        apply(; surface_energy = 0, surface_vapor = 0, throughfall = 0) =
+            apply_boundaries!(land, (; atmosphere_land = (surface_energy = ConstantField(surface_energy),
+                                                          surface_vapor  = ConstantField(surface_vapor),
+                                                          throughfall    = ConstantField(throughfall))))
         value(field) = only(Array(interior(field)))
 
         # Evaporation in model convention is positive upward => vapor flux > 0
@@ -237,8 +236,8 @@ end
         @test value(fluxes.precipitation) ≈ 0.5 atol = 1e-12
         @test value(fluxes.evaporation)   ≈ 0 atol = 1e-12
 
-        # Rainfall is accumulated into precipitation alongside any condensation.
-        apply(surface_vapor = -0.2, rainfall = 1.5)
+        # Throughfall is accumulated into precipitation alongside any condensation.
+        apply(surface_vapor = -0.2, throughfall = 1.5)
         @test value(fluxes.precipitation) ≈ 1.7 atol = 1e-12
         @test value(fluxes.evaporation)   ≈ 0 atol = 1e-12
 
