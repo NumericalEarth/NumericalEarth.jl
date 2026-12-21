@@ -89,7 +89,9 @@ Keyword Arguments
                                     is `IceWaterThermalEquilibrium` with ocean surface salinity)
 - `top_heat_boundary_condition`: heat boundary condition at the ice-atmosphere interface (default
                                  is a prescribed temperature calculated in the flux computation)
-- `timestepper`: time stepper to use for the sea ice model (default is `:ForwardEuler`)
+- `timestepper`: time stepper to use for the sea ice model (default is `:ForwardEuler`). A ClimaSeaIce whose
+                 `ForwardEulerTimeStepper` has a `rounding` compensates the round-off of the ice and snow updates
+                 with `ClimaSeaIce.ForwardEulerTimeStepper(rounding = Compensated())`
 - `phase_transitions`: phase transition properties for the sea ice (default is a `PhaseTransitions`
                        with specified heat capacity and density)
 - `conductivity`: thermal conductivity for the internal heat flux (W m⁻¹ K⁻¹)
