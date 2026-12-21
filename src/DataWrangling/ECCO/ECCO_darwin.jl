@@ -57,9 +57,8 @@ DataWrangling.dataset_variable_name(data::ECCODarwinMetadata) = ECCO_darwin_data
 DataWrangling.longitude_name(           ::ECCODarwinMetadata) = "longitude"
 DataWrangling.latitude_name(            ::ECCODarwinMetadata) = "latitude"
 DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = NaN
-DataWrangling.missing_value(            ::ECCODarwinMetadata) = NaN
+DataWrangling.missing_value(            ::ECCODarwinMetadata) = -999
 DataWrangling.is_three_dimensional(     ::ECCODarwinMetadata) = true
-variable_is_three_dimensional(          ::ECCODarwinMetadata) = true
 
 ECCO_darwin_dataset_variable_names = Dict(
     :temperature                    => "THETA",
@@ -153,7 +152,7 @@ function DataWrangling.retrieve_data(metadata::Metadatum{<:Union{ECCO4DarwinMont
     # Reverse the z-axis
     data = reverse(data, dims=3)
 
-    if metadata.name ∉ (:THETA, :SALTanom)
+    if metadata.name ∉ (:temperature, :salinity)
        # Negative values are unphysical for concentration data; treat them as missing so
        # they get inpainted
        data[data .<= 0] .= NaN
