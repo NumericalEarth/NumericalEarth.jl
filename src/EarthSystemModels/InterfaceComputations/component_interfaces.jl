@@ -1,5 +1,6 @@
 using KernelAbstractions: @kernel, @index
 using Oceananigans: initialize!
+using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: architecture, on_architecture, CPU
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.Units: Time
@@ -19,12 +20,21 @@ using ..EarthSystemModels: reference_density,
 ##### Container for organizing information related to fluxes
 #####
 
-mutable struct AtmosphereInterface{J, ST, SQ, F}
+mutable struct AtmosphereInterface{J, S, F}
     fluxes :: J
-    temperature :: ST
-    specific_humidity :: SQ
+    state :: S
     formulation :: F
 end
+
+struct TemperatureHumidityState{T, Q}
+    temperature :: T
+    specific_humidity :: Q
+end
+
+TemperatureHumidityState(grid) =
+    TemperatureHumidityState(Field{Center, Center, Nothing}(grid), Field{Center, Center, Nothing}(grid))
+
+Adapt.@adapt_structure TemperatureHumidityState
 
 """
     SeaIceOceanInterface{J, F, T, S, P}
@@ -62,7 +72,7 @@ end
 
 Atmosphere↔surface turbulent flux container, shared by the atmosphere–ocean, atmosphere–land and
 atmosphere–sea-ice interfaces: the five fluxes, and the three characteristic scales of the
-Monin–Obukhov solve.
+Monin–Obukhov solve with the transfer coefficients of the temperature and water vapor scales.
 """
 struct AtmosphereSurfaceFluxes{F}
     latent_heat       :: F
@@ -73,6 +83,8 @@ struct AtmosphereSurfaceFluxes{F}
     friction_velocity :: F
     temperature_scale :: F
     water_vapor_scale :: F
+    temperature_transfer_coefficient :: F # Ξθ, with θ★ = Ξθ Δθ
+    water_vapor_transfer_coefficient :: F # Ξq, with q★ = Ξq Δq
 end
 
 function AtmosphereSurfaceFluxes(grid)
@@ -81,10 +93,10 @@ function AtmosphereSurfaceFluxes(grid)
     return AtmosphereSurfaceFluxes(F(grid), F(grid), F(grid),
                                    F(grid; boundary_conditions = velocity_bcs),
                                    F(grid; boundary_conditions = velocity_bcs),
-                                   F(grid), F(grid), F(grid))
+                                   F(grid), F(grid), F(grid), F(grid), F(grid))
 end
 
-AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 8)...)
+AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 10)...)
 
 Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(Adapt.adapt(to, fluxes.latent_heat),
@@ -94,7 +106,9 @@ Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
                             Adapt.adapt(to, fluxes.y_momentum),
                             Adapt.adapt(to, fluxes.friction_velocity),
                             Adapt.adapt(to, fluxes.temperature_scale),
-                            Adapt.adapt(to, fluxes.water_vapor_scale))
+                            Adapt.adapt(to, fluxes.water_vapor_scale),
+                            Adapt.adapt(to, fluxes.temperature_transfer_coefficient),
+                            Adapt.adapt(to, fluxes.water_vapor_transfer_coefficient))
 
 Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(on_architecture(arch, fluxes.latent_heat),
@@ -104,7 +118,9 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.y_momentum),
                             on_architecture(arch, fluxes.friction_velocity),
                             on_architecture(arch, fluxes.temperature_scale),
-                            on_architecture(arch, fluxes.water_vapor_scale))
+                            on_architecture(arch, fluxes.water_vapor_scale),
+                            on_architecture(arch, fluxes.temperature_transfer_coefficient),
+                            on_architecture(arch, fluxes.water_vapor_transfer_coefficient))
 
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat :: C
@@ -193,6 +209,7 @@ mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, P, SP}
     net_fluxes :: C
     properties :: P
     surface_partition :: SP
+    initialized :: Bool # whether prognostic interface state was set, restored or kept through a clock reset
 end
 
 using ..EarthSystemModels: DegreesCelsius, temperature_units, exchange_grid,
@@ -205,12 +222,7 @@ Base.show(io::IO, crf::ComponentInterfaces) = print(io, summary(crf))
 # closures it differs from `land.temperature`. With both land and ocean interfaces the
 # surface partition's blended temperature wins; otherwise the land interface, then the
 # atmosphere-ocean interface; `nothing` when the atmosphere touches neither.
-# A `CanopyInterface` interface holds several diagnostic temperatures; the atmosphere-facing
-# one is the canopy-air node.
-@inline interface_node_temperature(t) = t
-@inline interface_node_temperature(t::CanopyInterfaceDiagnostics) = t.interface
-EarthSystemModels.surface_temperature(interface::AtmosphereInterface) =
-    interface_node_temperature(interface.temperature)
+EarthSystemModels.surface_temperature(interface::AtmosphereInterface) = interface.state.temperature
 
 function EarthSystemModels.surface_temperature(interfaces::ComponentInterfaces)
     Tⁱⁿ = interfaces.surface_partition.surface_temperature
@@ -220,10 +232,47 @@ function EarthSystemModels.surface_temperature(interfaces::ComponentInterfaces)
 end
 
 EarthSystemModels.surface_temperature(land_interface::AtmosphereInterface, ocean_interface) =
-    interface_node_temperature(land_interface.temperature)
+    land_interface.state.temperature
 EarthSystemModels.surface_temperature(::Nothing, ocean_interface::AtmosphereInterface) =
-    ocean_interface.temperature
+    ocean_interface.state.temperature
 EarthSystemModels.surface_temperature(::Nothing, ::Nothing) = nothing
+
+# The land's radiating surface, blended with the ocean's where the surface partition shares a cell.
+# Emissivity and albedos are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.
+function radiative_surface(interfaces::ComponentInterfaces, direct_albedo, diffuse_albedo, emissivity)
+    land = radiative_surface(interfaces.atmosphere_land_interface, direct_albedo, diffuse_albedo, emissivity)
+    isnothing(interfaces.atmosphere_ocean_interface) && return land
+    ocean = radiative_surface(interfaces.atmosphere_ocean_interface, direct_albedo, diffuse_albedo, emissivity)
+
+    grid = interfaces.exchanger.grid
+    ℵᵒᶜ = interfaces.surface_partition.ocean_fraction
+    ocean_units = interfaces.ocean_properties.temperature_units
+
+    temperature = KernelFunctionOperation{Center, Center, Nothing}(radiative_temperature, grid, ℵᵒᶜ,
+                                                                   land.temperature, land.emissivity,
+                                                                   ocean.temperature, ocean_units, ocean.emissivity)
+
+    return (; temperature,
+              direct_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.direct_albedo, ocean.direct_albedo),
+              diffuse_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.diffuse_albedo, ocean.diffuse_albedo),
+              emissivity = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.emissivity, ocean.emissivity))
+end
+
+@inline function area_mean(i, j, k, grid, ocean_fraction, land_value, ocean_value)
+    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
+    return (1 - ℵᵒᶜ) * state2dindex(land_value, i, j) + ℵᵒᶜ * state2dindex(ocean_value, i, j)
+end
+
+@inline function radiative_temperature(i, j, k, grid, ocean_fraction, land_temperature, land_emissivity,
+                                       ocean_temperature, ocean_units, ocean_emissivity)
+    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
+    Tˡᵃ = state2dindex(land_temperature, i, j)
+    ϵˡᵃ = state2dindex(land_emissivity, i, j)
+    Tᵒᶜ = convert_to_kelvin(ocean_units, state2dindex(ocean_temperature, i, j))
+    ϵᵒᶜ = state2dindex(ocean_emissivity, i, j)
+    ϵ = (1 - ℵᵒᶜ) * ϵˡᵃ + ℵᵒᶜ * ϵᵒᶜ
+    return sqrt(sqrt(((1 - ℵᵒᶜ) * ϵˡᵃ * Tˡᵃ^4 + ℵᵒᶜ * ϵᵒᶜ * Tᵒᶜ^4) / ϵ))
+end
 
 ground_conductance(interface::AtmosphereInterface) = ground_conductance(temperature_formulation(interface.formulation.state))
 
@@ -254,10 +303,9 @@ function atmosphere_ocean_interface(grid,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
 
-    interface_temperature = Field{Center, Center, Nothing}(grid)
-    interface_specific_humidity = Field{Center, Center, Nothing}(grid)
+    validate_interface_solver(ao_flux_formulation, formulation.state)
 
-    return AtmosphereInterface(ao_fluxes, interface_temperature, interface_specific_humidity, formulation)
+    return AtmosphereInterface(ao_fluxes, TemperatureHumidityState(grid), formulation)
 end
 
 #####
@@ -282,6 +330,8 @@ function atmosphere_sea_ice_interface(grid,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
 
+    validate_interface_solver(ai_flux_formulation, formulation.state)
+
     snow_thermo = sea_ice.model.snow_thermodynamics
     interface_temperature = if isnothing(snow_thermo)
         sea_ice.model.ice_thermodynamics.top_surface_temperature
@@ -291,7 +341,7 @@ function atmosphere_sea_ice_interface(grid,
 
     interface_specific_humidity = Field{Center, Center, Nothing}(grid)
 
-    return AtmosphereInterface(fluxes, interface_temperature, interface_specific_humidity, formulation)
+    return AtmosphereInterface(fluxes, TemperatureHumidityState(interface_temperature, interface_specific_humidity), formulation)
 end
 
 #####
@@ -520,7 +570,8 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                exchanger,
                                total_fluxes,
                                properties,
-                               surface_partition)
+                               surface_partition,
+                               false)
 end
 
 default_al_interface_state(land) = (temperature = BulkTemperature(),
@@ -535,11 +586,11 @@ default_al_interface_state(land) = (temperature = BulkTemperature(),
 # `AtmosphereLandModel`.
 default_atmosphere_land_fluxes(::Nothing, FT; kw...) = nothing
 
-function default_atmosphere_land_fluxes(land, FT; solver_stop_criteria = nothing)
+function default_atmosphere_land_fluxes(land, FT; solver = DefaultInterfaceSolver(FT))
     return SimilarityTheoryFluxes(FT;
                                    stability_functions          = atmosphere_land_stability_functions(FT),
                                    momentum_roughness_length    = convert(FT, 0.1),
                                    temperature_roughness_length = convert(FT, 0.01),
                                    water_vapor_roughness_length = convert(FT, 0.01),
-                                   solver_stop_criteria)
+                                   solver)
 end

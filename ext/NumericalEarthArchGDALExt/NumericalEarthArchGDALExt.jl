@@ -5,6 +5,8 @@ using Downloads: Downloads
 using GDAL: OGREnvelope, ogr_l_getextent, vsireaddirrecursive
 using KernelAbstractions: @kernel, @index
 using NetworkOptions: NetworkOptions
+using NumericalEarth: NumericalEarth
+using NumericalEarth.DataWrangling: stateindex
 using NCDatasets: NCDataset, defDim, defVar
 
 using Oceananigans: Bounded, Center, CPU, Field, Flat, LatitudeLongitudeGrid, interior
@@ -15,7 +17,7 @@ using Oceananigans.Operators: Azᶜᶜᶜ
 using Oceananigans.Grids: λnodes, φnodes, longitude_in_same_window
 using Oceananigans.Utils: launch!
 
-using NumericalEarth: NumericalEarth, stateindex
+using NumericalEarth: NumericalEarth
 using NumericalEarth.DataWrangling: BoundingBox, native_grid, native_region_grid,
                                     available_variables, bounding_box_intersects,
                                     cmr_granules, earthdata_download_cached,
@@ -37,6 +39,7 @@ using NumericalEarth.DataWrangling.GHSL: GHSBuilt, GHSBuiltH, GHSBuiltS, GHSLMet
 using NumericalEarth.DataWrangling.MODISLand: MODISLand, granule_urls, regional_lattice,
                                               stored_granule_layers, write_lattice_file
 using NumericalEarth.DataWrangling.OpenLandMap: assemble_raster_window, raster_window_indices,
+                                                raster_window_coordinates,
                                                 validate_wgs84_longitude_latitude, validate_geographic_northup
 using NumericalEarth.DataWrangling.SoilGrids: SoilGrids2Metadatum,
                                               soilgrids_raster_geometry,

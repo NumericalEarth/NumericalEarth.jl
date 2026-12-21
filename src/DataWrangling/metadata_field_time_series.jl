@@ -1,3 +1,7 @@
+using Oceananigans.BoundaryConditions: default_auxiliary_bc
+using Oceananigans.DistributedComputations: DistributedGrid
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+
 """
 $(SIGNATURES)
 
@@ -44,6 +48,8 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
 
     Downloads.download(metadata)
 
+    grid = local_serial_grid(grid)
+
     # Float64 like the model clock: past 2^28 s a Float32 axis rounds the nodes by up to 32 s
     times = native_times(metadata)
 
@@ -66,7 +72,7 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
     backend = DatasetBackend(time_indices_in_memory, metadata; on_native_grid, inpainting, cache_inpainted_data)
 
     loc = LX, LY, LZ = location(metadata)
-    boundary_conditions = FieldBoundaryConditions(grid, instantiate.(loc))
+    boundary_conditions = series_boundary_conditions(grid, instantiate.(loc))
 
     prefetch && (backend = PrefetchingBackend(FieldTimeSeries{LX, LY, LZ}(grid, times; backend, time_indexing, boundary_conditions)))
 
@@ -75,6 +81,63 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
 
     return fts
 end
+
+# TODO: Move all this implementation to Oceananigans' DistributedComputations module
+"""
+$(TYPEDSIGNATURES)
+
+Return the part of `grid` held by this rank, on the rank's own serial architecture. A dataset
+series built on it loads without communication, so ranks may advance it on their own, eg
+open-boundary data read only by the ranks that hold the boundary. The copy shares the arrays of
+`grid`, so a mutable vertical coordinate follows the model's free surface, and keeps its
+`Connected` sides, whose halos `interpolate_physical!` fills from the source data.
+"""
+local_serial_grid(grid) = grid
+local_serial_grid(grid::DistributedGrid) = serial_copy(grid, child_architecture(grid))
+
+# Grid constructors take the fields in order, after the architecture
+grid_fields(grid) = Tuple(getfield(grid, property) for property in fieldnames(typeof(grid))[2:end])
+
+function serial_copy(grid::LatitudeLongitudeGrid, arch)
+    TX, TY, TZ = topology(grid)
+    return LatitudeLongitudeGrid{TX, TY, TZ}(arch, grid_fields(grid)...)
+end
+
+function serial_copy(grid::RectilinearGrid, arch)
+    TX, TY, TZ = topology(grid)
+    return RectilinearGrid{TX, TY, TZ}(arch, grid_fields(grid)...)
+end
+
+function serial_copy(grid::OrthogonalSphericalShellGrid, arch)
+    TX, TY, TZ = topology(grid)
+    return OrthogonalSphericalShellGrid{eltype(grid), TX, TY, TZ}(arch, grid_fields(grid)...)
+end
+
+function serial_copy(grid::ImmersedBoundaryGrid, arch)
+    TX, TY, TZ = topology(grid)
+    underlying_grid = serial_copy(grid.underlying_grid, arch)
+    return ImmersedBoundaryGrid{TX, TY, TZ}(underlying_grid, grid.immersed_boundary,
+                                            grid.interior_active_cells, grid.active_z_columns)
+end
+
+# No halo fill on `Connected` sides: their halos are interpolated with the interior
+function series_boundary_conditions(grid, loc)
+    TX, TY, _ = topology(grid)
+    west  = side_boundary_condition(left_side(TX),  default_auxiliary_bc(grid, Val(:west),  loc))
+    east  = side_boundary_condition(right_side(TX), default_auxiliary_bc(grid, Val(:east),  loc))
+    south = side_boundary_condition(left_side(TY),  default_auxiliary_bc(grid, Val(:south), loc))
+    north = side_boundary_condition(right_side(TY), default_auxiliary_bc(grid, Val(:north), loc))
+    return FieldBoundaryConditions(grid, loc; west, east, south, north)
+end
+
+side_boundary_condition(side, bc) = bc
+side_boundary_condition(::CommunicatingSide, bc) = nothing
+
+left_side(topology) = nothing
+left_side(::Type{TwoSided{L, R}}) where {L, R} = L()
+
+right_side(topology) = nothing
+right_side(::Type{TwoSided{L, R}}) where {L, R} = R()
 
 """
     validate_time_coverage(metadata, time_indexing)

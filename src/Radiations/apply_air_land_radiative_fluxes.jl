@@ -59,7 +59,7 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
             clock,
             rk,
             radiation_state,
-            radiative_surface(atmosphere_land_interface, nothing, nothing),
+            radiative_surface(atmosphere_land_interface, nothing, nothing, nothing),
             land_shortwave_upwelling_flux,
             land_longwave_upwelling_flux)
 
@@ -67,7 +67,7 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
 end
 
 @inline radiating_surface(surface, i, j, Ψᵣ) =
-    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.albedo, Ψᵣ.α, i, j),
+    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j),
      radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j))
 
 @inline radiative_surface_value(::Nothing, value, i, j) = value
