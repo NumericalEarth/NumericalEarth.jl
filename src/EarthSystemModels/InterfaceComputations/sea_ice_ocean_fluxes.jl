@@ -1,9 +1,10 @@
 using Oceananigans.Operators: Δzᶜᶜᶜ
 using Oceananigans.Grids: znode
+using Oceananigans.RoundingTreatments: rounding_error
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient
 
-using ..EarthSystemModels: ocean_temperature, ocean_salinity
+using ..EarthSystemModels: ocean_temperature, ocean_salinity, ocean_temperature_residual
 
 #####
 ##### The temperature the ice meltwater carries into the ocean
@@ -79,6 +80,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     Δt = sea_ice.Δt
     Tᵒᶜ = ocean_temperature(ocean)
     Sᵒᶜ = ocean_salinity(ocean)
+    rᵒᶜ = ocean_temperature_residual(ocean)
     Sˢⁱ = sea_ice.model.tracers.S
     ℵˢⁱ = sea_ice.model.ice_concentration
     hˢⁱ = sea_ice.model.ice_thickness
@@ -117,9 +119,32 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
             hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
             liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow,
-            interface.meltwater_enthalpy)
+            interface.meltwater_enthalpy, rᵒᶜ)
 
     return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return whether the ocean temperature at `i, j, k` lies below the melting temperature `Tₘ`, and the warming
+`Tₘ - T` that brings it there.
+
+The ocean holds the stored temperature `Tᵏ` plus the `residual` of its `Compensated` sums, when it has one. The
+warming is then `Tₘ - Tᵏ - residual`, and where the ocean freezes the residual is left with the rounding error of
+that difference, so that the stored `Tₘ` plus the new residual is the old temperature plus the returned warming:
+the ocean gains the heat that the ice gives, to the rounding of `Tₘ - Tᵏ`, which is exact for temperatures within
+a factor two of `Tₘ`.
+"""
+@inline frazil_warming(i, j, k, ::Nothing, Tᵏ, Tₘ) = Tᵏ < Tₘ, Tₘ - Tᵏ
+
+@inline function frazil_warming(i, j, k, residual, Tᵏ, Tₘ)
+    @inbounds rᵏ = residual[i, j, k]
+    δ = Tₘ - Tᵏ
+    δT = δ - rᵏ
+    freezing = δT > 0
+    @inbounds residual[i, j, k] = ifelse(freezing, - rounding_error(δ, - rᵏ, δT), rᵏ)
+    return freezing, δT
 end
 
 @kernel function _compute_sea_ice_ocean_stress!(fluxes,
@@ -175,7 +200,8 @@ end
                                                 Δt,
                                                 ice_ocean_mass_flux,
                                                 snow_ocean_mass_flux,
-                                                meltwater_enthalpy)
+                                                meltwater_enthalpy,
+                                                ocean_temperature_residual)
 
     i, j = @index(Global, NTuple)
 
@@ -213,12 +239,12 @@ end
         # Melting/freezing temperature at this depth
         z  = znode(i, j, k, grid, Center(), Center(), Center())
         Tₘ = melting_temperature(liquidus, Sᵏ, z)
-        freezing = Tᵏ < Tₘ
+        freezing, δT = frazil_warming(i, j, k, ocean_temperature_residual, Tᵏ, Tₘ)
 
         # Compute change in ocean heat energy due to freezing.
         # When Tᵏ < Tₘ, we heat the ocean back to melting temperature
         # by extracting heat from the ice.
-        δE = freezing * ρᵒᶜ * cᵒᶜ * (Tₘ - Tᵏ)
+        δE = freezing * ρᵒᶜ * cᵒᶜ * δT
 
         # Perform temperature adjustment
         @inbounds Tᵒᶜ[i, j, k] = ifelse(freezing, Tₘ, Tᵏ)

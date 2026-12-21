@@ -5,6 +5,7 @@ using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         MomentumBasedFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
+                                                              compute_sea_ice_ocean_fluxes!,
                                                               get_friction_velocity,
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
@@ -16,6 +17,9 @@ using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, Con
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: ConstantField
+using Oceananigans.Grids: znodes
+using Oceananigans.RoundingTreatments: Compensated
+using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
@@ -480,6 +484,56 @@ end
             end
         end
     end
+end
+
+@testset "Frazil ice formation with a temperature residual" begin
+    # With `Compensated` rounding the ocean temperature is the stored field plus a residual. Frazil must form
+    # where that sum is below the melting temperature, and hand the ice the heat that the sum gains.
+    grid = LatitudeLongitudeGrid(CPU(), Float32,
+                                 size = (4, 4, 2),
+                                 latitude = (-10, 10),
+                                 longitude = (0, 10),
+                                 z = (-100, 0))
+
+    timestepper = SplitRungeKuttaTimeStepper(rounding = Compensated())
+    ocean = ocean_simulation(grid; timestepper, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+    sea_ice = sea_ice_simulation(grid, ocean)
+    coupled_model = OceanSeaIceModel(ocean, sea_ice)
+
+    T = interior(ocean.model.tracers.T)
+    r = interior(ocean.model.timestepper.residuals.T)
+    𝒬ᶠʳᶻ = interior(coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat, :, :, 1)
+
+    liquidus = sea_ice.model.phase_transitions.liquidus
+    Tₘ = reshape([melting_temperature(liquidus, 35f0, z) for z in znodes(grid, Center())], 1, 1, 2)
+    ϵ = eps.(Tₘ)
+
+    set!(ocean.model, S=35)
+    T[1:1, :, :] .= Tₘ .+ 2ϵ;   r[1:1, :, :] .= -3ϵ     # stored above the melting temperature, sum below
+    T[2:2, :, :] .= Tₘ .- 2ϵ;   r[2:2, :, :] .= 3ϵ      # stored below the melting temperature, sum above
+    T[3:3, :, :] .= Tₘ .- 64ϵ;  r[3:3, :, :] .= 0.4f0ϵ  # both below
+    T[4:4, :, :] .= Tₘ .+ 64ϵ;  r[4:4, :, :] .= -0.4f0ϵ # both above
+
+    T⁻, r⁻ = copy(T), copy(r)
+    ocean_temperature = Float64.(T) .+ Float64.(r)
+
+    compute_sea_ice_ocean_fluxes!(coupled_model)
+
+    @test eltype(𝒬ᶠʳᶻ) == Float32
+    @test all(𝒬ᶠʳᶻ[[1, 3], :] .< 0)
+    @test all(𝒬ᶠʳᶻ[[2, 4], :] .== 0)
+
+    @test all(T[[1, 3], :, :] .== Tₘ)
+    @test T[[2, 4], :, :] == T⁻[[2, 4], :, :]
+    @test r[[2, 4], :, :] == r⁻[[2, 4], :, :]
+
+    # The heat that the ocean gains, counting the residual, is the heat that the ice gives
+    ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
+    cᵒᶜ = coupled_model.interfaces.ocean_properties.heat_capacity
+    Δz = 50
+    warming = Float64.(T) .+ Float64.(r) .- ocean_temperature
+    heat_gained = ρᵒᶜ * cᵒᶜ * Δz * dropdims(sum(warming, dims=3), dims=3)
+    @test heat_gained ≈ - 𝒬ᶠʳᶻ * sea_ice.Δt rtol = 1e-5
 end
 
 @testset "Coupled model with different heat flux formulations" begin

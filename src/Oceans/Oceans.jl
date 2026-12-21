@@ -20,7 +20,7 @@ using Oceananigans.Fields: Field, CenterField, compute!, set!, interior
 using Oceananigans.Forcings: Forcings, MultipleForcings, DiscreteForcing
 using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znodes, RectilinearGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, ImmersedBoundaryCondition, MutableGridOfSomeKind
-using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel, timestepper_residuals, tracer_residual
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
 using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
@@ -90,6 +90,10 @@ EarthSystemModels.is_sea_ice_component(::OceananigansModelSimulations) = false
 
 EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)    = ocean.model.tracers.S
 EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean.model.tracers.T
+
+# The residual of the `Compensated` temperature sums, which the ocean holds on top of the stored temperature
+EarthSystemModels.ocean_temperature_residual(ocean::OceananigansModelSimulations) =
+    tracer_residual(timestepper_residuals(ocean.model.timestepper), :T)
 
 function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
     kᴺ = size(ocean.model.grid, 3)
