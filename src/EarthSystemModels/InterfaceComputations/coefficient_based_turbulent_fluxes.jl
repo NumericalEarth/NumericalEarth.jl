@@ -199,7 +199,7 @@ CoefficientBasedFluxes(transfer_coefficients = (1e-2, 1e-3, 1e-3))
 # output
 CoefficientBasedFluxes
 ├── transfer_coefficients: Tuple{Float64, Float64, Float64}
-└── solver_stop_criteria: ConvergenceStopCriteria{Float64}
+└── solver: FixedPointSolver(ConvergenceStopCriteria{Float64})
 ```
 """
 function CoefficientBasedFluxes(FT = Oceananigans.defaults.FloatType;
