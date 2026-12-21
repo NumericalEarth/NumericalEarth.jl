@@ -4,13 +4,15 @@ export OpenLandMapSoilDB
 
 using Downloads: Downloads
 using NCDatasets: NCDataset, defDim, defVar
-using Oceananigans: Center
+using Oceananigans: Center, Face
+using Oceananigans.Grids: LatitudeLongitudeGrid, znodes
+using Oceananigans.ImmersedBoundaries: underlying_grid
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Utils: TYPEDSIGNATURES
 
 using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, Dataset,
                        WeightPercent, GramPerCubicCentimeter,
-                       metadata_path, dataset_variable_name, bounding_box_suffix
+                       metadata_path, dataset_variable_name, bounding_box_suffix, valid_area_mean!
 
 import Oceananigans
 
@@ -42,6 +44,10 @@ sand deserts are masked to `NaN` (pass `inpainting` to `Field` to fill them).
 
 `OpenLandMapSoilDB(; level = 0)` reads the COGs' averaged overviews at `level > 0`, where
 each cell is a block of 2^`level` × 2^`level` native cells (30 m × 2^`level`).
+
+On a latitude-longitude grid whose layers are the dataset's depth intervals, each cell takes the
+area-weighted mean of the dataset's cells under it, masked values left out; a cell with none is `NaN`.
+Other grids are interpolated bilinearly.
 
 Data source: https://stac.openlandmap.org/ (CC-BY 4.0).
 
@@ -134,6 +140,25 @@ function DataWrangling.conversion_units(metadatum::OpenLandMapSoilDBMetadatum)
 end
 
 Oceananigans.Fields.location(::OpenLandMapSoilDBMetadatum) = (Center, Center, Center)
+
+#####
+##### Regridding onto a model grid
+#####
+
+# Texture and bulk density stand for the soil of a whole model cell.
+function DataWrangling.interpolate_physical!(target, source, metadatum::OpenLandMapSoilDBMetadatum)
+    averages_by_area(underlying_grid(target), metadatum.dataset) || return DataWrangling.interpolate_physical!(target, source)
+    return valid_area_mean!(target, source)
+end
+
+averages_by_area(grid, dataset) = false
+
+# The mean is taken layer by layer, so the grid's layers have to be the depth intervals.
+function averages_by_area(grid::LatitudeLongitudeGrid, dataset)
+    depth_interval_faces = DataWrangling.z_interfaces(dataset)
+    return size(grid, 3) == length(depth_interval_faces) - 1 &&
+           Array(znodes(grid, Center(), Center(), Face())) ≈ depth_interval_faces
+end
 
 # Masked cells (ice, sand deserts, water, outside −56°–76°) stay NaN by default.
 # Pass an explicit `inpainting = NearestNeighborInpainting(n)` to `Field` to fill them.
