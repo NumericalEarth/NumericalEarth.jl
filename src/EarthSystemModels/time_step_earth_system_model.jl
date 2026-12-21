@@ -27,17 +27,17 @@ Oceananigans.initialize!(model::EarthSystemModel) = nothing
 """
 $(SIGNATURES)
 
-The coupling point of `model` after a step of `Δt`: the values are interpolated to the exchange grid, the couplings
-compute their fluxes, the boundaries are regridded to the components, and every component applies its own; then the
-`callbacks` at `UpdateStateCallsite` run.
+The coupling point of `model` after a step of `Δt`: the exchanger interpolates the values onto the interfaces' grid,
+the interfaces compute their state, the exchanger regrids the boundaries to the components, and every component applies
+its own; then the `callbacks` at `UpdateStateCallsite` run.
 """
 function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = []; Δt = model.clock.last_Δt)
     foreach_name(model.components) do _, name
         compute_values!(model, name)
     end
 
-    foreach_name(model.couplings) do _, name
-        compute_fluxes!(model, name, Δt)
+    foreach_element(values(model.interfaces)) do interface
+        update_state!(interface; Δt)
     end
 
     # Every boundary is computed before any component applies its own: applying changes what a component presents.
@@ -61,14 +61,13 @@ end
 Oceananigans.TimeSteppers.reconcile_state!(model::EarthSystemModel) = update_state!(model; Δt = 0)
 
 function compute_values!(model::EarthSystemModel, ::Val{name}) where name
-    values = model.exchange.values[name]
+    values = model.exchanger.values[name]
     compute!(values)
-    interpolate_values!(values, model.exchange.grid)
+    interpolate_values!(values)
     return nothing
 end
 
-compute_fluxes!(model::EarthSystemModel, ::Val{name}, Δt) where name = compute_fluxes!(model.couplings[name], model.exchange.values, model.exchange.fluxes[name], model.clock, Δt)
-apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name   = apply_boundaries!(model.components[name], model.boundaries[name])
+apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name = apply_boundaries!(model.components[name], model.exchanger.boundaries[name])
 
 # The time step of a coupled model follows its atmosphere's.
 Oceananigans.Advection.cell_advection_timescale(model::EarthSystemModel)  = Oceananigans.Advection.cell_advection_timescale(model.components.atmosphere)

@@ -439,7 +439,7 @@ end
 
         model = coupled_atmosphere_land(atmosphere, land; turbulent_fluxes = fluxes)
 
-        g = model.exchange.values.atmosphere.gravitational_acceleration
+        g = model.exchanger.values.atmosphere.gravitational_acceleration
         interface_fluxes = land_outputs(model)
 
         # Surface velocities are zero for land, so ΔU is the full near-surface wind.

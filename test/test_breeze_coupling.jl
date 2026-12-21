@@ -167,7 +167,7 @@ end
         @testset "SST responds to fluxes on $A" begin
             model = build_test_model(arch)
             run!(Simulation(model, Δt=1, stop_iteration=50))
-            sensible_heat = Array(interior(model.exchange.fluxes.atmosphere_ocean.sensible_heat))
+            sensible_heat = Array(interior(model.interfaces.atmosphere_ocean.state.sensible_heat))
             @test !any(isnan, sensible_heat)
             @test maximum(abs, sensible_heat) > 0
         end
@@ -203,7 +203,7 @@ end
             update_state!(model)
 
             atmos = model.components.atmosphere.model
-            fluxes = model.exchange.fluxes.atmosphere_land
+            fluxes = model.interfaces.atmosphere_land.state
 
             ρu_bc = atmos.momentum.ρu.boundary_conditions.bottom.condition
 
@@ -225,7 +225,7 @@ end
 
             qᵛ = surface_level(specific_humidity(atmosphere))
             qˡ = surface_level(atmosphere.microphysical_fields.qˡ)
-            q_interface = surface_level(model.exchange.values.atmosphere.specific_humidity)
+            q_interface = surface_level(model.exchanger.values.atmosphere.specific_humidity)
 
             @test minimum(qˡ) > 0
             @test q_interface ≈ qᵛ
@@ -259,19 +259,19 @@ end
             model = build_partition_test_model(arch; ocean_fraction=ℵᵒᶜ)
             update_state!(model)
 
-            fractions = surface_level(model.exchange.values.ocean.area_fraction)
+            fractions = surface_level(model.exchanger.values.ocean.area_fraction)
             @test minimum(fractions) == 0 && maximum(fractions) == 1
             @test any(f -> 0 < f < 1, fractions)
 
-            al = model.exchange.fluxes.atmosphere_land
-            ao = model.exchange.fluxes.atmosphere_ocean
+            al = model.interfaces.atmosphere_land.state
+            ao = model.interfaces.atmosphere_ocean.state
             breeze = model.components.atmosphere.model
 
             Jᴱ  = Breeze.AtmosphereModels.thermodynamic_density(breeze.formulation).boundary_conditions.bottom.condition.condition
             Jᵛ  = breeze.moisture_density.boundary_conditions.bottom.condition
             ρτˣ = breeze.momentum.ρu.boundary_conditions.bottom.condition
 
-            ## The couplings' fluxes are per unit area of the cell: each weighted by the share its surface covers.
+            ## The interfaces' fluxes are per unit area of the cell: each weighted by the share its surface covers.
             @test surface_level(Jᴱ) ≈ surface_level(ao.sensible_heat) .+ surface_level(al.sensible_heat)
             @test surface_level(Jᵛ) ≈ surface_level(ao.water_vapor) .+ surface_level(al.water_vapor)
             @test all(surface_level(ao.sensible_heat)[fractions .== 0] .== 0)
@@ -311,7 +311,7 @@ end
             for (t, Tₑ) in ((0, 280), (25, 282.5), (50, 285), (100, 290))
                 ocean.clock.time = t
                 update_state!(model)
-                T = Field(model.exchange.values.ocean.temperature)
+                T = Field(model.exchanger.values.ocean.temperature)
                 compute!(T)
                 @test all(≈(Tₑ), Array(interior(T)))
             end
@@ -322,7 +322,7 @@ end
             for t in (0, 50, 1000)
                 constant.components.ocean.clock.time = t
                 update_state!(constant)
-                T = Field(constant.exchange.values.ocean.temperature)
+                T = Field(constant.exchanger.values.ocean.temperature)
                 compute!(T)
                 @test all(≈(280), Array(interior(T)))
             end
@@ -347,7 +347,7 @@ end
             ρu_bc = child.momentum.ρu.boundary_conditions.bottom.condition
 
             # The land surface stress reaches the nested child's bottom BC, interpolated onto the face-located ρu.
-            τx = surface_level(model.exchange.fluxes.atmosphere_land.x_wind_stress)
+            τx = surface_level(model.interfaces.atmosphere_land.state.x_wind_stress)
             @test surface_level(ρu_bc)[2:end, :] ≈ (τx[1:end-1, :] .+ τx[2:end, :]) ./ 2
             @test maximum(abs, interior(ρu_bc)) > 0
         end
@@ -373,7 +373,7 @@ end
             time_step!(model, 1)
 
             # The land's next step applies the precipitation and evaporation of the coupling point after this one.
-            rain = surface_level(model.exchange.values.atmosphere.rainfall)
+            rain = surface_level(model.exchanger.values.atmosphere.rainfall)
             @test maximum(rain) > 0
             precipitation = surface_level(land.fluxes.precipitation)
             evaporation   = surface_level(land.fluxes.evaporation)
@@ -384,7 +384,7 @@ end
 
             dry = build_nested_land_test_model(arch)
             update_state!(dry)
-            @test all(iszero, surface_level(dry.exchange.values.atmosphere.rainfall))
+            @test all(iszero, surface_level(dry.exchanger.values.atmosphere.rainfall))
         end
     end
 end
@@ -430,7 +430,7 @@ end
             @test all(≈(z1), Array(interior(slh)))
 
             update_state!(model)
-            fluxes = model.exchange.fluxes.atmosphere_land
+            fluxes = model.interfaces.atmosphere_land.state
             @test !any(isnan, Array(interior(fluxes.friction_velocity)))
             @test maximum(abs, interior(fluxes.x_wind_stress)) > 0
         end
@@ -470,7 +470,7 @@ end
             @test maximum(slh_h) - minimum(slh_h) > 0     # genuinely varies over the hill
 
             update_state!(model)
-            @test !any(isnan, Array(interior(model.exchange.fluxes.atmosphere_land.friction_velocity)))
+            @test !any(isnan, Array(interior(model.interfaces.atmosphere_land.state.friction_velocity)))
         end
     end
 end
@@ -490,7 +490,7 @@ end
             model = EarthSystemModel((; atmosphere, ocean))
 
             # The coupled model's first coupling point wrote the atmosphere's bottom stresses.
-            fluxes = model.exchange.fluxes.atmosphere_ocean
+            fluxes = model.interfaces.atmosphere_ocean.state
             ρτˣ = surface_level(atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition)
             ρτʸ = surface_level(atmosphere.model.momentum.ρv.boundary_conditions.bottom.condition)
             τˣ = surface_level(fluxes.x_wind_stress)

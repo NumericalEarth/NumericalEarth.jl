@@ -141,8 +141,8 @@ end
 ρs  = coupled_model.components.sea_ice.model.snow_density[1, 1, 1]
 Sˢⁱ = coupled_model.components.sea_ice.model.tracers.S[1, 1, 1]
 ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.components.sea_ice.model.phase_transitions, 0.0)
-ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
-cᵒᶜ = coupled_model.exchange.values.ocean.heat_capacity
+ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
+cᵒᶜ = coupled_model.exchanger.values.ocean.heat_capacity
 
 Az = Azᶜᶜᶜ(1, 1, 1, grid)
 Aᵗᵒᵗ = Az * size(grid, 1) * size(grid, 2)
@@ -198,7 +198,7 @@ end
 # here.
 
 function net_freshwater_flux(coupled_model, Jᶜ, Jˢⁿ)
-    Jᵛ = coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor
+    Jᵛ = coupled_model.interfaces.atmosphere_ocean.state.water_vapor
     return (Jᶜ + Jˢⁿ) * Aᵗᵒᵗ - ∫dA(Jᵛ)
 end
 

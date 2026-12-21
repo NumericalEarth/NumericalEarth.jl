@@ -73,8 +73,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     ρᵢ  = coupled_model.components.sea_ice.model.sea_ice_density[1, 1, 1]
     ρₛ  = coupled_model.components.sea_ice.model.snow_density[1, 1, 1]
     ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.components.sea_ice.model.phase_transitions, 0.0)
-    ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
-    cᵒᶜ = coupled_model.exchange.values.ocean.heat_capacity
+    ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
+    cᵒᶜ = coupled_model.exchanger.values.ocean.heat_capacity
 
     Nz   = size(grid, 3)
     Az   = Azᶜᶜᶜ(1, 1, 1, grid)
@@ -179,7 +179,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
         ∂tM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
               ∫dA(mass_fluxes.intercepted_snowfall)
-        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor) # rain and snow reach the ocean in full
+        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(coupled_model.interfaces.atmosphere_ocean.state.water_vapor) # rain and snow reach the ocean in full
         return (; Jˢ, Sᴺ, Jʷᴬ, Jʷ, ∂tM, Ṁ)
     end
 
@@ -411,9 +411,9 @@ end
         update_state!(coupled_model)
 
         # The net freshwater volume flux assembled at the surface is (rain - evaporation) / ρᵒᶜ
-        ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+        ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
         Jʷ = extract_freshwater_flux(coupled_model.components.ocean.model.tracers.S.boundary_conditions.top.condition)
-        Jᵛ = coupled_model.exchange.fluxes.atmosphere_ocean.water_vapor
+        Jᵛ = coupled_model.interfaces.atmosphere_ocean.state.water_vapor
         evaporation = first(Array(interior(Jᵛ)))
         @test all(Array(interior(Jʷ)) .≈ (rainfall - evaporation) / ρᵒᶜ)
 

@@ -65,7 +65,7 @@ using ClimaSeaIce.Rheologies
             sea_ice_with_land = sea_ice_simulation(grid, ocean_with_land; advection=WENO(order=7))
 
             coupled_model = EarthSystemModel((; atmosphere, land, sea_ice = sea_ice_with_land, ocean = ocean_with_land))
-            @test haskey(coupled_model.exchange.values.land, :runoff)
+            @test haskey(coupled_model.exchanger.values.land, :runoff)
             time_step!(coupled_model, 1)
             true
         end
@@ -85,6 +85,6 @@ end
         # The ocean is at rest: the ice drags it once the ice moves.
         set!(sea_ice.model.velocities.u, 0.1)
         update_state!(coupled_model)
-        @test any(Array(interior(coupled_model.boundaries.ocean.sea_ice.x_ice_stress)) .!= 0)
+        @test any(Array(interior(coupled_model.exchanger.boundaries.ocean.sea_ice.x_ice_stress)) .!= 0)
     end
 end

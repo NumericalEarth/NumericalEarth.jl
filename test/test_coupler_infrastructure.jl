@@ -29,7 +29,7 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
         for (grid, regridder) in zip(grids, regridders)
             F       = surface_field(grid, (λ, φ) -> 2 + cosd(λ) * cosd(φ))
             on_grid = component_values((; F), grid, exchange, regridder.interpolation_indices)
-            interpolate_values!(on_grid, exchange)
+            interpolate_values!(on_grid)
             regridded = Field{Center, Center, Nothing}(grid)
             ConservativeRegridding.regrid!(regridded, regridder.to_grid, on_grid.F)
 
@@ -50,7 +50,7 @@ surface_field(grid, f) = (field = Field{Center, Center, Nothing}(grid); set!(fie
         u = surface_field(tripolar, (λ, φ) -> cosd(φ))
         v = surface_field(tripolar, (λ, φ) -> sind(λ) / 2)
         on_exchange = component_values((; x_velocity = u, y_velocity = v), tripolar, exchange, indices)
-        interpolate_values!(on_exchange, exchange)
+        interpolate_values!(on_exchange)
 
         east  = zeros(size(exchange, 1))
         north = zeros(size(exchange, 1))

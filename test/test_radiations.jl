@@ -75,7 +75,7 @@ end
         time_step!(model, 60)
 
         # The ocean absorbs the downwelling radiation by its albedo and emissivity, positive upward.
-        outputs = model.exchange.fluxes.atmosphere_ocean
+        outputs = model.interfaces.atmosphere_ocean.state
         @test only(Array(interior(outputs.transmitted_shortwave))) ≈ -(1 - 0.05) * 250
         @test only(Array(interior(outputs.absorbed_longwave))) ≈ -0.97 * 350
         @test iteration(model) == 1

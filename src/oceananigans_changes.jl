@@ -6,7 +6,7 @@ using Adapt: Adapt
 using GPUArraysCore: @allowscalar
 using KernelAbstractions: @kernel, @index
 using Oceananigans: instantiated_location
-using Oceananigans.Architectures: architecture, on_architecture
+using Oceananigans.Architectures: Architectures, ReactantState, architecture, on_architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Face, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node, halo_size, nodes, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
@@ -169,7 +169,7 @@ end
 @inline Oceananigans.Utils.getvalue(::Tuple{}, i, j, k, grid, args...) = ()
 @inline Oceananigans.Utils.getvalue(values::Tuple, i, j, k, grid, args...) = (getvalue(first(values), i, j, k, grid, args...), getvalue(Base.tail(values), i, j, k, grid, args...)...)
 @inline Oceananigans.Utils.getvalue(values::NamedTuple{names}, i, j, k, grid, args...) where names =
-    NamedTuple{names}(ntuple(n -> getvalue(values[n], i, j, k, grid, args...), Val(length(names))))
+    NamedTuple{names}(ntuple(@inline(n -> getvalue(values[n], i, j, k, grid, args...)), Val(length(names))))
 
 AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterpolation"
 
@@ -181,3 +181,47 @@ AbstractOperations.operation_name(::TimeSeriesInterpolation) = "TimeSeriesInterp
 
 # A clock at time zero with the time type of `clock`.
 Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)
+
+# Upstream (OceananigansReactantExt): Reactant traces arrays of numbers only, so on ReactantState an array of index
+# tuples (an active-cells map) or of fractional indices holds one array of numbers per field, `nothing` for a field
+# of type Nothing.
+struct StructureOfArrays{T, N, S <: Tuple} <: AbstractArray{T, N}
+    arrays :: S
+    size   :: NTuple{N, Int}
+end
+
+StructureOfArrays{T}(arrays, size::NTuple{N, Int}) where {T, N} = StructureOfArrays{T, N, typeof(arrays)}(arrays, size)
+
+Base.size(structure::StructureOfArrays) = structure.size
+
+@inline field_value(array, I) = @inbounds array[I...]
+@inline field_value(::Nothing, I) = nothing
+
+@inline set_field_value!(array, value, I) = @inbounds array[I...] = value
+@inline set_field_value!(::Nothing, value, I) = nothing
+
+@inline element_fields(element::Tuple) = element
+@inline element_fields(element::FractionalIndices) = (element.i, element.j, element.k)
+
+@inline assemble(::Type{<:Tuple}, fields) = fields
+@inline assemble(::Type{<:FractionalIndices}, (i, j, k)) = FractionalIndices(i, j, k)
+
+@inline Base.getindex(structure::StructureOfArrays{T, N}, I::Vararg{Int, N}) where {T, N} =
+    assemble(T, field_value.(structure.arrays, Ref(I)))
+
+@inline function Base.setindex!(structure::StructureOfArrays{T, N}, element, I::Vararg{Int, N}) where {T, N}
+    set_field_value!.(structure.arrays, element_fields(element), Ref(I))
+    return structure
+end
+
+Adapt.adapt_structure(to, structure::StructureOfArrays{T}) where T =
+    StructureOfArrays{T}(Adapt.adapt(to, structure.arrays), structure.size)
+
+function Architectures.on_architecture(arch::ReactantState, elements::Array{T}) where T <: Union{NTuple{<:Any, <:Integer}, FractionalIndices}
+    arrays = ()
+    for f in 1:fieldcount(T)
+        array  = fieldtype(T, f) === Nothing ? nothing : on_architecture(arch, getfield.(elements, f))
+        arrays = (arrays..., array)
+    end
+    return StructureOfArrays{T}(arrays, size(elements))
+end

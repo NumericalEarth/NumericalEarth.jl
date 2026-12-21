@@ -43,7 +43,7 @@ for arch in test_architectures
             fill!(S_flux, S_flux_value)
 
             if config.with_sea_ice
-                sea_ice_ocean_fluxes = esm.exchange.fluxes.sea_ice_ocean
+                sea_ice_ocean_fluxes = esm.interfaces.sea_ice_ocean.state
                 fill!(NumericalEarth.Oceans.frazil(ocean).heat, frazil_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.interface_heat, interface_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.salt, sea_ice_ocean_salt_flux_value)
@@ -53,8 +53,8 @@ for arch in test_architectures
             expected_interface_heat = config.with_sea_ice ? interface_heat_flux_value : 0
             expected_sea_ice_ocean_salt = config.with_sea_ice ? sea_ice_ocean_salt_flux_value : 0
 
-            ρᵒᶜ = esm.exchange.values.ocean.reference_density
-            cᵒᶜ = esm.exchange.values.ocean.heat_capacity
+            ρᵒᶜ = esm.exchanger.values.ocean.reference_density
+            cᵒᶜ = esm.exchanger.values.ocean.heat_capacity
             Sᵒᶜ = 35.0
 
             # exported diagnostics

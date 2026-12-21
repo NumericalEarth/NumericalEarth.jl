@@ -48,7 +48,7 @@ TotalWaterNormalization(coupled_model, grid) =
 function TotalWaterNormalization(coupled_model, grid::MutableGridOfSomeKind)
     FT = eltype(grid)
     sea_ice = coupled_model.components.sea_ice.model
-    ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+    ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
 
     unit_area = Field{Center, Center, Nothing}(grid)
     set!(unit_area, 1)

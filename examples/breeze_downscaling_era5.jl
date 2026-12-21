@@ -277,8 +277,8 @@ land_albedo = Field{Center, Center, Nothing}(surface_grid)
 set!(land_albedo, Metadatum(:albedo; dataset = CopernicusAlbedo(), date = DateTime(2011, 5, 20), region = era5_region);
      inpainting = NearestNeighborInpainting(Inf))
 
-couplings = (atmosphere_land  = (; radiative_properties = SurfaceRadiationProperties(land_albedo, 0.98)),
-             atmosphere_ocean = (; radiative_properties = SurfaceRadiationProperties(0.06, 0.98)))
+interfaces = (atmosphere_land  = (; radiative_properties = SurfaceRadiationProperties(land_albedo, 0.98)),
+              atmosphere_ocean = (; radiative_properties = SurfaceRadiationProperties(0.06, 0.98)))
 
 # ## Coupled model
 #
@@ -292,7 +292,7 @@ couplings = (atmosphere_land  = (; radiative_properties = SurfaceRadiationProper
 
 Δt = 10
 atmosphere = Simulation(nest; Δt, verbose = false)   ## the coupled model manages Δt and the stop time
-model = EarthSystemModel((; atmosphere, land, ocean); couplings)
+model = EarthSystemModel((; atmosphere, land, ocean); interfaces)
 
 simulation = Simulation(model; Δt, stop_time=duration)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide

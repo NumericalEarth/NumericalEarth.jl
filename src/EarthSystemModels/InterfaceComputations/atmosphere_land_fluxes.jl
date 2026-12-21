@@ -46,15 +46,9 @@ end
 
 # Initial interface values for the fixed point: the bulk land temperature and its saturation humidity, or the stored
 # state of a prognostic formulation once the model is stepping (`Δt > 0`; the initializing call has `Δt = 0`).
-@inline initial_interface_values(formulation, storage, T₀, q₀, Δt) = (T₀, q₀)
-
-@inline function initial_interface_values(::CanopyInterface, storage::NamedTuple, T₀, q₀, Δt)
-    return ifelse(Δt > 0, storage.temperature, T₀), ifelse(Δt > 0, storage.specific_humidity, q₀)
-end
-
-@inline function initial_interface_values(::EnergyBalanceTemperature, storage::NamedTuple, T₀, q₀, Δt)
-    return ifelse(Δt > 0, storage.temperature, T₀), q₀
-end
+@inline initial_interface_values(formulation, storage, T₀, q₀, Δt)                            = (T₀, q₀)
+@inline initial_interface_values(::CanopyInterface, storage::NamedTuple, T₀, q₀, Δt)          = ifelse(Δt > 0, storage.temperature, T₀), ifelse(Δt > 0, storage.specific_humidity, q₀)
+@inline initial_interface_values(::EnergyBalanceTemperature, storage::NamedTuple, T₀, q₀, Δt) = ifelse(Δt > 0, storage.temperature, T₀), q₀
 
 @inline function interface_state(::LandSurface, f, Ψₐ, inputs, previous, point, Δt)
     ℙₐ          = inputs.upper
@@ -224,7 +218,8 @@ const land_inputs = (:temperature,
 
 interface_inputs(f::AtmosphereSurfaceFluxes{<:LandSurface}) =
     (upper = upper_inputs, 
-     lower = (land_inputs..., keys(land_state_accessors(f))...))
+     lower = (land_inputs..., 
+              keys(land_state_accessors(f))...))
 
 function derived_state(f::AtmosphereSurfaceFluxes{<:LandSurface}, land)
     validate_surface_storage(land, f.interface_state)

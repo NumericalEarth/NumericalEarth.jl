@@ -119,8 +119,8 @@ function intersected_exchange_grid(grids::Tuple)
     piece_areas = FT[]
     for piece in pieces
         longitude, latitude = center(piece.polygon)
-        push!(longitudes, longitude)
-        push!(latitudes, latitude)
+        push!(longitudes,  longitude)
+        push!(latitudes,   latitude)
         push!(piece_areas, piece.area)
     end
     polygons = [piece.polygon for piece in pieces]

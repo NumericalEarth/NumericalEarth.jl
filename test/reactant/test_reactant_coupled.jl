@@ -37,7 +37,7 @@ include("setup.jl")
     coupled_model = EarthSystemModel((; atmosphere, ocean))
 
     # The coupling point at construction interpolates the air temperature to the exchange grid, the ocean's.
-    @test all(Array(interior(coupled_model.exchange.values.atmosphere.temperature)) .≈ 290)
+    @test all(Array(interior(coupled_model.exchanger.values.atmosphere.temperature)) .≈ 290)
 end
 
 # A coupled model whose state is `set!` *after* construction must reconcile that state on the
@@ -68,7 +68,7 @@ end
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
                                            solver_stop_criteria         = IC.FixedIterations(8))
-        return EarthSystemModel((; atmosphere = atmos, land); couplings = (; atmosphere_land = (; turbulent_fluxes = fluxes)),
+        return EarthSystemModel((; atmosphere = atmos, land); interfaces = (; atmosphere_land = (; turbulent_fluxes = fluxes)),
                                 clock = Clock(grid))
     end
 

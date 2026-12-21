@@ -1,8 +1,8 @@
 #####
-##### Surface-layer profiles of a coupling with the atmosphere, from the scales it stored
+##### Surface-layer profiles of an interface with the atmosphere, from the scales it stored
 #####
 
-# The formulation profiled and the outputs it reads: the coupling's, or one tile's of a tiled land.
+# The formulation profiled and the outputs it reads: the interface's, or one tile's of a tiled land.
 profiled(formulation, outputs, ::Nothing) = (formulation, outputs)
 
 function profiled(interface::TiledLandInterface, outputs, tile::Symbol)
@@ -14,13 +14,13 @@ end
 """
 $(SIGNATURES)
 
-Return `(; u, v, T, q)`, lazy operations on the exchange grid evaluating the Monin–Obukhov profile of the coupling
-`name` of `model` at heights above its interface: the wind at `velocity_height`, the in-situ temperature at
+Return `(; u, v, T, q)`, lazy operations on the grid of the interface `name` of `model` evaluating its Monin–Obukhov
+profile at heights above it: the wind at `velocity_height`, the in-situ temperature at
 `temperature_height` and the specific humidity at `specific_humidity_height`, in meters (the WMO observation heights
 by default). For a tiled land, each is the cover-weighted mean of the tiles' profiles, or one tile's with
 `tile = :vegetated` or `tile = :bare`.
 
-Each variable is the similarity profile evaluated with the scales the coupling stored at its last solve,
+Each variable is the similarity profile evaluated with the scales the interface stored at its last solve,
 
 ```math
 φ(z) = φₛ + \\frac{φ_★}{ϰ} Π(z - d, ℓ_φ, L_★) ,
@@ -49,18 +49,18 @@ function surface_layer_diagnostics(model::EarthSystemModel, name::Symbol = :atmo
                                    specific_humidity_height = 2,
                                    include_subgrid_velocities = false)
 
-    haskey(model.couplings, name) ||
-        throw(ArgumentError("the model makes no coupling named $name, only $(keys(model.couplings))"))
+    haskey(model.interfaces, name) ||
+        throw(ArgumentError("the model makes no interface named $name, only $(keys(model.interfaces))"))
 
-    coupling            = model.couplings[name]
-    formulation, stored = profiled(coupling.formulation, model.exchange.fluxes[name], tile)
+    interface           = model.interfaces[name]
+    formulation, stored = profiled(interface.formulation, interface.state, tile)
     heights             = (velocity_height, temperature_height, specific_humidity_height)
     for z in heights
         validate_surface_layer_profile(formulation, z)
     end
 
-    inputs    = partner_values(coupling.partners, model.exchange.values, coupling.formulation)
-    grid      = model.exchange.grid
+    inputs    = interface.inputs
+    grid      = interface.grid
     FT        = eltype(grid)
     subgrid   = Val(include_subgrid_velocities)
     variables = (u = velocity_height, v = velocity_height, T = temperature_height, q = specific_humidity_height)

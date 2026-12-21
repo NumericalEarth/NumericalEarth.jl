@@ -47,8 +47,8 @@ end
 
 function rtm_canopy_model(arch; hour = 12, surface_storage = nothing)
     atmosphere, land, canopy = rtm_canopy_components(arch; hour, surface_storage)
-    couplings = (; atmosphere_land = (; interface_state = canopy, radiative_properties = surface_optics))
-    return EarthSystemModel((; atmosphere, land); couplings)
+    interfaces = (; atmosphere_land = (; interface_state = canopy, radiative_properties = surface_optics))
+    return EarthSystemModel((; atmosphere, land); interfaces)
 end
 
 @testset "Breeze RadiativeTransferModel driving a CanopyInterface" begin
@@ -58,7 +58,7 @@ end
         @testset "Canopy radiation budget under an RTM with $surface_storage on $A" begin
             model = rtm_canopy_model(arch; surface_storage)
             time_step!(model, Δt)
-            canopy = model.exchange.fluxes.atmosphere_land
+            canopy = model.interfaces.atmosphere_land.state
             rtm    = model.components.atmosphere.model.radiation
 
             @test surface_level(model.components.land.fluxes.surface_energy_flux) ≈ -surface_level(canopy.ground_heat_flux)
@@ -70,26 +70,26 @@ end
 
             night = rtm_canopy_model(arch; hour = 0, surface_storage)
             time_step!(night, Δt)
-            @test all(surface_level(canopy.canopy_temperature) .> surface_level(night.exchange.fluxes.atmosphere_land.canopy_temperature))
+            @test all(surface_level(canopy.canopy_temperature) .> surface_level(night.interfaces.atmosphere_land.state.canopy_temperature))
         end
 
         @testset "Tiled interface keeps the bare tile's configured optics on $A" begin
             f = 0.6
             atmosphere, land, canopy = rtm_canopy_components(arch)
             tiled = TiledLandInterface(Float64; vegetated = canopy, cover_fraction = f, radiative_properties = surface_optics)
-            model = EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = tiled))
+            model = EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled))
 
             # The vegetated tile alone, coupled to the same atmosphere and land.
             atmosphere, land, _ = rtm_canopy_components(arch)
-            vegetated = EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = tiled.vegetated))
+            vegetated = EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled.vegetated))
 
-            mosaic = model.exchange.fluxes.atmosphere_land
-            αᵛ = surface_level(vegetated.exchange.fluxes.atmosphere_land.effective_albedo)
+            mosaic = model.interfaces.atmosphere_land.state
+            αᵛ = surface_level(vegetated.interfaces.atmosphere_land.state.effective_albedo)
             @test surface_level(mosaic.effective_albedo) ≈ @. f * αᵛ + (1 - f) * rtm_albedo
 
-            Tᵛ = surface_level(vegetated.exchange.fluxes.atmosphere_land.effective_temperature)
+            Tᵛ = surface_level(vegetated.interfaces.atmosphere_land.state.effective_temperature)
             Tᵇ = surface_level(mosaic.bare_interface_temperature)
-            ℐꜜˡʷ = surface_level(model.exchange.values.atmosphere.downwelling_longwave)
+            ℐꜜˡʷ = surface_level(model.exchanger.values.atmosphere.downwelling_longwave)
             bare_longwave = @. rtm_emissivity * σ * Tᵇ^4 + (1 - rtm_emissivity) * ℐꜜˡʷ
             @test σ .* surface_level(mosaic.effective_temperature) .^ 4 ≈ @. f * σ * Tᵛ^4 + (1 - f) * bare_longwave
         end
@@ -113,14 +113,14 @@ end
             ocean = PrescribedOcean(grid; area_fraction = ℵ)
             set!(ocean, T = Tᵒᶜ)
 
-            couplings = (atmosphere_land  = (; interface_state = canopy, radiative_properties = surface_optics),
+            interfaces = (atmosphere_land  = (; interface_state = canopy, radiative_properties = surface_optics),
                          atmosphere_ocean = (; radiative_properties = surface_optics))
-            model = EarthSystemModel((; atmosphere, land, ocean); couplings)
+            model = EarthSystemModel((; atmosphere, land, ocean); interfaces)
 
             ## The second step falls between the solves of `IterationInterval(3)`. Its radiation sees the surface of the
             ## coupling point that precedes it, after the first step.
             time_step!(model, Δt)
-            canopy_state = model.exchange.fluxes.atmosphere_land
+            canopy_state = model.interfaces.atmosphere_land.state
             Tʳᵃᵈ = surface_level(canopy_state.effective_temperature)
             αʳᵃᵈ = surface_level(canopy_state.effective_albedo)
             time_step!(model, Δt)

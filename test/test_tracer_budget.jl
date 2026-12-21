@@ -13,7 +13,7 @@ function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, fres
     ocean = coupled_model.components.ocean
     grid  = ocean.model.grid
 
-    ocean_properties = coupled_model.exchange.values.ocean
+    ocean_properties = coupled_model.exchanger.values.ocean
     ρᵒᶜ = ocean_properties.reference_density
     cᵒᶜ = ocean_properties.heat_capacity
 

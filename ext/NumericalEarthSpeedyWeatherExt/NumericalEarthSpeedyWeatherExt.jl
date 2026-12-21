@@ -4,7 +4,6 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: architecture, device, on_architecture
 using Oceananigans.Fields: Field, FractionalIndices, interpolate, location
-using Oceananigans.Grids: Center
 using Oceananigans.Utils: SIGNATURES
 using NumericalEarth: NumericalEarth
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters

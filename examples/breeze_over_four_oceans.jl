@@ -148,12 +148,12 @@ set!(nh_ocean.model, T=Tᵢ, S=35)
 # wind speed is determined entirely by the resolved velocity field. The flux
 # formulation is the `turbulent_fluxes` of the atmosphere–ocean coupling.
 
-couplings = (; atmosphere_ocean = (; turbulent_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)))
+interfaces = (; atmosphere_ocean = (; turbulent_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)))
 
-prescribed_model = EarthSystemModel((; atmosphere = prescribed_ocean_atmos, ocean = prescribed_ocean); couplings)
-slab_model       = EarthSystemModel((; atmosphere = slab_ocean_atmos, ocean = slab_ocean); couplings)
-full_model       = EarthSystemModel((; atmosphere = full_ocean_atmos, ocean); couplings)
-nh_model         = EarthSystemModel((; atmosphere = nh_ocean_atmos, ocean = nh_ocean); couplings)
+prescribed_model = EarthSystemModel((; atmosphere = prescribed_ocean_atmos, ocean = prescribed_ocean); interfaces)
+slab_model       = EarthSystemModel((; atmosphere = slab_ocean_atmos, ocean = slab_ocean); interfaces)
+full_model       = EarthSystemModel((; atmosphere = full_ocean_atmos, ocean); interfaces)
+nh_model         = EarthSystemModel((; atmosphere = nh_ocean_atmos, ocean = nh_ocean); interfaces)
 
 Δt = 5seconds
 stop_time = 4hours

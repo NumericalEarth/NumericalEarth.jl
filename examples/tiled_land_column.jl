@@ -127,8 +127,8 @@ function tiled_land_column(; cover_fraction, label)
                                bare_fluxes          = bare_fluxes(),
                                radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
 
-    model = EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = tiled))
-    fluxes = model.exchange.fluxes.atmosphere_land
+    model = EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled))
+    fluxes = model.interfaces.atmosphere_land.state
 
     t                           = zeros(number_of_steps)   # time (days)
     𝒬ᵀ                          = zeros(number_of_steps)   # sensible heat, blended (positive up)

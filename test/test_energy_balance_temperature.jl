@@ -125,8 +125,8 @@ end
         model = tiled_land_model(arch; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = rough), column...)
         # With no vegetated cover the outputs are the bare tile's; the downwelling radiation is positive downward.
         outputs    = land_outputs(model)
-        radiation  = model.exchange.values.atmosphere
-        properties = land_coupling(model).formulation.bare.radiative_properties
+        radiation  = model.exchanger.values.atmosphere
+        properties = land_interface(model).formulation.bare.radiative_properties
         T = scalar(outputs.bare_interface_temperature)
 
         σ = radiation.stefan_boltzmann_constant

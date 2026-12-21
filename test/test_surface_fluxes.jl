@@ -98,8 +98,8 @@ end
                 fill!(parent(ocean.model.tracers.T), Tᵒᶜ)
 
                 # Compute the turbulent fluxes (neglecting radiation)
-                coupled_model    = EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; interface_state)))
-                turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
+                coupled_model    = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; interface_state)))
+                turbulent_fluxes = coupled_model.interfaces.atmosphere_ocean.state
 
                 # Make sure all fluxes are (almost) zero!
                 @test turbulent_fluxes.x_wind_stress[1, 1, 1]    < eps(eltype(grid))
@@ -130,12 +130,12 @@ end
             skin_temperature = SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 0.5))
             skin_state = (temperature = skin_temperature, specific_humidity = NumericalEarth.Oceans.default_ocean_specific_humidity(Float32))
             coupled_model = EarthSystemModel((; atmosphere, ocean = diffusive_ocean);
-                                             couplings = (; atmosphere_ocean = (; interface_state = skin_state)))
-            assessed_diffusivity = compute!(Field(coupled_model.exchange.values.ocean.vertical_diffusivity))
+                                             interfaces = (; atmosphere_ocean = (; interface_state = skin_state)))
+            assessed_diffusivity = compute!(Field(coupled_model.exchanger.values.ocean.vertical_diffusivity))
             @test all(Array(interior(assessed_diffusivity)) .≈ 3e-3)
 
             # The skin temperature solve runs with the assessed diffusivity
-            Tⁱⁿ = coupled_model.exchange.fluxes.atmosphere_ocean.interface_temperature
+            Tⁱⁿ = coupled_model.interfaces.atmosphere_ocean.state.interface_temperature
             @test all(isfinite, Array(interior(Tⁱⁿ)))
 
             @info " Testing neutral fluxes..."
@@ -161,13 +161,13 @@ end
             # mid-latitude ocean conditions
             set!(ocean.model, u = 0, v = 0, T = 15, S = 30)
 
-            coupled_model = EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; turbulent_fluxes = similarity_theory)))
+            coupled_model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes = similarity_theory)))
 
             # Now manually compute the fluxes:
             Sᵒᶜ = ocean.model.tracers.S[1, 1, 1]
             Tᵒᶜ = θ_from_Θ(Sᵒᶜ, ocean.model.tracers.T[1, 1, 1]) + celsius_to_kelvin
 
-            q_formulation = coupled_model.couplings.atmosphere_ocean.formulation.interface_state.specific_humidity
+            q_formulation = coupled_model.interfaces.atmosphere_ocean.formulation.interface_state.specific_humidity
             qᵒᶜ = surface_specific_humidity(q_formulation, ℂᵃᵗ, pᵃᵗ, Tᵒᶜ, Sᵒᶜ)
             g = ocean.model.buoyancy.formulation.gravitational_acceleration
 
@@ -190,7 +190,7 @@ end
             Jᵛ = - ρᵃᵗ * u★ * q★
             𝒬ᵛ = - ρᵃᵗ * u★ * q★ * ℰv
 
-            turbulent_fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
+            turbulent_fluxes = coupled_model.interfaces.atmosphere_ocean.state
 
             # Make sure fluxes agree with the hand-calculated ones
             @test turbulent_fluxes.x_wind_stress[1, 1, 1]    ≈ τˣ
@@ -223,7 +223,7 @@ end
         model_with_land = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
 
         # The land's discharge is presented to the ocean
-        @test haskey(model_with_land.exchange.values.land, :runoff)
+        @test haskey(model_with_land.exchanger.values.land, :runoff)
 
         # The model coerces every component clock to its own time type, so the stored
         # land is a reclocked copy of `land` sharing all other fields by reference.

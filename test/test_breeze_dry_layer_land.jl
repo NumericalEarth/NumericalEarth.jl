@@ -58,9 +58,9 @@ function build_coupled_test_model(arch; M₀, T₀, land_optics = nothing)
             tortuosity = PowerLawTortuosity()))
 
     interface_state = (temperature = BulkTemperature(), specific_humidity)
-    couplings = (; atmosphere_land = (; interface_state, radiative_properties = land_optics))
+    interfaces = (; atmosphere_land = (; interface_state, radiative_properties = land_optics))
 
-    return EarthSystemModel((; atmosphere, land); couplings)
+    return EarthSystemModel((; atmosphere, land); interfaces)
 end
 
 @testset "Breeze + DryLayerHumidity wiring" begin
@@ -120,7 +120,7 @@ end
             surface_energy_with_radiation = Array(interior(model_with_radiation.components.land.fluxes.surface_energy_flux))[:, :, 1]
 
             # Net upward radiative flux of the land.
-            outputs = model_with_radiation.exchange.fluxes.atmosphere_land
+            outputs = model_with_radiation.interfaces.atmosphere_land.state
             ΣQʳᵃᵈ = Array(interior(outputs.upwelling_longwave))[:, :, 1] .+
                     Array(interior(outputs.absorbed_longwave))[:, :, 1] .+
                     Array(interior(outputs.transmitted_shortwave))[:, :, 1]

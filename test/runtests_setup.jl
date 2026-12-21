@@ -104,10 +104,10 @@ const coupled_land_component_keys = (:grid, :air_temperature, :air_specific_humi
                                      :α, :ϵ, :radiation)
 
 # An atmosphere–land model of `atmosphere` and `land`; the land's `radiative_properties` and `fields` replace those of the
-# atmosphere–land coupling's formulation (`interface_state`, `turbulent_fluxes`, `altitude_correction`, ...).
+# atmosphere–land interface's formulation (`interface_state`, `turbulent_fluxes`, `altitude_correction`, ...).
 function coupled_atmosphere_land(atmosphere, land; radiative_properties = nothing, clock = Clock{Float64}(time = 0), fields...)
-    couplings = (; atmosphere_land = (; radiative_properties, fields...))
-    return EarthSystemModel((; atmosphere, land); couplings, clock)
+    interfaces = (; atmosphere_land = (; radiative_properties, fields...))
+    return EarthSystemModel((; atmosphere, land); interfaces, clock)
 end
 
 # Component keywords go to `coupled_land_components`, the others to `coupled_atmosphere_land`.
@@ -123,12 +123,12 @@ function tiled_land_model(arch, FT = Float64; vegetated, cover_fraction, interfa
     _, atmosphere, land, radiative_properties = coupled_land_components(arch, FT; kw...)
     update_state!(land)
     tiled = TiledLandInterface(FT; vegetated, cover_fraction, radiative_properties, interface_kw...)
-    return EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = tiled))
+    return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled))
 end
 
-# The atmosphere–land coupling of a model and its outputs.
-land_coupling(model) = model.couplings.atmosphere_land
-land_outputs(model)  = model.exchange.fluxes.atmosphere_land
+# The atmosphere–land interface of a model and its outputs.
+land_interface(model) = model.interfaces.atmosphere_land
+land_outputs(model)  = model.interfaces.atmosphere_land.state
 
 function test_setting_from_metadata(arch, dataset, start_date, inpainting;
                                     loc = (Center, Center, Center),

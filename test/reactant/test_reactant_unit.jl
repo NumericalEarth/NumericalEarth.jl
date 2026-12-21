@@ -25,7 +25,7 @@ include("setup.jl")
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
         turbulent_fluxes    = SimilarityTheoryFluxes(; stability_functions, solver_stop_criteria = FixedIterations(8))
         interface_state     = (; temperature, specific_humidity = BulkHumidity())
-        return EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = (; turbulent_fluxes, interface_state)))
+        return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = (; turbulent_fluxes, interface_state)))
     end
 
     for temperature in (BulkTemperature(), SoilSkinTemperature(1.5, 0.05))

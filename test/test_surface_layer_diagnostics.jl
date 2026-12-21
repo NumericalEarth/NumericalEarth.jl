@@ -293,7 +293,7 @@ end
             fill!(parent(atmosphere.velocities.v), 0)
             fill!(parent(atmosphere.pressure),     101325)
 
-            return EarthSystemModel((; atmosphere, ocean); couplings = (; atmosphere_ocean = (; turbulent_fluxes = fluxes)))
+            return EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes = fluxes)))
         end
 
         # The air-sea defaults resolve the roughness lengths from `u★`.

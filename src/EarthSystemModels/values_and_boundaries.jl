@@ -116,19 +116,19 @@ end
 """
 $(SIGNATURES)
 
-Fill each field on the exchange `grid` of a component's `values` from its source in `interpolation_state`, at the
+Fill each field on the exchange grid of a component's `values` from its source in `interpolation_state`, at the
 `interpolation_indices`.
 """
-function interpolate_values!(values, grid)
+function interpolate_values!(values)
     interpolation_indices = values.interpolation_indices
     foreach_element(Tuple(values.interpolation_state)) do entry
-        interpolate_value!(entry..., interpolation_indices, grid)
+        interpolate_value!(entry..., interpolation_indices)
     end
     return nothing
 end
 
-interpolate_value!(dst, src, indices, grid) = launch!(architecture(grid), grid, surface_kernel_parameters(grid), _interpolate_value!, dst, src, indices)
-interpolate_value!((u, v)::Tuple, (own_u, own_v)::Tuple, own_grid, indices, grid) = launch!(architecture(grid), grid, surface_kernel_parameters(grid), _interpolate_vector!, u, v, own_u, own_v, own_grid, indices, grid)
+interpolate_value!(dst, src, indices) = launch!(architecture(dst.grid), dst.grid, surface_kernel_parameters(dst.grid), _interpolate_value!, dst, src, indices)
+interpolate_value!((u, v)::Tuple, (own_u, own_v)::Tuple, own_grid, indices) = launch!(architecture(u.grid), u.grid, surface_kernel_parameters(u.grid), _interpolate_vector!, u, v, own_u, own_v, own_grid, indices, u.grid)
 
 @kernel function _interpolate_value!(dst, src, indices)
     i, j = @index(Global, NTuple)
@@ -167,33 +167,35 @@ end
 """
 $(SIGNATURES)
 
-Compute the boundaries of the component `name`: 
-First we compute any computed fields. Then, when the component grid is not the exchange grid,
-each boundary from an origin on another grid than the component's (a coupling, or a component on another grid), 
-is regridded from the field of the same origin and name in the exchange. A vector's two boundaries are then turned
-to the component's directions.
+Compute the boundaries of the component `name`:
+First we compute any computed fields. Then, when the component grid is not the interfaces' grid,
+each boundary from an origin on another grid than the component's (an interface, or a component on another grid),
+is regridded from the field of the same origin and name on the interfaces' grid. A vector's two boundaries are then
+turned to the component's directions.
 """
 function compute_boundaries!(model, ::Val{name}) where name
-    boundaries = model.boundaries[name]
-    regridder  = model.exchange.regridders[name]
+    boundaries = model.exchanger.boundaries[name]
+    regridders = model.exchanger.regridders
+    regridder  = regridders[name]
     compute!(boundaries)
 
-    # On the exchange grid's own grid, the boundaries are the exchange fields themselves.
+    # On the interfaces' own grid, the boundaries are the interfaces' and the values' fields themselves.
     if isnothing(regridder)
         return nothing
     end
 
-    exchanged = merge(model.exchange.fluxes, model.exchange.values)
-
     for (origin, dst) in pairs(boundaries)
 
-        if !haskey(exchanged, origin) # An absent coupling or component: nothing reaches its fields
+        if haskey(model.interfaces, origin)
+            src = model.interfaces[origin].state
+        elseif !haskey(model.exchanger.values, origin) # An absent interface or component: nothing reaches its fields
             continue
-        elseif haskey(model.exchange.regridders, origin) && model.exchange.regridders[origin] === regridder # A component on the exchange grid: its values are read in place
+        elseif regridders[origin] === regridder # A component on the receiver's grid: its values are read in place
             continue
+        else
+            src = model.exchanger.values[origin]
         end
 
-        src = exchanged[origin]
         for (field_name, field) in pairs(dst)
             if haskey(src, field_name)
                 regrid!(field, regridder, src[field_name])

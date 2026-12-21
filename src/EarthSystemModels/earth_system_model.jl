@@ -1,15 +1,14 @@
 #####
-##### The Earth system model: its components, their exchange, the couplings between them and their boundaries
+##### The Earth system model: its components, the interfaces between them, and the exchanger that moves data between grids
 #####
 
-mutable struct EarthSystemModel{A, C, P, X, K, B} <: AbstractModel{Nothing, A}
+mutable struct EarthSystemModel{A, C, P, I, X} <: AbstractModel{Nothing, A}
     architecture :: A
     clock        :: C
     components   :: P   # NamedTuple of components
-    exchange     :: X   # (; grid, regridders, values, fluxes): the exchange grid, each component's regridder from it, each
-                        # component's values and each coupling's outputs on it
-    couplings    :: K   # NamedTuple of `Coupling`s
-    boundaries   :: B   # per component, what it receives on its own grid, by origin like the exchange
+    interfaces   :: I   # NamedTuple of `ComponentInterface`s
+    exchanger    :: X   # (; regridders, values, boundaries): per component, its regridder from the interfaces' grid, its
+                        # values on that grid, and what it receives on its own grid, by origin (an interface or a component)
 end
 
 Base.summary(model::EarthSystemModel) = string("EarthSystemModel{", nameof(typeof(architecture(model))), "}",
@@ -17,7 +16,7 @@ Base.summary(model::EarthSystemModel) = string("EarthSystemModel{", nameof(typeo
 
 function Base.show(io::IO, model::EarthSystemModel)
     values = NamedTuple()
-    for (name, component_values) in pairs(model.exchange.values)
+    for (name, component_values) in pairs(model.exchanger.values)
         names = ()
         for value_name in keys(component_values)
             if value_name !== :interpolation_indices && value_name !== :interpolation_state
@@ -27,22 +26,24 @@ function Base.show(io::IO, model::EarthSystemModel)
         values = merge(values, (; name => join(names, ", ")))
     end
 
-    fluxes = NamedTuple()
-    for (name, outputs) in pairs(model.exchange.fluxes)
-        fluxes = merge(fluxes, (; name => join(keys(outputs), ", ")))
+    interfaces = NamedTuple()
+    for (name, interface) in pairs(model.interfaces)
+        branches   = (grid = interface.grid, formulation = interface.formulation, partners = string(interface.partners),
+                      active_cells = length(interface.active_cells), state = join(keys(interface.state), ", "))
+        interfaces = merge(interfaces, (; name => branches))
     end
 
     regridders = NamedTuple()
-    for (name, regridder) in pairs(model.exchange.regridders)
+    for (name, regridder) in pairs(model.exchanger.regridders)
         if isnothing(regridder)
             regridders = merge(regridders, (; name => "nothing"))
         else
-            regridders = merge(regridders, (; name => "from the exchange grid to its grid"))
+            regridders = merge(regridders, (; name => "from the interfaces' grid to its grid"))
         end
     end
 
     boundaries = NamedTuple()
-    for (name, component_boundaries) in pairs(model.boundaries)
+    for (name, component_boundaries) in pairs(model.exchanger.boundaries)
         listed_origins = NamedTuple()
         for (origin, fields) in pairs(component_boundaries)
             reached   = ()
@@ -54,7 +55,7 @@ function Base.show(io::IO, model::EarthSystemModel)
                     reached = (reached..., field_name)
                 end
             end
-            if isempty(reached) # Its coupling or component is absent
+            if isempty(reached) # Its interface or component is absent
                 listed = "nothing reaches"
             elseif isempty(unreached) # Everything it reads reaches it
                 listed = join(reached, ", ")
@@ -68,9 +69,8 @@ function Base.show(io::IO, model::EarthSystemModel)
 
     print(io, summary(model))
     print_branches(io, (components = map(component_model, model.components),
-                        exchange   = (grid = model.exchange.grid, regridders, values, fluxes),
-                        couplings  = model.couplings,
-                        boundaries), "")
+                        interfaces,
+                        exchanger  = (; regridders, values, boundaries)), "")
     return nothing
 end
 
@@ -101,7 +101,10 @@ function print_branches(io, @nospecialize(tree::Union{NamedTuple, Tuple}), inden
     return nothing
 end
 
-Base.eltype(model::EarthSystemModel)                                       = eltype(model.exchange.grid)
+# The float type of the interfaces' grid; a model without interfaces has one component, and computes on its grid.
+Base.eltype(model::EarthSystemModel) = isempty(model.interfaces) ? eltype(Oceananigans.Grids.grid(only(model.components))) :
+                                                                  eltype(first(model.interfaces).grid)
+
 Oceananigans.prognostic_fields(::EarthSystemModel)                         = nothing
 Oceananigans.fields(::EarthSystemModel)                                    = NamedTuple()
 Oceananigans.Architectures.architecture(model::EarthSystemModel)           = model.architecture
@@ -174,17 +177,17 @@ end
 $(SIGNATURES)
 
 An Earth system model of `components`, a `NamedTuple` whose keys are the roles of `earth_system_partners`, such as
-`(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components couple as
-`earth_system_partners` declares, each coupling by the `default_formulation` of its partners. `couplings` replaces
-formulations by the coupling's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
+`(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components meet at the interfaces
+`earth_system_partners` declares, each computed by the `default_formulation` of its partners. `interfaces` replaces
+formulations by the interface's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
 a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`),
 and a field given as a `NamedTuple` replaces only the entries it names (`(; atmosphere_ocean = (; interface_state =
 (; specific_humidity)))` keeps the default `temperature`).
 """
-function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), clock = default_earth_system_clock(components))
+function EarthSystemModel(components::NamedTuple; interfaces = NamedTuple(), clock = default_earth_system_clock(components))
     
     #####
-    ##### The couplings between the components, what each presents and the grid it presents on
+    ##### The interfaces between the components, what each presents and the grid it presents on
     #####
 
     adopted = NamedTuple()
@@ -195,11 +198,11 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     components = adopted
 
     names = keys(components)
-    formulations, partners, parents = discover_couplings(components, couplings)
+    formulations, partners, parents = discover_interfaces(components, interfaces)
     states = map(surface_state, components) # All the values the coupler needs from the components 
-    for (coupling, roles) in pairs(partners)
+    for (interface, roles) in pairs(partners)
         lower   = only(roles.lower)
-        derived = derived_state(formulations[coupling], components[lower])
+        derived = derived_state(formulations[interface], components[lower])
         states  = merge(states, (; lower => merge_distinct(states[lower], derived)))
     end
 
@@ -229,14 +232,14 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     end
 
     #####
-    ##### The exchange grid of the participants (the receivers, and the surfaces a coupling computes fluxes over), and
+    ##### The exchange grid of the participants (the receivers, and the surfaces an interface computes fluxes over), and
     ##### every component's values on it
     #####
 
     declared = map(boundaries, components)
     computed_over = ()
-    for (coupling, roles) in pairs(partners)
-        if !isempty(interface_outputs(formulations[coupling]))
+    for (interface, roles) in pairs(partners)
+        if !isempty(interface_outputs(formulations[interface]))
             computed_over = (computed_over..., only(roles.lower))
         end
     end
@@ -276,7 +279,7 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
 
         values               = merge(values, (; name => component_values(states[name], grids[name], grid, interpolation_indices)))
         component_regridders = merge(component_regridders, (; name => regridder))
-        interpolate_values!(values[name], grid)
+        interpolate_values!(values[name])
     end
 
     # Read on the exchange grid, the fractions of surfaces on different grids of the exchange grid's cells combine.
@@ -295,17 +298,17 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     # receives their radiation.
     if haskey(declared, :atmosphere) && !isempty(declared.atmosphere)
         tiling = ()
-        for (coupling, roles) in pairs(partners)
+        for (interface, roles) in pairs(partners)
             surface          = only(roles.lower)
             under_atmosphere = :atmosphere in roles.upper
             lies_on_nothing  = !haskey(parents, surface)
-            computes_fluxes  = !isempty(interface_outputs(formulations[coupling]))
+            computes_fluxes  = !isempty(interface_outputs(formulations[interface]))
             if under_atmosphere && lies_on_nothing && computes_fluxes
                 tiling = (tiling..., fractions[surface])
             end
 
-            receives_radiation = haskey(declared.atmosphere, coupling) && :absorbed_longwave in declared.atmosphere[coupling]
-            if receives_radiation && !radiates(formulations[coupling])
+            receives_radiation = haskey(declared.atmosphere, interface) && :absorbed_longwave in declared.atmosphere[interface]
+            if receives_radiation && !radiates(formulations[interface])
                 throw(ArgumentError("the $surface has no radiative properties, which the atmosphere's radiation needs"))
             end
         end
@@ -316,21 +319,20 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
     end
 
     #####
-    ##### The couplings: active where the surface their lower partner lies within is present, with a field for each
-    ##### output, and the fraction of each piece they act on (a coupling between two surfaces the whole lower surface, an
-    ##### atmosphere coupling the part no other surface lies on)
+    ##### The interfaces: active where the surface their lower partner lies within is present, with a field for each
+    ##### output, and the fraction of each piece they act on (an interface between two surfaces the whole lower surface,
+    ##### an atmosphere interface the part no other surface lies on)
     #####
 
-    active_cells   = NamedTuple()
-    fluxes         = NamedTuple()
-    area_fractions = NamedTuple()
+    model_interfaces = NamedTuple()
 
     for name in keys(partners)
         formulation = formulations[name]
         roles       = partners[name]
         lower       = only(roles.lower)
         outputs     = interface_outputs(formulation)
-        validate_formulation(formulation, partner_values(roles, values, formulation), grid)
+        inputs      = partner_values(roles, values, formulation)
+        validate_formulation(formulation, inputs, grid)
 
         area_fraction = fractions[lower]
         if haskey(parents, lower)
@@ -352,26 +354,28 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
                 fractions[get(parents, lower, lower)], grid)
         cells, _   = labeled_indices(grid, view(is_present.data, :, :, 1), (true,))
 
-        active_cells   = merge(active_cells, (; name => cells))
-        fluxes         = merge(fluxes, (; name => NamedTuple{outputs}(Tuple(Field(cell_centers, grid) for output in outputs))))
-        area_fractions = merge(area_fractions, (; name => area_fraction))
+        state     = NamedTuple{outputs}(Tuple(Field(cell_centers, grid) for output in outputs))
+        interface = ComponentInterface(grid, formulation, roles, cells, area_fraction, inputs, state, clock)
+
+        model_interfaces = merge(model_interfaces, (; name => interface))
     end
 
-    exchange        = (; grid, regridders = component_regridders, values, fluxes)
-    model_couplings = map(Coupling, formulations, partners, active_cells, area_fractions)
-
     #####
-    ##### What each component receives, by origin like the exchange: the outputs of a coupling, the values of a component
+    ##### What each component receives, by origin: the outputs of an interface, the values of a component
     #####
 
-    exchanged = merge(fluxes, values)
+    exchanged = values
+    for (name, interface) in pairs(model_interfaces)
+        exchanged = merge(exchanged, (; name => interface.state))
+    end
+
     received  = NamedTuple()
     for receiver in names
         receiver_boundaries = NamedTuple()
         for (origin, field_names) in pairs(declared[receiver])
             fields = NamedTuple()
             for field_name in field_names
-                if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its coupling or component is absent
+                if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its interface or component is absent
                     boundary = ZeroField()
 
                 elseif haskey(grids, origin) && same_horizontal_cells(grids[origin], grids[receiver]) # A value of a component on the receiver's cells
@@ -390,7 +394,8 @@ function EarthSystemModel(components::NamedTuple; couplings = NamedTuple(), cloc
         received = merge(received, (; receiver => receiver_boundaries))
     end
 
-    model = EarthSystemModel(architecture(grid), clock, components, exchange, model_couplings, received)
+    exchanger = (; regridders = component_regridders, values, boundaries = received)
+    model     = EarthSystemModel(architecture(grid), clock, components, model_interfaces, exchanger)
 
     reconcile_state!(model)
 
@@ -410,8 +415,8 @@ end
 end
 
 """
-The couplings of an Earth system model, by name: the roles of their partners. A coupling exists when both its partners
-are present.
+The interfaces of an Earth system model, by name: the roles of their partners. An interface exists when both its
+partners are present.
 """
 const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere,), lower = (:ocean,)),
                                atmosphere_sea_ice = (upper = (:atmosphere,), lower = (:sea_ice,)),
@@ -427,12 +432,12 @@ const earth_system_parents = (; sea_ice = :ocean)
 """
 $(SIGNATURES)
 
-The couplings of `components` that `earth_system_partners` declares: by name, the formulation and the partners by role
+The interfaces of `components` that `earth_system_partners` declares: by name, the formulation and the partners by role
 of each (the surface its lower partner lies on as `base`), and the surface each present surface lies on. A formulation
-of `overrides` replaces the default by the coupling's name, a `NamedTuple` replaces the fields it names, and a field
+of `overrides` replaces the default by the interface's name, a `NamedTuple` replaces the fields it names, and a field
 given as a `NamedTuple` keeps the entries of the default it does not name.
 """
-function discover_couplings(components, overrides)
+function discover_interfaces(components, overrides)
     roles_of_the_table = ()
     for roles in earth_system_partners
         roles_of_the_table = (roles_of_the_table..., roles.upper..., roles.lower...)
@@ -460,7 +465,7 @@ function discover_couplings(components, overrides)
             else
                 formulation = default_formulation(Val(name), components[upper], components[lower])
                 if isnothing(formulation)
-                    throw(ArgumentError("no `default_formulation` couples the $upper with the $lower, and `couplings` has no $name"))
+                    throw(ArgumentError("no `default_formulation` couples the $upper with the $lower, and `interfaces` has no $name"))
                 end
                 if haskey(overrides, name)
                     for (field, value) in pairs(overrides[name])
@@ -482,7 +487,7 @@ function discover_couplings(components, overrides)
     end
 
     for name in keys(overrides)
-        haskey(partners, name) || throw(ArgumentError("the components make no coupling named $name, only $(keys(partners))"))
+        haskey(partners, name) || throw(ArgumentError("the components make no interface named $name, only $(keys(partners))"))
     end
 
     coupled = ()
@@ -510,14 +515,18 @@ end
 
 Oceananigans.prognostic_state(model::EarthSystemModel) = (clock      = prognostic_state(model.clock),
                                                           components = prognostic_state(model.components),
-                                                          fluxes     = prognostic_state(model.exchange.fluxes))
+                                                          interfaces = prognostic_state(model.interfaces))
+
+Oceananigans.prognostic_state(interface::ComponentInterface) = prognostic_state(interface.state)
+
+Oceananigans.restore_prognostic_state!(interface::ComponentInterface, state::NamedTuple) = restore_prognostic_state!(interface.state, state)
 
 function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
     restore_prognostic_state!(model.clock, state.clock)
     restore_prognostic_state!(model.components, state.components)
-    restore_prognostic_state!(model.exchange.fluxes, state.fluxes)
+    restore_prognostic_state!(model.interfaces, state.interfaces)
 
-    # The coupling point of the restored fluxes, which are not computed again.
+    # The coupling point of the restored interface state, which is not computed again.
     foreach_name(model.components) do _, name
         compute_values!(model, name)
     end
@@ -535,12 +544,12 @@ end
 
 Oceananigans.restore_prognostic_state!(model::EarthSystemModel, ::Nothing) = model
 
-# NaNs show first in the couplings' fluxes.
+# NaNs show first in the interfaces' state.
 function Oceananigans.Diagnostics.default_nan_checker(model::EarthSystemModel)
     watched = NamedTuple()
-    for (name, outputs) in pairs(model.exchange.fluxes)
-        if !isempty(outputs)
-            watched = merge(watched, (; name => first(outputs)))
+    for (name, interface) in pairs(model.interfaces)
+        if !isempty(interface.state)
+            watched = merge(watched, (; name => first(interface.state)))
         end
     end
     if isempty(watched)

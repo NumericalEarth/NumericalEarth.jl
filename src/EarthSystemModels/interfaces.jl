@@ -1,25 +1,33 @@
 #####
-##### Couplings: the fluxes computed on the exchange grid between partners
+##### Interfaces: the state of the model between its components, computed on their own grid
 #####
 
 """
 $(SIGNATURES)
 
-A coupling computed by `formulation` on the `active_cells` of the exchange grid, the `(i, j)` of the cells where the
-surface its lower partner lies within is present, and on a component's grid of the ring of halo cells around them.
-`partners` names the components of each role, e.g. `(upper = (:atmosphere,), lower = (:ocean,))`. `area_fraction` is
-the fraction of each piece of the exchange grid the coupling acts on, by which it multiplies its fluxes.
+The interface between the components of `partners`, e.g. `(upper = (:atmosphere,), lower = (:ocean,))`, computed by
+`formulation` on the `active_cells` of its `grid`, the `(i, j)` of the cells where the surface its lower partner lies
+within is present, and on a component's grid of the ring of halo cells around them. `inputs` are its partners' values
+on its grid, by role, and `clock` the model's. `state` holds a field for each output of the formulation. `area_fraction`
+is the fraction of each piece of the grid the interface acts on, by which it multiplies its fluxes.
 """
-struct Coupling{F, P, A, R}
+struct ComponentInterface{G, F, P, A, R, I, S, C}
+    grid          :: G
     formulation   :: F
     partners      :: P
     active_cells  :: A
     area_fraction :: R
+    inputs        :: I
+    state         :: S
+    clock         :: C
 end
 
-Base.summary(coupling::Coupling) = string("Coupling of ", coupling.partners, " on ", length(coupling.active_cells), " cells by ", summary(coupling.formulation))
+Oceananigans.Grids.grid(interface::ComponentInterface) = interface.grid
 
-Base.show(io::IO, coupling::Coupling) = print(io, summary(coupling))
+Base.summary(interface::ComponentInterface) = string("ComponentInterface of ", interface.partners, " on ", length(interface.active_cells),
+                                                     " cells by ", summary(interface.formulation))
+
+Base.show(io::IO, interface::ComponentInterface) = print(io, summary(interface))
 
 """
 $(SIGNATURES)
@@ -45,36 +53,36 @@ end
 """
 $(SIGNATURES)
 
-Evaluate the formulation of `coupling`, localized to each active cell, from its partners' `values` on the exchange grid
-and its previous `fluxes`, at the cell's `point = (; λ, φ, t)`, and store the new `fluxes`: a flux, computed per unit
-of the area the coupling acts on, times the coupling's area fraction, so per unit area of the piece; a state as it is.
-The formulation's `FieldTimeSeries` are brought to the clock's time first.
+Evaluate the formulation of `interface`, localized to each active cell, from its `inputs` and its previous `state`, at the
+cell's `point = (; λ, φ, t)` and the time of its clock, and store the new `state`: a flux, computed per unit of the area
+the interface acts on, times the interface's area fraction, so per unit area of the piece; a state as it is. The
+formulation's `FieldTimeSeries` are brought to the clock's time first.
 """
-function compute_fluxes!(coupling::Coupling, values, fluxes, clock, Δt)
-    grid = first(fluxes).grid
-    ftss = extract_field_time_series(coupling.formulation)
-    
+function Oceananigans.TimeSteppers.update_state!(interface::ComponentInterface; Δt = interface.clock.last_Δt)
+    grid  = interface.grid
+    clock = interface.clock
+    ftss  = extract_field_time_series(interface.formulation)
+
     foreach_element(ftss) do fts
         update_field_time_series!(fts, Time(clock.time))
     end
 
-    flux_names  = interface_flux_names(coupling.formulation)
+    flux_names  = interface_flux_names(interface.formulation)
     state_names = ()
-    for name in keys(fluxes)
+    for name in keys(interface.state)
         if !(name in flux_names)
             state_names = (state_names..., name)
         end
     end
 
-    inputs = partner_values(coupling.partners, values, coupling.formulation)
-    launch!(architecture(grid), grid, coupling.active_cells, _compute_fluxes!, 
-            fluxes[flux_names], 
-            fluxes[state_names],
-            coupling.formulation, 
-            inputs,
-            coupling.area_fraction,
-            grid, 
-            clock.time, 
+    launch!(architecture(grid), grid, interface.active_cells, _compute_fluxes!,
+            interface.state[flux_names],
+            interface.state[state_names],
+            interface.formulation,
+            interface.inputs,
+            interface.area_fraction,
+            grid,
+            clock.time,
             convert(eltype(grid), Δt))
 
     return nothing
@@ -83,14 +91,14 @@ end
 """
     NoFluxes()
 
-The formulation of a coupling that computes nothing: its partners deliver their states only.
+The formulation of an interface that computes nothing: its partners deliver their states only.
 """
 struct NoFluxes end
 
 InterfaceComputations.interface_inputs(::NoFluxes)  = NamedTuple()
 InterfaceComputations.interface_outputs(::NoFluxes) = ()
 
-compute_fluxes!(::Coupling{<:NoFluxes}, values, fluxes, clock, Δt) = nothing
+Oceananigans.TimeSteppers.update_state!(::ComponentInterface{<:Any, <:NoFluxes}; Δt = nothing) = nothing
 
 @kernel function _compute_fluxes!(fluxes, states, formulation, inputs, area_fraction, grid, time, Δt)
     i, j  = @index(Global, NTuple)

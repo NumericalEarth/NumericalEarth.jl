@@ -190,9 +190,9 @@ end
 
 # The radiative balance of a surface at temperature `T` of albedo `α` and emissivity `ϵ`, positive upward.
 @inline radiative_outputs(Ψᵣ, T, α, ϵ) = (upwelling_longwave    = Ψᵣ.σ * ϵ * T^4,
-                                         absorbed_longwave     = ϵ * Ψᵣ.ℐꜜˡʷ,
-                                         transmitted_shortwave = (1 - α) * Ψᵣ.ℐꜜˢʷ,
-                                         reflected_shortwave   = - α * Ψᵣ.ℐꜜˢʷ)
+                                          absorbed_longwave     = ϵ * Ψᵣ.ℐꜜˡʷ,
+                                          transmitted_shortwave = (1 - α) * Ψᵣ.ℐꜜˢʷ,
+                                          reflected_shortwave   = - α * Ψᵣ.ℐꜜˢʷ)
 
 # The radiative outputs are evaluated at the solved interface temperature.
 @inline function interface_fluxes(f::AtmosphereSurfaceFluxes, inputs, previous, point, Δt)

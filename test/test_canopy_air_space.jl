@@ -329,7 +329,7 @@ end
         for state in (skin_state, canopy_surface)
             model = coupled_land_model(arch; interface_state = state)
             time_step!(model, 60.0)
-            σ  = model.exchange.values.atmosphere.stefan_boltzmann_constant
+            σ  = model.exchanger.values.atmosphere.stefan_boltzmann_constant
             Ts = radiation = land_outputs(model)
             ϵσT⁴, αₛ = state === skin_state ? (ϵ * σ * scalar(Ts.interface_temperature)^4, α) :
                                               (σ * scalar(Ts.effective_temperature)^4, scalar(Ts.effective_albedo))

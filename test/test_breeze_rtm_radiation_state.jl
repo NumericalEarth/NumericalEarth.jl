@@ -45,7 +45,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
     fill!(parent(land.water_storage), 45)
 
     land_optics = SurfaceRadiationProperties(rtm_albedo, rtm_emissivity)
-    return EarthSystemModel((; atmosphere, land); couplings = (; atmosphere_land = (; radiative_properties = land_optics)))
+    return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = (; radiative_properties = land_optics)))
 end
 
 surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
@@ -62,8 +62,8 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
             initial_temperature = surface_level(land.temperature)
             initial_energy_flux = surface_level(land.fluxes.surface_energy_flux)
 
-            @test all(surface_level(model.exchange.values.atmosphere.downwelling_shortwave) .> 0)
-            @test all(surface_level(model.exchange.values.atmosphere.downwelling_longwave) .> 0)
+            @test all(surface_level(model.exchanger.values.atmosphere.downwelling_shortwave) .> 0)
+            @test all(surface_level(model.exchanger.values.atmosphere.downwelling_longwave) .> 0)
             @test all(initial_energy_flux .< 0)
             @test surface_level(rtm.surface_radiation.surface_temperature) ≈ initial_temperature
 
@@ -86,15 +86,15 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
         @testset "Interface radiation state and bulk surface energy budget on $A" begin
             model   = build_rtm_land_model(arch)
             rtm     = model.components.atmosphere.model.radiation
-            outputs = model.exchange.fluxes.atmosphere_land
+            outputs = model.interfaces.atmosphere_land.state
 
             # The fluxes of a coupling point are computed from the radiation the atmosphere presents at it.
             time_step!(model, 1.0)
             ℐꜜˡʷ = surface_level(rtm.downwelling_longwave_flux)
             ℐꜜˢʷ = surface_level(rtm.downwelling_shortwave_flux)
 
-            @test surface_level(model.exchange.values.atmosphere.downwelling_shortwave) ≈ - ℐꜜˢʷ
-            @test surface_level(model.exchange.values.atmosphere.downwelling_longwave) ≈ - ℐꜜˡʷ
+            @test surface_level(model.exchanger.values.atmosphere.downwelling_shortwave) ≈ - ℐꜜˢʷ
+            @test surface_level(model.exchanger.values.atmosphere.downwelling_longwave) ≈ - ℐꜜˡʷ
 
             σ = NumericalEarth.Radiations.default_stefan_boltzmann_constant
             Tⁱⁿ = surface_level(outputs.interface_temperature)
@@ -111,7 +111,7 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
             model   = build_rtm_land_model(arch; optics = ClearSkyOptics(),
                                            albedos = (direct_surface_albedo = 0.2, diffuse_surface_albedo = 0.6))
             rtm     = model.components.atmosphere.model.radiation
-            outputs = model.exchange.fluxes.atmosphere_land
+            outputs = model.interfaces.atmosphere_land.state
 
             time_step!(model, 1.0)
             ℐꜜˡʷ = surface_level(rtm.downwelling_longwave_flux)
@@ -134,8 +134,8 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
             night = build_rtm_land_model(arch; hour = 0)
             time_step!(night, 1.0)
 
-            @test all(surface_level(night.exchange.values.atmosphere.downwelling_shortwave) .== 0)
-            @test all(surface_level(night.exchange.values.atmosphere.downwelling_longwave) .> 0)
+            @test all(surface_level(night.exchanger.values.atmosphere.downwelling_shortwave) .== 0)
+            @test all(surface_level(night.exchanger.values.atmosphere.downwelling_longwave) .> 0)
         end
 
         @testset "Checkpoint restores the coupled atmosphere and land on $A" begin

@@ -78,7 +78,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
             ocean_with_land = ocean_simulation(grid; free_surface)
             coupled_model = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
 
-            @test haskey(coupled_model.exchange.values.land, :runoff)
+            @test haskey(coupled_model.exchanger.values.land, :runoff)
             @test coupled_model.components.land.freshwater_flux === land.freshwater_flux
 
             time_step!(coupled_model, 1)

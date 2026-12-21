@@ -29,7 +29,7 @@ using Oceananigans.Fields: interior
     update_state!(model)
 
     # The land presents its top soil temperature and saturation for the atmosphere-land fluxes.
-    values = model.exchange.values.land
+    values = model.exchanger.values.land
     @test all(isfinite, interior(values.temperature))
     @test all(interior(values.saturation) .≈ 0.5)
 
@@ -71,12 +71,12 @@ end
     fill!(parent(atmosphere.pressure), 101325)
 
     α, ϵ = 0.18, 0.95
-    couplings = (; atmosphere_land = (; radiative_properties = SurfaceRadiationProperties(α, ϵ)))
-    model = EarthSystemModel((; atmosphere, land); couplings)
+    interfaces = (; atmosphere_land = (; radiative_properties = SurfaceRadiationProperties(α, ϵ)))
+    model = EarthSystemModel((; atmosphere, land); interfaces)
     update_state!(model)
 
     state  = land.model.state
-    fluxes = model.exchange.fluxes.atmosphere_land
+    fluxes = model.interfaces.atmosphere_land.state
 
     # Downwelling radiation reaches Terrarium's inputs.
     @test all(interior(state.surface_shortwave_down) .≈ 400)

@@ -109,7 +109,7 @@ using .InterfaceComputations: interface_fluxes,
 
 include("exchange_grid.jl")
 include("values_and_boundaries.jl")
-include("couplings.jl")
+include("interfaces.jl")
 include("earth_system_model.jl")
 include("time_step_earth_system_model.jl")
 include("total_water_normalization.jl")

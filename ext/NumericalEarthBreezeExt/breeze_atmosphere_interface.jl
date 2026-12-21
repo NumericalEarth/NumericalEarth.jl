@@ -34,17 +34,17 @@ function EarthSystemModels.surface_state(atmosphere::BreezeAtmosphere)
     end
 
     state = (x_velocity                 = horizontal_view(model.velocities.u, 1),
-            y_velocity                 = horizontal_view(model.velocities.v, 1),
-            temperature                = horizontal_view(model.temperature, 1),
-            specific_humidity          = horizontal_view(specific_humidity(model), 1),
-            pressure                   = horizontal_view(dynamics_pressure(model.dynamics), 1),
-            rainfall                   = bottom_precipitation_flux(model),
-            surface_layer_height       = KernelFunctionOperation{Center, Center, Nothing}(half_lowest_spacing, grid),
-            boundary_layer_height      = 600,
-            thermodynamics_parameters  = AtmosphereThermodynamicsParameters(FT),
-            gravitational_acceleration = default_gravitational_acceleration,
-            temperature_units          = DegreesKelvin(),
-            stefan_boltzmann_constant  = convert(FT, default_stefan_boltzmann_constant))
+             y_velocity                 = horizontal_view(model.velocities.v, 1),
+             temperature                = horizontal_view(model.temperature, 1),
+             specific_humidity          = horizontal_view(specific_humidity(model), 1),
+             pressure                   = horizontal_view(dynamics_pressure(model.dynamics), 1),
+             rainfall                   = bottom_precipitation_flux(model),
+             surface_layer_height       = KernelFunctionOperation{Center, Center, Nothing}(half_lowest_spacing, grid),
+             boundary_layer_height      = 600,
+             thermodynamics_parameters  = AtmosphereThermodynamicsParameters(FT),
+             gravitational_acceleration = default_gravitational_acceleration,
+             temperature_units          = DegreesKelvin(),
+             stefan_boltzmann_constant  = convert(FT, default_stefan_boltzmann_constant))
 
     return merge(state, radiation)
 end

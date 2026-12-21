@@ -174,18 +174,18 @@ earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.model.state.temp
                                          schedule=TimeInterval(output_interval),
                                          filename="land_temperature.jld2")
 
-# The fluxes the ocean and the sea ice receive from the couplings, on their own grid.
+# The fluxes the ocean and the sea ice receive from the interfaces, on their own grid.
 
-𝒬ᵀᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.sensible_heat
-𝒬ᵛᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.latent_heat
-τˣᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.x_wind_stress
-τʸᵃᵒ = earth.model.boundaries.ocean.atmosphere_ocean.y_wind_stress
-𝒬ᵀᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.sensible_heat
-𝒬ᵛᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.latent_heat
-τˣᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.x_wind_stress
-τʸᵃⁱ = earth.model.boundaries.sea_ice.atmosphere_sea_ice.y_wind_stress
+𝒬ᵀᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.sensible_heat
+𝒬ᵛᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.latent_heat
+τˣᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.x_wind_stress
+τʸᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.y_wind_stress
+𝒬ᵀᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.sensible_heat
+𝒬ᵛᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.latent_heat
+τˣᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.x_wind_stress
+τʸᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.y_wind_stress
 𝒬ⁱᵒ  = sea_ice.model.external_heat_fluxes.bottom
-Jˢⁱᵒ  = earth.model.boundaries.ocean.sea_ice_ocean.salt
+Jˢⁱᵒ  = earth.model.exchanger.boundaries.ocean.sea_ice_ocean.salt
 fluxes = (; 𝒬ᵀᵃᵒ, 𝒬ᵛᵃᵒ, τˣᵃᵒ, τʸᵃᵒ, 𝒬ᵀᵃⁱ, 𝒬ᵛᵃⁱ, τˣᵃⁱ, τʸᵃⁱ, 𝒬ⁱᵒ, Jˢⁱᵒ)
 
 ocean.output_writers[:fluxes] = JLD2Writer(earth.model.components.ocean.model, fluxes;

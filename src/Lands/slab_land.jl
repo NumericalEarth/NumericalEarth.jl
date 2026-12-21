@@ -352,7 +352,7 @@ EarthSystemModels.surface_state(land::SlabLand) =
           (; area_fraction = land.area_fraction))
 
 EarthSystemModels.boundaries(::SlabLand) = (atmosphere_land = (:surface_energy, :surface_vapor, :canopy_evaporation),
-                                             atmosphere      = (:rainfall,))
+                                            atmosphere      = (:rainfall,))
 
 """
 $(SIGNATURES)

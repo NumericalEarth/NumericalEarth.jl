@@ -78,9 +78,9 @@ set!(ocean.model, ecco_set)
 coupled_model = EarthSystemModel((; atmosphere, ocean))
 
 # Now that the surface fluxes are computed, we can extract and visualize them.
-# The turbulent fluxes are stored in `coupled_model.exchange.fluxes.atmosphere_ocean`.
+# The turbulent fluxes are stored in `coupled_model.interfaces.atmosphere_ocean.state`.
 
-fluxes = coupled_model.exchange.fluxes.atmosphere_ocean
+fluxes = coupled_model.interfaces.atmosphere_ocean.state
 λ, φ, z = nodes(fluxes.sensible_heat)
 
 fig = Figure(size = (800, 800), fontsize = 15)

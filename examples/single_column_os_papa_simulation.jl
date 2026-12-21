@@ -121,8 +121,8 @@ function progress(sim)
     T = sim.model.components.ocean.model.tracers.T
     S = sim.model.components.ocean.model.tracers.S
     e = sim.model.components.ocean.model.tracers.e
-    ρ = sim.model.exchange.values.ocean.reference_density
-    c = sim.model.exchange.values.ocean.heat_capacity
+    ρ = sim.model.exchanger.values.ocean.reference_density
+    c = sim.model.exchanger.values.ocean.heat_capacity
 
     τˣ = first(net_flux(u.boundary_conditions.top.condition))
     τʸ = first(net_flux(v.boundary_conditions.top.condition))
@@ -150,11 +150,11 @@ simulation.callbacks[:progress] = Callback(progress, IterationInterval(100))
 τʸ = net_flux(ocean.model.velocities.v.boundary_conditions.top.condition)
 JT = net_flux(ocean.model.tracers.T.boundary_conditions.top.condition)
 Jˢ = net_flux(ocean.model.tracers.S.boundary_conditions.top.condition)
-Jᵛ = simulation.model.exchange.fluxes.atmosphere_ocean.water_vapor
-𝒬ᵀ = simulation.model.exchange.fluxes.atmosphere_ocean.sensible_heat
-𝒬ᵛ = simulation.model.exchange.fluxes.atmosphere_ocean.latent_heat
-ρᵒᶜ = simulation.model.exchange.values.ocean.reference_density
-cᵒᶜ = simulation.model.exchange.values.ocean.heat_capacity
+Jᵛ = simulation.model.interfaces.atmosphere_ocean.state.water_vapor
+𝒬ᵀ = simulation.model.interfaces.atmosphere_ocean.state.sensible_heat
+𝒬ᵛ = simulation.model.interfaces.atmosphere_ocean.state.latent_heat
+ρᵒᶜ = simulation.model.exchanger.values.ocean.reference_density
+cᵒᶜ = simulation.model.exchanger.values.ocean.heat_capacity
 
 Q = ρᵒᶜ * cᵒᶜ * JT
 ρτˣ = ρᵒᶜ * τˣ
@@ -257,7 +257,7 @@ tn = @lift times[$n]
 
 colors = Makie.wong_colors()
 
-ρᵒᶜ = coupled_model.exchange.values.ocean.reference_density
+ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
 τˣ = interior(ρτˣ, 1, 1, 1, :) ./ ρᵒᶜ
 τʸ = interior(ρτʸ, 1, 1, 1, :) ./ ρᵒᶜ
 u★ = @. (τˣ^2 + τʸ^2)^(1/4)

@@ -54,10 +54,10 @@ end
 
         atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
         model = coupled_atmosphere_land(atmosphere, SlabLand(grid))
-        @test !haskey(model.exchange.values.land, :λˡᵉᵃᶠ)
+        @test !haskey(model.exchanger.values.land, :λˡᵉᵃᶠ)
 
         model = coupled_atmosphere_land(atmosphere, SlabLand(grid); interface_state = humidity_state(BigLeafHumidity(0.005)))
-        @test haskey(model.exchange.values.land, :λˡᵉᵃᶠ)
+        @test haskey(model.exchanger.values.land, :λˡᵉᵃᶠ)
 
         # A land that cannot provide a requested quantity fails at construction.
         @test_throws MethodError coupled_atmosphere_land(atmosphere, SlabLand(grid); interface_state = humidity_state(RoughnessHumidity()))

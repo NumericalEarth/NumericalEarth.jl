@@ -44,7 +44,8 @@ surfaces compute every surface flux: Speedy's ocean, sea ice and land step nothi
 and momentum fluxes, its albedo, and in its sea-surface temperature the temperature that radiates the longwave the
 surfaces send up. Output is written when `output_interval` is provided. `time_stepping` controls SpeedyWeather's
 internal timestep (e.g. via its `Δt_at_T32` field); the resulting `Δt` must be an integer divisor of the coupled
-`EarthSystemModel` timestep.
+`EarthSystemModel` timestep. `geometry` holds Speedy's vertical coordinates (e.g.
+`SpeedyWeather.Geometry(spectral_grid; vertical_coordinates = SpeedyWeather.SigmaCoordinates(spectral_grid, σ_half))`).
 
 `stop_time` should match the `stop_time` later passed to the coupled `Oceananigans.Simulation`. It only synchronizes
 SpeedyWeather's internal clock (used for, e.g., `progress.txt` reporting); the actual run length is controlled
@@ -53,7 +54,8 @@ by the coupled `Simulation`, not by SpeedyWeather's clock.
 function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyWeather.SpectralGrid;
                                                           output_interval=nothing,
                                                           stop_time=nothing,
-                                                          time_stepping=SpeedyWeather.Leapfrog(spectral_grid))
+                                                          time_stepping=SpeedyWeather.Leapfrog(spectral_grid),
+                                                          geometry=SpeedyWeather.Geometry(spectral_grid))
 
     land = SpeedyWeather.DryLandModel(spectral_grid; temperature = SpeedyWeather.ConstantLandTemperature(spectral_grid; mask = false))
 
@@ -65,6 +67,7 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
 
     atmosphere_model = SpeedyWeather.PrimitiveWetModel(spectral_grid;
                                                        time_stepping,
+                                                       geometry,
                                                        ocean = SpeedyWeather.PrescribedOcean(spectral_grid),
                                                        sea_ice = nothing,
                                                        land,
@@ -192,10 +195,15 @@ function Oceananigans.prognostic_state(atmosphere::SpeedySimulation)
     return SpeedyWeather.on_architecture(SpeedyWeather.CPU(), SpeedyWeather.materialize_views(variables))
 end
 
+# The checkpoint holds plain arrays, and on the GPU a `RingGrids.Field` copies only from a `Field`: `from` is copied into
+# a host copy of Speedy's variables, which moves to the atmosphere's architecture with their types.
 function Oceananigans.restore_prognostic_state!(atmosphere::SpeedySimulation, from)
-    SpeedyWeather.copy_variables!(atmosphere.variables.prognostic,        from.prognostic)
-    SpeedyWeather.copy_variables!(atmosphere.variables.grid,              from.grid)
-    SpeedyWeather.copy_variables!(atmosphere.variables.dynamics,          from.dynamics)
-    SpeedyWeather.copy_variables!(atmosphere.variables.parameterizations, from.parameterizations)
+    host = Oceananigans.prognostic_state(atmosphere)
+    SpeedyWeather.copy_variables!(host, from)
+    state = SpeedyWeather.on_architecture(atmosphere.model.architecture, host)
+    SpeedyWeather.copy_variables!(atmosphere.variables.prognostic,        state.prognostic)
+    SpeedyWeather.copy_variables!(atmosphere.variables.grid,              state.grid)
+    SpeedyWeather.copy_variables!(atmosphere.variables.dynamics,          state.dynamics)
+    SpeedyWeather.copy_variables!(atmosphere.variables.parameterizations, state.parameterizations)
     return atmosphere
 end

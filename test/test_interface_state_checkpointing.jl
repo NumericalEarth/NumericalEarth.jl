@@ -18,7 +18,7 @@ function roundtrip!(m1, m2; spinup = 6, continuation = 6, Δt = 300.0)
     foreach(_ -> time_step!(m1, Δt), 1:spinup)
     state = deepcopy(prognostic_state(m1))
     restore_prognostic_state!(m2, state)
-    @test prognostic_state(m2).fluxes == state.fluxes
+    @test prognostic_state(m2).interfaces == state.interfaces
     @test prognostic_state(m2.components.land) == state.components.land
     foreach(_ -> (time_step!(m1, Δt); time_step!(m2, Δt)), 1:continuation)
     return map(m -> (scalar(land_outputs(m).latent_heat), scalar(land_outputs(m).sensible_heat)), (m1, m2))
@@ -58,7 +58,7 @@ end
         (LE1, H1), (LE2, H2) = roundtrip!(m1, m2)
         @test LE2 ≈ LE1
         @test H2 ≈ H1
-        @test prognostic_state(m2).fluxes == prognostic_state(m1).fluxes
+        @test prognostic_state(m2).interfaces == prognostic_state(m1).interfaces
     end
 end
 
@@ -68,6 +68,6 @@ end
                                               surface_storage = PrognosticCanopyAir()), 2)
         fluxes1, fluxes2 = roundtrip!(m1, m2)
         @test fluxes1 == fluxes2
-        @test prognostic_state(m2).fluxes == prognostic_state(m1).fluxes
+        @test prognostic_state(m2).interfaces == prognostic_state(m1).interfaces
     end
 end

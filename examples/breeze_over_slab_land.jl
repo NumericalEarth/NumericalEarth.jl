@@ -15,7 +15,7 @@
 #   * The atmosphere holds the RRTMGP `RadiativeTransferModel`, which it
 #     solves in its own `update_state!` (honoring the model's `schedule`)
 #     and whose downwelling surface fluxes it presents to the land.
-#   * `EarthSystemModel((; atmosphere, land); couplings)` computes the
+#   * `EarthSystemModel((; atmosphere, land); interfaces)` computes the
 #     turbulent surface fluxes (sensible, latent, momentum) through
 #     Monin–Obukhov similarity theory — using land stability functions
 #     (`atmosphere_land_stability_functions`, the Businger–Dyer /
@@ -269,7 +269,7 @@ canopy = CanopyInterface(; soil_humidity, canopy_humidity)
 radiative_properties = SurfaceRadiationProperties(land_albedo, land_emissivity)
 
 model = EarthSystemModel((; atmosphere = atmos, land = slab_land);
-                         couplings = (; atmosphere_land = (; interface_state = canopy, radiative_properties)),
+                         interfaces = (; atmosphere_land = (; interface_state = canopy, radiative_properties)),
                          clock = Clock(grid))
 
 # The wizard recomputes Δt every iteration so the step always tracks the

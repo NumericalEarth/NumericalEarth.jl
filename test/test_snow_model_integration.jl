@@ -109,8 +109,8 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperatu
             time_step!(bare,  1)
             time_step!(snowy, 1)
 
-            Ts_bare  = bare.exchange.fluxes.atmosphere_sea_ice.interface_temperature
-            Ts_snowy = snowy.exchange.fluxes.atmosphere_sea_ice.interface_temperature
+            Ts_bare  = bare.interfaces.atmosphere_sea_ice.state.interface_temperature
+            Ts_snowy = snowy.interfaces.atmosphere_sea_ice.state.interface_temperature
 
             @allowscalar begin
                 # Snow insulation → warmer (or equal) surface temperature
@@ -169,8 +169,8 @@ end
             coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
 
             # The atmosphere presents its snowfall, and the ice receives it
-            @test haskey(coupled.exchange.values.atmosphere, :snowfall)
-            @test haskey(coupled.boundaries.sea_ice.atmosphere, :snowfall)
+            @test haskey(coupled.exchanger.values.atmosphere, :snowfall)
+            @test haskey(coupled.exchanger.boundaries.sea_ice.atmosphere, :snowfall)
         end
 
         @testset "Snow insulation effect [$A]" begin

@@ -2,9 +2,9 @@
 @inline flux_field(bc::MultipleFluxes) = bc.flux_field
 @inline flux_field(bc::DiscreteBoundaryFunction) = flux_field(bc.func)
 
-# The outputs of the sea ice–ocean coupling, per unit ocean area.
+# The outputs of the sea ice–ocean interface, per unit ocean area.
 sea_ice_ocean_output(esm::EarthSystemModel, name) =
-    haskey(esm.exchange.fluxes, :sea_ice_ocean) ? esm.exchange.fluxes.sea_ice_ocean[name] : ZeroField()
+    haskey(esm.interfaces, :sea_ice_ocean) ? esm.interfaces.sea_ice_ocean.state[name] : ZeroField()
 
 ###########################
 ### Temperature fluxes
@@ -16,7 +16,7 @@ sea_ice_ocean_output(esm::EarthSystemModel, name) =
 Return the two-dimensional frazil temperature flux (K m s⁻¹) in a coupled `esm`.
 """
 function frazil_temperature_flux(esm::EarthSystemModel)
-    ℙᵒᶜ = esm.exchange.values.ocean
+    ℙᵒᶜ = esm.exchanger.values.ocean
     return 1 / (ℙᵒᶜ.reference_density * ℙᵒᶜ.heat_capacity) * frazil_heat_flux(esm)
 end
 
@@ -37,7 +37,7 @@ Return the sea ice-ocean temperature flux (K m s⁻¹) at the sea ice-ocean inte
 in a coupled `esm`.
 """
 function sea_ice_ocean_temperature_flux(esm::EarthSystemModel)
-    ℙᵒᶜ = esm.exchange.values.ocean
+    ℙᵒᶜ = esm.exchanger.values.ocean
     return 1 / (ℙᵒᶜ.reference_density * ℙᵒᶜ.heat_capacity) * sea_ice_ocean_heat_flux(esm)
 end
 
@@ -69,7 +69,7 @@ frazil_heat_flux(frazil)                = frazil.heat
 Return the net heat flux (W m⁻²) at the ocean's surface in a coupled `esm`.
 """
 function net_ocean_heat_flux(esm::EarthSystemModel)
-    ℙᵒᶜ = esm.exchange.values.ocean
+    ℙᵒᶜ = esm.exchanger.values.ocean
     return ℙᵒᶜ.reference_density * ℙᵒᶜ.heat_capacity * net_ocean_temperature_flux(esm)
 end
 
@@ -88,7 +88,7 @@ Return the atmosphere-ocean heat flux (W m⁻²) at the atmosphere-ocean
 interface in a coupled `esm`.
 """
 function atmosphere_ocean_heat_flux(esm::EarthSystemModel)
-    ℙᵒᶜ = esm.exchange.values.ocean
+    ℙᵒᶜ = esm.exchanger.values.ocean
     return ℙᵒᶜ.reference_density * ℙᵒᶜ.heat_capacity * atmosphere_ocean_temperature_flux(esm)
 end
 
@@ -127,7 +127,7 @@ atmosphere_ocean_salinity_flux(esm::EarthSystemModel) =
 
 # A salinity flux J as the freshwater mass flux that dilutes the reference salinity by as much: −ρᵒᶜ J / Sᵒᶜ.
 function freshwater_flux(esm, salinity_flux, reference_salinity)
-    ρᵒᶜ = esm.exchange.values.ocean.reference_density
+    ρᵒᶜ = esm.exchanger.values.ocean.reference_density
     Sᵒᶜ = convert(typeof(ρᵒᶜ), reference_salinity)
     return - ρᵒᶜ / Sᵒᶜ * salinity_flux
 end

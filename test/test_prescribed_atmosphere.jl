@@ -60,7 +60,7 @@ end
     exchange_grid = TripolarGrid(CPU(); size = (32, 16, 1), z = (-1, 0), halo = (7, 7, 3))
     ocean = ocean_simulation(exchange_grid; momentum_advection = nothing, tracer_advection = nothing, closure = nothing)
     model = EarthSystemModel((; atmosphere, ocean))
-    wind  = model.exchange.values.atmosphere
+    wind  = model.exchanger.values.atmosphere
 
     Nx, Ny = size(exchange_grid, 1), size(exchange_grid, 2)
     location = (Center(), Center(), nothing)
@@ -98,7 +98,7 @@ end
         model = EarthSystemModel((; atmosphere, ocean))
         time_step!(model, 60)
 
-        state  = model.exchange.values.atmosphere
+        state  = model.exchanger.values.atmosphere
         factor = 1 + 60 / 7200
         for name in keys(uniform)
             @test all(Array(interior(Field(state[name])))[:, :, 1] .≈ factor * uniform[name])
@@ -123,7 +123,7 @@ end
         model = EarthSystemModel((; atmosphere, ocean))
         time_step!(model, 60)
 
-        Jʳ = Array(interior(compute!(Field(model.exchange.values.atmosphere.rainfall))))
+        Jʳ = Array(interior(compute!(Field(model.exchanger.values.atmosphere.rainfall))))
         @test all(Jʳ .≈ 1e-9 * 60)
     end
 end
