@@ -41,9 +41,10 @@ end
 function NestedModel(parent, child::Simulation{<:AbstractModel{TS, A}}, exchanger=nothing) where {TS, A}
     if parent isa AbstractModel
         parent = Simulation(parent; Δt = Inf, verbose = false)
-        remove_default_stop_callbacks!(parent)
     end
 
+    # The outer simulation owns stopping. Per-exchange stop times just synchronize the components.
+    parent isa Simulation && remove_default_stop_callbacks!(parent)
     remove_default_stop_callbacks!(child)
     clock = deepcopy(component_model(child).clock)
     return NestedModel{typeof(parent), typeof(child), typeof(exchanger), typeof(clock), TS, A}(parent, child, exchanger, clock)
@@ -133,8 +134,10 @@ function step_until!(simulation::Simulation, time)
         remaining = unit_time(stop_time - clock.time)
         # Even without schedule alignment, a step must end at or before the exchange.
         clip = !simulation.align_time_step && remaining < Δt
-        # Successive Float32 stop times can be one ulp farther apart than the intended step.
-        roundoff = stop_time isa AbstractFloat && Δt < remaining < 2Δt && remaining - Δt <= eps(stop_time)
+        # The stop can differ by an ulp, and subcycling can accumulate more than one ulp.
+        # Absorb that residual in the last step instead of taking an extra near-zero step.
+        roundoff = stop_time isa AbstractFloat && Δt < remaining < 2Δt &&
+                   remaining - Δt <= max(eps(stop_time), 1e-12 * Δt)
         if clip || roundoff
             adjusted_step = typeof(Δt)(remaining, RoundUp)
             simulation.Δt = adjusted_step

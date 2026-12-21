@@ -366,9 +366,10 @@ relaxation zone, through a tendency callback on the child `Simulation`.
 
 `parent_atmosphere` may instead be a live Breeze `AtmosphereModel`, a `NestedModel` whose child is
 one, or an `EarthSystemModel` (e.g. an `AtmosphereLandModel`) whose atmosphere is either, so nests
-telescope, each level with its own surface. The parent is stepped as a `Simulation` with unbounded Δt,
-one step per exchange, and the child interpolates between the parent's states at consecutive exchange
-times (see `ParentSnapshots`). The child's boundary conditions and relaxation sample those states, its
+telescope, each level with its own surface. A live parent model takes one step per exchange. Pass its
+`Simulation` to retain its own Δt, user callbacks and output writers. By default the child starts at the
+live parent's current time with its own iteration counter. The child interpolates between the parent's
+states at consecutive exchange times (see `ParentSnapshots`). The child's boundary conditions and relaxation sample those states, its
 terrain blends toward the parent's, and it starts from the parent's state, with optional adiabatic balance (`balancer = true`).
 
 `relaxation_time_discretization` is the time discretization of the lateral boundary relaxation. Only
@@ -417,7 +418,8 @@ rather than steepening. `parent_surface_elevation` replaces the parent's own sur
 """
 function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::Union{PrescribedAtmosphere,
                                                                                       BoundaryPrescribedComponent,
-                                                                                      LiveParentAtmosphere},
+                                                                                      LiveParentAtmosphere,
+                                                                                      Simulation{<:LiveParentAtmosphere}},
                                                               child_grid;
     relaxation_rate = nothing,
     relaxation_width = default_relaxation_width,
@@ -434,7 +436,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     parent_surface_elevation = nothing, # elevation the terrain blends toward; `nothing` ⇒ the parent's
     bottom_drag_coefficient = nothing,  # constant Cᴰ or a Breeze `PolynomialCoefficient`; `nothing` disables
     drag_surface_temperature = nothing, # surface temperature entering the drag's surface density
-    parent_condensates = default_parent_condensates(parent_atmosphere),
+    parent_condensates = default_parent_condensates(component_model(parent_atmosphere)),
     microphysics = default_nested_microphysics(eltype(child_grid)),
     closure = TKEBasedTurbulenceClosure(eltype(child_grid)),
     momentum_advection = WENO(order = 9),
@@ -447,16 +449,18 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
                                        time_discretization_kwargs, sponge_mask = relaxation_mask),
     boundary_conditions = NamedTuple(),
     forcing = NamedTuple(),
-    time_indices_in_memory = resident_time_indices(parent_atmosphere),
+    time_indices_in_memory = resident_time_indices(component_model(parent_atmosphere)),
     initialize = !(parent_atmosphere isa BoundaryPrescribedComponent),
     balancer = false,
     kw...)
 
     validate_relaxation_time_discretization(relaxation_time_discretization)
 
+    # Fields and terrain belong to the model. NestedModel keeps the supplied simulation.
+    parent = component_model(parent_atmosphere)
     if !isnothing(terrain)
         blend_width = something(terrain_blend_width, default_terrain_blend_width(child_grid, terrain_blend_length))
-        parent_surface = isnothing(parent_surface_elevation) ? surface_elevation(parent_atmosphere) : parent_surface_elevation
+        parent_surface = isnothing(parent_surface_elevation) ? surface_elevation(parent) : parent_surface_elevation
         materialize_nested_terrain!(child_grid, terrain, parent_surface, blend_width, terrain_smoothing_passes)
     end
 
@@ -465,7 +469,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
 
     # Precompute the child prognostics on the parent grid (combine-then-interpolate); `exchange_state!`
     # slides the resident window from the parent each step when it holds fewer levels than the parent's times.
-    exchanger  = state_exchanger(parent_atmosphere, pˢᵗ, thermodynamic_constants; condensates = parent_condensates,
+    exchanger  = state_exchanger(parent, pˢᵗ, thermodynamic_constants; condensates = parent_condensates,
                                  moisture_name, time_indices_in_memory)
     prognostic = parent_prognostic(exchanger)
 
@@ -536,6 +540,11 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     # initialize = false: the resting-state construction default would survive into
     # `initialize_nested_child!` and destabilize the adiabatic balance twin — the child's full
     # state (and reference) is derived from the parent instead.
+    if parent isa LiveParentAtmosphere && !haskey(kw, :clock)
+        clock = Oceananigans.TimeSteppers.Clock(; time = parent.clock.time, kernel_time_type = eltype(child_grid))
+        kw = (; kw..., clock)
+    end
+
     child = NumericalEarth.Atmospheres.atmosphere_model(child_grid;
         thermodynamic_constants, microphysics, momentum_advection, scalar_advection, coriolis, closure, dynamics,
         boundary_conditions = merge_boundary_conditions(child_bcs, NamedTuple(boundary_conditions)),

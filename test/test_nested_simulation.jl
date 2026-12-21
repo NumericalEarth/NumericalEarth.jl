@@ -1622,6 +1622,71 @@ function telescope_nest(parent, extent; arch = CPU(), kw...)
                                    relaxation_rate = 1/300, relaxation_width = 2, balancer = false, kw...)
 end
 
+@testset "Live parents start child clocks and preserve user callbacks" begin
+    @testset "Model at nonzero time" begin
+        root = live_telescope_root(4.0)
+        for _ in 1:6
+            time_step!(root, 0.5)
+        end
+        nest = telescope_nest(root, 2.0)
+        @test nest.child.model.clock.time == nest.clock.time == 3
+        @test nest.child.model.clock.iteration == 0
+        @test nest.child.model.clock !== root.clock
+        time_step!(nest, 0.5)
+        @test root.clock.time == nest.clock.time == time(nest.child) == 3.5
+        @test nest.exchanger.windows.ρᵈ.times == [3.0, 3.5]
+    end
+
+    @testset "Simulation with its own step and output cadence" begin
+        root = live_telescope_root(4.0)
+        parent = Simulation(root; Δt = 0.25, verbose = false)
+        times = Float64[]
+        add_callback!(parent, sim -> push!(times, time(sim)), IterationInterval(2); name = :record_time)
+        for _ in 1:4
+            time_step!(parent)
+        end
+        empty!(times)
+        nest = telescope_nest(parent, 2.0)
+        @test nest.parent === parent
+        @test nest.clock.time == 1
+        @test !haskey(parent.callbacks, :stop_time_exceeded)
+        @test haskey(parent.callbacks, :record_time)
+        for _ in 1:2
+            time_step!(nest, 0.5)
+        end
+        @test times == [1.5, 2.0]
+        @test time(parent) == time(nest.child) == 2
+        @test parent.Δt == 0.25
+        @test root.clock.iteration == 8
+        @test nest.exchanger.windows.ρᵈ.times == [1.5, 2.0]
+    end
+
+    @testset "Explicit child clock" begin
+        root = live_telescope_root(4.0)
+        custom = Clock(time = 0.0)
+        nest = telescope_nest(root, 2.0; clock = custom)
+        @test nest.child.model.clock === custom
+    end
+end
+
+@testset "Parent stop callbacks and accumulated exchange roundoff" begin
+    for (Δt, stop) in ((0.1, 10.0), (12.3, 1230.0)), align in (true, false)
+        nest = exchange_test_nest(parent_Δt = Δt, child_Δt = Δt)
+        @test !haskey(nest.parent.callbacks, :stop_time_exceeded)
+        sim = nest.parent
+        sim.align_time_step = align
+        step_until!(sim, stop)
+        @test time(sim) == stop
+        @test sim.model.clock.iteration == 100
+        @test sim.Δt == Δt
+    end
+    # A short, physically distinct last step is still taken.
+    nest = exchange_test_nest(parent_Δt = 1.0, child_Δt = 0.1)
+    step_until!(nest.child, 1.000001)
+    @test time(nest.child) == 1.000001
+    @test nest.child.model.clock.iteration == 11
+end
+
 @testset "nested_atmosphere_model in a live parent inherits its state and steps with it" begin
     parent = live_telescope_root(4.0)
     nest = telescope_nest(parent, 2.0)
