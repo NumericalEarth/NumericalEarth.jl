@@ -34,7 +34,7 @@ LinearRainSnowRamp(FT::Type = Oceananigans.defaults.FloatType;
 
 Adapt.@adapt_structure LinearRainSnowRamp
 
-@inline function snow_fraction(ramp::LinearRainSnowRamp, i, j, Tᵃᵗ)
+@inline function snowfall_fraction(ramp::LinearRainSnowRamp, i, j, Tᵃᵗ)
     all_snow_temperature = stateindex(ramp.all_snow_temperature, i, j, 1)
     all_rain_temperature = stateindex(ramp.all_rain_temperature, i, j, 1)
     return clamp((all_rain_temperature - Tᵃᵗ) / (all_rain_temperature - all_snow_temperature), 0, 1)
@@ -122,7 +122,7 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
 
 # Rain and snowfall of the total precipitation Jʳⁿ + Jˢⁿ at air temperature Tᵃᵗ.
 @inline function partition_precipitation(snowpack, i, j, Jʳⁿ, Jˢⁿ, Tᵃᵗ)
-    Pˢⁿ = snow_fraction(snowpack.phase_partition, i, j, Tᵃᵗ) * (Jʳⁿ + Jˢⁿ)
+    Pˢⁿ = snowfall_fraction(snowpack.phase_partition, i, j, Tᵃᵗ) * (Jʳⁿ + Jˢⁿ)
     return Jʳⁿ + Jˢⁿ - Pˢⁿ, Pˢⁿ
 end
 

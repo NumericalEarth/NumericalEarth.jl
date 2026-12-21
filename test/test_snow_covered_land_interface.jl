@@ -63,10 +63,10 @@ function step_interface_and_land!(model, Δt)
 end
 
 @testset "Precipitation is split by the temperature ramp" begin
-    for arch in test_architectures, (air_temperature, snow_fraction) in ((272.0, 1.0), (274.15, 0.5), (276.0, 0.0))
+    for arch in test_architectures, (air_temperature, snowfall_fraction) in ((272.0, 1.0), (274.15, 0.5), (276.0, 0.0))
         model = snow_model(arch; air_temperature, rain = 1e-3)
-        @test scalar(snow_state(model).snowfall) ≈ snow_fraction * 1e-3
-        @test scalar(snow_state(model).rain) ≈ (1 - snow_fraction) * 1e-3
+        @test scalar(snow_state(model).snowfall) ≈ snowfall_fraction * 1e-3
+        @test scalar(snow_state(model).rain) ≈ (1 - snowfall_fraction) * 1e-3
     end
 end
 
