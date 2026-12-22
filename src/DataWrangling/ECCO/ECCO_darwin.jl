@@ -75,13 +75,11 @@ DataWrangling.metadata_filename(::ECCO2DarwinClimatology, name, date, region) = 
 DataWrangling.dataset_variable_name(data::ECCODarwinMetadata) = ECCO_darwin_dataset_variable_names[data.name]
 DataWrangling.longitude_name(           ::ECCODarwinMetadata) = "longitude"
 DataWrangling.latitude_name(            ::ECCODarwinMetadata) = "latitude"
-DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = NaN
-DataWrangling.missing_value(            ::ECCODarwinMetadata) = NaN
-DataWrangling.is_three_dimensional(::Metadata{<:ECCO4DarwinMonthly}) = true
-variable_is_three_dimensional(     ::Metadata{<:ECCO4DarwinMonthly}) = true
-
+DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = -999
+DataWrangling.missing_value(            ::ECCODarwinMetadata) = -999
+DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinMonthly}) = true
 DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinClimatology}) = false
-variable_is_three_dimensional(     ::Metadata{<:ECCODarwinClimatology}) = false
+DataWrangling.dataset_location(::ECCODarwinClimatology, name) = (Center, Center, Nothing)
 
 
 ECCO_darwin_dataset_variable_names = Dict(
@@ -152,7 +150,9 @@ DataWrangling.binary_data_size(::ECCO4Darwin) = (90, 1170, 50)
 DataWrangling.binary_data_grid(::ECCO2Darwin) = GridSpec(ID=:LLC270)
 DataWrangling.binary_data_size(::ECCO2Darwin) = (270, 3510, 50)
 
-DataWrangling.longitude_interfaces(::ECCO4Darwin) = (-180, 180)
+# The MeshArrays interpolation weights for both LLC90 (0.5ᵒ) and LLC270 (0.25ᵒ) put the first longitude
+# at -180ᵒ (-179.875ᵒ ... 179.875ᵒ for LLC270), whereas `ECCODataset` defaults to (0, 360).
+DataWrangling.longitude_interfaces(::ECCODarwin) = (-180, 180)
 
 """
     retrieve_data(metadata::Metadatum{<:ECCODarwinMonthly})
@@ -194,7 +194,7 @@ function DataWrangling.retrieve_data(metadata::Metadatum{<:ECCODarwinMonthly})
     # Reverse the z-axis
     data = reverse(data, dims=3)
 
-    if metadata.name ∉ (:THETA, :SALTanom)
+    if metadata.name ∉ (:temperature, :salinity)
        # Negative values are unphysical for concentration data; treat them as missing so
        # they get inpainted
        data[data .<= 0] .= NaN
