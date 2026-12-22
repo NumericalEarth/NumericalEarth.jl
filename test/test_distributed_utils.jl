@@ -338,6 +338,11 @@ end
     arch.local_rank == 0 && update_field_time_series!(alone, 3)
     @test all_reduce(min, arch.field_count[], arch) == all_reduce(max, arch.field_count[], arch)
 
+    # A window loaded on a background task holds what a direct reload holds
+    prefetched = FieldTimeSeries(metadata, grid; prefetch = true, kw...)
+    arch.local_rank == 0 && foreach(n -> update_field_time_series!(prefetched, n), (2, 3))
+    @test parent(prefetched.data) == parent(alone.data)
+
     immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-500))
     immersed = FieldTimeSeries(metadata, immersed_grid; kw...)
     @test immersed.grid isa ImmersedBoundaryGrid
