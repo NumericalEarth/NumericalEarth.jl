@@ -147,7 +147,7 @@ radiative_forcing    = TwoColorRadiation(grid; chlorophyll)
 
 piston_velocity    = 0.254 / days # m s⁻¹
 
-salinity_restoring = DatasetRestoring(Metadata(:salinity; dataset = ECCO4Monthly()), arch;
+salinity_restoring = DatasetRestoring(Metadata(:salinity; dataset = WOAMonthly()), arch;
                                       rate = piston_velocity / top_cell_thickness,
                                       time_indices_in_memory = 12)
 
@@ -230,7 +230,6 @@ if !pickup
     set!(sea_ice.model, MetadataSet((:sea_ice_thickness, :sea_ice_concentration);
                         dataset = ECCO4Monthly(),
                         date    = DateTime(1993, 1, 1),
-#                        dir     = "/orcd/scratch/orcd/003/jml1/.juliadepot/scratchspaces/904d977b-046a-4731-8b86-9235c0d1ef02/ECCO/v4/",
                         ))
 end
 
@@ -343,7 +342,7 @@ function progress(sim)
 
     Tavg       = wet_mean(T)
     pco2avg    = wet_mean(bgc.ocean_pCO₂)
-    NCPavg      = wet_mean(bgc.NCP)
+    NCPavg     = wet_mean(bgc.NCP)
     co2fluxavg = mean(Array(interior(bgc.CO₂_flux, :, :, 1))[wet])
     step_time  = 1e-9 * (time_ns() - wall_time[])
 
@@ -548,7 +547,7 @@ sections = [("Temperature (ᵒC)",              "T",   1,   :thermal, (-2, 30)),
             ("DIC (mol m⁻³)",                 "DIC", 1,   :viridis, (1.9, 2.4)),
             ("PO₄ (mmol m⁻³)",                "PO₄", 1e3, :viridis, (0, 3)),
             ("Dissolved Fe (nmol L⁻¹)",       "Fe",  1e6, :viridis, (0, 1)),
-            ("Net Community Production (NCP)","NCP", 1e10,:algea, (0, 1))]
+            ("Net Community Production (NCP)","NCP", 1e10,:algae, (0, 1))]
 
 section_fields = [section_series(name) for (_, name, _, _, _) in sections]
 section_times  = section_fields[1].times
