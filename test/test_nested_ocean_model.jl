@@ -7,8 +7,9 @@ using NumericalEarth.Oceans: open_boundary_sides, parent_ocean_sources, relaxati
                              OceanBoundaryExchanger, ocean_boundary_relaxation
 using NumericalEarth.Oceans: fill_prescribed_halo_regions!, forcing_barotropic_potential
 using Oceananigans.Grids: TwoSided, halo_size, topology
-using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature,
+using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature, ocean_surface_salinity,
                                         ocean_temperature, prognostic_model
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 using Oceananigans.BoundaryConditions: fill_halo_regions!, getbc, GravityWaveRadiation, NormalFlow, NormalRadiation,
                                        ObliqueRadiation, SurfaceWaveRadiation, TracerReservoir, Value
 using Oceananigans.Grids: MutableVerticalDiscretization, inactive_cell
@@ -242,7 +243,31 @@ nesting_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), 
     @test keys(parent_ocean_sources(volumetric_ocean)) == (:u, :v, :η, :T, :S)
 
     @test size(ocean_temperature(volumetric_ocean)) == (8, 8, 4, 1)
-    @test size(ocean_surface_temperature(surface_ocean)) == (8, 8, 1, 1)
+    @test size(ocean_surface_temperature(surface_ocean)) == (8, 8, 1)
+end
+
+@testset "PrescribedOcean: surface fields hold the top level at the ocean clock on $(arch)" for arch in test_architectures
+    grid = LatitudeLongitudeGrid(arch; size = (8, 8, 4), longitude = (-1, 1), latitude = (-1, 1),
+                                 z = (-100, 0), topology = (Bounded, Bounded, Bounded))
+    times = [0, 2days]
+    T = FieldTimeSeries{Center, Center, Center}(grid, times)
+    S = FieldTimeSeries{Center, Center, Center}(grid, times)
+    for n in 1:2, k in 1:4
+        view(interior(T), :, :, k, n) .= 10k + n
+        view(interior(S), :, :, k, n) .= 30 + k
+    end
+    ocean = PrescribedOcean(grid, times; temperature = T, salinity = S)
+    exchanger = ComponentExchanger(ocean, grid)
+
+    @test all(Array(interior(ocean_surface_temperature(ocean))) .== 41)
+    @test all(Array(interior(ocean_surface_salinity(ocean))) .== 34)
+
+    time_step!(ocean, 1days)
+    NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, grid, ocean, nothing)
+
+    @test all(Array(interior(ocean_surface_temperature(ocean))) .≈ 41.5)
+    @test all(Array(interior(exchanger.state.T, :, :, 4)) .≈ 41.5)
+    @test all(Array(interior(exchanger.state.S, :, :, 4)) .== 34)
 end
 
 @testset "nested_ocean_model: boundary conditions land where the nest needs them on $(arch)" for arch in test_architectures
