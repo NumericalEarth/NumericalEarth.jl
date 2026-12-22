@@ -46,7 +46,7 @@ Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "main"}
 ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
 NumericalEarth = {path = ".."}
 Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "ss/oceananigans-0.120-v0.1"}
+Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "main"}
 
 [compat]
 ArchGDAL = "0.10"
