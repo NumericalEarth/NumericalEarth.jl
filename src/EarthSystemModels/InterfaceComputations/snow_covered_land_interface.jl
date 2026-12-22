@@ -224,19 +224,32 @@ function tile_outputs(tile, surface)
               throughfall          = get(land_fluxes, :throughfall, surface.liquid_precipitation),
               radiative_surface    = radiative_surface(tile, nothing, nothing, nothing),
               absorbs_radiation    = absorbs_radiation(tile),
-              ground_conductance   = ground_conductance(tile),
               radiation_properties = surface.radiation_properties)
 end
+
+# What the slope of a surface's energy loss reads.
+exchange_surface(tile) = (; tile.fluxes, ground_conductance = ground_conductance(tile),
+                            radiative_surface(tile, nothing, nothing, nothing).temperature)
+
+# The surfaces of a tile and the area fraction of the first. A tile with a single surface has it twice.
+exchange_surfaces(tile) = (exchange_surface(tile), exchange_surface(tile)), 1
+exchange_surfaces(tile::TiledLandInterface) =
+    (exchange_surface(tile.vegetated), exchange_surface(tile.bare)), tile.cover_fraction
 
 function blend_snow_cover!(coupled_model, interface, snow_free_surface, snow_surface)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
+    arch = architecture(grid)
+    time = coupled_model.clock.time
     radiation_state = isnothing(exchanger.radiation) ? nothing : exchanger.radiation.state
+    snow_surfaces, cover_fraction = exchange_surfaces(interface.snow)
+    cover_fraction, cover_fraction_time_interpolator = kernel_surface_field(cover_fraction, arch, time)
 
-    launch!(architecture(grid), grid, interface_kernel_parameters(grid), _blend_snow_cover!,
+    launch!(arch, grid, interface_kernel_parameters(grid), _blend_snow_cover!,
             interface.fluxes, interface.state, tile_outputs(interface.snow_free, snow_free_surface),
-            tile_outputs(interface.snow, snow_surface), interface.snowpack, exchanger.atmosphere.state,
-            thermodynamics_parameters(coupled_model.atmosphere), grid, Time(coupled_model.clock.time), radiation_state)
+            tile_outputs(interface.snow, snow_surface), snow_surfaces, cover_fraction, cover_fraction_time_interpolator,
+            interface.snowpack, exchanger.atmosphere.state, thermodynamics_parameters(coupled_model.atmosphere),
+            grid, Time(time), radiation_state)
 
     return nothing
 end
@@ -253,30 +266,32 @@ end
 
 @inline area_weighted(fˢⁿ, snow, snow_free, i, j) = @inbounds fˢⁿ * snow[i, j, 1] + (1 - fˢⁿ) * snow_free[i, j, 1]
 
-# The slope of the snow tile's energy loss in the snow temperature Tˢⁿ per unit tile area: the aerodynamic heat
-# and vapor conductances and the radiative conductance of the snow surface, in series with the conductance
-# Λᵍʳⁿᵈ between a snow skin and the snow.
-@inline function snow_surface_conductance(snow, atmosphere_state, ℂᵃᵗ, Tˢⁿ, σ, i, j)
+# The slope of a snow surface's energy loss in the snow temperature per unit area: the aerodynamic heat and vapor
+# conductances and the radiative conductance of the surface, in series with the conductance Λᵍʳⁿᵈ between a snow
+# skin and the snow.
+@inline function snow_surface_conductance(surface, atmosphere_state, ℂᵃᵗ, σ, i, j)
     @inbounds begin
+        Tˢⁿ = surface.temperature[i, j, 1]
         Tᵃᵗ = atmosphere_state.T[i, j, 1]
         pᵃᵗ = atmosphere_state.p[i, j, 1]
         qᵃᵗ = atmosphere_state.q[i, j, 1]
-        u★  = snow.fluxes.friction_velocity[i, j, 1]
-        Ξθ  = snow.fluxes.temperature_transfer_coefficient[i, j, 1]
-        Ξq  = snow.fluxes.water_vapor_transfer_coefficient[i, j, 1]
+        u★  = surface.fluxes.friction_velocity[i, j, 1]
+        Ξθ  = surface.fluxes.temperature_transfer_coefficient[i, j, 1]
+        Ξq  = surface.fluxes.water_vapor_transfer_coefficient[i, j, 1]
     end
     ρᵃᵗ = AtmosphericThermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
     cᵖᵐ = AtmosphericThermodynamics.cp_m(ℂᵃᵗ, qᵃᵗ)
     ℒⁱ  = AtmosphericThermodynamics.latent_heat_sublim(ℂᵃᵗ, Tᵃᵗ)
     dqⁱⁿ = saturation_humidity_slope(ℂᵃᵗ, Tˢⁿ, pᵃᵗ, AtmosphericThermodynamics.Ice())
     gᵃ = ρᵃᵗ * u★ * (cᵖᵐ * Ξθ + ℒⁱ * Ξq * dqⁱⁿ) + 4 * σ * Tˢⁿ^3
-    return in_series(gᵃ, snow.ground_conductance)
+    return in_series(gᵃ, surface.ground_conductance)
 end
 
 @inline in_series(gᵃ, ::Nothing) = gᵃ
 @inline in_series(gᵃ, Λᵍʳⁿᵈ) = gᵃ * Λᵍʳⁿᵈ / (gᵃ + Λᵍʳⁿᵈ)
 
-@kernel function _blend_snow_cover!(fluxes, state, snow_free, snow, snowpack, atmosphere_state, ℂᵃᵗ,
+@kernel function _blend_snow_cover!(fluxes, state, snow_free, snow, snow_surfaces, cover_fraction,
+                                    cover_fraction_time_interpolator, snowpack, atmosphere_state, ℂᵃᵗ,
                                     grid, time, radiation_state)
     i, j = @index(Global, NTuple)
     fˢⁿ = @inbounds snow_cover_fraction(snowpack, state.snow_water_storage[i, j, 1])
@@ -284,6 +299,10 @@ end
     Tˢⁿ, αˢⁿ, ℐꜛˡʷˢⁿ, ΣQˢⁿ, σ = tile_radiation(snow, i, j, grid, time, radiation_state)
     Tᵍʳⁿᵈ, αᵍʳⁿᵈ, ℐꜛˡʷᵍʳⁿᵈ, ΣQᵍʳⁿᵈ, _ = tile_radiation(snow_free, i, j, grid, time, radiation_state)
     T⁴ = ifelse(σ > 0, (fˢⁿ * ℐꜛˡʷˢⁿ + (1 - fˢⁿ) * ℐꜛˡʷᵍʳⁿᵈ) / σ, fˢⁿ * Tˢⁿ^4 + (1 - fˢⁿ) * Tᵍʳⁿᵈ^4)
+
+    f  = clamp(stateindex(cover_fraction, i, j, 1, cover_fraction_time_interpolator), 0, 1)
+    g₁ = snow_surface_conductance(snow_surfaces[1], atmosphere_state, ℂᵃᵗ, σ, i, j)
+    g₂ = snow_surface_conductance(snow_surfaces[2], atmosphere_state, ℂᵃᵗ, σ, i, j)
 
     @inbounds begin
         fluxes.latent_heat[i, j, 1]       = area_weighted(fˢⁿ, snow.fluxes.latent_heat,       snow_free.fluxes.latent_heat,       i, j)
@@ -308,7 +327,7 @@ end
         state.snow_vapor_flux[i, j, 1]  = fˢⁿ * Jᵛˢⁿ
         state.throughfall[i, j, 1]      = (1 - fˢⁿ) * snow_free.throughfall[i, j, 1]
         state.snow_throughfall[i, j, 1] = fˢⁿ * snow.throughfall[i, j, 1]
-        state.snow_surface_conductance[i, j, 1] = fˢⁿ * snow_surface_conductance(snow, atmosphere_state, ℂᵃᵗ, Tˢⁿ, σ, i, j)
+        state.snow_surface_conductance[i, j, 1] = fˢⁿ * (f * g₁ + (1 - f) * g₂)
     end
 end
 

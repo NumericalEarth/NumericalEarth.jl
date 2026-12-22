@@ -18,10 +18,11 @@ soil_hydrology(FT) = VariablySaturatedHydrology(FT;
 snow_test_components(arch; water = 300.0, kw...) =
     coupled_land_components(arch, Float64; hydrology = soil_hydrology(Float64), water, kw...)
 
-# `state` is the interface state formulation of the snow-free ground.
-function snow_model(arch; state = nothing, snowpack = Snowpack(Float64), kw...)
+# `state` is the interface state formulation of the snow-free ground, or with a `cover_fraction` of its vegetated tile.
+function snow_model(arch; state = nothing, cover_fraction = nothing, snowpack = Snowpack(Float64), kw...)
     grid, atmosphere, land, radiation = snow_test_components(arch; kw...)
-    snow_free = isnothing(state) ? atmosphere_land_interface(grid, atmosphere, land) :
+    snow_free = !isnothing(cover_fraction) ? TiledLandInterface(grid, atmosphere, land; vegetated = state, cover_fraction) :
+                isnothing(state) ? atmosphere_land_interface(grid, atmosphere, land) :
                                    atmosphere_land_interface(grid, atmosphere, land; state)
     interface = SnowCoveredLandInterface(grid, atmosphere, land; snow_free, snowpack)
     model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_interface = interface)
@@ -211,10 +212,11 @@ end
 # from the freezing temperature.
 @testset "The snow layer and the land conserve water and energy" begin
     for arch in test_architectures,
+        surface in ((;), (; state = canopy(), cover_fraction = 0.6)),
         kw in ((; air_temperature = 268.0, land_temperature = 270.0, rain = 1e-4, snowfall = 1e-3, snow = 0.0, steps = 50),
                (; air_temperature = 285.0, land_temperature = 280.0, rain = nothing, snowfall = nothing, snow = 0.2, steps = 400))
 
-        model = snow_model(arch; kw.air_temperature, kw.land_temperature, kw.rain, kw.snowfall)
+        model = snow_model(arch; surface..., kw.air_temperature, kw.land_temperature, kw.rain, kw.snowfall)
         land, interface = model.land, model.interfaces.atmosphere_land_interface
         state, snowpack = interface.state, interface.snowpack
         Tᶠ, ℒᶠ = snowpack.freezing_temperature, snowpack.latent_heat_of_fusion
@@ -291,6 +293,45 @@ end
             @test total_water() - water ≈ Δt * (1e-3 - Jᵛ) atol = 1e-10
         end
         @test scalar(interface.state.snow_cover_fraction) == 1
+    end
+end
+
+@testset "Snow around a tiled interface takes the area-weighted fluxes of snow around each tile" begin
+    skin = (temperature = EnergyBalanceTemperature(canopy().ground_heat_flux), specific_humidity = canopy().soil_humidity)
+    fluxes = (:snow_energy_flux, :snow_vapor_flux, :snow_surface_conductance, :soil_energy_flux, :soil_vapor_flux)
+    for arch in test_architectures
+        weather = (; air_temperature = 272.0, air_specific_humidity = 0.001, land_temperature = 274.0)
+        vegetated, bare = snow_model(arch; weather..., state = canopy()), snow_model(arch; weather..., state = skin)
+        set_snow!(vegetated, 2.5, 268)
+        set_snow!(bare, 2.5, 268)
+        for f in (0.0, 0.6, 1.0)
+            tiled = snow_model(arch; weather..., state = canopy(), cover_fraction = f)
+            set_snow!(tiled, 2.5, 268)
+            for name in fluxes
+                tiled_flux, vegetated_flux, bare_flux = (scalar(getproperty(snow_state(m), name)) for m in (tiled, vegetated, bare))
+                @test tiled_flux ≈ f * vegetated_flux + (1 - f) * bare_flux
+            end
+        end
+    end
+end
+
+@testset "Snow around a tiled interface is stepped alike in the halo columns" begin
+    for arch in test_architectures
+        grid = LatitudeLongitudeGrid(arch; size = (4, 3, 1), longitude = (0, 360), latitude = (-10, 10), z = (-1, 0))
+        model = snow_model(arch; grid, state = canopy(capacity_per_leaf_area = 0.1), cover_fraction = 0.6,
+                           air_temperature = 268.0, land_temperature = 270.0, rain = 1e-4, snowfall = 1e-3)
+        interface = model.interfaces.atmosphere_land_interface
+        set_snow!(model, 2.5, 268; snow_free = (; vegetated = (; Mᶜⁿᵖʸ = 0.2)), snow = (; vegetated = (; Mᶜⁿᵖʸ = 0.05)))
+        for _ in 1:5
+            step_interface_and_land!(model, 60.0)
+            update_state!(model)
+        end
+        Hx, Hy, _ = Oceananigans.halo_size(grid)
+        for field in (interface.state.snow_water_storage, interface.state.snow_temperature, interface.fluxes.x_momentum,
+                      interface.snow.vegetated.state.canopy_water_storage)
+            columns = Array(parent(field))[Hx:Hx+size(grid, 1)+1, Hy:Hy+size(grid, 2)+1, 1]
+            @test all(columns .≈ scalar(field))
+        end
     end
 end
 
