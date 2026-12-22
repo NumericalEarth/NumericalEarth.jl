@@ -23,6 +23,7 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, sea_ice::Simulation
 
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
     ice_concentration = sea_ice_concentration(sea_ice)
+    concentration_evolution = sea_ice.model.ice_thermodynamics.concentration_evolution
 
     launch!(arch, grid, :xy,
             _assemble_net_sea_ice_fluxes!,
@@ -34,7 +35,8 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, sea_ice::Simulation
             sea_ice_ocean_fluxes,
             snowfall,
             ice_concentration,
-            sea_ice_properties)
+            sea_ice_properties,
+            concentration_evolution)
 
     return nothing
 end
@@ -47,7 +49,8 @@ end
                                                sea_ice_ocean_fluxes,
                                                snowfall_flux,
                                                ice_concentration,
-                                               sea_ice_properties)
+                                               sea_ice_properties,
+                                               concentration_evolution)
 
     i, j = @index(Global, NTuple)
     kᴺ = size(grid, 3)
@@ -78,4 +81,13 @@ end
     @inbounds top_fluxes.u[i, j, 1]        = ifelse(inactive, zero(grid), ℑxᶠᵃᵃ(i, j, 1, grid, ρτˣ))
     @inbounds top_fluxes.v[i, j, 1]        = ifelse(inactive, zero(grid), ℑyᵃᶠᵃ(i, j, 1, grid, ρτʸ))
     @inbounds bottom_heat_flux[i, j, 1]    = ifelse(inactive, zero(grid), ΣQb)
+
+    store_open_water_heat_flux!(concentration_evolution, i, j, ifelse(inactive, zero(grid), 𝒬ᶠʳᶻ))
+end
+
+@inline store_open_water_heat_flux!(evolution, i, j, 𝒬) = nothing
+
+@inline function store_open_water_heat_flux!(evolution::OpenWaterProportionalEvolution, i, j, 𝒬)
+    @inbounds evolution.open_water_heat_flux[i, j, 1] = 𝒬
+    return nothing
 end
