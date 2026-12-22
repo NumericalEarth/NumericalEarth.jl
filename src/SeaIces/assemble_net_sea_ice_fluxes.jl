@@ -66,9 +66,8 @@ end
 
     ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵi
 
-    # Frazil ice does not depend on the ice concentration (it is already per-cell)
-    # While interface heat is pre-multiplied by concentration
-    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ
+    # Frazil heat is per unit cell area, interface heat per unit ice area
+    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ * ℵi
 
     # Mask fluxes over land for convenience
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())

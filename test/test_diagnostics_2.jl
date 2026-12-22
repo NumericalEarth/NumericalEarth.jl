@@ -16,6 +16,7 @@ for arch in test_architectures
     S_flux_value = 5.0
     frazil_heat_flux_value = 0.2
     interface_heat_flux_value = 0.3
+    ice_concentration_value = 0.5
     sea_ice_ocean_salt_flux_value = 0.9
 
     model_configurations = ((name = "OceanOnlyModel", with_sea_ice = false),
@@ -46,11 +47,13 @@ for arch in test_architectures
                 sea_ice_ocean_fluxes = esm.interfaces.sea_ice_ocean_interface.fluxes
                 fill!(sea_ice_ocean_fluxes.frazil_heat, frazil_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.interface_heat, interface_heat_flux_value)
+                fill!(esm.sea_ice.model.ice_concentration, ice_concentration_value)
                 fill!(sea_ice_ocean_fluxes.salt, sea_ice_ocean_salt_flux_value)
             end
 
             expected_frazil_heat = config.with_sea_ice ? frazil_heat_flux_value : 0
-            expected_interface_heat = config.with_sea_ice ? interface_heat_flux_value : 0
+            # The interface heat flux is per unit area of ice
+            expected_interface_heat = config.with_sea_ice ? ice_concentration_value * interface_heat_flux_value : 0
             expected_sea_ice_ocean_salt = config.with_sea_ice ? sea_ice_ocean_salt_flux_value : 0
 
             ρᵒᶜ = esm.interfaces.ocean_properties.reference_density

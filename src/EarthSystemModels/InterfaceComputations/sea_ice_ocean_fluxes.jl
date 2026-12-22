@@ -277,8 +277,7 @@ end
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Jʷ[i, j, 1] = - (Eᵢ + Eₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
-        # q is a melt rate per unit area of ice. Multiply by the ice concentration to get a rate
-        # per unit area of the grid cell, matching 𝒬ⁱᵒ. In open water (ℵ = 0) there is no melt.
+        # q and 𝒬ⁱᵒ are per unit area of ice; the ice concentration converts them to per unit cell area
         Eᵢᵒ = - ℵˢⁱ * q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
         Jᴴ[i, j, 1] = meltwater_heat_content(meltwater_enthalpy, Tb, - Eᵢᵒ / ρᵒᶜ)
     end
