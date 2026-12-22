@@ -639,6 +639,26 @@ end
     valid_area_mean!(window, source)
     @test only(Array(interior(window))) ≈ north
     @test count(==(-1), Array(interior(target))) == prod(size(target)) - 1
+
+    # Layer by layer, from a window of a source with depth.
+    layered_grid = LatitudeLongitudeGrid(arch; size = (4, 4, 2), longitude = (-4, 0),
+                                         latitude = (50, 70), z = (-1, 0))
+    layered = Field{Center, Center, Center}(layered_grid)
+    interior(layered, :, :, 1) .= interior(source, :, :, 1)
+    interior(layered, :, :, 2) .= 2 .* interior(source, :, :, 1)
+
+    grid = LatitudeLongitudeGrid(arch; size = (1, 3, 2), longitude = (-4, 0),
+                                 latitude = [50, 60, 70, 80], z = (-1, 0))
+    mean_latitude = Array(interior(valid_area_mean!(Field{Center, Center, Center}(grid), layered)))
+    @test mean_latitude[1, 1:2, 1] ≈ [south, north]
+    @test mean_latitude[1, 1:2, 2] ≈ 2 .* [south, north]
+    @test all(isnan, mean_latitude[1, 3, :])
+
+    # The southern two source rows cover the southern target cell and nothing of the others.
+    southern_rows = view(layered, :, 1:2, :)
+    mean_latitude = Array(interior(valid_area_mean!(Field{Center, Center, Center}(grid), southern_rows)))
+    @test mean_latitude[1, 1, :] ≈ [south, 2south]
+    @test all(isnan, mean_latitude[1, 2:3, :])
 end
 
 @testset "MODIS class fractions on a model grid" begin
