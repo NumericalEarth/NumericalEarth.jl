@@ -4,10 +4,10 @@ Base.summary(::TerrariumSimulation) = "Terrarium.ModelIntegrator"
     land_model(grid::AbstractGrid; kwargs...)
 
 Return a `Terrarium.LandModel` on the given land `grid` with components listed in `kwargs`. Terrarium closes its own
-surface energy balance; its atmosphere takes the coupler's drag coefficient (`PrescribedAerodynamics`).
+surface energy balance; its atmosphere takes the coupler's aerodynamic resistance (`PrescribedAerodynamicResistance`).
 """
 function NumericalEarth.Lands.land_model(grid::AbstractGrid;
-                                         atmosphere = Terrarium.PrescribedAtmosphere(eltype(grid); aerodynamics = Terrarium.PrescribedAerodynamics(eltype(grid))),
+                                         atmosphere = Terrarium.PrescribedAtmosphere(eltype(grid); aerodynamics = Terrarium.PrescribedAerodynamicResistance(eltype(grid))),
                                          kwargs...)
     # `Terrarium.LandModel` accepts either a plain Oceananigans grid (from which it builds its
     # multi-domain `LandGrid` via `create_land_grid`) or an `AbstractLandGrid` directly, so this

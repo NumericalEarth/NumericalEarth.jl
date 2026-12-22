@@ -100,7 +100,7 @@ end
     @test interior(fluxes.reflected_shortwave) ≈ interior(state.albedo) .* 400
     @test interior(fluxes.upwelling_longwave) ≈ σ .* interior(state.emissivity) .* Tₛ .^ 4
 
-    @test interior(state.drag_coefficient) .* interior(state.windspeed) ≈
+    @test 1 ./ interior(state.aerodynamic_resistance) ≈
           interior(fluxes.friction_velocity) .* interior(fluxes.temperature_transfer_coefficient)
 end
 

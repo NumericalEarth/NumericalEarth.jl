@@ -61,18 +61,17 @@ $(SIGNATURES)
 
 Write what the land receives into the inputs of Terrarium's atmosphere: the near-surface air, its potential temperature
 `θₐ = Tₐ + g z / cₚ` at the height `z` of the atmosphere's lowest level, wind speed, precipitation (kg m⁻² s⁻¹ from the
-atmosphere, m s⁻¹ of water in Terrarium) and downwelling radiation, and the drag coefficient `u★ Ξθ / Vₐ` of the
-coupler's friction velocity and transfer coefficient, so that Terrarium's aerodynamic resistance is `1 / (u★ Ξθ)`. At
-the land's first iteration, Terrarium then diagnoses its surface fluxes from these, which the first coupling presents.
+atmosphere, m s⁻¹ of water in Terrarium) and downwelling radiation, and the aerodynamic resistance `1 / (u★ Ξθ)` of the
+coupler's friction velocity and transfer coefficient. At the land's first iteration, Terrarium then diagnoses its surface
+fluxes from these, which the first coupling presents.
 """
 function EarthSystemModels.apply_boundaries!(land::TerrariumSimulation, boundaries)
     state     = land.model.state
     model     = land.model.model
     grid      = state.temperature.grid
-    constants = (ρʷ   = model.constants.material.density_water,
-                 g    = model.constants.universal.gravitational_acceleration,
-                 cᵖ   = model.constants.thermodynamics.specific_heat_capacity_dry_air,
-                 Vᵐⁱⁿ = model.atmosphere.min_windspeed)
+    constants = (ρʷ = model.constants.material.density_water,
+                 g  = model.constants.universal.gravitational_acceleration,
+                 cᵖ = model.constants.thermodynamics.specific_heat_capacity_dry_air)
     terrarium = (air_temperature        = state.air_temperature,
                  specific_humidity      = state.specific_humidity,
                  air_pressure           = state.air_pressure,
@@ -81,7 +80,7 @@ function EarthSystemModels.apply_boundaries!(land::TerrariumSimulation, boundari
                  snowfall               = state.snowfall,
                  surface_shortwave_down = state.surface_shortwave_down,
                  surface_longwave_down  = state.surface_longwave_down,
-                 drag_coefficient       = state.drag_coefficient)
+                 aerodynamic_resistance = state.aerodynamic_resistance)
 
     launch!(architecture(grid), grid, :xy, _apply_terrarium_boundaries!, terrarium, boundaries.atmosphere_land,
             boundaries.atmosphere, constants)
@@ -113,7 +112,7 @@ end
         terrarium.snowfall[i, j, 1]               = atmosphere.snowfall[i, j, 1] / constants.ρʷ
         terrarium.surface_shortwave_down[i, j, 1] = atmosphere.downwelling_shortwave[i, j, 1]
         terrarium.surface_longwave_down[i, j, 1]  = atmosphere.downwelling_longwave[i, j, 1]
-        terrarium.drag_coefficient[i, j, 1]       = u★ * Ξθ / max(Vᵃᵗ, constants.Vᵐⁱⁿ)
+        terrarium.aerodynamic_resistance[i, j, 1] = 1 / (u★ * Ξθ)
     end
 end
 
