@@ -736,9 +736,13 @@ struct PrescribedSnowSurface{C, I, P}
     snow_cover_climatology :: C   # (Nx, Ny, 12), fraction of the land, calendar mid-month nodes
     land_ice_fraction :: I        # (Nx, Ny, 1), fraction of the land
     properties :: P               # albedos and roughness lengths, in the float type of the grid
+
+    # The inner constructor replaces the default outer one, which the constructor from a grid below would overwrite
+    PrescribedSnowSurface{C, I, P}(climatology, land_ice, properties) where {C, I, P} =
+        new{C, I, P}(climatology, land_ice, properties)
 end
 
-# The constructor from a grid below also takes three arguments, so the fields are assembled with the type parameters given
+# The fields are assembled with the type parameters given
 snow_surface(climatology, land_ice, properties) =
     PrescribedSnowSurface{typeof(climatology), typeof(land_ice), typeof(properties)}(climatology, land_ice, properties)
 
