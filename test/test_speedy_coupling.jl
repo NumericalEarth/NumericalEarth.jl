@@ -22,6 +22,14 @@ Mva = atmos.variables.prognostic.ocean.surface_humidity_flux.data
 @test !(all(Qca .== 0.0))
 @test !(all(Mva .== 0.0))
 
+@testset "SpeedyWeather mixes with the friction velocity of the coupler's stress" begin
+    Oceananigans.TimeSteppers.time_step!(atmos, atmos.model.time_stepping.Δt)
+    parameterizations = atmos.variables.parameterizations
+    τ  = hypot.(atmos.variables.prognostic.ocean.x_momentum_flux.data, atmos.variables.prognostic.ocean.y_momentum_flux.data)
+    u★ = sqrt.(parameterizations.boundary_layer_drag_momentum.data) .* parameterizations.surface_wind_speed.data
+    @test u★ ≈ sqrt.(τ ./ parameterizations.surface_air_density.data)
+end
+
 @testset "SpeedyWeather feels the sea ice" begin
     grid = LatitudeLongitudeGrid(Oceananigans.CPU(); size=(40, 20, 1), latitude=(-90, 90), longitude=(0, 360), z=(-10, 0))
     ocean = NumericalEarth.Oceans.ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing, closure=nothing)

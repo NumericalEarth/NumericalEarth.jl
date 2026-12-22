@@ -72,8 +72,10 @@ end
     CoupledSurface()
 
 Speedy's surface momentum flux in an Earth system model: it adds the upward momentum flux the coupler writes into
-`x_momentum_flux` and `y_momentum_flux` (Pa) to the lowest layer, and keeps the height of the lowest level above the
-surface, `surface_layer_height`, with the precipitation, `rainfall` and `snowfall` (kg m⁻² s⁻¹), that Speedy presents.
+`x_momentum_flux` and `y_momentum_flux` (Pa) to the lowest layer, sets Speedy's momentum drag coefficient to the one of
+that stress, `C_D = |τ| / (ρₛ Vₛ²)` with Speedy's surface air density `ρₛ` and wind speed `Vₛ`, so that its vertical
+diffusion mixes with the friction velocity `√(|τ| / ρₛ)`, and keeps the height of the lowest level above the surface,
+`surface_layer_height`, with the precipitation, `rainfall` and `snowfall` (kg m⁻² s⁻¹), that Speedy presents.
 """
 struct CoupledSurface <: SpeedyWeather.AbstractSurfaceMomentumFlux end
 
@@ -90,10 +92,15 @@ SpeedyWeather.variables(::CoupledSurface) = (
 @propagate_inbounds function SpeedyWeather.parameterization!(ij, vars, surface::CoupledSurface, model)
     nlayers = model.geometry.nlayers
     pₛ      = vars.parameterizations.surface_pressure[ij]
+    ρₛ      = vars.parameterizations.surface_air_density[ij]
+    Vₛ      = vars.parameterizations.surface_wind_speed[ij]
+    τˣ      = vars.prognostic.ocean.x_momentum_flux[ij]
+    τʸ      = vars.prognostic.ocean.y_momentum_flux[ij]
     Gu      = SpeedyWeather.get_tendency_step(vars.tendencies.grid.u, model.time_stepping, surface)
     Gv      = SpeedyWeather.get_tendency_step(vars.tendencies.grid.v, model.time_stepping, surface)
-    Gu[ij, nlayers] += SpeedyWeather.surface_flux_to_tendency(vars.prognostic.ocean.x_momentum_flux[ij], pₛ, model)
-    Gv[ij, nlayers] += SpeedyWeather.surface_flux_to_tendency(vars.prognostic.ocean.y_momentum_flux[ij], pₛ, model)
+    Gu[ij, nlayers] += SpeedyWeather.surface_flux_to_tendency(τˣ, pₛ, model)
+    Gv[ij, nlayers] += SpeedyWeather.surface_flux_to_tendency(τʸ, pₛ, model)
+    vars.parameterizations.boundary_layer_drag_momentum[ij] = hypot(τˣ, τʸ) / (ρₛ * Vₛ^2)
     vars.parameterizations.surface_layer_height[ij] = vars.dynamics.geopotential[ij, nlayers] / model.planet.gravity - model.orography.orography[ij]
     return nothing
 end
