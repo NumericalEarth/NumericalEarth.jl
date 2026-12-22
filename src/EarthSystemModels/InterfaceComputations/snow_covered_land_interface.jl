@@ -12,19 +12,21 @@ rain and snowfall, the blended temperatures and albedo, and the fluxes the land 
 lose, per unit cell area and positive upward.
 """
 struct SnowCoveredLandState{F}
-    snow_water_storage    :: F   # snow mass Mˢⁿ (kg m⁻²)
-    snow_temperature      :: F   # snow temperature Tˢⁿ (K)
-    snow_cover_fraction   :: F   # fˢⁿ, the area weight of the snow tile
-    rain                  :: F   # liquid precipitation (kg m⁻² s⁻¹, down)
-    snowfall              :: F   # Pˢⁿ (kg m⁻² s⁻¹, down)
-    temperature           :: F   # blended interface temperature
-    effective             :: F   # blackbody temperature that emits the blended upwelling longwave
-    effective_albedo      :: F   # blended albedo
-    soil_energy_flux      :: F   # energy the land loses at its surface, with the net radiation of its tile
-    soil_vapor_flux       :: F   # vapor drawn from the land water store
-    throughfall           :: F   # liquid water reaching the land (kg m⁻² s⁻¹, down)
-    snow_energy_flux      :: F   # energy the snow loses 𝒬ˢⁿ, with the net radiation of its tile
-    snow_vapor_flux       :: F   # ground vapor flux of the snow tile Jᵛˢⁿ
+    snow_water_storage       :: F   # snow mass Mˢⁿ (kg m⁻²)
+    snow_temperature         :: F   # snow temperature Tˢⁿ (K)
+    snow_cover_fraction      :: F   # fˢⁿ, the area weight of the snow tile
+    rain                     :: F   # liquid precipitation (kg m⁻² s⁻¹, down)
+    snowfall                 :: F   # Pˢⁿ (kg m⁻² s⁻¹, down)
+    temperature              :: F   # blended interface temperature
+    effective                :: F   # blackbody temperature that emits the blended upwelling longwave
+    effective_albedo         :: F   # blended albedo
+    soil_energy_flux         :: F   # energy the land loses at its surface, with the net radiation of its tile
+    soil_vapor_flux          :: F   # vapor drawn from the land water store
+    throughfall              :: F   # liquid water reaching the land (kg m⁻² s⁻¹, down)
+    snow_energy_flux         :: F   # energy the snow loses 𝒬ˢⁿ, with the net radiation of its tile
+    snow_vapor_flux          :: F   # ground vapor flux of the snow tile Jᵛˢⁿ
+    snow_throughfall         :: F   # liquid water reaching the snow Pʳⁿ (kg m⁻² s⁻¹, down)
+    snow_surface_conductance :: F   # slope Σgˢⁿ of 𝒬ˢⁿ in the snow temperature (W m⁻² K⁻¹)
 end
 
 SnowCoveredLandState(grid) =
@@ -64,55 +66,70 @@ $(TYPEDSIGNATURES)
 Build an atmosphere–land interface with a snow layer from the `snow_free` interface and the
 `snowpack`. The snow starts with no mass; set it with
 `set!(model; atmosphere_land_interface = (; Mˢⁿ, Tˢⁿ))`.
+
+`snow_fluxes` specify the turbulent transport over snow without a canopy, with the roughness
+lengths of snow. Snow under a canopy, and by default all snow, keeps the transport of `snow_free`.
 """
 function SnowCoveredLandInterface(grid, atmosphere, land;
-                                  snow_free = atmosphere_land_interface(grid, atmosphere, land),
-                                  snowpack  = Snowpack(eltype(grid)))
+                                  snow_free   = atmosphere_land_interface(grid, atmosphere, land),
+                                  snowpack    = Snowpack(eltype(grid)),
+                                  snow_fluxes = nothing)
     state = SnowCoveredLandState(grid)
     Oceananigans.set!(state.snow_temperature, snowpack.freezing_temperature)
     fill_halo_regions!(state.snow_temperature)
-    return SnowCoveredLandInterface(snow_free, snow_tile(snow_free, grid, snowpack.albedo), snowpack,
+    return SnowCoveredLandInterface(snow_free, snow_tile(snow_free, grid, snowpack, snow_fluxes), snowpack,
                                     AtmosphereSurfaceFluxes(grid), state)
 end
 
-function snow_tile(interface::AtmosphereInterface, grid, αˢⁿ)
+function snow_tile(interface::AtmosphereInterface, grid, snowpack, snow_fluxes)
     formulation = interface.formulation
-    return build_atmosphere_land_interface(grid, formulation.turbulent_fluxes, snow_surface(formulation.state, αˢⁿ),
+    fluxes = snow_turbulent_fluxes(formulation.state, formulation.turbulent_fluxes, snow_fluxes)
+    return build_atmosphere_land_interface(grid, fluxes, snow_surface(formulation.state, snowpack),
                                            formulation.velocity_difference)
 end
 
-snow_tile(interface::TiledLandInterface, grid, αˢⁿ) =
-    TiledLandInterface(snow_tile(interface.vegetated, grid, αˢⁿ), snow_tile(interface.bare, grid, αˢⁿ),
+snow_tile(interface::TiledLandInterface, grid, snowpack, snow_fluxes) =
+    TiledLandInterface(snow_tile(interface.vegetated, grid, snowpack, snow_fluxes),
+                       snow_tile(interface.bare, grid, snowpack, snow_fluxes),
                        interface.cover_fraction, AtmosphereSurfaceFluxes(grid), CanopyState(grid))
 
-# Snow is saturated over ice, without the resistances of a soil surface.
-snow_surface(state::NamedTuple, αˢⁿ) =
-    (temperature = state.temperature, specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Ice(); efficiency=1))
+snow_turbulent_fluxes(state, fluxes, snow_fluxes) = fluxes
+snow_turbulent_fluxes(state::NamedTuple, fluxes, snow_fluxes::SimilarityTheoryFluxes) = snow_fluxes
 
-snow_surface(c::CanopyInterface, αˢⁿ) =
+# Snow is saturated over ice, without the resistances of a soil surface.
+snow_surface(state::NamedTuple, snowpack) =
+    (temperature = snow_surface_temperature(state.temperature),
+     specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Ice(); efficiency=1))
+
+# The snow layer is its own surface, at the snow temperature. A skin with a heat capacity stays, as prognostic
+# state of the snow tile.
+snow_surface_temperature(formulation) = BulkTemperature()
+snow_surface_temperature(t::EnergyBalanceTemperature) = isnothing(t.heat_capacity) ? BulkTemperature() : t
+
+snow_surface(c::CanopyInterface, snowpack) =
     CanopyInterface(DryLayerHumidity(0, c.soil_humidity.vapor_exchange, nothing, AtmosphericThermodynamics.Ice()),
-                    c.canopy_humidity, c.ground_heat_flux, c.leaf_albedo, αˢⁿ, c.maximum_canopy_emissivity,
-                    c.ground_emissivity, c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
+                    c.canopy_humidity, c.ground_heat_flux, c.leaf_albedo, snowpack.albedo, c.maximum_canopy_emissivity,
+                    snowpack.emissivity, c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
                     c.undercanopy_transfer_velocity, nothing, c.canopy_air_depth, c.capacity_per_leaf_area,
                     c.inner_iterations)
 
-# Both tiles receive the rain; the snow tile reads the snow temperature and the snow albedo.
+# Both tiles receive the rain; the snow tile reads the snow temperature and the snow optics.
 function tile_surface_inputs(coupled_model, interface)
     surface = land_surface_inputs(coupled_model)
     state = interface.state
     snow_free = merge(surface, (; liquid_precipitation = state.rain))
     snow = (land_state = merge(surface.land_state, (; T = state.snow_temperature)),
             liquid_precipitation = state.rain,
-            radiation_properties = snow_radiation_properties(surface.radiation_properties, interface.snowpack.albedo))
+            radiation_properties = snow_radiation_properties(surface.radiation_properties, interface.snowpack))
     return snow_free, snow
 end
 
-snow_radiation_properties(::Nothing, αˢⁿ) = nothing
+snow_radiation_properties(::Nothing, snowpack) = nothing
 
-function snow_radiation_properties(properties, αˢⁿ)
+function snow_radiation_properties(properties, snowpack)
     land = get(properties.surface_properties, :land, nothing)
     isnothing(land) && return properties
-    return (σ = properties.σ, surface_properties = (; land = (albedo = αˢⁿ, emissivity = land.emissivity)))
+    return (σ = properties.σ, surface_properties = (; land = (albedo = snowpack.albedo, emissivity = snowpack.emissivity)))
 end
 
 Base.summary(::SnowCoveredLandInterface) = "SnowCoveredLandInterface"
@@ -161,7 +178,7 @@ function step_atmosphere_land_interface!(coupled_model, interface::SnowCoveredLa
     grid = coupled_model.interfaces.exchanger.grid
     arch = architecture(grid)
     launch!(arch, grid, interface_kernel_parameters(grid), _step_snowpack!,
-            interface.state, interface.snowpack, snow_free.land_state.T, Δt)
+            interface.state, interface.snowpack, snow_free.land_state.T, ground_conductance(interface.snow_free), Δt)
     change_snow_cover!(interface.snow, interface.snow_free, arch, grid, interface.state, interface.snowpack)
     return nothing
 end
@@ -185,17 +202,17 @@ function partition_precipitation!(coupled_model, interface)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     atmosphere_state = exchanger.atmosphere.state
-    Jˢⁿ = hasproperty(atmosphere_state, :Jˢⁿ) ? atmosphere_state.Jˢⁿ : ZeroField()
+    phase_partition = resolves_precipitation_phase(coupled_model.atmosphere) ? nothing : interface.snowpack.phase_partition
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _partition_precipitation!,
-            interface.state.rain, interface.state.snowfall, interface.snowpack,
-            liquid_precipitation(atmosphere_state), Jˢⁿ, atmosphere_state.T)
+            interface.state.rain, interface.state.snowfall, phase_partition,
+            rainfall(atmosphere_state), snowfall(atmosphere_state), atmosphere_state.T)
     return nothing
 end
 
-@kernel function _partition_precipitation!(rain, snowfall, snowpack, Jʳⁿ, Jˢⁿ, Tᵃᵗ)
+@kernel function _partition_precipitation!(rain, snowfall, phase_partition, Jʳⁿ, Jˢⁿ, Tᵃᵗ)
     i, j = @index(Global, NTuple)
     @inbounds rain[i, j, 1], snowfall[i, j, 1] =
-        partition_precipitation(snowpack, i, j, Jʳⁿ[i, j, 1], Jˢⁿ[i, j, 1], Tᵃᵗ[i, j, 1])
+        partition_precipitation(phase_partition, i, j, Jʳⁿ[i, j, 1], Jˢⁿ[i, j, 1], Tᵃᵗ[i, j, 1])
 end
 
 # What the mosaic reads from a tile that was solved over `surface`.
@@ -207,6 +224,7 @@ function tile_outputs(tile, surface)
               throughfall          = get(land_fluxes, :throughfall, surface.liquid_precipitation),
               radiative_surface    = radiative_surface(tile, nothing, nothing, nothing),
               absorbs_radiation    = absorbs_radiation(tile),
+              ground_conductance   = ground_conductance(tile),
               radiation_properties = surface.radiation_properties)
 end
 
@@ -215,13 +233,10 @@ function blend_snow_cover!(coupled_model, interface, snow_free_surface, snow_sur
     grid = exchanger.grid
     radiation_state = isnothing(exchanger.radiation) ? nothing : exchanger.radiation.state
 
-    # An atmosphere that distinguishes rain from snow is heated by the rain that the partition freezes.
-    freezing_heat_flux = resolves_precipitation_phase(coupled_model.atmosphere) ? interface.fluxes.sensible_heat : nothing
-
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _blend_snow_cover!,
             interface.fluxes, interface.state, tile_outputs(interface.snow_free, snow_free_surface),
-            tile_outputs(interface.snow, snow_surface), interface.snowpack, freezing_heat_flux,
-            liquid_precipitation(exchanger.atmosphere.state), grid, Time(coupled_model.clock.time), radiation_state)
+            tile_outputs(interface.snow, snow_surface), interface.snowpack, exchanger.atmosphere.state,
+            thermodynamics_parameters(coupled_model.atmosphere), grid, Time(coupled_model.clock.time), radiation_state)
 
     return nothing
 end
@@ -238,7 +253,30 @@ end
 
 @inline area_weighted(fˢⁿ, snow, snow_free, i, j) = @inbounds fˢⁿ * snow[i, j, 1] + (1 - fˢⁿ) * snow_free[i, j, 1]
 
-@kernel function _blend_snow_cover!(fluxes, state, snow_free, snow, snowpack, freezing_heat_flux, Jʳⁿ,
+# The slope of the snow tile's energy loss in the snow temperature Tˢⁿ per unit tile area: the aerodynamic heat
+# and vapor conductances and the radiative conductance of the snow surface, in series with the conductance
+# Λᵍʳⁿᵈ between a snow skin and the snow.
+@inline function snow_surface_conductance(snow, atmosphere_state, ℂᵃᵗ, Tˢⁿ, σ, i, j)
+    @inbounds begin
+        Tᵃᵗ = atmosphere_state.T[i, j, 1]
+        pᵃᵗ = atmosphere_state.p[i, j, 1]
+        qᵃᵗ = atmosphere_state.q[i, j, 1]
+        u★  = snow.fluxes.friction_velocity[i, j, 1]
+        Ξθ  = snow.fluxes.temperature_transfer_coefficient[i, j, 1]
+        Ξq  = snow.fluxes.water_vapor_transfer_coefficient[i, j, 1]
+    end
+    ρᵃᵗ = AtmosphericThermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
+    cᵖᵐ = AtmosphericThermodynamics.cp_m(ℂᵃᵗ, qᵃᵗ)
+    ℒⁱ  = AtmosphericThermodynamics.latent_heat_sublim(ℂᵃᵗ, Tᵃᵗ)
+    dqⁱⁿ = saturation_humidity_slope(ℂᵃᵗ, Tˢⁿ, pᵃᵗ, AtmosphericThermodynamics.Ice())
+    gᵃ = ρᵃᵗ * u★ * (cᵖᵐ * Ξθ + ℒⁱ * Ξq * dqⁱⁿ) + 4 * σ * Tˢⁿ^3
+    return in_series(gᵃ, snow.ground_conductance)
+end
+
+@inline in_series(gᵃ, ::Nothing) = gᵃ
+@inline in_series(gᵃ, Λᵍʳⁿᵈ) = gᵃ * Λᵍʳⁿᵈ / (gᵃ + Λᵍʳⁿᵈ)
+
+@kernel function _blend_snow_cover!(fluxes, state, snow_free, snow, snowpack, atmosphere_state, ℂᵃᵗ,
                                     grid, time, radiation_state)
     i, j = @index(Global, NTuple)
     fˢⁿ = @inbounds snow_cover_fraction(snowpack, state.snow_water_storage[i, j, 1])
@@ -268,15 +306,15 @@ end
         state.snow_energy_flux[i, j, 1] = fˢⁿ * (snow.land_fluxes.energy[i, j, 1] + ΣQˢⁿ)
         state.soil_vapor_flux[i, j, 1]  = fˢⁿ * (snow.land_fluxes.vapor[i, j, 1] - Jᵛˢⁿ) + (1 - fˢⁿ) * snow_free.land_fluxes.vapor[i, j, 1]
         state.snow_vapor_flux[i, j, 1]  = fˢⁿ * Jᵛˢⁿ
-        state.throughfall[i, j, 1]      = area_weighted(fˢⁿ, snow.throughfall, snow_free.throughfall, i, j)
-
-        ℒᶠ = snowpack.latent_heat_of_fusion
-        maybe_accumulate!(freezing_heat_flux, i, j, ℒᶠ * (Jʳⁿ[i, j, 1] - state.rain[i, j, 1]))
+        state.throughfall[i, j, 1]      = (1 - fˢⁿ) * snow_free.throughfall[i, j, 1]
+        state.snow_throughfall[i, j, 1] = fˢⁿ * snow.throughfall[i, j, 1]
+        state.snow_surface_conductance[i, j, 1] = fˢⁿ * snow_surface_conductance(snow, atmosphere_state, ℂᵃᵗ, Tˢⁿ, σ, i, j)
     end
 end
 
-# The melt reaches the land with the throughfall, and the land evaporates what the snow could not sublimate.
-@kernel function _step_snowpack!(state, snowpack, land_temperature, Δt)
+# The melt and the rain the snow does not freeze reach the land with the throughfall, and the land evaporates
+# what the snow could not sublimate.
+@kernel function _step_snowpack!(state, snowpack, land_temperature, Λᵍʳⁿᵈ, Δt)
     i, j = @index(Global, NTuple)
     @inbounds begin
         Mˢⁿ  = state.snow_water_storage[i, j, 1]
@@ -284,8 +322,9 @@ end
 
         Mˢⁿⁿ⁺¹, Tˢⁿⁿ⁺¹, Jᵐᵉˡᵗ, Jˢᵘᵇ, 𝒬ˢᵒⁱ =
             snowpack_update(snowpack, Mˢⁿ, state.snow_temperature[i, j, 1], land_temperature[i, j, 1],
-                            state.snowfall[i, j, 1], Jᵛˢⁿ, state.snow_energy_flux[i, j, 1],
-                            state.soil_energy_flux[i, j, 1], convert(typeof(Mˢⁿ), Δt))
+                            state.snowfall[i, j, 1], state.snow_throughfall[i, j, 1], Jᵛˢⁿ,
+                            state.snow_energy_flux[i, j, 1], state.snow_surface_conductance[i, j, 1],
+                            state.soil_energy_flux[i, j, 1], Λᵍʳⁿᵈ, convert(typeof(Mˢⁿ), Δt))
 
         state.snow_water_storage[i, j, 1] = Mˢⁿⁿ⁺¹
         state.snow_temperature[i, j, 1]   = Tˢⁿⁿ⁺¹

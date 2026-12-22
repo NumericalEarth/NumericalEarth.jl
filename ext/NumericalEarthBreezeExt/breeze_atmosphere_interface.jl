@@ -81,9 +81,9 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchang
     atmosphere_size == exchange_size ||
         throw(ArgumentError("The Breeze atmosphere's horizontal size $atmosphere_size must match the exchange grid's $exchange_size."))
 
-    # Breeze's bottom flux of every sedimenting condensate, liquid and frozen (positive down,
-    # kg m⁻² s⁻¹), enters as rain; Jˢⁿ stays zero.
-    Jʳⁿ = bottom_precipitation_flux(atmosphere)
+    # Liquid and frozen parts of Breeze's bottom precipitation flux (positive down, kg m⁻² s⁻¹).
+    Jʳⁿ = bottom_precipitation_flux(atmosphere, :liquid)
+    Jˢⁿ = bottom_precipitation_flux(atmosphere, :ice)
 
     state = (; u    = Oceananigans.CenterField(exchange_grid),
                v    = Oceananigans.CenterField(exchange_grid),
@@ -93,7 +93,7 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchang
                ℐꜜˢʷ = Oceananigans.CenterField(exchange_grid),
                ℐꜜˡʷ = Oceananigans.CenterField(exchange_grid),
                Jʳⁿ  = Jʳⁿ,
-               Jˢⁿ  = Oceananigans.CenterField(exchange_grid))
+               Jˢⁿ  = Jˢⁿ)
 
     correction = NumericalEarth.EarthSystemModels.InterfaceComputations.materialize_correction(correction, exchange_grid, atmosphere)
     return ComponentExchanger(state, nothing, correction)
@@ -101,8 +101,6 @@ end
 
 NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmos::BreezeAtmosphereSim, exchange_grid; kw...) =
     NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(component_model(atmos), exchange_grid; kw...)
-
-NumericalEarth.EarthSystemModels.resolves_precipitation_phase(::Union{BreezeAtmosphere, BreezeAtmosphereSim}) = false
 
 #####
 ##### Interpolate atmospheric state onto exchange grid
@@ -119,7 +117,6 @@ NumericalEarth.EarthSystemModels.resolves_precipitation_phase(::Union{BreezeAtmo
         state.p[i, j, 1]    = p[i, j, 1]
         state.ℐꜜˢʷ[i, j, 1] = 0
         state.ℐꜜˡʷ[i, j, 1] = 0
-        state.Jˢⁿ[i, j, 1]  = 0
     end
 end
 
@@ -140,7 +137,9 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
             _interpolate_breeze_state!,
             state, u, v, T, qᵛ, p)
 
-    compute!(state.Jʳⁿ)   # refresh the precipitation diagnostic
+    # Refresh the precipitation diagnostics.
+    compute!(state.Jʳⁿ)
+    compute!(state.Jˢⁿ)
 
     return nothing
 end

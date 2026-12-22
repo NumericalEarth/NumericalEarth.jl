@@ -280,14 +280,16 @@ and [`TiledLandInterface`](@ref).
 | ``g^{\mathrm{wet}}`` | – | wet-canopy vapor conductance | Wetted fraction of the leaf boundary-layer conductance, capped so that ``J^{\mathrm{wet}} \le M^{\mathrm{cnpy}}/\Delta t + P^{\mathrm{int}}`` over the time step ``\Delta t`` being taken (kg m⁻² s⁻¹) |
 | ``J^{\mathrm{wet}}``, ``\mathcal{Q}^{v\,\mathrm{wet}}`` | – | wet-canopy evaporation | Evaporation of intercepted water (kg m⁻² s⁻¹) and its latent heat (W m⁻²) |
 | ``M^{\mathrm{sn}}``, ``T^{\mathrm{sn}}`` | `Mˢⁿ`, `Tˢⁿ`, `snow_water_storage`, `snow_temperature` | snow layer | Mass (kg m⁻²) and temperature (K) of the [`Snowpack`](@ref) of a [`SnowCoveredLandInterface`](@ref) |
-| ``P^{\mathrm{sn}}`` | `snowfall` | snowfall | Snowfall after the rain-snow partition of the total precipitation (kg m⁻² s⁻¹) |
+| ``P^{\mathrm{sn}}`` | `snowfall` | snowfall | Snowfall, as the atmosphere resolves it or after the rain-snow partition of its total precipitation (kg m⁻² s⁻¹) |
+| ``P^{\mathrm{rn}}`` | `snow_throughfall` | rain on snow | Liquid water reaching the snow layer, per unit cell area (kg m⁻² s⁻¹) |
 | ``M^{\mathrm{crit}}``, ``f^{\mathrm{sn}}`` | `critical_water_storage`, `snow_cover_fraction` | snow cover | Snow mass that covers the whole cell (kg m⁻²), and the covered fraction ``f^{\mathrm{sn}} = \min(\sqrt{M^{\mathrm{sn}}/M^{\mathrm{crit}}}, 1)``, the area weight of the snow tile (–) |
-| ``\rho^{\mathrm{sn}}``, ``\kappa^{\mathrm{sn}}``, ``\Lambda^{\mathrm{sn}}`` | `density`, `thermal_conductivity` | snow conduction | Snow density (kg m⁻³), thermal conductivity (W m⁻¹ K⁻¹), and the cell-mean conductance ``2 \kappa^{\mathrm{sn}} \rho^{\mathrm{sn}} / \max(M^{\mathrm{sn}}, M^{\mathrm{crit}})`` across half the snow depth (W m⁻² K⁻¹) |
+| ``\rho^{\mathrm{sn}}``, ``\kappa^{\mathrm{sn}}``, ``\Lambda^{\mathrm{sn}}`` | `density`, `thermal_conductivity` | snow conduction | Snow density (kg m⁻³), thermal conductivity (W m⁻¹ K⁻¹), and the cell-mean conductance ``\Lambda^{\mathrm{sn}} = [\max(M^{\mathrm{sn}}, M^{\mathrm{crit}}) / (2 \kappa^{\mathrm{sn}} \rho^{\mathrm{sn}}) + 1 / (f^{\mathrm{sn}} \Lambda^{\mathrm{grnd}})]^{-1}`` across half the snow depth and the land's surface conductance (W m⁻² K⁻¹) |
+| ``\Sigma g^{\mathrm{sn}}`` | `snow_surface_conductance` | snow surface conductance | Slope of ``\mathcal{Q}^{\mathrm{sn}}`` in ``T^{\mathrm{sn}}``: the aerodynamic and radiative conductances of the snow surface, in series with a snow skin's conductance, per unit cell area (W m⁻² K⁻¹) |
 | ``\mathcal{Q}^{\mathrm{sn}}``, ``\mathcal{Q}^{\mathrm{cond}}``, ``\mathcal{Q}^{\mathrm{soi}}`` | `snow_energy_flux`, `𝒬ᶜᵒⁿᵈ`, `soil_energy_flux` | snow energy exchange | Energy the snow tile loses to the atmosphere, heat conducted from the snow to the land, and the energy the land loses at its surface beneath a snow layer, per unit cell area and positive up (W m⁻²) |
 | ``J^{\mathrm{melt}}`` | `Jᵐᵉˡᵗ` | snow melt | Melt of the snow layer, which reaches the land with the throughfall (kg m⁻² s⁻¹) |
 | ``J^{v\,\mathrm{sn}}``, ``J^{\mathrm{sub}}`` | `snow_vapor_flux`, `Jˢᵘᵇ` | snow sublimation | Ground vapor flux of the snow tile per unit cell area, and the part of it the snow layer can supply; the land evaporates the rest (kg m⁻² s⁻¹) |
 | ``T^f``, ``c^i`` | `freezing_temperature`, `ice_heat_capacity` | ice properties | Freezing temperature (K) and specific heat capacity of ice (J kg⁻¹ K⁻¹) |
-| ``\alpha^{\mathrm{sn}}`` | `albedo` | snow albedo | Shortwave albedo of the snow tile (–) |
+| ``\alpha^{\mathrm{sn}}``, ``\epsilon^{\mathrm{sn}}`` | `albedo`, `emissivity` | snow optics | Shortwave albedo and longwave emissivity of the snow tile (–) |
 | ``\Delta U`` | – | surface wind speed | Wind speed relative to the surface at the surface-layer reference height (m s⁻¹) |
 | ``R^v`` | – | vapor gas constant | Specific gas constant of water vapor (J kg⁻¹ K⁻¹) |
 

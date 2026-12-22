@@ -159,9 +159,9 @@ end
         interface_state.ground_sensible_heat[i, j, 1]   = solution.𝒬ᵀᵍʳⁿᵈ
         interface_state.canopy_evaporation[i, j, 1]     = solution.Jʷᵉᵗ
         interface_state.wet_canopy_latent_heat[i, j, 1] = solution.ℒ * solution.Jʷᵉᵗ
-        interface_state.land_vapor_flux[i, j, 1]        = (solution.𝒬ᵛˡᵉᵃᶠ + solution.𝒬ᵛᵍʳⁿᵈ) / solution.ℒ - solution.Jʷᵉᵗ
+        interface_state.land_vapor_flux[i, j, 1]        = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ + solution.𝒬ᵛᵍʳⁿᵈ / solution.ℒᵍʳⁿᵈ - solution.Jʷᵉᵗ
         interface_state.transpiration[i, j, 1]          = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ - solution.Jʷᵉᵗ
-        interface_state.ground_vapor_flux[i, j, 1]      = solution.𝒬ᵛᵍʳⁿᵈ / solution.ℒ
+        interface_state.ground_vapor_flux[i, j, 1]      = solution.𝒬ᵛᵍʳⁿᵈ / solution.ℒᵍʳⁿᵈ
     end
 
     # The exported scales are evaluated at the node the fluxes above were partitioned at.
@@ -293,8 +293,7 @@ function atmosphere_land_solve_inputs(coupled_model, formulation, surface)
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
     land_state = merge(surface.land_state,
-                       (; Pˡ = surface.liquid_precipitation,
-                          thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
+                       (; thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
     # reduced to a kernel-friendly value plus its host-side time interpolator.
@@ -303,13 +302,17 @@ function atmosphere_land_solve_inputs(coupled_model, formulation, surface)
 
     radiation_exchanger = exchanger.radiation
 
-    return (; grid, clock, formulation, land_state, vegetation, time_interpolator,
+    return (; grid, clock, formulation, land_state, surface.liquid_precipitation, vegetation, time_interpolator,
               atmosphere_state, atmosphere_properties, surface.radiation_properties,
               radiation_state = isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state)
 end
 
-# The rain `Jʳⁿ` of the atmosphere, or none for an atmosphere without precipitation.
-liquid_precipitation(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
+# The rain and the snowfall of the atmosphere, or none for an atmosphere without precipitation.
+rainfall(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
+snowfall(atmosphere_state) = hasproperty(atmosphere_state, :Jˢⁿ) ? atmosphere_state.Jˢⁿ : ZeroField()
+
+# A land without a snow layer takes the snowfall as liquid water.
+liquid_precipitation(atmosphere_state) = SumOfArrays{2}(rainfall(atmosphere_state), snowfall(atmosphere_state))
 
 # The canopy water store, read in place.
 @inline canopy_water_store(interface_state, i, j) = (;)
@@ -400,10 +403,12 @@ end
 
     Ψᵃᵗ = local_atmosphere_state(i, j, inputs.atmosphere_state, ℙₐ)
 
-    # The land state at this cell, with the canopy's prescribed vegetation (leaf area index) and water store.
+    # The land state at this cell, with its liquid precipitation and the canopy's prescribed vegetation (leaf area
+    # index) and water store.
     vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
                                                   inputs.vegetation, inputs.time_interpolator)
-    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), vegetation_state, canopy_water_store(interface_state, i, j))
+    Pˡ = @inbounds inputs.liquid_precipitation[i, j, 1]
+    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), (; Pˡ), vegetation_state, canopy_water_store(interface_state, i, j))
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
@@ -448,8 +453,8 @@ end
 
 @inline function store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    ℒˡ = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Ψᵃᵗ.T)
-    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℂᵃᵗ, ℒˡ, formulation)
+    ℒ = interface_latent_heat(ℂᵃᵗ, Ψᵃᵗ.T, interface_phase(specific_humidity_formulation(formulation.state)))
+    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℂᵃᵗ, ℒ, formulation)
     return nothing
 end
 
