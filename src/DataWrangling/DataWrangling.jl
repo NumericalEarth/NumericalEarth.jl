@@ -9,6 +9,7 @@ export validate_dataset_coverage, metadata_filename
 export BoundingBox, Column, Linear, Nearest
 export WOAClimatology, WOAAnnual, WOAMonthly
 export AVISOMetadata, AVISODaily, AVISOMonthly, AVISOMetadatum
+export TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly
 export metadata_time_step, metadata_epoch
 export supported_datasets
 export LinearlyTaperedPolarMask
@@ -467,8 +468,10 @@ end
 # Datasets
 include("ETOPO/ETOPO.jl")
 include("ECCO/ECCO.jl")
+include("copernicus_marine_filenames.jl")
 include("GLORYS/GLORYS.jl")
 include("AVISO/AVISO.jl")
+include("TOPAZ/TOPAZ.jl")
 include("ERA5/ERA5.jl")
 include("SeaWiFS/SeaWiFS.jl")
 include("EN4/EN4.jl")
@@ -491,11 +494,13 @@ include("CopernicusLandAlbedo/CopernicusLandAlbedo.jl")
 include("MODISLand/MODISLand.jl")
 include("WorldCover/WorldCover.jl")
 include("RACMO/RACMO.jl")
+include("TPXO/TPXO.jl")
 
 using .ETOPO
 using .ECCO
 using .GLORYS
 using .AVISO
+using .TOPAZ
 using .ERA5
 using .SeaWiFS
 using .EN4
@@ -518,6 +523,7 @@ using .CopernicusLandAlbedo
 using .MODISLand
 using .WorldCover
 using .RACMO
+using .TPXO
 
 function dataset_modules()
     modules = Module[]
