@@ -23,6 +23,7 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    LandSurfaceEnergyBalance,
     AltitudeCorrection,
     AboveDisplacement,
     JarvisConductance,

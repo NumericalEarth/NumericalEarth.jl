@@ -12,10 +12,10 @@ using Terrarium: Terrarium
 using Terrarium.RingGrids: RingGrids
 using NumericalEarth: NumericalEarth, horizontal_view
 using NumericalEarth.Lands: land_model
+using NumericalEarth.DataWrangling: stateindex
 using NumericalEarth.EarthSystemModels: EarthSystemModels, DegreesCelsius, convert_from_kelvin, AtmosphereSurfaceFluxes,
-                                        LandSurface, NoFluxes, surface_radiative_properties
-using NumericalEarth.EarthSystemModels.InterfaceComputations: RelativeVelocity, default_atmosphere_land_fluxes,
-                                                              default_al_interface_state
+                                        LandSurface, LandSurfaceEnergyBalance, NoFluxes, surface_radiative_properties
+using NumericalEarth.EarthSystemModels.InterfaceComputations: RelativeVelocity, default_atmosphere_land_fluxes
 
 const TerrariumSimulation = Simulation{<:Terrarium.ModelIntegrator}
 

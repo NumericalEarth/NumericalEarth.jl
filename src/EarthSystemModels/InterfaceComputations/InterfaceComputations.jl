@@ -58,6 +58,7 @@ export
     ExponentialSoilResistance,
     GroundSurfaceResistance,
     TiledLandInterface,
+    LandSurfaceEnergyBalance,
     AltitudeCorrection,
     AboveDisplacement,
     JarvisConductance,
@@ -177,6 +178,7 @@ include("sea_ice_ocean_heat_flux_formulations.jl")
 include("atmosphere_state_correction.jl")
 include("atmosphere_surface_fluxes.jl")
 include("atmosphere_land_fluxes.jl")
+include("land_surface_energy_balance.jl")
 include("tiled_land_interface.jl")
 include("sea_ice_ocean_fluxes.jl")
 include("surface_layer_profiles.jl")
