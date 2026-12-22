@@ -41,8 +41,8 @@ Adapt.@adapt_structure LinearRainSnowRamp
     all_snow_temperature = stateindex(ramp.all_snow_temperature, i, j, 1)
     all_rain_temperature = stateindex(ramp.all_rain_temperature, i, j, 1)
     ramp_fraction = (all_rain_temperature - Tᵃᵗ) / (all_rain_temperature - all_snow_temperature)
-    snow_fraction = ifelse(Tᵃᵗ <= all_snow_temperature, one(ramp_fraction), clamp(ramp_fraction, 0, 1))
-    Pˢⁿ = snow_fraction * (Jʳⁿ + Jˢⁿ)
+    snowfall_fraction = ifelse(Tᵃᵗ <= all_snow_temperature, one(ramp_fraction), clamp(ramp_fraction, 0, 1))
+    Pˢⁿ = snowfall_fraction * (Jʳⁿ + Jˢⁿ)
     return Jʳⁿ + Jˢⁿ - Pˢⁿ, Pˢⁿ
 end
 
