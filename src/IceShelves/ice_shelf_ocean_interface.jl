@@ -2,7 +2,7 @@
 ##### Friction velocity from ocean velocities under the ice
 #####
 
-using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
 
 """
 $(TYPEDEF)
@@ -11,23 +11,19 @@ A friction velocity formulation that computes the friction velocity from the
 ocean velocity averaged over the boundary layer beneath the ice shelf,
 
 ```math
-u_*^2 = C_d \\, (u^2 + v^2 + u_\\mathrm{tidal}^2) ,
+u_*^2 = C_d \\, (u^2 + v^2 + u_\\mathrm{bg}^2) ,
 ```
 
-where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``) and ``u_\\mathrm{tidal}``
-is an RMS tidal velocity that keeps the friction velocity (and thus the melt
-rate) from vanishing when the resolved flow is at rest (ISOMIP+ uses
-``u_\\mathrm{tidal} = 0.01`` m/s; default 0). This is the ice-shelf analog of
+where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``) and ``u_\\mathrm{bg}``
+is a `background_velocity` that keeps the friction velocity (and thus the melt
+rate) from vanishing when the resolved flow is at rest, for example to represent
+unresolved tides (ISOMIP+ uses ``u_\\mathrm{bg} = 0.01`` m/s; default 0). This is the ice-shelf analog of
 `MomentumBasedFrictionVelocity`, which is built from ice-ocean stress fields
 that do not exist for a static ice shelf.
-
-$(TYPEDFIELDS)
 """
 struct VelocityBasedFrictionVelocity{FT}
-    "quadratic drag coefficient ``C_d``"
     drag_coefficient :: FT
-    "RMS tidal velocity, which keeps ``u_*`` from vanishing at rest"
-    tidal_velocity :: FT
+    background_velocity :: FT
 end
 
 """
@@ -37,34 +33,27 @@ Construct a [`VelocityBasedFrictionVelocity`](@ref).
 """
 function VelocityBasedFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
                                        drag_coefficient = 0.0015,
-                                       tidal_velocity = 0)
+                                       background_velocity = 0)
     return VelocityBasedFrictionVelocity(convert(FT, drag_coefficient),
-                                         convert(FT, tidal_velocity))
+                                         convert(FT, background_velocity))
 end
 
 @inline ϕ²(i, j, k, grid, ϕ) = @inbounds ϕ[i, j, k]^2
 @inline U²ᶜᶜᶜ(i, j, k, grid, u, v) = ℑxᶜᵃᵃ(i, j, k, grid, ϕ², u) + ℑyᵃᶜᵃ(i, j, k, grid, ϕ², v)
 
-"""
-$(TYPEDSIGNATURES)
-
-Return the friction velocity at the ice-shelf base for column `(i, j)`.
-A `Number` is returned as-is (constant-``u_*`` formulation);
-`VelocityBasedFrictionVelocity` computes
-``u_* = \\sqrt{C_d (u² + v² + u_tidal²)}`` from `U²` averaged over the top `H_TBL` meters of the wet column.
-"""
+# A `Number` is a constant u★; otherwise u★ uses U² averaged over the top `H_TBL` of the wet column
 @inline ice_shelf_friction_velocity(u★::Number, i, j, kd, grid, U², H_TBL) = u★
 
 @inline function ice_shelf_friction_velocity(fv::VelocityBasedFrictionVelocity, i, j, kd, grid, U², H_TBL)
     Ū² = surface_layer_average(i, j, kd, grid, Center(), Center(), U², H_TBL)
-    return sqrt(fv.drag_coefficient * (Ū² + fv.tidal_velocity^2))
+    return sqrt(fv.drag_coefficient * (Ū² + fv.background_velocity^2))
 end
 
 Base.summary(::VelocityBasedFrictionVelocity) = "VelocityBasedFrictionVelocity"
 
 function Base.show(io::IO, fv::VelocityBasedFrictionVelocity)
     print(io, "VelocityBasedFrictionVelocity(drag_coefficient = ", fv.drag_coefficient,
-              ", tidal_velocity = ", fv.tidal_velocity, ")")
+              ", background_velocity = ", fv.background_velocity, ")")
 end
 
 #####
@@ -76,27 +65,19 @@ $(TYPEDEF)
 
 Container for the melt-rate computation at the base of a static ice shelf,
 following the sea ice-ocean interface pattern (`SeaIceOceanInterface`).
-
-$(TYPEDFIELDS)
+`fluxes` holds the 2D
+`interface_heat` (W m⁻²), its kinematic form `temperature` (K m s⁻¹) and the `salt` flux out of the ocean,
+the `freshwater` flux (m s⁻¹) into it, and `freshwater_heat_content`, and `temperature`, `salinity` and `friction_velocity` the interface
+state at the ice base.
 """
-mutable struct IceShelfOceanInterface{K, A, J, F, L, T, S, U, P}
-    "topmost wet cell of each ice-covered column, zero in open-ocean and dry columns"
-    k_draft :: K
-    "fraction of each column's immersed top that is ice, by which the heat, salt and melt fluxes are scaled"
+mutable struct IceShelfOceanInterface{A, J, F, L, T, S, U, P}
     ice_concentration :: A
-    "2D `interface_heat` (W m⁻²) and `salt` fluxes out of the ocean, `freshwater` flux (m s⁻¹) into it, and `freshwater_heat_content`"
     fluxes :: J
-    "`ThreeEquationHeatFlux` or `IceBathHeatFlux`"
     flux_formulation :: F
-    "`TEOS10Liquidus`, `LinearLiquidus`, or `nothing` for a `TEOS10Liquidus` consistent with the ocean"
     liquidus :: L
-    "interface temperature"
     temperature :: T
-    "interface salinity"
     salinity :: S
-    "friction velocity at the ice base"
     friction_velocity :: U
-    "reference density, heat capacity, latent heat, ice salinity and boundary-layer thickness"
     properties :: P
 end
 
@@ -105,9 +86,9 @@ $(TYPEDSIGNATURES)
 
 Build an `IceShelfOceanInterface` on `grid`, which is expected to be an
 `ImmersedBoundaryGrid` with an immersed top (e.g. `GridFittedVerticalBoundaries`).
-The draft index map `k_draft` holds the topmost wet cell of each column whose
-ice base lies below the top of the domain, including drafts that only cut cell `k = Nz`
-partially. Open-ocean columns get `k_draft = 0` and are excluded from the melt computation.
+Melt is computed beneath the topmost wet cell of each column whose ice base lies below the top
+of the domain, including drafts that only cut cell `k = Nz` partially. That cell is read from the
+grid at every use, so the interface follows a draft that moves with the grid.
 
 `ice_concentration` is the fraction of the immersed top of each column that is ice,
 between 0 and 1: a number (default 1), a function of `(x, y)`, an array or a field.
@@ -120,35 +101,38 @@ friction-velocity-based transfer coefficients (αₕ = 0.0095, αₛ = αₕ/35)
 ``u_*`` computed from the sub-shelf ocean velocities with drag coefficient
 ``C_d = 0.0015``.
 
-The default `liquidus = nothing` is a [`TEOS10Liquidus`](@ref) (see [`ice_shelf_liquidus`](@ref)),
-with the reference density of a `TEOS10EquationOfState` and the buoyancy's gravitational
-acceleration when the ocean provides them.
+The default `liquidus = nothing` is a [`TEOS10Liquidus`](@ref) with the reference density of a
+`TEOS10EquationOfState` and the buoyancy's gravitational acceleration when the ocean provides them.
+
+The ocean's reference density and heat capacity are read from its equation of state when the
+fluxes are computed, so they are not stored on the interface.
 
 `boundary_layer_thickness` sets the fixed physical thickness over which the
 ocean state feeding the melt-rate solver is averaged, default 30 m
 (Mathiot et al., 2017).
+
+The fluxes are computed by `compute_ice_shelf_fluxes!(interface, ocean)`, where `ocean` is a
+`Simulation` or an ocean model. Call it every time step so that the fluxes applied by
+[`ice_shelf_tracer_forcing`](@ref) stay in sync with the ocean state, for example with
+`add_callback!(simulation, sim -> compute_ice_shelf_fluxes!(interface, sim), IterationInterval(1))`.
 """
 function IceShelfOceanInterface(grid;
                                 flux_formulation = ThreeEquationHeatFlux(eltype(grid);
                                                                          friction_velocity = VelocityBasedFrictionVelocity(eltype(grid))),
                                 liquidus = nothing,
                                 ice_concentration = 1,
-                                reference_density = 1020,
-                                heat_capacity = 3991,
                                 latent_heat = 334e3,
                                 ice_salinity = 0,
                                 boundary_layer_thickness = 30)
 
     FT = eltype(grid)
 
-    k_draft = Field{Center, Center, Nothing}(grid, Int)
-    launch!(architecture(grid), grid, :xy, _compute_draft_index!, k_draft, grid)
-
     F = Field{Center, Center, Nothing}
     ℵ = F(grid)
     set!(ℵ, ice_concentration)
 
     fluxes = (interface_heat          = F(grid),
+              temperature             = F(grid),
               salt                    = F(grid),
               freshwater              = F(grid),
               freshwater_heat_content = F(grid))
@@ -157,29 +141,24 @@ function IceShelfOceanInterface(grid;
     salinity = F(grid)
     friction_velocity = F(grid)
 
-    properties = (reference_density           = convert(FT, reference_density),
-                  heat_capacity               = convert(FT, heat_capacity),
-                  latent_heat                 = convert(FT, latent_heat),
-                  ice_salinity                = convert(FT, ice_salinity),
-                  boundary_layer_thickness    = convert(FT, boundary_layer_thickness))
+    properties = (latent_heat              = convert(FT, latent_heat),
+                  ice_salinity             = convert(FT, ice_salinity),
+                  boundary_layer_thickness = convert(FT, boundary_layer_thickness))
 
-    return IceShelfOceanInterface(k_draft, ℵ, fluxes, flux_formulation, liquidus,
+    return IceShelfOceanInterface(ℵ, fluxes, flux_formulation, liquidus,
                                   temperature, salinity, friction_velocity, properties)
 end
 
-# k_draft = 0 marks open-ocean and fully immersed columns, which have no ice base.
-@kernel function _compute_draft_index!(k_draft, grid)
-    i, j = @index(Global, NTuple)
-
-    kd = 0
-    for k in 1:grid.Nz
-        kd = ifelse(immersed_cell(i, j, k, grid), kd, k)
-    end
-
-    zᵈ = ice_base_height(i, j, max(kd, 1), grid)
-    covered = (kd > 0) & (zᵈ < rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face()))
-    @inbounds k_draft[i, j, 1] = ifelse(covered, kd, 0)
+# Topmost wet cell of an ice-covered column; 0 in open-ocean and fully immersed columns
+@inline function ice_draft_cell(i, j, grid)
+    k = clamp(wet_top_cell(i, j, grid), 1, grid.Nz)
+    covered = (immersed_top_height(i, j, grid) < rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face())) &
+              !immersed_cell(i, j, k, grid)
+    return ifelse(covered, k, 0)
 end
+
+@inline wet_top_cell(i, j, grid) = grid.Nz
+@inline wet_top_cell(i, j, ibg::ImmersedTopIBG) = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
 
 Base.summary(::IceShelfOceanInterface) = "IceShelfOceanInterface"
 

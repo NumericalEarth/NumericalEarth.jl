@@ -14,7 +14,7 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: Center, Face, rnode
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition, immersed_cell
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition, ImmersedTopIBG, immersed_cell, top_cell
 using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, Δzᶜᶜᶜ
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!
@@ -22,8 +22,9 @@ using KernelAbstractions: @kernel, @index
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 using ClimaSeaIce.SeaIceThermodynamics: SeaIceThermodynamics, LinearLiquidus, melting_temperature
 
+using ..EarthSystemModels: reference_density, heat_capacity
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ThreeEquationHeatFlux, compute_interface_heat_flux,
-                                                   ice_ocean_interface_fluxes, ice_base_height
+                                                   ice_ocean_interface_fluxes, immersed_top_height
 using ..Oceans: bottom_drag_bc,
                 u_immersed_drag_coefficient, v_immersed_drag_coefficient,
                 u_immersed_bottom_drag, v_immersed_bottom_drag,

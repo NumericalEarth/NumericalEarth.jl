@@ -6,7 +6,7 @@ using Oceananigans.Forcings: Forcing
 
 # Spread the flux over the sensed boundary layer, weighted by cell thickness
 @inline function ice_shelf_tracer_flux_forcing(i, j, k, grid, clock, model_fields, p)
-    kt = @inbounds p.k_draft[i, j, 1]
+    kt = ice_draft_cell(i, j, grid)
     kt_safe = max(kt, 1)
 
     FT = eltype(grid)
@@ -34,8 +34,7 @@ using Oceananigans.Forcings: Forcing
     return ifelse(own_weight > zero(FT), J * own_weight / total_weight / Δz_own, zero(grid))
 end
 
-@inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, p, fields) =
-    @inbounds p.fluxes.interface_heat[i, j, 1] / (p.reference_density * p.heat_capacity)
+@inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, p, fields) = @inbounds p.fluxes.temperature[i, j, 1]
 
 # The meltwater volume dilutes the column at the salinity of its topmost wet cell, as a virtual salt flux
 @inline ice_shelf_tracer_flux(::Val{:S}, i, j, k, p, fields) =
@@ -45,7 +44,7 @@ end
 $(TYPEDSIGNATURES)
 
 Return a `NamedTuple` `(T = Forcing(...), S = Forcing(...))` that injects the
-ice shelf melt/heat/salt fluxes computed by [`compute_ice_shelf_fluxes!`](@ref)
+ice shelf melt/heat/salt fluxes computed by `compute_ice_shelf_fluxes!`
 as an explicit tracer tendency (Losch, 2008). The tendency is spread, weighted by
 cell thickness, across the same boundary layer (thickness
 `interface.properties.boundary_layer_thickness`) that the ocean state is averaged
@@ -72,12 +71,8 @@ keys(forcing)
 ```
 """
 function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
-    properties = interface.properties
-    parameters = (k_draft = interface.k_draft,
-                  fluxes = interface.fluxes,
-                  boundary_layer_thickness = properties.boundary_layer_thickness,
-                  reference_density = properties.reference_density,
-                  heat_capacity = properties.heat_capacity)
+    parameters = (fluxes = interface.fluxes,
+                  boundary_layer_thickness = interface.properties.boundary_layer_thickness)
 
     return (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = merge(parameters, (; tracer = Val(:T)))),
             S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = merge(parameters, (; tracer = Val(:S)))))

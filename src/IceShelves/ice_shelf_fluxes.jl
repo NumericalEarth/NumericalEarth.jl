@@ -1,27 +1,12 @@
-using DocStringExtensions: TYPEDSIGNATURES
-
 #####
 ##### Melt-rate computation at the ice shelf base
 #####
 
-"""
-$(TYPEDSIGNATURES)
+# ρ₀ and cₚ come from the ocean's equation of state; without one, from a default TEOS-10 one, like the liquidus
+ocean_equation_of_state(FT, buoyancy) = TEOS10EquationOfState(FT)
+ocean_equation_of_state(FT, buoyancy::BuoyancyForce) = ocean_equation_of_state(FT, buoyancy.formulation)
+ocean_equation_of_state(FT, buoyancy::SeawaterBuoyancy) = buoyancy.equation_of_state
 
-Compute the heat, salt and freshwater fluxes at the ice shelf-ocean
-interface, storing them in `interface.fluxes` (and the interface temperature,
-salinity, and friction velocity in the corresponding `interface` fields).
-
-`ocean` may be a `Simulation` or the ocean model itself. For each cavity
-column the three-equation system is solved with the ocean state averaged over
-the top `boundary_layer_thickness` meters of the wet column, using the
-liquidus evaluated at the depth of the ice base (the top face of that cell),
-see [`ice_ocean_interface_heat_flux`](@ref InterfaceComputations.ice_ocean_interface_heat_flux).
-
-Call this every time step, for example with
-`add_callback!(simulation, sim -> compute_ice_shelf_fluxes!(interface, sim), IterationInterval(1))`,
-so that the fluxes applied by [`ice_shelf_tracer_forcing`](@ref) stay in sync
-with the ocean state.
-"""
 compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, ocean::Simulation) =
     compute_ice_shelf_fluxes!(interface, ocean.model)
 
@@ -35,38 +20,44 @@ function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
     vᵒᶜ = model.velocities.v
     U²  = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, uᵒᶜ, vᵒᶜ)
 
+    equation_of_state = ocean_equation_of_state(eltype(grid), model.buoyancy)
+    properties = merge(interface.properties, (reference_density = reference_density(equation_of_state),
+                                              heat_capacity = heat_capacity(equation_of_state)))
+
     launch!(arch, grid, :xy, _compute_ice_shelf_fluxes!,
             interface.fluxes, interface.temperature, interface.salinity,
-            interface.friction_velocity, interface.k_draft, interface.ice_concentration, grid,
+            interface.friction_velocity, interface.ice_concentration, grid,
             interface.flux_formulation, ice_shelf_liquidus(interface, model),
-            Tᵒᶜ, Sᵒᶜ, U², interface.properties)
+            Tᵒᶜ, Sᵒᶜ, U², properties)
 
     return nothing
 end
 
-@kernel function _compute_ice_shelf_fluxes!(fluxes, T★, S★, u★_field, k_draft, ℵ, grid,
+@kernel function _compute_ice_shelf_fluxes!(fluxes, T★, S★, u★_field, ℵ, grid,
                                             flux_formulation, liquidus,
                                             Tᵒᶜ, Sᵒᶜ, U², properties)
     i, j = @index(Global, NTuple)
 
     FT = eltype(grid)
-    kd = @inbounds k_draft[i, j, 1]
+    kd = ice_draft_cell(i, j, grid)
 
     𝒬  = zero(FT)
     Jʷ = zero(FT)
     Jˢ = zero(FT)
+    Jᵀ = zero(FT)
     Tᵦ = zero(FT)
     Sᵦ = zero(FT)
     u★ = zero(FT)
 
     if kd > 0
-        zᵈ = ice_base_height(i, j, kd, grid)
+        zᵈ = immersed_top_height(i, j, grid)
 
         H_TBL = properties.boundary_layer_thickness
         Tᵈ = surface_layer_average(i, j, kd, grid, Center(), Center(), Tᵒᶜ, H_TBL)
         Sᵈ = surface_layer_average(i, j, kd, grid, Center(), Center(), Sᵒᶜ, H_TBL)
 
         ρᵒᶜ = properties.reference_density
+        cᵒᶜ = properties.heat_capacity
         ℰ   = properties.latent_heat
         Sˢⁱ = properties.ice_salinity
 
@@ -79,12 +70,14 @@ end
 
         Jʷ = q / ρᵒᶜ
         Jˢ = - Jʷ * Sˢⁱ
+        Jᵀ = 𝒬 / (ρᵒᶜ * cᵒᶜ)
     end
 
     @inbounds begin
-        fluxes.interface_heat[i, j, 1]          = 𝒬
-        fluxes.salt[i, j, 1]                    = Jˢ
-        fluxes.freshwater[i, j, 1]              = Jʷ
+        fluxes.interface_heat[i, j, 1] = 𝒬
+        fluxes.temperature[i, j, 1] = Jᵀ
+        fluxes.salt[i, j, 1] = Jˢ
+        fluxes.freshwater[i, j, 1] = Jʷ
         fluxes.freshwater_heat_content[i, j, 1] = Tᵦ * Jʷ
         T★[i, j, 1] = Tᵦ
         S★[i, j, 1] = Sᵦ
