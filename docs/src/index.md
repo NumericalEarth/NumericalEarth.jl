@@ -1,13 +1,14 @@
 # NumericalEarth.jl
 
-🌎 Realistic ocean-only and coupled ocean-sea ice simulations driven by prescribed atmospheres and based on [Oceananigans](https://github.com/CliMA/Oceananigans.jl) and [ClimaSeaIce](https://github.com/CliMA/ClimaSeaIce.jl).
+🌎 A framework for simulating the Earth system at all scales with prescribed or prognostic atmosphere, ocean, sea ice, and land components, based on [Oceananigans](https://github.com/CliMA/Oceananigans.jl).
 
-NumericalEarth implements a framework for coupling prescribed or prognostic representations of the ocean, sea ice, and atmosphere state.
+NumericalEarth provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and land—coupled together or driven by prescribed datasets.
+The coupling interface is generic: plug in Oceananigans for ocean dynamics, [ClimaSeaIce](https://github.com/CliMA/ClimaSeaIce.jl) for sea ice, [Breeze](https://github.com/NumericalEarth/Breeze.jl) or [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) for the atmosphere, [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) for land, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
 Fluxes of heat, momentum, and freshwater are computed across the interfaces of its component models according to either Monin--Obukhov similarity theory,
 or coefficient-based "bulk formula".
 NumericalEarth builds off Oceananigans, which provides tools for gridded finite-volume computations on CPUs and GPUs and building ocean-flavored fluid dynamics simulations. ClimaSeaIce, which provides software for both stand-alone and coupled sea ice simulations, is also built with Oceananigans.
 
-NumericalEarth's core abstraction is [`EarthSystemModel`](@ref), which encapsulates the ocean, sea ice, atmosphere, and their interfacial flux parameterizations.
+NumericalEarth's core abstraction is [`EarthSystemModel`](@ref), which encapsulates the ocean, sea ice, atmosphere, land, and their interfacial flux parameterizations.
 The package also provides [`ocean_simulation`](@ref) and [`sea_ice_simulation`](@ref), utilities for building component simulations that can be run standalone or coupled through [`EarthSystemModel`](@ref).
 
 NumericalEarth is written in Julia. The effort started by the [Climate Modeling Alliance](https://clima.caltech.edu) and heroic external collaborators and evolved into a community effort.
@@ -35,12 +36,13 @@ Use `Pkg.add(url="https://github.com/NumericalEarth/NumericalEarth.jl.git", rev=
 
 ## Quick start
 
-NumericalEarth can be used in four complementary ways:
+NumericalEarth can be used in five complementary ways:
 
 1. Build a standalone ocean simulation with [`ocean_simulation`](@ref).
 2. Build a standalone atmosphere simulation with [`atmosphere_simulation`](@ref).
 3. Build a standalone sea ice simulation with [`sea_ice_simulation`](@ref).
-4. Couple ocean, atmosphere, sea ice, and other components with [`EarthSystemModel`](@ref), `OceanOnlyModel`, `OceanSeaIceModel`, or `AtmosphereOceanModel`.
+4. Build a standalone land simulation with [`land_simulation`](@ref).
+5. Couple ocean, atmosphere, sea ice, land, and other components with [`EarthSystemModel`](@ref), `OceanOnlyModel`, `OceanSeaIceModel`, `AtmosphereOceanModel`, or `AtmosphereLandModel`.
 
 The following script implements a near-global ocean simulation initialized from the [ECCO state estimate](https://doi.org/10.5194/gmd-8-3071-2015) and coupled to a prescribed atmosphere derived from the [JRA55-do reanalysis](@cite tsujino2018jra):
 

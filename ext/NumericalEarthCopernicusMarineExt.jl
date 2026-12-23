@@ -5,32 +5,23 @@ using Downloads: Downloads
 using Oceananigans.DistributedComputations: @root
 
 using NumericalEarth: NumericalEarth
-using NumericalEarth.DataWrangling: BoundingBox, Column, Linear, Nearest, dataset_variable_name
+using NumericalEarth.DataWrangling: BoundingBox, Column, Linear, Nearest, dataset_variable_name, start_date_str, end_date_str
 using NumericalEarth.DataWrangling.GLORYS: GLORYS, GLORYSMetadata, GLORYSMetadatum
 using NumericalEarth.DataWrangling.AVISO: AVISO, AVISOMetadata, AVISOMetadatum
+using NumericalEarth.DataWrangling.TOPAZ: TOPAZ, ArcticReanalysisMetadata, ArcticReanalysisMetadatum
 
 # Download each date individually, instead of downloading the entire dataset at once.
 # This is useful for a possible extension of the temporal horizon of the dataset.
-const CopernicusMetadata = Union{GLORYSMetadata, AVISOMetadata}
-const CopernicusMetadatum = Union{GLORYSMetadatum, AVISOMetadatum}
+const CopernicusMetadata = Union{GLORYSMetadata, AVISOMetadata, ArcticReanalysisMetadata}
+const CopernicusMetadatum = Union{GLORYSMetadatum, AVISOMetadatum, ArcticReanalysisMetadatum}
 
-function copernicusmarine_dataset_id(dataset)
-    if dataset isa GLORYS.GLORYSDataset
-        return GLORYS.copernicusmarine_dataset_id(dataset)
-    elseif dataset isa AVISO.AVISODataset
-        return AVISO.copernicusmarine_dataset_id(dataset)
-    end
-    error("No CopernicusMarine dataset id is defined for $(typeof(dataset)).")
-end
+copernicusmarine_dataset_id(dataset::GLORYS.GLORYSDataset) = GLORYS.copernicusmarine_dataset_id(dataset)
+copernicusmarine_dataset_id(dataset::AVISO.AVISODataset) = AVISO.copernicusmarine_dataset_id(dataset)
+copernicusmarine_dataset_id(dataset::TOPAZ.ArcticReanalysisDataset) = TOPAZ.copernicusmarine_dataset_id(dataset)
 
-function native_horizontal_resolution(dataset)
-    if dataset isa GLORYS.GLORYSDataset
-        return 1 / 12
-    elseif dataset isa AVISO.AVISODataset
-        return AVISO.native_horizontal_resolution(dataset)
-    end
-    error("No native horizontal resolution is defined for $(typeof(dataset)).")
-end
+native_horizontal_resolution(::GLORYS.GLORYSDataset) = 1 / 12
+native_horizontal_resolution(dataset::AVISO.AVISODataset) = AVISO.native_horizontal_resolution(dataset)
+native_horizontal_resolution(dataset::TOPAZ.ArcticReanalysisDataset) = TOPAZ.native_horizontal_resolution(dataset)
 
 function Downloads.download(metadata::CopernicusMetadata; kwargs...)
     paths = Array{String}(undef, length(metadata))
@@ -63,8 +54,8 @@ function Downloads.download(meta::CopernicusMetadatum;
     datetime_kw = if meta.dataset isa GLORYS.GLORYSStatic
         NamedTuple()
     else
-        start_datetime = GLORYS.start_date_str(meta.dates)
-        end_datetime = GLORYS.end_date_str(meta.dates)
+        start_datetime = start_date_str(meta.dates)
+        end_datetime = end_date_str(meta.dates)
         (; start_datetime, end_datetime)
     end
 

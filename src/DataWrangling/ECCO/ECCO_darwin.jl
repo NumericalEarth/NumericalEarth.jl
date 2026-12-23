@@ -86,7 +86,6 @@ DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinMonthly}) = true
 DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinClimatology}) = false
 DataWrangling.dataset_location(::ECCODarwinClimatology, name) = (Center, Center, Nothing)
 
-
 ECCO_darwin_dataset_variable_names = Dict(
     :temperature                    => "THETA",
     :salinity                       => "SALTanom",

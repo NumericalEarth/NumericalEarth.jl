@@ -12,9 +12,9 @@ Fractional partition of each exchange-grid cell among the surface types the atmo
 couples to. `ocean_fraction` (ℵᵒᶜ) is the fraction of the cell covered by ocean, so the
 land fraction is `1 - ℵᵒᶜ`, and the sea ice concentration ℵˢⁱ further splits the ocean
 fraction into an open-ocean part `ℵᵒᶜ (1 - ℵˢⁱ)` and an ice-covered part `ℵᵒᶜ ℵˢⁱ`.
-`surface_temperature` is the partition-weighted skin temperature (K) — the single
-surface the atmosphere and radiation see; it is `nothing` unless the model carries
-both a land and an ocean interface and an atmosphere that feels the surface.
+`surface_temperature` is the partition-weighted skin temperature (K); it is `nothing`
+unless the model carries both a land and an ocean interface and an atmosphere that feels
+the surface.
 """
 struct SurfacePartition{F, T}
     ocean_fraction :: F
@@ -72,7 +72,7 @@ function update_surface_temperature!(partition::SurfacePartition, coupled_model)
 
     ℵˢⁱ = sea_ice_concentration(coupled_model.sea_ice)
     ai_interface = interfaces.atmosphere_sea_ice_interface
-    Tᵃⁱ = isnothing(ai_interface) ? ZeroField(eltype(grid)) : ai_interface.temperature
+    Tᵃⁱ = isnothing(ai_interface) ? ZeroField(eltype(grid)) : ai_interface.state.temperature
     sea_ice_properties = interfaces.sea_ice_properties
     sea_ice_units = isnothing(sea_ice_properties) ? DegreesCelsius() : sea_ice_properties.temperature_units
 
@@ -80,7 +80,7 @@ function update_surface_temperature!(partition::SurfacePartition, coupled_model)
             partition.surface_temperature,
             partition.ocean_fraction,
             ℵˢⁱ,
-            interfaces.atmosphere_ocean_interface.temperature,
+            interfaces.atmosphere_ocean_interface.state.temperature,
             Tᵃⁱ,
             EarthSystemModels.surface_temperature(interfaces.atmosphere_land_interface),
             interfaces.ocean_properties.temperature_units,
