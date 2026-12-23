@@ -1,12 +1,12 @@
 include("runtests_setup.jl")
 
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
+using Oceananigans.Utils: getvalue
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
-    NestedFrictionVelocitySolver, FixedPointSolver, DefaultInterfaceSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
+    NestedFrictionVelocitySolver, FixedPointSolver, DefaultInterfaceSolver, SimilarityTheoryFluxes, CanopyInterface, SoilConductiveFlux,
     BulkTemperature, SoilSkinTemperature, ConvectiveGustiness, AirLandInterfaceState,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
-    atmosphere_sea_ice_stability_functions,
-    atmosphere_land_solve_inputs, local_atmosphere_land_state, temperature_formulation,
+    atmosphere_sea_ice_stability_functions, temperature_formulation,
     compute_interface_state, interface_state_on_search_lines,
     similarity_transfer_coefficients, buoyancy_scale, monin_obukhov_length,
     velocity_difference, vsgs², surface_atmosphere_temperature
@@ -21,22 +21,25 @@ function bare_soil_skin(arch, FT, solver; ℓ, ℓˢ = ℓ / 10, wet_soil_resist
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
                                     water_vapor_roughness_length = ℓˢ, solver)
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes), column...)
-    skin = model.interfaces.atmosphere_land_interface.bare
-    radiation = model.interfaces.exchanger.radiation.state
-    T = scalar(skin.state.temperature)
 
-    σ = model.radiation.stefan_boltzmann_constant
-    α = model.radiation.surface_properties.land.albedo
-    ϵ = model.radiation.surface_properties.land.emissivity
-    net_radiation = - (1 - α) * scalar(radiation.ℐꜜˢʷ) - ϵ * (scalar(radiation.ℐꜜˡʷ) + σ * T^4)
-    ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
-    turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
-    fluxes = (scalar(skin.fluxes.friction_velocity), scalar(skin.fluxes.sensible_heat), scalar(skin.fluxes.latent_heat))
+    # With no vegetated cover the outputs are the bare tile's; the downwelling radiation is positive downward.
+    outputs    = land_outputs(model)
+    radiation  = model.exchanger.values.atmosphere
+    properties = land_interface(model).formulation.bare.radiative_properties
+    T = scalar(outputs.bare_interface_temperature)
+
+    σ = radiation.stefan_boltzmann_constant
+    α = properties.albedo
+    ϵ = properties.emissivity
+    net_radiation = (1 - α) * scalar(radiation.downwelling_shortwave) + ϵ * (scalar(radiation.downwelling_longwave) - σ * T^4)
+    ground_heat_flux = conductivity / thickness * (T - scalar(model.components.land.temperature))
+    turbulent_heat_flux = scalar(outputs.sensible_heat) + scalar(outputs.latent_heat)
+    fluxes = (scalar(outputs.bare_friction_velocity), scalar(outputs.sensible_heat), scalar(outputs.latent_heat))
     return T, net_radiation - ground_heat_flux - turbulent_heat_flux, fluxes
 end
 
-# A bare soil tile with a massless skin in a dry column at the air temperature, and the pointwise arguments
-# of its interface solver.
+# A bare soil tile with a massless skin in a dry column at the air temperature, and the pointwise arguments of its
+# interface solver at its column.
 function soil_skin_column(arch, FT, solver; ℓ, ℓθ = ℓ / 10, ℓq = ℓ / 10, subgrid_velocities = ConvectiveGustiness{FT}(), column...)
     soil = CanopyInterface(FT; soil_humidity = bare_soil_humidity(FT), ground_heat_flux = SoilConductiveFlux(FT(0.625), FT(0.05)))
     fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_land_stability_functions(FT),
@@ -44,10 +47,17 @@ function soil_skin_column(arch, FT, solver; ℓ, ℓθ = ℓ / 10, ℓq = ℓ / 
                                     water_vapor_roughness_length = ℓq, subgrid_velocities, solver)
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes),
                              air_temperature = 290.0, land_temperature = 290.0, water = 5.0, column...)
-    skin = model.interfaces.atmosphere_land_interface.bare
-    inputs = atmosphere_land_solve_inputs(model, skin.formulation)
-    Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs, skin.state)
-    return skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ = inputs.atmosphere_properties)
+    interface = land_interface(model)
+    ℙⁱⁿ = interface.formulation.bare
+    inputs = @allowscalar getvalue(interface.inputs, 1, 1, 1, interface.grid)
+    ℙₐ, land = inputs.upper, inputs.lower
+    Ψₐ = (z = ℙₐ.surface_layer_height, u = ℙₐ.x_velocity, v = ℙₐ.y_velocity, T = ℙₐ.temperature, p = ℙₐ.pressure,
+          q = ℙₐ.specific_humidity, h_bℓ = ℙₐ.boundary_layer_height)
+    Ψˡᵃ = merge(land, (T = land.temperature, 𝒮 = land.saturation, Pˡ = zero(FT), Mᶜⁿᵖʸ = zero(FT),
+                       thermal_exchange_depth = FT(0.05)))
+    Ψᵣ = (σ = ℙₐ.stefan_boltzmann_constant, α = ℙⁱⁿ.radiative_properties.albedo, ϵ = ℙⁱⁿ.radiative_properties.emissivity,
+          ℐꜜˢʷ = - ℙₐ.downwelling_shortwave, ℐꜜˡʷ = - ℙₐ.downwelling_longwave)
+    return land_outputs(model), (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
 end
 
 # Skin temperature (K), friction velocity (m s⁻¹) and sensible heat flux (W m⁻²) of the tile, and the relative
@@ -55,10 +65,10 @@ end
 # coefficients and the bulk speed U evaluated at the stability and the gustiness that the stored scales imply.
 # Then the imbalance of the energy budget of the skin (W m⁻²).
 function soil_skin_similarity(arch, FT, solver; column...)
-    skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(arch, FT, solver; column...)
+    outputs, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(arch, FT, solver; column...)
     fluxes, ℂᵃᵗ = ℙⁱⁿ.turbulent_fluxes, ℙₐ.thermodynamics_parameters
-    u★, θ★, q★ = scalar(skin.fluxes.friction_velocity), scalar(skin.fluxes.temperature_scale), scalar(skin.fluxes.water_vapor_scale)
-    T, q = scalar(skin.state.temperature), scalar(skin.state.specific_humidity)
+    u★, θ★, q★ = scalar(outputs.bare_friction_velocity), scalar(outputs.bare_temperature_scale), scalar(outputs.bare_water_vapor_scale)
+    T, q = scalar(outputs.bare_interface_temperature), scalar(outputs.bare_interface_specific_humidity)
 
     b★ = buoyancy_scale(θ★, q★, ℂᵃᵗ, T, q, ℙₐ.gravitational_acceleration)
     Δu, Δv = velocity_difference(ℙⁱⁿ.velocity_difference, Ψₐ, (; u = zero(FT), v = zero(FT)))
@@ -70,9 +80,9 @@ function soil_skin_similarity(arch, FT, solver; column...)
 
     net_radiation = - (1 - Ψᵣ.α) * Ψᵣ.ℐꜜˢʷ - Ψᵣ.ϵ * (Ψᵣ.ℐꜜˡʷ + Ψᵣ.σ * T^4)
     ground_heat_flux = FT(0.625) / FT(0.05) * (T - Ψˡᵃ.T)
-    imbalance = net_radiation - ground_heat_flux - scalar(skin.fluxes.sensible_heat) - scalar(skin.fluxes.latent_heat)
+    imbalance = net_radiation - ground_heat_flux - scalar(outputs.sensible_heat) - scalar(outputs.latent_heat)
 
-    return (T, u★, scalar(skin.fluxes.sensible_heat)), misses, imbalance
+    return (T, u★, scalar(outputs.sensible_heat)), misses, imbalance
 end
 
 # Friction velocity (m s⁻¹) and sensible and latent heat fluxes (W m⁻²) of a bare soil column whose interface is
@@ -83,62 +93,50 @@ function bulk_soil_fluxes(arch, FT; ℓ, ℓˢ = ℓ / 10, wet_soil_resistance =
                                     momentum_roughness_length = ℓ, temperature_roughness_length = ℓˢ,
                                     water_vapor_roughness_length = ℓˢ, solver = NestedFrictionVelocitySolver(FT))
     state = (; temperature = BulkTemperature(), specific_humidity = bare_soil_humidity(FT; wet_soil_resistance))
-    model = coupled_land_model(arch, FT; atmosphere_land_fluxes = fluxes, atmosphere_land_interface_state = state, column...)
-    interface = model.interfaces.atmosphere_land_interface
-    return scalar(interface.fluxes.friction_velocity), scalar(interface.fluxes.sensible_heat), scalar(interface.fluxes.latent_heat)
+    outputs = land_outputs(coupled_land_model(arch, FT; turbulent_fluxes = fluxes, interface_state = state, column...))
+    return scalar(outputs.friction_velocity), scalar(outputs.sensible_heat), scalar(outputs.latent_heat)
 end
 
-# A single column of ocean beneath a steady atmosphere and steady downwelling radiation.
-function ocean_column_components(arch, FT; air_temperature, air_specific_humidity, wind, shortwave, longwave)
-    grid = LatitudeLongitudeGrid(arch, FT; size = 1, latitude = 10, longitude = 10, z = (-1, 0),
-                                 topology = (Flat, Flat, Bounded))
-    atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 600)
-    fill!(parent(atmosphere.temperature), air_temperature)
-    fill!(parent(atmosphere.specific_humidity), air_specific_humidity)
-    fill!(parent(atmosphere.velocities.u), wind)
-    fill!(parent(atmosphere.pressure), 101325)
-    radiation = PrescribedRadiation(grid)
-    fill!(parent(radiation.downwelling_shortwave), shortwave)
-    fill!(parent(radiation.downwelling_longwave), longwave)
+# A single column of ocean beneath a steady atmosphere with steady downwelling radiation.
+function ocean_column_components(arch, FT; column...)
+    grid, atmosphere, _, _ = coupled_land_components(arch, FT; boundary_layer_height = 600, column...)
     ocean = ocean_simulation(grid; momentum_advection = nothing, tracer_advection = nothing, closure = nothing,
                              bottom_drag_coefficient = 0)
-    return grid, atmosphere, radiation, ocean
+    return grid, atmosphere, ocean
 end
 
 # Skin temperature (K) of bare sea ice and the imbalance of its energy budget (W m⁻²).
 function sea_ice_skin(arch, FT; solver = NestedFrictionVelocitySolver(FT), ℓ, thickness, salinity = 33, conductivity = 2, shortwave, longwave, column...)
-    grid, atmosphere, radiation, ocean = ocean_column_components(arch, FT; shortwave, longwave, column...)
+    grid, atmosphere, ocean = ocean_column_components(arch, FT; shortwave, longwave, column...)
     set!(ocean.model, T = -1.8, S = salinity)
     sea_ice = sea_ice_simulation(grid, ocean; dynamics = nothing, snow_thermodynamics = nothing, conductivity)
     set!(sea_ice.model, h = thickness, ℵ = 1)
-    fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_sea_ice_stability_functions(FT),
-                                    momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
-                                    water_vapor_roughness_length = ℓ / 10,
-                                    solver)
-    interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice; radiation, atmosphere_sea_ice_fluxes = fluxes)
-    model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
-    skin = model.interfaces.atmosphere_sea_ice_interface
-    T = scalar(skin.state.temperature) + convert(FT, 273.15)
+    turbulent_fluxes = SimilarityTheoryFluxes(FT; stability_functions = atmosphere_sea_ice_stability_functions(FT),
+                                              momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
+                                              water_vapor_roughness_length = ℓ / 10,
+                                              solver)
+    model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces = (; atmosphere_sea_ice = (; turbulent_fluxes)))
+    skin = model.interfaces.atmosphere_sea_ice
+    T = scalar(skin.state.interface_temperature)
 
-    σ = model.radiation.stefan_boltzmann_constant
-    α = model.radiation.surface_properties.sea_ice.albedo
-    ϵ = model.radiation.surface_properties.sea_ice.emissivity
+    σ = model.exchanger.values.atmosphere.stefan_boltzmann_constant
+    α = skin.formulation.radiative_properties.albedo
+    ϵ = skin.formulation.radiative_properties.emissivity
     net_radiation = (1 - α) * shortwave + ϵ * (longwave - σ * T^4)
     base_temperature = melting_temperature(sea_ice.model.phase_transitions.liquidus, salinity) + 273.15
     conductive_heat_flux = conductivity / thickness * (T - base_temperature)
-    turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
+    turbulent_heat_flux = scalar(skin.state.sensible_heat) + scalar(skin.state.latent_heat)
     return T, net_radiation - conductive_heat_flux - turbulent_heat_flux
 end
 
 # Friction velocity (m s⁻¹) and sensible and latent heat fluxes (W m⁻²) over an ocean at 20 ᵒC.
 function ocean_fluxes(arch, FT, solver; column...)
-    grid, atmosphere, radiation, ocean = ocean_column_components(arch, FT; column...)
+    grid, atmosphere, ocean = ocean_column_components(arch, FT; column...)
     set!(ocean.model, T = 20, S = 35)
-    fluxes = SimilarityTheoryFluxes(FT; solver)
-    interfaces = ComponentInterfaces(atmosphere, ocean; radiation, atmosphere_ocean_fluxes = fluxes)
-    model = OceanOnlyModel(ocean; atmosphere, radiation, interfaces)
-    fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
-    return scalar(fluxes.friction_velocity), scalar(fluxes.sensible_heat), scalar(fluxes.latent_heat)
+    turbulent_fluxes = SimilarityTheoryFluxes(FT; solver)
+    model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes)))
+    outputs = model.interfaces.atmosphere_ocean.state
+    return scalar(outputs.friction_velocity), scalar(outputs.sensible_heat), scalar(outputs.latent_heat)
 end
 
 @testset "NestedFrictionVelocitySolver closes the energy balance of a massless land skin in calm air" begin
@@ -290,7 +288,7 @@ end
         @test u★ > 3 * u★₀
 
         _, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ) = soil_skin_column(CPU(), Float64, NestedFrictionVelocitySolver(Float64); column...)
-        t  = temperature_formulation(ℙⁱⁿ.state)
+        t  = temperature_formulation(ℙⁱⁿ.interface_state)
         Ψ⁰ = AirLandInterfaceState(1e-4, 1e-4, 1e-4, 0.0, 0.0, Ψˡᵃ.T, 0.01)
         Ψ, residual = @inferred interface_state_on_search_lines(true, t, ℙⁱⁿ, Ψ⁰, Ψₐ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
         @test residual ≈ 0 atol=1e-7
@@ -382,15 +380,15 @@ end
                         specific_humidity = bare_soil_humidity(Float64))
         column = Base.structdiff(calm, NamedTuple{(:ℓ,)})
         canopy = CanopyInterface(Float64; soil_humidity = bare_soil_humidity(Float64))
-        @test_throws "NestedFrictionVelocitySolver solves" coupled_land_model(arch; atmosphere_land_fluxes = root,
-                                                                              atmosphere_land_interface_state = prognostic,
-                                                                              column...)
+        @test_throws "NestedFrictionVelocitySolver solves" coupled_land_model(arch; turbulent_fluxes = root,
+                                                                              interface_state = prognostic, column...)
         @test_throws "NestedFrictionVelocitySolver solves" tiled_land_model(arch, Float64; vegetated = canopy, cover_fraction = 0.6,
                                                                             interface_kw = (; vegetated_fluxes = root), column...)
         coefficient_fluxes = CoefficientBasedFluxes(solver = NestedFrictionVelocitySolver(Float64))
-        grid, atmosphere, radiation, ocean = ocean_column_components(arch, Float64; wind = 1, air_temperature = 290,
-                                                                     air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
-        @test_throws "requires SimilarityTheoryFluxes" ComponentInterfaces(atmosphere, ocean; radiation, atmosphere_ocean_fluxes = coefficient_fluxes)
+        _, atmosphere, ocean = ocean_column_components(arch, Float64; wind = 1, air_temperature = 290,
+                                                       air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
+        interfaces = (; atmosphere_ocean = (; turbulent_fluxes = coefficient_fluxes))
+        @test_throws "requires SimilarityTheoryFluxes" EarthSystemModel((; atmosphere, ocean); interfaces)
     end
 
     # The default solver of a land skin needs bounded stability functions and a closed-form gustiness, which the
@@ -399,13 +397,13 @@ end
         skin = (; temperature = SoilSkinTemperature(1.5, 0.05; heat_capacity), specific_humidity = bare_soil_humidity(Float64))
         column = Base.structdiff(calm, NamedTuple{(:ℓ,)})
         unbounded(solver) = SimilarityTheoryFluxes(Float64; solver)
-        @test_throws "requires atmosphere_land_stability_functions" coupled_land_model(arch; atmosphere_land_fluxes = unbounded(DefaultInterfaceSolver(Float64)),
-                                                                                       atmosphere_land_interface_state = skin, column...)
-        model = coupled_land_model(arch; atmosphere_land_fluxes = unbounded(FixedPointSolver(Float64)), atmosphere_land_interface_state = skin, column...)
-        @test isfinite(scalar(model.interfaces.atmosphere_land_interface.state.temperature))
+        @test_throws "requires atmosphere_land_stability_functions" coupled_land_model(arch; turbulent_fluxes = unbounded(DefaultInterfaceSolver(Float64)),
+                                                                                       interface_state = skin, column...)
+        model = coupled_land_model(arch; turbulent_fluxes = unbounded(FixedPointSolver(Float64)), interface_state = skin, column...)
+        @test isfinite(scalar(land_outputs(model).interface_temperature))
         if isnothing(heat_capacity)
-            model = coupled_land_model(arch; atmosphere_land_fluxes = unbounded(NestedFrictionVelocitySolver(Float64)), atmosphere_land_interface_state = skin, column...)
-            @test isfinite(scalar(model.interfaces.atmosphere_land_interface.state.temperature))
+            model = coupled_land_model(arch; turbulent_fluxes = unbounded(NestedFrictionVelocitySolver(Float64)), interface_state = skin, column...)
+            @test isfinite(scalar(land_outputs(model).interface_temperature))
         end
     end
 end

@@ -24,6 +24,6 @@ to use depends on the atmospheric forcing:
 1 km³/yr of water is about 1 Gt/yr, or 32 m³ s⁻¹. Typical magnitudes are rough literature values.
 
 Solid ice discharge enters the ocean as the `icebergs` freshwater component. Unlike liquid runoff,
-it also takes from the ocean the latent heat needed to melt it (`latent_heat_of_fusion` in
-[`ComponentInterfaces`](@ref), 334 kJ kg⁻¹ by default). It melts where it reaches the coast;
+it also takes from the ocean the latent heat needed to melt it (the ocean's `latent_heat_of_fusion`,
+334 kJ kg⁻¹). It melts where it reaches the coast;
 icebergs do not drift.

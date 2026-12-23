@@ -7,10 +7,10 @@ using CopernicusClimateDataStore
 using CopernicusMarine
 using Makie
 using NaturalEarth, GeoInterface
-using OceanBioME
 using PythonCall, CondaPkg
 using Reactant
 using SpeedyWeather, ConservativeRegridding
+using RingGrids
 using Terrarium
 using WorldOceanAtlasTools
 using Zarr

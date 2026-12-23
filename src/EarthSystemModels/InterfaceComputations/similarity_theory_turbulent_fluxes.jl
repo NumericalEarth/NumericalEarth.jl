@@ -299,8 +299,8 @@ end
 
 function validate_interface_field(f::AbstractField, name, grid)
     location(f) === (Center, Center, Nothing) &&
-        architecture(f) === architecture(grid) && f.grid == grid ||
-        throw(ArgumentError("$name must be a Field{Center, Center, Nothing} on the interface grid, got $(summary(f))"))
+        architecture(f) === architecture(grid) && same_horizontal_cells(f.grid, grid) ||
+        throw(ArgumentError("$name must be a Field{Center, Center, Nothing} on the interface grid's cells, got $(summary(f))"))
 
     return nothing
 end
@@ -963,10 +963,6 @@ end
 #####
 ##### The solver of each interface with similarity fluxes
 #####
-
-@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:SimilarityTheoryFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
-    similarity_interface_state(ℙⁱⁿ.turbulent_fluxes.solver, temperature_formulation(ℙⁱⁿ.state),
-                               ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 
 @inline similarity_interface_state(solver, t, ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
     fixed_point_interface_state(ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)

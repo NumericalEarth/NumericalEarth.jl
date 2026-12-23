@@ -57,42 +57,37 @@ using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: AbstractField, CenterField, Field, Center, Face, interior, regrid!, compute!,
-                           dimension_faces
-using Oceananigans.Grids: grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
+                           dimension_faces, field
+using Oceananigans.Grids: Grids, grid_name, Center, Face, LatitudeLongitudeGrid, Bounded, Flat,
                           znodes, λnode, φnode, λnodes, φnodes, hack_cosd, hack_sind
 using Oceananigans.Operators: Δxᶜᶜᶜ, Δyᶜᶜᶜ
-using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series, Clamp
+using Oceananigans.OutputReaders: update_field_time_series!, extract_field_time_series, Clamp, TimeSeriesInterpolation
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!, clock_convert, kernel_time_type
 using Oceananigans.Units: Time, days, kilometers
 using Oceananigans.Utils: launch!, prettysummary, prettytime, SIGNATURES, TYPEDSIGNATURES
 using Base: ForwardOrdering
 
 using ..DataWrangling: DataWrangling, stateindex, building_morphometry
-using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, DegreesKelvin, store!, AtmosphereSurfaceFluxes,
+                           LandSurface, NoFluxes, surface_radiative_properties
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
-                                                 interface_kernel_parameters, ComponentExchanger,
-                                                 land_surface_fluxes, liquid_precipitation, maybe_write!
+                                                 convert_if_number, RelativeVelocity, default_atmosphere_land_fluxes,
+                                                 default_al_interface_state
 
 # Extended by external land models
 """
     land_model(grid; kwargs...)
 
-Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land`
-component of an `AtmosphereLandModel` / `EarthSystemModel`. Land models provide the methods:
-loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) adds one that builds a
-Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+Return a land model on `grid`, ready to be wrapped in a `Simulation` and passed as the `land` component of an `EarthSystemModel`.
 """
 function land_model end
 
 """
     land_simulation(grid; kwargs...)
 
-Return an Oceananigans `Simulation` of a land model on `grid`, ready to pass as the `land`
-component of an `AtmosphereLandModel` / `EarthSystemModel`. Land models provide the methods:
-loading [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) adds one that builds a
-Terrarium `LandModel` (see `NumericalEarthTerrariumExt`).
+Return an Oceananigans `Simulation` of a land model on `grid`, ready to pass as the `land` component of an `EarthSystemModel`.
 """
 function land_simulation end
 
@@ -134,8 +129,6 @@ include("soil_interface_closures.jl")
 
 # Legacy PrescribedLand component (river / iceberg freshwater forcing).
 include("prescribed_land.jl")
-include("prescribed_land_regridder.jl")
-include("interpolate_land_state.jl")
 include("river_routing.jl")
 include("dataset_lands.jl")
 

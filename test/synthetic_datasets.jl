@@ -115,7 +115,8 @@ synthetic_field_time_series(name, arch; dates = all_dates(SyntheticAtmosphere(),
     FieldTimeSeries(Metadata(name; dataset = SyntheticAtmosphere(), dates), arch;
                     time_indices_in_memory, inpainting = nothing)
 
-function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), kw...)
+# `radiation = true` adds the downwelling shortwave and longwave radiation.
+function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), radiation = false, kw...)
     u  = synthetic_field_time_series(:eastward_velocity, arch; kw...)
     v  = synthetic_field_time_series(:northward_velocity, arch; kw...)
     T  = synthetic_field_time_series(:temperature, arch; kw...)
@@ -125,6 +126,14 @@ function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), k
     snow = synthetic_field_time_series(:snow_freshwater_flux, arch; kw...)
     precipitation_flux = PrescribedPrecipitationFlux(; rain, snow)
 
+    if radiation
+        downwelling_shortwave = synthetic_field_time_series(:downwelling_shortwave_radiation, arch; kw...)
+        downwelling_longwave  = synthetic_field_time_series(:downwelling_longwave_radiation, arch; kw...)
+    else
+        downwelling_shortwave = nothing
+        downwelling_longwave  = nothing
+    end
+
     return PrescribedAtmosphere(u.grid, u.times;
                                 source = SyntheticAtmosphere(),
                                 velocities = (; u, v),
@@ -132,12 +141,10 @@ function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), k
                                 specific_humidity = qᵛ,
                                 pressure = p,
                                 tracers,
-                                precipitation_flux)
+                                precipitation_flux,
+                                downwelling_shortwave,
+                                downwelling_longwave)
 end
-
-synthetic_prescribed_radiation(arch = CPU(); kw...) =
-    PrescribedRadiation(synthetic_field_time_series(:downwelling_shortwave_radiation, arch; kw...),
-                        synthetic_field_time_series(:downwelling_longwave_radiation, arch; kw...))
 
 synthetic_prescribed_land(arch = CPU(); kw...) =
     PrescribedLand((; rivers = synthetic_field_time_series(:river_freshwater_flux, arch; kw...),

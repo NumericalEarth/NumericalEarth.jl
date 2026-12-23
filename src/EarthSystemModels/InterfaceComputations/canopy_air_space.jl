@@ -248,7 +248,7 @@ Fields:
 - `ground_heat_flux` : ground↔bulk conduction `Λᵍʳⁿᵈ = κᵀ/ℓᵀ` (a [`SoilConductiveFlux`](@ref),
   whose `κᵀ` and `ℓᵀ` may be per-cell `Field`s).
 - `leaf_albedo`, `ground_albedo` : broadband shortwave albedos. A `Number`, or a
-  `Field{Center, Center, Nothing}` of per-cell values (see [`atmosphere_land_interface`](@ref)).
+  `Field{Center, Center, Nothing}` of per-cell values.
 - `maximum_canopy_emissivity`, `ground_emissivity` : longwave emissivities (`ϵˡᵉᵃᶠ = ϵᵐᵃˣ(1 − e^{−λˡᵉᵃᶠ})`),
   each a `Number` or a per-cell `Field`.
 - `extinction`, `clumping` : Beer–Lambert extinction `K` and foliage clumping index `Ω` of the
@@ -294,7 +294,7 @@ set!(leaf_albedo, (λ, φ) -> ifelse(λ < 11, 0.12, 0.35))
 
 surface = CanopyInterface(Float64; soil_humidity, leaf_albedo)
 
-local_interface_formulation(surface, 2, 1).leaf_albedo
+local_interface_formulation(surface, 2, 1, grid, nothing).leaf_albedo
 
 # output
 0.35
@@ -358,36 +358,34 @@ end
 ##### Per-cell localization
 #####
 
-# Collapse `Field`-valued slots to cell (i, j) before the index-free canopy solve;
-# `state2dindex` returns a `Number` slot unchanged.
-@inline local_interface_formulation(formulation, i, j) = formulation
+# Collapse `Field`-valued (and `FieldTimeSeries`-valued) slots to cell (i, j) at `time` before the index-free canopy
+# solve; `state2dindex` returns a `Number` slot unchanged.
+@inline local_interface_formulation(F::SoilConductiveFlux, i, j, grid, time) =
+    SoilConductiveFlux(state2dindex(F.conductivity, i, j, grid, time), state2dindex(F.thickness, i, j, grid, time))
 
-@inline local_interface_formulation(F::SoilConductiveFlux, i, j) =
-    SoilConductiveFlux(state2dindex(F.conductivity, i, j), state2dindex(F.thickness, i, j))
+@inline local_interface_formulation(r::GroundSurfaceResistance, i, j, grid, time) =
+    GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j, grid, time))
 
-@inline local_interface_formulation(r::GroundSurfaceResistance, i, j) =
-    GroundSurfaceResistance(state2dindex(r.transfer_coefficient, i, j))
+@inline local_interface_formulation(t::EnergyBalanceTemperature, i, j, grid, time) =
+    EnergyBalanceTemperature(t.coupling, state2dindex(t.heat_capacity, i, j, grid, time))
 
-@inline local_interface_formulation(t::EnergyBalanceTemperature, i, j) =
-    EnergyBalanceTemperature(t.coupling, state2dindex(t.heat_capacity, i, j))
-
-@inline local_interface_formulation(c::CanopyInterface, i, j) =
-    CanopyInterface(c.soil_humidity, c.canopy_humidity, local_interface_formulation(c.ground_heat_flux, i, j),
-                        state2dindex(c.leaf_albedo, i, j),
-                        state2dindex(c.ground_albedo, i, j),
-                        state2dindex(c.maximum_canopy_emissivity, i, j),
-                        state2dindex(c.ground_emissivity, i, j),
+@inline local_interface_formulation(c::CanopyInterface, i, j, grid, time) =
+    CanopyInterface(c.soil_humidity, local_interface_formulation(c.canopy_humidity, i, j, grid, time),
+                        local_interface_formulation(c.ground_heat_flux, i, j, grid, time),
+                        state2dindex(c.leaf_albedo, i, j, grid, time),
+                        state2dindex(c.ground_albedo, i, j, grid, time),
+                        state2dindex(c.maximum_canopy_emissivity, i, j, grid, time),
+                        state2dindex(c.ground_emissivity, i, j, grid, time),
                         c.extinction, c.clumping, c.leaf_boundary_layer_velocity,
                         c.undercanopy_transfer_velocity,
-                        local_interface_formulation(c.ground_surface_resistance, i, j),
-                        state2dindex(c.canopy_air_depth, i, j),
-                        state2dindex(c.capacity_per_leaf_area, i, j),
+                        local_interface_formulation(c.ground_surface_resistance, i, j, grid, time),
+                        state2dindex(c.canopy_air_depth, i, j, grid, time),
+                        state2dindex(c.capacity_per_leaf_area, i, j, grid, time),
                         c.inner_iterations)
 
 # The same interface without heat capacity; a canopy keeps its water store.
 massless(formulation) = formulation
 massless(state::NamedTuple) = map(massless, state)
-massless(f::InterfaceFormulation) = InterfaceFormulation(f.turbulent_fluxes, massless(f.state), f.velocity_difference)
 massless(t::EnergyBalanceTemperature) = EnergyBalanceTemperature(t.coupling, nothing)
 massless(c::CanopyInterface) =
     CanopyInterface(c.soil_humidity, c.canopy_humidity, c.ground_heat_flux, c.leaf_albedo, c.ground_albedo,
@@ -409,12 +407,8 @@ Adapt.@adapt_structure CanopyInterface
 # state carries the soil saturation, bulk temperature, and λˡᵉᵃᶠ the branches read.
 @inline interface_phase(c::CanopyInterface) = interface_phase(c.soil_humidity)
 @inline ground_conductance(c::CanopyInterface) = ground_conductance(c.ground_heat_flux)
-# The soil branch reads the saturation 𝒮, and the canopy branch its stress state.
-land_state_accessors(c::CanopyInterface) =
-    merge(land_state_accessors(c.soil_humidity), land_state_accessors(c.canopy_humidity))
-@inline canopy_leaf_area_index(c::CanopyInterface) = canopy_leaf_area_index(c.canopy_humidity)
-@inline interface_vegetation_state(i, j, grid, c::CanopyInterface, vegetation, time_interpolator) =
-    interface_vegetation_state(i, j, grid, c.canopy_humidity, vegetation, time_interpolator)
+land_state_accessors(c::CanopyInterface) = merge(land_state_accessors(c.soil_humidity), land_state_accessors(c.canopy_humidity))
+@inline interface_vegetation_state(c::CanopyInterface) = interface_vegetation_state(c.canopy_humidity)
 
 # Wetted fraction of the canopy, fʷᵉᵗ = (Mᶜⁿᵖʸ/Mᶜⁿᵖʸ⁺)^(2/3) (Deardorff 1978).
 @inline function wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)
@@ -693,39 +687,3 @@ end
 @inline interface_temperature_and_humidity(::CanopyInterface,
                                            Ψⁱⁿ, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ) =
     (Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity)
-
-"""
-    struct CanopyState
-
-The state of a [`CanopyInterface`](@ref): the canopy-air node temperature and specific
-humidity the atmosphere sees, the leaf, ground, and effective radiating temperatures, the
-canopy water store, and the two-source flux partition and throughfall the land and the
-radiation read.
-"""
-struct CanopyState{F}
-    temperature            :: F   # canopy-air node Tᵃᶜᵃⁿ (what MOST sees)
-    specific_humidity      :: F   # canopy-air node qᵃᶜᵃⁿ
-    canopy                 :: F   # leaf temperature Tˡᵉᵃᶠ
-    ground                 :: F   # ground temperature Tᵍʳⁿᵈ
-    effective              :: F   # blackbody-equivalent radiating temperature Tʳᵃᵈ
-    effective_albedo       :: F   # broadband shortwave albedo of the canopy + ground column
-    ground_heat_flux       :: F   # ground→bulk conduction 𝒬ᵍʳⁿᵈ
-    canopy_latent_heat     :: F   # leaf latent heat 𝒬ᵛˡᵉᵃᶠ (transpiration + wet canopy)
-    ground_latent_heat     :: F   # soil evaporation 𝒬ᵛᵍʳⁿᵈ
-    canopy_sensible_heat   :: F   # leaf sensible 𝒬ᵀˡᵉᵃᶠ
-    ground_sensible_heat   :: F   # ground sensible 𝒬ᵀᵍʳⁿᵈ
-    canopy_evaporation     :: F   # wet-canopy evaporation Jʷᵉᵗ (kg m⁻² s⁻¹, up)
-    wet_canopy_latent_heat :: F   # wet-canopy latent heat ℒ·Jʷᵉᵗ (W m⁻², up)
-    land_vapor_flux        :: F   # soil evaporation + transpiration, drawn from the land water store
-    transpiration          :: F   # leaf transpiration 𝒬ᵛˡᵉᵃᶠ/ℒ − Jʷᵉᵗ, drawn from the soil
-    canopy_water_storage   :: F   # canopy water store Mᶜⁿᵖʸ (kg m⁻²)
-    throughfall            :: F   # liquid water reaching the ground Pᵗʰʳᵘ (kg m⁻² s⁻¹, down)
-end
-
-CanopyState(grid) =
-    CanopyState(ntuple(_ -> Field{Center, Center, Nothing}(grid), Val(fieldcount(CanopyState)))...)
-
-Adapt.@adapt_structure CanopyState
-
-Base.summary(::CanopyState) = "CanopyState"
-Base.show(io::IO, d::CanopyState) = print(io, summary(d))

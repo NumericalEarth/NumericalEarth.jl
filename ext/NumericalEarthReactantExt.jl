@@ -7,20 +7,11 @@ using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
 using NumericalEarth.EarthSystemModels: EarthSystemModels
-using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
 
-const OceananigansReactantExt = Base.get_extension(
-     Oceananigans, :OceananigansReactantExt
-)
-
-# Any EarthSystemModel (every component combination) carried on `ReactantState`.
-const ReactantESM{R, A, L, I, O, F, C} = Union{
-    EarthSystemModel{R, A, L, I, O, F, C, <:ReactantState},
-    EarthSystemModel{R, A, L, I, O, F, C, <:Distributed{ReactantState}},
-}
+const ReactantESM = Union{EarthSystemModel{<:ReactantState}, EarthSystemModel{<:Distributed{ReactantState}}}
 
 function NestedModels.initialize_on!(::ReactantState, initialize!, args...)
     @jit initialize!(args...)
@@ -28,8 +19,7 @@ function NestedModels.initialize_on!(::ReactantState, initialize!, args...)
 end
 
 function Oceananigans.TimeSteppers.reconcile_state!(model::ReactantESM)
-    @jit Oceananigans.initialize!(model.interfaces.exchanger, model)
-    @jit Oceananigans.TimeSteppers.update_state!(model)
+    @jit update_state!(model)
     return nothing
 end
 
@@ -78,9 +68,9 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     return nothing
 end
 
-function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+function EarthSystemModels.initialize_interface_state!(clock::TracedClock, interface)
     @trace track_numbers=false if clock.iteration == 0
-        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+        EarthSystemModels.compute_interface_state!(interface, EarthSystemModels.massless(interface.formulation), clock.time, nothing)
     end
     return nothing
 end

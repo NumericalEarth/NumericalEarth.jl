@@ -1320,7 +1320,8 @@ end
 
     mktempdir() do dir
         names = (:eastward_velocity, :northward_velocity, :temperature,
-                 :dewpoint_temperature, :surface_pressure, :total_precipitation, :snowfall)
+                 :dewpoint_temperature, :surface_pressure, :total_precipitation, :snowfall,
+                 :downwelling_shortwave_radiation, :downwelling_longwave_radiation)
         download(MetadataSet(names...; dataset, start_date, end_date, dir, region); retrieve = fake_retrieve)
 
         atmosphere = ERA5PrescribedAtmosphere(CPU(); dataset, start_date, end_date, dir, region,

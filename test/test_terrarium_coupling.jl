@@ -4,9 +4,8 @@ using Terrarium
 using Oceananigans.TimeSteppers: update_state!, time_step!
 using Oceananigans.Fields: interior
 
-# Couple a Terrarium `LandModel` into NumericalEarth's `EarthSystemModel`, with the surface
-# turbulent fluxes computed by NumericalEarth (Monin-Obukhov) and consumed by Terrarium.
-# Requires `NumericalEarthTerrariumExt`, loaded automatically when Terrarium is present.
+# Couple a Terrarium `LandModel` into NumericalEarth's `EarthSystemModel`: Terrarium closes its surface energy balance
+# with the coupler's aerodynamic conductance. The atmosphere lies on the land's column: the same x faces.
 @testset "Terrarium land coupling" begin
     # CPU only: the Terrarium column grid is not yet GPU-backed.
     gpu_test && return
@@ -18,97 +17,119 @@ using Oceananigans.Fields: interior
         initializers = (temperature = (x, z) -> 5.0 - 0.02 * z,
                         saturation_water_ice = (x, z) -> 0.5))
 
-    # Atmosphere on the exchange grid (= land's flattened field grid; 1:1, no regridding).
-    # `land` is an Oceananigans `Simulation` wrapping the Terrarium `ModelIntegrator`.
-    exchange_grid = land.model.grid
-    atmosphere = NumericalEarth.PrescribedAtmosphere(exchange_grid;
-                                                     surface_layer_height = 10,
-                                                     boundary_layer_height = 512)
+    atmosphere_grid = RectilinearGrid(size = 1, x = (0, 1), topology = (Periodic, Flat, Flat))
+    atmosphere = NumericalEarth.PrescribedAtmosphere(atmosphere_grid; surface_layer_height = 10, boundary_layer_height = 512)
     fill!(parent(atmosphere.velocities.u), 3)
     fill!(parent(atmosphere.velocities.v), 0)
     fill!(parent(atmosphere.temperature), 288)      # K
     fill!(parent(atmosphere.specific_humidity), 0.005)
     fill!(parent(atmosphere.pressure), 101325)
+    fill!(parent(atmosphere.precipitation_flux.rain), 2e-4) # kg m⁻² s⁻¹
+    fill!(parent(atmosphere.precipitation_flux.snow), 1e-4)
 
-    model = AtmosphereLandModel(atmosphere, land; radiation = nothing)
+    model = EarthSystemModel((; atmosphere, land))
     update_state!(model)
 
-    # The land exchanger publishes skin temperature `T` (K) and surface saturation `𝒮` for the
-    # atmosphere-land flux kernel.
-    ex = model.interfaces.exchanger.land
-    @test hasproperty(ex.state, :T)
-    @test hasproperty(ex.state, :𝒮)
-    @test all(isfinite.(interior(ex.state.T)))
-    @test all(interior(ex.state.𝒮) .≈ 0.5)
+    # The land presents its top soil temperature and saturation for the atmosphere-land fluxes.
+    values = model.exchanger.values.land
+    @test all(isfinite, interior(values.temperature))
+    @test all(interior(values.saturation) .≈ 0.5)
 
-    # The MO scheme produced finite turbulent fluxes, pushed into Terrarium's inputs.
+    # Terrarium's fluxes, with the atmosphere's wind.
     state = land.model.state
-    @test all(isfinite.(interior(state.sensible_heat_flux)))
-    @test all(isfinite.(interior(state.latent_heat_flux)))
+    @test all(isfinite, interior(state.sensible_heat_flux))
+    @test all(isfinite, interior(state.latent_heat_flux))
     @test all(interior(state.windspeed) .≈ 3)
 
-    # Advancing the coupled model integrates the soil with the coupler's ground heat flux.
+    # Terrarium takes precipitation as a rate of liquid water (m s⁻¹).
+    @test all(interior(state.rainfall) .≈ 2e-7)
+    @test all(interior(state.snowfall) .≈ 1e-7)
+
+    # Advancing the coupled model integrates the soil with Terrarium's ground heat flux.
     for _ in 1:3
         time_step!(model, 60.0)
     end
-    @test all(isfinite.(interior(state.internal_energy)))
-    @test all(isfinite.(interior(state.ground_heat_flux)))
+    @test all(isfinite, interior(state.internal_energy))
+    @test all(isfinite, interior(state.ground_heat_flux))
     @test any(abs.(Array(interior(state.ground_heat_flux))) .> 0)
 end
 
-# With radiation, the coupler assembles the full surface energy budget into Terrarium's
-# prescribed `ground_heat_flux` and pushes the upwelling radiation that drove it.
-@testset "Terrarium land coupling with radiation" begin
+# Terrarium closes its own surface energy balance: the atmosphere receives its turbulent fluxes, its vapor, and the
+# radiation of its skin temperature, albedo and emissivity at the current downwelling, and Terrarium takes the
+# coupler's aerodynamic conductance.
+@testset "Terrarium closes its surface energy balance" begin
     gpu_test && return
 
     land_grid = ColumnGrid(CPU(), ExponentialSpacing(Δz_max = 1.0, N = 20))
     land = NumericalEarth.land_simulation(land_grid; vegetation = nothing,
         initializers = (temperature = 5.0, saturation_water_ice = 0.5))
 
-    exchange_grid = land.model.grid
-    atmosphere = NumericalEarth.PrescribedAtmosphere(exchange_grid;
-                                                     surface_layer_height = 10,
-                                                     boundary_layer_height = 512)
+    atmosphere_grid       = RectilinearGrid(size = 1, x = (0, 1), topology = (Periodic, Flat, Flat))
+    downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0.0])
+    downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0.0])
+    fill!(parent(downwelling_shortwave), 400)
+    fill!(parent(downwelling_longwave), 320)
+    atmosphere = NumericalEarth.PrescribedAtmosphere(atmosphere_grid; surface_layer_height = 10, boundary_layer_height = 512,
+                                                     downwelling_shortwave, downwelling_longwave)
     fill!(parent(atmosphere.velocities.u), 3)
     fill!(parent(atmosphere.velocities.v), 0)
     fill!(parent(atmosphere.temperature), 288)
     fill!(parent(atmosphere.specific_humidity), 0.005)
     fill!(parent(atmosphere.pressure), 101325)
 
-    α, ϵ = 0.18, 0.95
-    radiation = NumericalEarth.PrescribedRadiation(exchange_grid;
-                                                   land_surface = SurfaceRadiationProperties(α, ϵ),
-                                                   ocean_surface = nothing,
-                                                   sea_ice_surface = nothing)
-    fill!(parent(radiation.downwelling_shortwave), 400)
-    fill!(parent(radiation.downwelling_longwave), 320)
+    # Radiation is exchanged; Terrarium's albedo and emissivity, not these, radiate.
+    interfaces = (; atmosphere_land = (; radiative_properties = SurfaceRadiationProperties(0.3, 0.9)))
+    model = EarthSystemModel((; atmosphere, land); interfaces)
 
-    model = AtmosphereLandModel(atmosphere, land; radiation)
-    update_state!(model)
+    # At a coupling point the atmosphere receives the fluxes of the land's last step.
+    time_step!(model, 60.0)
 
-    state = land.model.state
-    turbulent = model.interfaces.atmosphere_land_interface.fluxes
-    radiative = model.radiation.interface_fluxes.land
+    state  = land.model.state
+    fluxes = model.interfaces.atmosphere_land.state
+    ρʷ     = land.model.model.constants.material.density_water
+    σ      = model.exchanger.values.atmosphere.stefan_boltzmann_constant
 
-    # Downwelling radiation reaches Terrarium's inputs.
     @test all(interior(state.surface_shortwave_down) .≈ 400)
     @test all(interior(state.surface_longwave_down) .≈ 320)
 
-    # Upwelling radiation is pushed from the same `α`, `ϵ`, and `Tⁱⁿ` as the coupler's budget.
-    @test all(interior(state.surface_shortwave_up) .≈ α * 400)
-    @test all(interior(state.surface_longwave_up) .≈ interior(radiative.upwelling_longwave))
+    @test interior(fluxes.sensible_heat) ≈ interior(state.sensible_heat_flux)
+    @test interior(fluxes.latent_heat) ≈ interior(state.latent_heat_flux)
+    @test interior(fluxes.water_vapor) ≈ ρʷ .* (interior(state.evaporation_ground) .+ interior(state.sublimation))
 
-    # `G` is the coupler's net surface energy flux (positive upward): turbulent plus radiative fluxes.
-    G = interior(state.ground_heat_flux)
-    expected_G = interior(turbulent.sensible_heat) .+ interior(turbulent.latent_heat) .+
-                 interior(radiative.upwelling_longwave) .+
-                 interior(radiative.downwelling_longwave) .+
-                 interior(radiative.downwelling_shortwave)
-    @test all(G .≈ expected_G)
+    Tₛ = interior(state.skin_temperature) .+ 273.15
+    @test interior(fluxes.reflected_shortwave) ≈ interior(state.albedo) .* 400
+    @test interior(fluxes.upwelling_longwave) ≈ σ .* interior(state.emissivity) .* Tₛ .^ 4
 
-    # The prescribed surface energy balance leaves `G` untouched through a land step.
-    G_before = copy(G)
-    time_step!(land, 60.0)
-    @test interior(state.ground_heat_flux) == G_before
-    @test all(isfinite.(interior(state.internal_energy)))
+    @test 1 ./ interior(state.aerodynamic_resistance) ≈
+          interior(fluxes.friction_velocity) .* interior(fluxes.temperature_transfer_coefficient)
+end
+
+# A coupled model restored from the checkpoint of another continues exactly as the other.
+@testset "Terrarium land checkpoint round trip" begin
+    gpu_test && return
+
+    m1, m2 = ntuple(2) do _
+        land_grid = ColumnGrid(CPU(), ExponentialSpacing(Δz_max = 1.0, N = 20))
+        soil = SoilEnergyWaterCarbon(eltype(land_grid); hydrology = SoilHydrology(eltype(land_grid), RichardsEq()))
+        land = NumericalEarth.land_simulation(land_grid; soil, vegetation = nothing,
+            initializers = (temperature = (x, z) -> 5.0 - 0.02 * z, saturation_water_ice = (x, z) -> 0.5))
+
+        atmosphere_grid = RectilinearGrid(size = 1, x = (0, 1), topology = (Periodic, Flat, Flat))
+        atmosphere = NumericalEarth.PrescribedAtmosphere(atmosphere_grid; surface_layer_height = 10, boundary_layer_height = 512)
+        fill!(parent(atmosphere.velocities.u), 3)
+        fill!(parent(atmosphere.temperature), 288)
+        fill!(parent(atmosphere.specific_humidity), 0.005)
+        fill!(parent(atmosphere.pressure), 101325)
+
+        EarthSystemModel((; atmosphere, land))
+    end
+
+    foreach(_ -> time_step!(m1, 60.0), 1:3)
+    Oceananigans.restore_prognostic_state!(m2, deepcopy(Oceananigans.prognostic_state(m1)))
+    foreach(_ -> (time_step!(m1, 60.0); time_step!(m2, 60.0)), 1:3)
+
+    state1, state2 = m1.components.land.model.state, m2.components.land.model.state
+    @test Array(interior(state2.internal_energy)) == Array(interior(state1.internal_energy))
+    @test Array(interior(state2.ground_heat_flux)) == Array(interior(state1.ground_heat_flux))
+    @test m2.components.land.model.clock.time == m1.components.land.model.clock.time
 end

@@ -4,7 +4,7 @@ using Glob
 using Oceananigans.OutputReaders: OnDisk, InMemory
 using Oceananigans.OutputWriters: Checkpointer
 using Oceananigans.TimeSteppers: reset!
-using NumericalEarth.EarthSystemModels: components, AbstractPrescribedComponent
+using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
 
 function make_coupled_model(grid)
     @inline hi(λ, φ) = φ > 70 || φ < -70
@@ -16,18 +16,17 @@ function make_coupled_model(grid)
     set!(sea_ice.model, h=hi, ℵ=hi)
 
     arch = architecture(grid)
-    atmosphere = synthetic_prescribed_atmosphere(arch)
+    atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
     land = synthetic_prescribed_land(arch)
-    radiation = synthetic_prescribed_radiation(arch)
 
-    return OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation)
+    return EarthSystemModel((; atmosphere, land, sea_ice, ocean))
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
     Δt = simulation.Δt
     @test simulation.model.clock.iteration == expected_iteration
     @test simulation.model.clock.time == expected_iteration * Δt
-    for component in components(simulation.model)
+    for component in simulation.model.components
         if component isa AbstractPrescribedComponent
             @test component.clock.iteration == expected_iteration
             @test component.clock.time == expected_iteration * Δt
@@ -63,13 +62,13 @@ end
         run!(simulation)
 
         # Store reference states at iteration 6
-        ref_T  = Array(interior(model.ocean.model.tracers.T))
-        ref_S  = Array(interior(model.ocean.model.tracers.S))
-        ref_u  = Array(interior(model.ocean.model.velocities.u))
-        ref_v  = Array(interior(model.ocean.model.velocities.v))
-        ref_h  = Array(interior(model.sea_ice.model.ice_thickness))
-        ref_ui = Array(interior(model.sea_ice.model.velocities.u))
-        ref_vi = Array(interior(model.sea_ice.model.velocities.v))
+        ref_T  = Array(interior(model.components.ocean.model.tracers.T))
+        ref_S  = Array(interior(model.components.ocean.model.tracers.S))
+        ref_u  = Array(interior(model.components.ocean.model.velocities.u))
+        ref_v  = Array(interior(model.components.ocean.model.velocities.v))
+        ref_h  = Array(interior(model.components.sea_ice.model.ice_thickness))
+        ref_ui = Array(interior(model.components.sea_ice.model.velocities.u))
+        ref_vi = Array(interior(model.components.sea_ice.model.velocities.v))
         ref_time = model.clock.time
         ref_iteration = model.clock.iteration
 
@@ -105,13 +104,13 @@ end
         run!(simulation)
 
         # Compare final states
-        T  = Array(interior(model.ocean.model.tracers.T))
-        S  = Array(interior(model.ocean.model.tracers.S))
-        u  = Array(interior(model.ocean.model.velocities.u))
-        v  = Array(interior(model.ocean.model.velocities.v))
-        h  = Array(interior(model.sea_ice.model.ice_thickness))
-        ui = Array(interior(model.sea_ice.model.velocities.u))
-        vi = Array(interior(model.sea_ice.model.velocities.v))
+        T  = Array(interior(model.components.ocean.model.tracers.T))
+        S  = Array(interior(model.components.ocean.model.tracers.S))
+        u  = Array(interior(model.components.ocean.model.velocities.u))
+        v  = Array(interior(model.components.ocean.model.velocities.v))
+        h  = Array(interior(model.components.sea_ice.model.ice_thickness))
+        ui = Array(interior(model.components.sea_ice.model.velocities.u))
+        vi = Array(interior(model.components.sea_ice.model.velocities.v))
 
         # Checkpoint restore produces results within numerical precision of the iterative solvers.
         # The split-explicit (ocean) and EVP (sea ice) solvers accumulate floating point
@@ -174,9 +173,11 @@ end
                                               velocities = (u = windowed(:u), v = windowed(:v)),
                                               temperature = windowed(:T),
                                               specific_humidity = q,
-                                              pressure = windowed(:p))
+                                              pressure = windowed(:p),
+                                              downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]),
+                                              downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]))
 
-            return OceanOnlyModel(ocean; atmosphere, radiation = PrescribedRadiation(grid))
+            return EarthSystemModel((; atmosphere, ocean))
         end
 
         # The windows of u, v, T and p start at time index 3 in the uninterrupted run and at
@@ -187,8 +188,8 @@ end
         simulation = Simulation(model, Δt=60, stop_iteration=6, verbose=false)
         run!(simulation)
 
-        ref_T = Array(interior(model.ocean.model.tracers.T))
-        ref_S = Array(interior(model.ocean.model.tracers.S))
+        ref_T = Array(interior(model.components.ocean.model.tracers.T))
+        ref_S = Array(interior(model.components.ocean.model.tracers.S))
 
         prefix = "windowed_atmosphere_checkpointer_test_$(typeof(arch))"
 
@@ -203,8 +204,8 @@ end
         set!(simulation; checkpoint=:latest)
         run!(simulation)
 
-        @test Array(interior(model.ocean.model.tracers.T)) ≈ ref_T rtol=1e-13
-        @test Array(interior(model.ocean.model.tracers.S)) ≈ ref_S rtol=1e-13
+        @test Array(interior(model.components.ocean.model.tracers.T)) ≈ ref_T rtol=1e-13
+        @test Array(interior(model.components.ocean.model.tracers.S)) ≈ ref_S rtol=1e-13
 
         rm.(glob("$(prefix)_iteration*.jld2"), force=true)
     end
@@ -226,9 +227,8 @@ end
         simulation = Simulation(model; Δt=60, stop_iteration=3, verbose=false)
 
         # check that clock stops when intended
-        @test model.atmosphere isa AbstractPrescribedComponent
-        @test model.land isa AbstractPrescribedComponent
-        @test model.radiation isa AbstractPrescribedComponent
+        @test model.components.atmosphere isa AbstractPrescribedComponent
+        @test model.components.land isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

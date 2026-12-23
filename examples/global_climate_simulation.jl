@@ -13,15 +13,16 @@
 # The ocean and sea ice are initialized by ocean temperature, salinity, sea ice concentration,
 # and sea ice thickness from the ECCO state estimate.
 #
-# For this example, we need `Oceananigans.HydrostaticFreeSurfaceModel` (the ocean), `ClimaSeaIce.SeaIceModel` (the sea ice) and
-# `SpeedyWeather.PrimitiveWetModel` (the atmosphere). All these are coupled and orchestrated by the `NumericalEarth.EarthSystemModel`
-# (the coupled system).
+# For this example, we need `Oceananigans.HydrostaticFreeSurfaceModel` (the ocean), `ClimaSeaIce.SeaIceModel` (the sea ice),
+# `SpeedyWeather.PrimitiveWetModel` (the atmosphere) and a `Terrarium.LandModel` (the land). All these are coupled and
+# orchestrated by the `NumericalEarth.EarthSystemModel` (the coupled system).
 #
-# The ConservativeRegridding.jl package is used to regrid fields between the atmosphere and ocean--sea ice components.
-# Both the ocean--sea ice and atmosphere components run on a CUDA-enabled GPU.
+# The ConservativeRegridding.jl package is used to regrid fields between the atmosphere, the land and the ocean--sea ice
+# components. All the components run on a CUDA-enabled GPU.
 
-using Oceananigans, SpeedyWeather, NumericalEarth, ConservativeRegridding
+using Oceananigans, SpeedyWeather, Terrarium, NumericalEarth, ConservativeRegridding
 using CUDA
+using CopernicusClimateDataStore # activates the ERA5 downloads
 using NCDatasets, CairoMakie
 using Oceananigans.Units
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -108,6 +109,23 @@ nothing #hide
 
 atmosphere.model.initial_conditions
 
+# ## Land model configuration
+# The atmosphere feels only the surface fluxes NumericalEarth computes, so a surface lies under every atmosphere cell.
+# A Terrarium land on the atmosphere's rings covers the globe: the coupled model gives it the share of each cell that the
+# ocean leaves. Its soil starts half saturated, in a quasi-steady thermal state below the ERA5 skin temperature of
+# January 1st, 1992, the date of the ECCO initial state of the ocean and the sea ice.
+
+land_grid = ColumnRingGrid(Oceananigans.GPU(), Float64, ExponentialSpacing(N = 10), spectral_grid.grid)
+
+surface_temperature = zeros(land_grid.rings)
+Oceananigans.set!(surface_temperature, Metadatum(:skin_temperature; dataset = ERA5HourlySingleLevel(), date = DateTime(1992, 1, 1)))
+surface_temperature.data .-= 273.15
+
+inputs      = InputSources(InputSource(land_grid, surface_temperature; name = :initial_surface_temperature, domain = Terrarium.Ground(), units = u"°C"))
+initializer = SoilInitializer(Float64; energy = QuasiThermalSteadyState(Float64; Qgeo = 0.05), hydrology = DefaultInitializer(Float64))
+land        = land_simulation(land_grid; vegetation = nothing, initializer, inputs, initializers = (; saturation_water_ice = 0.5))
+nothing #hide
+
 # ## The coupled model
 # We are now ready to blend everything together.
 # Here we set the timestep to be the same across all models.
@@ -116,12 +134,12 @@ atmosphere.model.initial_conditions
 nothing #hide
 
 # We build the complete coupled `earth_model` and the coupled simulation.
-# NumericalEarth still computes turbulent (sensible heat, water vapor) fluxes
-# here using its own bulk-formula machinery and writes them back to Speedy.
-# Top-level radiation, however, is not yet wired up against SpeedyWeather's
-# upwelling-LW path, so we leave `radiation = nothing` for now.
+# NumericalEarth computes the turbulent (sensible heat, water vapor) and radiative fluxes
+# using its own bulk-formula machinery and writes them back to Speedy.
+# Speedy presents its own downwelling radiation and gives the ocean, the sea ice and the land
+# their albedo and emissivity.
 
-earth_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
+earth_model = EarthSystemModel((; atmosphere, land, sea_ice, ocean))
 
 # ## Building and running the simulation
 #
@@ -150,19 +168,27 @@ sea_ice.output_writers[:fields] = JLD2Writer(sea_ice.model, sea_ice_fields;
                                              schedule=TimeInterval(output_interval),
                                              filename="sea_ice_fields.jld2")
 
-𝒬ᵀᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat
-𝒬ᵛᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
-τˣᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.x_momentum
-τʸᵃᵒ = earth.model.interfaces.atmosphere_ocean_interface.fluxes.y_momentum
-𝒬ᵀᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.sensible_heat
-𝒬ᵛᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.latent_heat
-τˣᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.x_momentum
-τʸᵃⁱ = earth.model.interfaces.atmosphere_sea_ice_interface.fluxes.y_momentum
-𝒬ⁱᵒ  = earth.model.interfaces.net_fluxes.sea_ice.bottom.heat
-Jˢⁱᵒ  = earth.model.interfaces.sea_ice_ocean_interface.fluxes.salt
+earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.model.state.temperature);
+                                         indices=(:, :, size(land.model.state.temperature, 3)),
+                                         overwrite_files=true,
+                                         schedule=TimeInterval(output_interval),
+                                         filename="land_temperature.jld2")
+
+# The fluxes the ocean and the sea ice receive from the interfaces, on their own grid.
+
+𝒬ᵀᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.sensible_heat
+𝒬ᵛᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.latent_heat
+τˣᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.x_wind_stress
+τʸᵃᵒ = earth.model.exchanger.boundaries.ocean.atmosphere_ocean.y_wind_stress
+𝒬ᵀᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.sensible_heat
+𝒬ᵛᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.latent_heat
+τˣᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.x_wind_stress
+τʸᵃⁱ = earth.model.exchanger.boundaries.sea_ice.atmosphere_sea_ice.y_wind_stress
+𝒬ⁱᵒ  = sea_ice.model.external_heat_fluxes.bottom
+Jˢⁱᵒ  = earth.model.exchanger.boundaries.ocean.sea_ice_ocean.salt
 fluxes = (; 𝒬ᵀᵃᵒ, 𝒬ᵛᵃᵒ, τˣᵃᵒ, τʸᵃᵒ, 𝒬ᵀᵃⁱ, 𝒬ᵛᵃⁱ, τˣᵃⁱ, τʸᵃⁱ, 𝒬ⁱᵒ, Jˢⁱᵒ)
 
-ocean.output_writers[:fluxes] = JLD2Writer(earth.model.ocean.model, fluxes;
+ocean.output_writers[:fluxes] = JLD2Writer(earth.model.components.ocean.model, fluxes;
                                            overwrite_files=true,
                                            schedule=TimeInterval(output_interval),
                                            filename="intercomponent_fluxes.jld2")
@@ -173,8 +199,8 @@ wall_time = Ref(time_ns())
 model_time = Ref(0.0)
 
 function progress(sim)
-    atmos = sim.model.atmosphere
-    ocean = sim.model.ocean
+    atmos = sim.model.components.atmosphere
+    ocean = sim.model.components.ocean
 
     ua, va     = atmos.variables.dynamics.u_mean_grid, atmos.variables.dynamics.v_mean_grid
     uo, vo, wo = ocean.model.velocities
@@ -208,9 +234,10 @@ Oceananigans.run!(earth)
 
 # ## Visualizing the results
 # We can visualize some of the results. Here, we plot the surface speeds in the atmosphere, ocean, and sea-ice
-# as well as the 2-meter temperature in the atmosphere, the sea surface temperature, and the sensible and latent heat
-# fluxes at the atmosphere-ocean interface. SpeedyWeather outputs are stored in a NetCDF file located in the `run_0001` folder,
-# while ocean and sea-ice outputs are stored in JLD2 files that can be read by Oceananigans.jl using the `FieldTimeSeries` type.
+# as well as the 2-meter temperature in the atmosphere, the sea surface temperature, the land temperature, and the sensible
+# and latent heat fluxes at the atmosphere-ocean interface. SpeedyWeather outputs are stored in a NetCDF file located in the
+# `run_0001` folder, while ocean, sea-ice and land outputs are stored in JLD2 files that can be read by Oceananigans.jl using
+# the `FieldTimeSeries` type.
 
 SWO = Dataset("run_0001/output.nc")
 
@@ -226,6 +253,8 @@ SSV = FieldTimeSeries("ocean_surface_fields.jld2", "v")
 SIU = FieldTimeSeries("sea_ice_fields.jld2", "u")
 SIV = FieldTimeSeries("sea_ice_fields.jld2", "v")
 SIA = FieldTimeSeries("sea_ice_fields.jld2", "ℵ")
+
+LT = FieldTimeSeries("land_temperature.jld2", "T")
 
 𝒬ᵀᵃᵒ = FieldTimeSeries("intercomponent_fluxes.jld2", "𝒬ᵀᵃᵒ")
 𝒬ᵛᵃᵒ = FieldTimeSeries("intercomponent_fluxes.jld2", "𝒬ᵛᵃᵒ")
@@ -288,29 +317,41 @@ nothing #hide
 
 # ![](surface_speeds.mp4)
 
+# The land's top soil temperature, saved on its columns, is drawn on its rings where SpeedyWeather's land-sea mask
+# is mostly land.
+
+land_rings    = SpeedyWeather.on_architecture(SpeedyWeather.CPU(), land_grid.rings)
+land_sea_mask = SpeedyWeather.EarthLandSeaMask(spectral_grid)
+SpeedyWeather.load_mask!(land_sea_mask)
+is_land = reverse(Matrix(SpeedyWeather.on_architecture(SpeedyWeather.CPU(), land_sea_mask.land_fraction)) .> 1/2, dims=2)
+
 Tan = @lift Ta[:, :, $iter]
 Ton = @lift interior(SST[$iter], :, :, 1)
+Tln = @lift ifelse.(is_land, reverse(Matrix(RingGrids.Field(vec(interior(LT[$iter])), land_rings)), dims=2), NaN)
 𝒬ᵀn = @lift interior(𝒬ᵀᵃᵒ[$iter], :, :, 1)
 𝒬ᵛn = @lift interior(𝒬ᵛᵃᵒ[$iter], :, :, 1)
 
-fig = Figure(size = (700, 1400))
+fig = Figure(size = (700, 1750))
 
 ax1 = Axis(fig[1, 1], title = "2m Temperature, atmosphere")
 ax2 = Axis(fig[2, 1], title = "Sea Surface Temperature")
-ax3 = Axis(fig[3, 1], title = "Sensible heat flux")
-ax4 = Axis(fig[4, 1], title = "Latent heat flux")
+ax3 = Axis(fig[3, 1], title = "Land Temperature")
+ax4 = Axis(fig[4, 1], title = "Sensible heat flux")
+ax5 = Axis(fig[5, 1], title = "Latent heat flux")
 
 hm1 = heatmap!(ax1, Tan; colormap = :plasma, nan_color=:lightgray, colorrange = (-45, 30))
 hm2 = heatmap!(ax2, Ton; colormap = :plasma, nan_color=:lightgray, colorrange = (-2, 32))
-hm3 = heatmap!(ax3, 𝒬ᵀn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
-hm4 = heatmap!(ax4, 𝒬ᵛn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
+hm3 = heatmap!(ax3, Tln; colormap = :plasma, nan_color=:lightgray, colorrange = (-45, 30))
+hm4 = heatmap!(ax4, 𝒬ᵀn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
+hm5 = heatmap!(ax5, 𝒬ᵛn; colormap = :balance, colorrange = (-200, 200),  nan_color=:lightgray)
 
 Colorbar(fig[1, 2], hm1, label="(ᵒC)")
 Colorbar(fig[2, 2], hm2, label="(ᵒC)")
-Colorbar(fig[3, 2], hm3, label="(W/m²)")
+Colorbar(fig[3, 2], hm3, label="(ᵒC)")
 Colorbar(fig[4, 2], hm4, label="(W/m²)")
+Colorbar(fig[5, 2], hm5, label="(W/m²)")
 
-for ax in (ax1, ax2, ax3, ax4)
+for ax in (ax1, ax2, ax3, ax4, ax5)
     hidedecorations!(ax)
 end
 

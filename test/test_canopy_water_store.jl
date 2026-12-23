@@ -1,10 +1,10 @@
 include("runtests_setup.jl")
 
 using Oceananigans
-using Oceananigans: set!
+using Oceananigans: set!, prognostic_state, restore_prognostic_state!
 using Oceananigans.TimeSteppers: update_state!, time_step!
 using Oceananigans.OutputReaders: OnDisk, InMemory
-using NumericalEarth.EarthSystemModels: step_interface!
+using NumericalEarth.EarthSystemModels: compute_boundaries!, apply_boundaries!
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity,
     CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation, SoilConductiveFlux,
@@ -18,37 +18,41 @@ soil_hydrology(FT) = VariablySaturatedHydrology(FT;
 
 column_grid(arch = CPU()) = LatitudeLongitudeGrid(arch; size = 1, latitude = 10, longitude = 10, z = (-1, 0), topology = (Flat, Flat, Bounded))
 
-# The canopy state: of the interface, or of the vegetated tile per unit vegetated area.
-canopy_state(interface) = interface.state
-canopy_state(interface::TiledLandInterface) = interface.vegetated.state
-canopy_state(model::EarthSystemModel) = canopy_state(model.interfaces.atmosphere_land_interface)
-canopy_storage(model) = scalar(canopy_state(model).canopy_water_storage)
-vapor_flux(model) = scalar(model.interfaces.atmosphere_land_interface.fluxes.water_vapor)
+# The canopy water store: of the interface, or of the vegetated tile per unit vegetated area.
+canopy_water_storage(formulation, outputs) = outputs.canopy_water_storage
+canopy_water_storage(::TiledLandInterface, outputs) = outputs.vegetated_canopy_water_storage
+canopy_storage(model) = scalar(canopy_water_storage(land_interface(model).formulation, land_outputs(model)))
+canopy_evaporation(model) = scalar(land_outputs(model).canopy_evaporation)
+vapor_flux(model) = scalar(land_outputs(model).water_vapor)
 
 function canopy_water_model(arch, FT; leaf_area_index = 3.0, capacity = 0.1, rain = 1e-3,
-                            cover_fraction = nothing, canopy_air_depth = nothing, time = nothing)
+                            cover_fraction = nothing, canopy_air_depth = nothing, time = 0)
     canopy_humidity = CanopyConductanceHumidity(FT; leaf_area_index, moisture_stress = CriticalSaturation(0.5), absorbed_par = AbsorbedPhotosyntheticallyActiveRadiation(FT))
     surface = CanopyInterface(FT; canopy_air_depth, capacity_per_leaf_area = capacity, soil_humidity = bare_soil_humidity(FT),
                               canopy_humidity, ground_heat_flux = SoilConductiveFlux(1.5, 0.05))
     kw = (; air_temperature = 298, air_specific_humidity = 0.010, wind = 3, rain, hydrology = soil_hydrology(FT),
             land_temperature = 298, water = 300.0, shortwave = 400)
-    isnothing(cover_fraction) && return coupled_land_model(arch, FT; time, atmosphere_land_interface_state = surface, kw...)
+    isnothing(cover_fraction) && return coupled_land_model(arch, FT; time, interface_state = surface, kw...)
     return tiled_land_model(arch, FT; vegetated = surface, cover_fraction, kw...)
 end
 
-set_canopy_water!(model, Mᶜⁿᵖʸ) = set!(model; atmosphere_land_interface =
-    model.interfaces.atmosphere_land_interface isa TiledLandInterface ? (; vegetated = (; Mᶜⁿᵖʸ)) : (; Mᶜⁿᵖʸ))
+set_canopy_water!(model, Mᶜⁿᵖʸ) = land_interface(model).formulation isa TiledLandInterface ?
+    set!(land_interface(model); vegetated = (; Mᶜⁿᵖʸ)) : set!(land_interface(model); Mᶜⁿᵖʸ)
 
-# The fluxes of a step of length Δt: the interface is stepped, read, put back, and diagnosed again.
+# The fluxes of a step of length Δt: the interface is stepped, the land receives its outputs, they are read, and the
+# interface is put back and diagnosed again.
 function step_fluxes(model, Δt)
-    state = deepcopy(Oceananigans.prognostic_state(model.interfaces))
-    step_interface!(model, Δt)
+    state = deepcopy(prognostic_state(model.interfaces))
+    time_step!(land_interface(model), Δt)
+    compute_boundaries!(model, Val(:land))
+    apply_boundaries!(model, Val(:land))
+    land = model.components.land
     fluxes = (atmosphere_vapor = vapor_flux(model),
-              latent_heat      = scalar(model.interfaces.atmosphere_land_interface.fluxes.latent_heat),
-              land_vapor       = scalar(model.land.fluxes.vapor_flux),
-              throughfall      = scalar(model.land.fluxes.liquid_water_precipitation_flux),
-              Jʷᵉᵗ             = scalar(canopy_state(model).canopy_evaporation))
-    Oceananigans.restore_prognostic_state!(model.interfaces, state)
+              latent_heat      = scalar(land_outputs(model).latent_heat),
+              land_vapor       = scalar(land.fluxes.vapor_flux),
+              throughfall      = scalar(land.fluxes.liquid_water_precipitation_flux),
+              Jʷᵉᵗ             = canopy_evaporation(model))
+    restore_prognostic_state!(model.interfaces, state)
     update_state!(model)
     return fluxes
 end
@@ -56,7 +60,7 @@ end
 # Over each step from the cover `covers[n]` to `covers[n+1]`, the land and canopy water change by the rain
 # less the vapor drawn from them, and the store stays within [0, capacity].
 function test_cover_change_budget(model, covers, rain, Δt; capacity = Inf)
-    land = model.land
+    land = model.components.land
     for n in 1:length(covers)-1
         before = scalar(land.water_storage) + covers[n] * canopy_storage(model)
         fluxes = step_fluxes(model, Δt)
@@ -70,7 +74,7 @@ end
 @testset "Tiled canopy water store conserves water" begin
     for arch in test_architectures
         model = canopy_water_model(arch, Float64; cover_fraction = 0.4)
-        land = model.land
+        land = model.components.land
         before = scalar(land.water_storage) + 0.4 * canopy_storage(model)
         fluxes = step_fluxes(model, 60.0)
         time_step!(model, 60.0)
@@ -129,16 +133,14 @@ end
 @testset "Dry canopy reduces to the CanopyInterface without a store bit-for-bit" begin
     for arch in test_architectures
         with, without = canopy_water_model(arch, Float64), canopy_water_model(arch, Float64; capacity = nothing)
-        interface, dry = with.interfaces.atmosphere_land_interface, without.interfaces.atmosphere_land_interface
+        wet, dry = land_outputs(with), land_outputs(without)
         @test canopy_storage(with) == 0
-        for name in (:temperature, :canopy, :ground, :effective)
-            @test scalar(getproperty(interface.state, name)) == scalar(getproperty(dry.state, name))
+        for name in (:canopy_air_temperature, :canopy_temperature, :ground_temperature, :effective_temperature,
+                     :sensible_heat, :latent_heat, :water_vapor)
+            @test scalar(wet[name]) == scalar(dry[name])
         end
-        for name in (:sensible_heat, :latent_heat, :water_vapor)
-            @test scalar(getproperty(interface.fluxes, name)) == scalar(getproperty(dry.fluxes, name))
-        end
-        @test scalar(interface.state.canopy_evaporation) == 0
-        @test scalar(with.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
+        @test canopy_evaporation(with) == 0
+        @test scalar(with.components.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
     end
 end
 
@@ -148,16 +150,16 @@ end
         foreach(_ -> time_step!(model, 600.0), 1:40)
         @test 0 ≤ canopy_storage(model) ≤ 0.1 * 3 + eps(0.1 * 3)
         @test canopy_storage(model) ≈ 0.1 * 3 rtol=1e-6
-        Jʷᵉᵗ = scalar(canopy_state(model).canopy_evaporation)
+        Jʷᵉᵗ = canopy_evaporation(model)
         @test Jʷᵉᵗ > 0
-        @test scalar(model.land.fluxes.vapor_flux) ≈ vapor_flux(model) - Jʷᵉᵗ rtol = 1e-5
+        @test scalar(model.components.land.fluxes.vapor_flux) ≈ vapor_flux(model) - Jʷᵉᵗ rtol = 1e-5
     end
 end
 
 @testset "Canopy water mass conservation" begin
     for arch in test_architectures
         model = canopy_water_model(arch, Float64)
-        land = model.land
+        land = model.components.land
         set_canopy_water!(model, 0.5 * 0.1 * 3)
         update_state!(model)
         rain = 1e-3
@@ -192,9 +194,10 @@ end
     # A first step, and a step longer than the last. Without rain the throughfall is the drip, none.
     for arch in test_architectures, canopy_air_depth in (nothing, 10.0), steps in ((3600.0,), (60.0, 3600.0))
         model = canopy_water_model(arch, Float64; rain = 0.0, canopy_air_depth)
-        state = canopy_state(model)
-        node = isnothing(canopy_air_depth) ? (;) : (; T = scalar(state.temperature), q = scalar(state.specific_humidity))
-        set!(model; atmosphere_land_interface = (; node..., Mᶜⁿᵖʸ = 0.02))
+        outputs = land_outputs(model)
+        node = isnothing(canopy_air_depth) ? (;) : (; T = scalar(outputs.canopy_air_temperature),
+                                                      q = scalar(outputs.canopy_air_specific_humidity))
+        set!(land_interface(model); node..., Mᶜⁿᵖʸ = 0.02)
         update_state!(model)
         for Δt in steps
             Mᶜⁿᵖʸ = canopy_storage(model)
@@ -210,14 +213,14 @@ end
     # and the vapor that the atmosphere receives are those of the water that the land loses.
     for arch in test_architectures
         model = canopy_water_model(arch, Float64; rain = 0.0)
-        land = model.land
+        land = model.components.land
         set_canopy_water!(model, 0.02)
         update_state!(model)
         time_step!(model, 60.0)
         Mᶜⁿᵖʸ = canopy_storage(model)
         water = scalar(land.water_storage) + Mᶜⁿᵖʸ
-        ℒ = scalar(model.interfaces.atmosphere_land_interface.fluxes.latent_heat) / vapor_flux(model)
-        @test 3600 * scalar(canopy_state(model).canopy_evaporation) > 2 * Mᶜⁿᵖʸ
+        ℒ = scalar(land_outputs(model).latent_heat) / vapor_flux(model)
+        @test 3600 * canopy_evaporation(model) > 2 * Mᶜⁿᵖʸ
 
         fluxes = step_fluxes(model, 3600.0)
         @test 3600 * fluxes.Jʷᵉᵗ ≈ Mᶜⁿᵖʸ rtol = 1e-6
@@ -253,6 +256,6 @@ end
         time_step!(model, 600)
         Mᶜⁿᵖʸ = canopy_storage(model)
         @test Mᶜⁿᵖʸ isa Float32 && isfinite(Mᶜⁿᵖʸ) && Mᶜⁿᵖʸ ≥ 0
-        @test isfinite(scalar(canopy_state(model).canopy_evaporation))
+        @test isfinite(canopy_evaporation(model))
     end
 end

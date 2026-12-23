@@ -98,7 +98,8 @@ Eastward/northward 10 m winds, 2 m temperature, and the `pressure` variable are 
 derived from the 2 m dewpoint and that pressure (`qᵛ = qᵛ⁺(Tᵈ, p)`) one in-memory window at a time. Total precipitation
 and snowfall are converted from hourly-accumulated depths (m of water equivalent) to mass fluxes (kg m⁻² s⁻¹) at load time;
 snowfall is the `PrescribedPrecipitationFlux`'s snow and, since ERA5's total precipitation includes it, the rain is
-`max(total precipitation - snowfall, 0)`, also derived one in-memory window at a time.
+`max(total precipitation - snowfall, 0)`, also derived one in-memory window at a time. The downwelling shortwave and
+longwave radiation are converted from hourly-accumulated energy (J m⁻²) to mean fluxes (W m⁻²) at load time.
 
 `region` (a `BoundingBox`) restricts the download and the native grid to a sub-domain; the coupled model interpolates the
 native-resolution atmosphere onto the exchange grid. Pass `thermodynamics_parameters` to share a specific thermodynamics with
@@ -129,7 +130,8 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
     # Download every variable up front in one bundle (one CDS request per batch of datetimes),
     # so the `FieldTimeSeries` below find their files cached.
     mset = MetadataSet(:eastward_velocity, :northward_velocity, :temperature,
-                       :dewpoint_temperature, pressure, :total_precipitation, :snowfall;
+                       :dewpoint_temperature, pressure, :total_precipitation, :snowfall,
+                       :downwelling_shortwave_radiation, :downwelling_longwave_radiation;
                        dataset, start_date, end_date, dir, region)
     Downloads.download(mset)
 
@@ -142,6 +144,8 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
     p    = era5_fts(pressure)
     Jᵖ   = era5_fts(:total_precipitation)
     Jˢⁿ  = era5_fts(:snowfall)
+    ℐꜜˢʷ = era5_fts(:downwelling_shortwave_radiation)
+    ℐꜜˡʷ = era5_fts(:downwelling_longwave_radiation)
 
     grid  = u.grid
     times = u.times
@@ -167,6 +171,8 @@ function ERA5PrescribedAtmosphere(architecture = CPU();
                                             specific_humidity = qᵛ,
                                             pressure = p,
                                             precipitation_flux,
+                                            downwelling_shortwave = ℐꜜˢʷ,
+                                            downwelling_longwave  = ℐꜜˡʷ,
                                             thermodynamics_parameters = ℂ,
                                             surface_layer_height  = convert(FT, surface_layer_height),
                                             boundary_layer_height = convert(FT, boundary_layer_height),
@@ -271,11 +277,8 @@ $(SIGNATURES)
 Return a [`PrescribedAtmosphere`](@ref) representing JRA55 reanalysis data. Each atmospheric field is constructed via
 `FieldTimeSeries(::JRA55Metadata)`, which uses a `DatasetBackend` parameterized by JRA55 metadata so that the JRA55-specific
 `set!` (chunked-yearly NetCDF) is dispatched.
-The `region` keyword restricts the atmosphere to a sub-domain of the global JRA55 grid.
-
-Note: downwelling shortwave / longwave radiation is now part of the
-top-level `radiation` component. Use [`JRA55PrescribedRadiation`](@ref NumericalEarth.Radiations.JRA55PrescribedRadiation) to
-load JRA55 SW/LW into a `PrescribedRadiation`.
+The `region` keyword restricts the atmosphere to a sub-domain of the global JRA55 grid. The atmosphere carries JRA55's
+downwelling shortwave and longwave radiation.
 """
 function JRA55PrescribedAtmosphere(architecture = CPU();
                                    dataset = RepeatYearJRA55(),
@@ -301,6 +304,8 @@ function JRA55PrescribedAtmosphere(architecture = CPU();
     p    = jra55_fts(:sea_level_pressure)
     rain = jra55_fts(:rain_freshwater_flux)
     snow = jra55_fts(:snow_freshwater_flux)
+    ℐꜜˢʷ = jra55_fts(:downwelling_shortwave_radiation)
+    ℐꜜˡʷ = jra55_fts(:downwelling_longwave_radiation)
 
     precipitation_flux = PrescribedPrecipitationFlux(; rain, snow)
 
@@ -315,6 +320,8 @@ function JRA55PrescribedAtmosphere(architecture = CPU();
                                 specific_humidity = qᵛ,
                                 pressure = p,
                                 precipitation_flux,
+                                downwelling_shortwave = ℐꜜˢʷ,
+                                downwelling_longwave  = ℐꜜˡʷ,
                                 surface_layer_height = convert(FT, surface_layer_height),
                                 tracers)
 end
@@ -332,10 +339,7 @@ The atmospheric data will be held in `FieldTimeSeries` objects containing
 - air temperature and humidity: T, q
 - surface pressure: p
 - freshwater flux: rain
-
-Note: downwelling shortwave / longwave radiation is now part of the
-top-level `radiation` component. Use [`ECCOPrescribedRadiation`](@ref NumericalEarth.Radiations.ECCOPrescribedRadiation) to
-load ECCO SW/LW into a `PrescribedRadiation`.
+- downwelling shortwave and longwave radiation
 """
 function ECCOPrescribedAtmosphere(architecture = CPU();
                                   dataset = ECCO4Monthly(),
@@ -356,6 +360,8 @@ function ECCOPrescribedAtmosphere(architecture = CPU();
     qa_meta = Metadata(:air_specific_humidity; dataset, start_date, end_date, dir)
     pa_meta = Metadata(:sea_level_pressure;    dataset, start_date, end_date, dir)
     Fr_meta = Metadata(:rain_freshwater_flux;  dataset, start_date, end_date, dir)
+    ℐꜜˢʷ_meta = Metadata(:downwelling_shortwave; dataset, start_date, end_date, dir)
+    ℐꜜˡʷ_meta = Metadata(:downwelling_longwave;  dataset, start_date, end_date, dir)
 
     ua = FieldTimeSeries(ua_meta, architecture; kw...)
     va = FieldTimeSeries(va_meta, architecture; kw...)
@@ -363,6 +369,8 @@ function ECCOPrescribedAtmosphere(architecture = CPU();
     qa = FieldTimeSeries(qa_meta, architecture; kw...)
     pa = FieldTimeSeries(pa_meta, architecture; kw...)
     Fr = FieldTimeSeries(Fr_meta, architecture; kw...)
+    ℐꜜˢʷ = FieldTimeSeries(ℐꜜˢʷ_meta, architecture; kw...)
+    ℐꜜˡʷ = FieldTimeSeries(ℐꜜˡʷ_meta, architecture; kw...)
 
     precipitation_flux = PrescribedPrecipitationFlux(rain = Fr)
 
@@ -378,6 +386,8 @@ function ECCOPrescribedAtmosphere(architecture = CPU();
     atmosphere = PrescribedAtmosphere(grid, times;
                                       velocities,
                                       precipitation_flux,
+                                      downwelling_shortwave = ℐꜜˢʷ,
+                                      downwelling_longwave  = ℐꜜˡʷ,
                                       temperature = Ta,
                                       specific_humidity = qa,
                                       surface_layer_height,

@@ -3,10 +3,8 @@ include("download_utils.jl")
 
 using Statistics: median
 using NumericalEarth.Atmospheres: PrescribedAtmosphere, PrescribedPrecipitationFlux
-using NumericalEarth.Radiations: PrescribedRadiation
 using NumericalEarth.ECCO: ECCO4Monthly
 using NumericalEarth.Atmospheres: ECCOPrescribedAtmosphere
-using NumericalEarth.Radiations: ECCOPrescribedRadiation
 using NumericalEarth.DataWrangling: metadata_path, higher_bound
 
 # Pre-download the ECCO4Monthly forcing variables through the artifacts fallback, so the testset
@@ -35,14 +33,7 @@ end
                                               end_date,
                                               time_indices_in_memory = 2)
 
-        radiation = ECCOPrescribedRadiation(arch;
-                                            dataset,
-                                            start_date,
-                                            end_date,
-                                            time_indices_in_memory = 2)
-
         @test atmosphere isa PrescribedAtmosphere
-        @test radiation isa PrescribedRadiation
 
         @test haskey(atmosphere.velocities, :u)
         @test haskey(atmosphere.velocities, :v)
@@ -52,8 +43,8 @@ end
         @test atmosphere.precipitation_flux.rain isa FieldTimeSeries
         @test isnothing(atmosphere.precipitation_flux.snow)
 
-        ℐꜜˢʷ = radiation.downwelling_shortwave
-        ℐꜜˡʷ = radiation.downwelling_longwave
+        ℐꜜˢʷ = atmosphere.downwelling_shortwave
+        ℐꜜˡʷ = atmosphere.downwelling_longwave
 
         @test ℐꜜˢʷ isa FieldTimeSeries
         @test ℐꜜˡʷ isa FieldTimeSeries

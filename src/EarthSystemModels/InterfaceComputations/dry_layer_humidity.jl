@@ -222,7 +222,7 @@ struct SoilVaporDiffusivity{V}
 end
 
 land_state_accessors(q::DryLayerHumidity) =
-    (T = land_temperature, 𝒮 = land_saturation, effective_vapor_diffusivity = SoilVaporDiffusivity(q.vapor_exchange))
+    (; effective_vapor_diffusivity = SoilVaporDiffusivity(q.vapor_exchange))
 
 #####
 ##### Effective vapor diffusivity (tortuosity)

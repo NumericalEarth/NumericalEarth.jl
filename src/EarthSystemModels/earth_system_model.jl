@@ -1,577 +1,550 @@
-using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
-using Oceananigans
-using Oceananigans.TimeSteppers: Clock
-using Oceananigans.Grids: znode, Center
-using KernelAbstractions: @kernel, @index
+#####
+##### The Earth system model: its components, the interfaces between them, and the exchanger that moves data between grids
+#####
 
-mutable struct EarthSystemModel{R, A, L, I, O, F, C, Arch} <: AbstractModel{Nothing, Arch}
-    architecture :: Arch
-    clock :: C
-    radiation :: R
-    atmosphere :: A
-    land :: L
-    sea_ice :: I
-    ocean :: O
-    interfaces :: F
+mutable struct EarthSystemModel{A, C, P, I, X} <: AbstractModel{Nothing, A}
+    architecture :: A
+    clock        :: C
+    components   :: P   # NamedTuple of components
+    interfaces   :: I   # NamedTuple of `ComponentInterface`s
+    exchanger    :: X   # (; regridders, values, boundaries): per component, its regridder from the interfaces' grid, its
+                        # values on that grid, and what it receives on its own grid, by origin (an interface or a component)
 end
 
-const ESM = EarthSystemModel
+Base.summary(model::EarthSystemModel) = string("EarthSystemModel{", nameof(typeof(architecture(model))), "}",
+                                               "(time = ", prettytime(model.clock.time), ", iteration = ", model.clock.iteration, ")")
 
-function Base.summary(model::ESM)
-    A = nameof(typeof(architecture(model)))
-    return string("EarthSystemModel{$A}",
-                  "(time = ", prettytime(model.clock.time), ", iteration = ", model.clock.iteration, ")")
-end
-
-function Base.show(io::IO, cm::ESM)
-
-    if cm.sea_ice isa Simulation
-        sea_ice_summary = summary(cm.sea_ice.model)
-    else
-        sea_ice_summary = summary(cm.sea_ice)
+function Base.show(io::IO, model::EarthSystemModel)
+    values = NamedTuple()
+    for (name, component_values) in pairs(model.exchanger.values)
+        names = ()
+        for value_name in keys(component_values)
+            if value_name !== :interpolation_indices && value_name !== :interpolation_state
+                names = (names..., value_name)
+            end
+        end
+        values = merge(values, (; name => join(names, ", ")))
     end
 
-    print(io, summary(cm), "\n")
-
-    if cm.ocean isa Simulation
-        ocean_summary = summary(cm.ocean.model)
-    else
-        ocean_summary = summary(cm.ocean)
+    interfaces = NamedTuple()
+    for (name, interface) in pairs(model.interfaces)
+        branches   = (grid = interface.grid, formulation = interface.formulation, partners = string(interface.partners),
+                      active_cells = length(interface.active_cells), state = join(keys(interface.state), ", "))
+        interfaces = merge(interfaces, (; name => branches))
     end
 
-    print(io, "├── radiation: ", summary(cm.radiation), "\n")
-    print(io, "├── atmosphere: ", summary(cm.atmosphere), "\n")
-    print(io, "├── land: ", summary(cm.land), "\n")
-    print(io, "├── sea_ice: ", sea_ice_summary, "\n")
-    print(io, "├── ocean: ", ocean_summary, "\n")
-    print(io, "└── interfaces: ", summary(cm.interfaces))
+    regridders = NamedTuple()
+    for (name, regridder) in pairs(model.exchanger.regridders)
+        if isnothing(regridder)
+            regridders = merge(regridders, (; name => "nothing"))
+        else
+            regridders = merge(regridders, (; name => "from the interfaces' grid to its grid"))
+        end
+    end
+
+    boundaries = NamedTuple()
+    for (name, component_boundaries) in pairs(model.exchanger.boundaries)
+        listed_origins = NamedTuple()
+        for (origin, fields) in pairs(component_boundaries)
+            reached   = ()
+            unreached = ()
+            for (field_name, boundary) in pairs(fields)
+                if boundary isa ZeroField
+                    unreached = (unreached..., field_name)
+                else
+                    reached = (reached..., field_name)
+                end
+            end
+            if isempty(reached) # Its interface or component is absent
+                listed = "nothing reaches"
+            elseif isempty(unreached) # Everything it reads reaches it
+                listed = join(reached, ", ")
+            else # Some of its names reach it
+                listed = string(join(reached, ", "), "; nothing reaches ", join(unreached, ", "))
+            end
+            listed_origins = merge(listed_origins, (; origin => listed))
+        end
+        boundaries = merge(boundaries, (; name => listed_origins))
+    end
+
+    print(io, summary(model))
+    print_branches(io, (components = map(component_model, model.components),
+                        interfaces,
+                        exchanger  = (; regridders, values, boundaries)), "")
     return nothing
 end
 
-Base.eltype(model::ESM) = Base.eltype(model.interfaces.exchanger.grid)
-Oceananigans.prognostic_fields(::ESM) = nothing
-Oceananigans.fields(::ESM) = NamedTuple()
-Oceananigans.Architectures.architecture(model::ESM) = model.architecture
-Oceananigans.Simulations.iteration(model::ESM) = model.clock.iteration
-Oceananigans.Simulations.timestepper(::ESM) = nothing
-Oceananigans.OutputWriters.default_included_properties(::ESM) = tuple()
-Oceananigans.Utils.prettytime(model::ESM) = prettytime(model.clock.time)
+# Each entry of `tree` on a branch of its own: a `NamedTuple` or a tuple as the branches below it, a number or a string as
+# itself, anything else by its summary.
+function print_branches(io, @nospecialize(tree::Union{NamedTuple, Tuple}), indent)
+    for (n, name) in enumerate(keys(tree))
+        branch = tree[name]
+        if n == length(tree)
+            print(io, "\n", indent, "└── ", name)
+            branch_indent = indent * "    "
+        else
+            print(io, "\n", indent, "├── ", name)
+            branch_indent = indent * "│   "
+        end
+        if branch isa Union{NamedTuple, Tuple} && !isempty(branch)
+            print_branches(io, branch, branch_indent)
+        elseif branch isa NamedTuple
+            print(io, ": (;)")
+        elseif branch isa Tuple
+            print(io, ": ()")
+        elseif branch isa Union{Number, AbstractString}
+            print(io, ": ", branch)
+        else
+            print(io, ": ", summary(branch))
+        end
+    end
+    return nothing
+end
 
-Oceananigans.Simulations.reset_clock!(::Nothing) = nothing
-Oceananigans.TimeSteppers.update_state!(::Nothing) = nothing
+# The float type of the interfaces' grid; a model without interfaces has one component, and computes on its grid.
+Base.eltype(model::EarthSystemModel) = isempty(model.interfaces) ? eltype(Oceananigans.Grids.grid(only(model.components))) :
+                                                                  eltype(first(model.interfaces).grid)
+
+Oceananigans.prognostic_fields(::EarthSystemModel)                         = nothing
+Oceananigans.fields(::EarthSystemModel)                                    = NamedTuple()
+Oceananigans.Architectures.architecture(model::EarthSystemModel)           = model.architecture
+Oceananigans.Simulations.iteration(model::EarthSystemModel)                = model.clock.iteration
+Oceananigans.Simulations.timestepper(::EarthSystemModel)                   = nothing
+Oceananigans.OutputWriters.default_included_properties(::EarthSystemModel) = tuple()
+Oceananigans.Utils.prettytime(model::EarthSystemModel)                     = prettytime(model.clock.time)
+
 Oceananigans.Simulations.reset_clock!(component::Simulation) = reset_clock!(component.model)
-Oceananigans.Simulations.reset_clock!(component) = reset!(getproperty(component, :clock))
+Oceananigans.Simulations.reset_clock!(component)             = reset!(component.clock)
 
-function Oceananigans.Simulations.reset_clock!(model::ESM)
+function Oceananigans.Simulations.reset_clock!(model::EarthSystemModel)
     reset!(model.clock)
-
-    for component in components(model)
+    for component in model.components
         reset_clock!(component)
     end
 
-    # Keep prescribed atmospheric forcing synchronized during component resets.
-    update_state!(model.atmosphere)
-
-    # Prognostic interface state is kept, as the state of every component is.
-    model.interfaces.initialized = true
+    # The prognostic state of the interfaces is kept, as the state of every component is.
+    for interface in model.interfaces
+        interface.initialized = true
+    end
 
     return nothing
 end
 
-Oceananigans.TimeSteppers.reset!(model::ESM) = reset_clock!(model)
+Oceananigans.TimeSteppers.reset!(model::EarthSystemModel) = reset_clock!(model)
 
-# Make sure to initialize the exchanger here
-function Oceananigans.initialize!(model::ESM)
-    initialize!(model.interfaces.exchanger, model)
-    return nothing
-end
-
-function Oceananigans.TimeSteppers.reconcile_state!(model::ESM)
-    initialize!(model)
-    update_state!(model)
-    return nothing
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Set the prognostic state of the atmosphere--land interface, e.g.
-`set!(model; atmosphere_land_interface = (; T = 288, q = 0.01))`, and diagnose the fluxes from it.
-Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
-[`CanopyInterface`](@ref) with a `canopy_air_depth`, `Mᶜⁿᵖʸ` (the canopy water store, per unit
-vegetated area) for a `CanopyInterface` with a `capacity_per_leaf_area`, and `T` for an
-[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
-takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
-`Oceananigans.set!` accepts. The set state replaces the initial state, the solution of a
-massless interface over an empty canopy water store.
-"""
-function Oceananigans.set!(model::ESM; atmosphere_land_interface)
-    InterfaceComputations.set_interface_state!(model.interfaces.atmosphere_land_interface; atmosphere_land_interface...)
-    model.interfaces.initialized = true
-    reconcile_state!(model)
-    return nothing
-end
-
-function remove_default_stop_callbacks!(component)
+function remove_default_stop_callbacks!(component::Simulation)
     callbacks = component.callbacks
-
     if !isnothing(callbacks)
         pop!(callbacks, :stop_time_exceeded, nothing)
         pop!(callbacks, :stop_iteration_exceeded, nothing)
         pop!(callbacks, :wall_time_limit_exceeded, nothing)
         pop!(callbacks, :nan_checker, nothing)
     end
-
     return nothing
 end
 
-reference_density(unsupported) =
-    throw(ArgumentError("Cannot extract reference density from $(typeof(unsupported))"))
-
-heat_capacity(unsupported) =
-    throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
-
-# Hook called after `interfaces` is constructed and the exchange grid is known.
-# Concrete radiation types (e.g. `PrescribedRadiation`) overload this to
-# allocate `interface_fluxes` per-surface on the exchange grid.
-allocate_interface_fluxes!(::Any, exchange_grid, surfaces) = nothing
-allocate_interface_fluxes!(::Nothing, exchange_grid, surfaces) = nothing
-
-"""
-    materialize_earth_system_radiation!(atmosphere, radiation)
-
-Return `atmosphere` with any radiation skeletons populated against the
-coupled-model `radiation`. Atmospheric components that carry an internal
-radiation handle (e.g. Breeze's `AtmosphereModel.radiation`) overload this to
-alias their internal flux divergence onto `radiation.flux_divergence`, so the
-atmosphere's tendency machinery reads from the same field the coupled
-`radiation` writes. Default: no-op, returning `atmosphere` unchanged.
-
-Called from inside the [`EarthSystemModel`](@ref) constructor, after
-`ComponentInterfaces` is built (so the radiation has already been bound to the
-interfaces' surface temperature — see
-[`materialize_earth_system_surface_properties`](@ref)).
-"""
-materialize_earth_system_radiation!(atmosphere, radiation) = atmosphere
+remove_default_stop_callbacks!(component) = nothing
 
 """
 $(TYPEDSIGNATURES)
 
-Return `radiation` with the surface properties it reads bound to the coupled interfaces:
-the radiating temperature, and any optics the surface computes for itself rather than
-takes as configuration. Radiation components that read surface properties (e.g. Breeze's
-`RadiativeTransferModel`) overload this. Default: no-op, returning `radiation` unchanged.
+The default clock of a model of `components`: in the time type of the clock of a `Simulation` atmosphere, which its grid
+fixes (`Float64` otherwise, since `adopt_clock` coerces a prescribed component's clock), at the time of the first
+`Simulation` among `components` (zero when there is none), since a `Simulation`'s state is at its clock's time. On
+`ReactantState` the clock of a `Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a
+compiled step can advance it.
 """
-materialize_earth_system_surface_properties(radiation, interfaces) = radiation
+function default_earth_system_clock(components::NamedTuple)
+    atmosphere = get(components, :atmosphere, nothing)
+    if atmosphere isa Simulation
+        clock = zero(component_model(atmosphere).clock)
+    else
+        clock = Clock{Float64}(time = 0)
+    end
 
-"""
-$(TYPEDSIGNATURES)
+    for component in components
+        if component isa Simulation
+            # Assigned only on a difference, so that a device clock's time is not aliased to the simulation's.
+            if component.model.clock.time != clock.time
+                clock.time = component.model.clock.time
+            end
+            return clock
+        end
+    end
 
-Return the coupled model's default clock, starting at the time of the first `Simulation` among `atmosphere`
-and `components` (or at zero when there is none), since a `Simulation`'s state is at its clock's time.
-A `Simulation` atmosphere's clock type is fixed by its grid and cannot be coerced, so the coupled clock
-adopts it (e.g. a `Float32` atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to
-`Float64`: prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
-authoritative model clock rather than the other way around. On `ReactantState` the coupled clock of a
-`Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
-"""
-function default_earth_system_clock(atmosphere, components...)
-    clock = atmosphere isa Simulation ? zero(atmosphere.model.clock) : Clock{Float64}(time = 0)
-    simulations = filter(component -> component isa Simulation, (atmosphere, components...))
-    isempty(simulations) && return clock
-    time = first(simulations).model.clock.time
-    # assign only on a difference, so a device clock's time is not aliased to the simulation's
-    time == clock.time || (clock.time = time)
     return clock
 end
 
-# A clock at time zero with the time type of `clock`; NumericalEarthReactantExt extends it for device clocks
-Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)
-
-"""
-    materialize_sea_ice(sea_ice, ocean)
-
-Return a fully-materialized `sea_ice` component that has access to the ocean's grid.
-Called from inside the [`EarthSystemModel`](@ref) constructor before `ComponentInterfaces`
-is built. Default: no-op, returning `sea_ice` unchanged. Sea ice types that require
-grid-allocated diagnostic fields (e.g. `FreezingLimitedOceanTemperature`) overload this.
-"""
-materialize_sea_ice!(sea_ice, ocean) = sea_ice
+#####
+##### Construction
+#####
 
 """
 $(SIGNATURES)
 
-Construct a coupled earth system model. Components are passed in struct order
-(top to bottom): radiation, atmosphere, land, sea_ice, ocean. Pass `nothing`
-for components that are absent. For simpler configurations, see
-[`OceanOnlyModel`](@ref), [`OceanSeaIceModel`](@ref), and
-[`AtmosphereOceanModel`](@ref).
-
-Arguments
-==========
-
-- `radiation`: Radiation component, or `nothing` for a radiatively decoupled surface.
-               Pass a `PrescribedRadiation` (e.g. `JRA55PrescribedRadiation(...)`) to
-               enable radiative forcing.
-- `atmosphere`: A representation of a possibly time-dependent atmospheric state, or `nothing`.
-                For a prognostic atmosphere, use `atmosphere_simulation`. For prescribed
-                atmospheric forcing, use `JRA55PrescribedAtmosphere` or `PrescribedAtmosphere`.
-- `land`: Land component, or `nothing`.
-- `sea_ice`: A representation of a possibly time-dependent sea ice state, or `nothing`.
-             For example, the minimalist `FreezingLimitedOceanTemperature` represents
-             oceanic latent heating during freezing only, but does not evolve sea ice variables.
-             For prognostic sea ice use an `Oceananigans.Simulation` of `ClimaSeaIce.SeaIceModel`.
-- `ocean`: A representation of a possibly time-dependent ocean state. Currently, only `Oceananigans.Simulation`s
-           of `Oceananigans.HydrostaticFreeSurfaceModel` are tested.
-
-Keyword Arguments
-==================
-
-- `clock`: Keeps track of time. Defaults to a clock whose time type matches the
-  atmosphere's (`Float64` without an atmosphere), starting at the time of the first `Simulation` component.
-- `ocean_reference_density`: Reference density for the ocean. Defaults to value from ocean model.
-- `ocean_heat_capacity`: Heat capacity for the ocean. Defaults to value from ocean model.
-- `sea_ice_reference_density`: Reference density for sea ice. Defaults to value from sea ice model.
-- `sea_ice_heat_capacity`: Heat capacity for sea ice. Defaults to value from sea ice model.
-- `interfaces`: Component interfaces for coupling. Defaults to `nothing` and will be constructed automatically.
-  To customize the sea ice-ocean heat flux formulation, create interfaces manually using `ComponentInterfaces`.
+An Earth system model of `components`, a `NamedTuple` whose keys are the roles of `earth_system_partners`, such as
+`(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components meet at the interfaces
+`earth_system_partners` declares, each computed by the `default_formulation` of its partners. `interfaces` replaces
+formulations by the interface's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
+a `NamedTuple` of its fields replaces those fields of the default (`(; sea_ice_ocean = (; drag_reference_depth = 6))`),
+and a field given as a `NamedTuple` replaces only the entries it names (`(; atmosphere_ocean = (; interface_state =
+(; specific_humidity)))` keeps the default `temperature`).
 """
-function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
-                          clock = default_earth_system_clock(atmosphere, ocean, sea_ice, land),
-                          ocean_reference_density = reference_density(ocean),
-                          ocean_heat_capacity = heat_capacity(ocean),
-                          sea_ice_reference_density = reference_density(sea_ice),
-                          sea_ice_heat_capacity = heat_capacity(sea_ice),
-                          interfaces = nothing,
-                          interface_kw...) # e.g. `atmosphere_land_interface_state`
+function EarthSystemModel(components::NamedTuple; interfaces = NamedTuple(), clock = default_earth_system_clock(components))
+    
+    #####
+    ##### The interfaces between the components, what each presents and the grid it presents on
+    #####
 
-    if isnothing(radiation) && atmosphere isa AbstractPrescribedComponent
-        @warn """
-            `EarthSystemModel` was constructed with a `PrescribedAtmosphere` but \
-            `radiation = nothing`. This means no upwelling longwave (ϵσT⁴), no \
-            absorbed downwelling longwave, and no shortwave absorption — \
-            results will be physically inconsistent.
+    adopted = NamedTuple()
+    for (name, component) in pairs(components)
+        remove_default_stop_callbacks!(component)
+        adopted = merge(adopted, (; name => adopt_clock(component, clock)))
+    end
+    components = adopted
 
-            If you previously relied on `Radiation()` defaults: pass \
-            `radiation = JRA55PrescribedRadiation(arch; kwargs...)` (or \
-            `ECCOPrescribedRadiation`) to restore \
-            radiative forcing. Pass `radiation = PrescribedRadiation(grid)` for \
-            emission-only mode. To suppress this warning, build the model \
-            without a `PrescribedAtmosphere` (radiatively decoupled is the \
-            intended `nothing` semantics).
-        """ maxlog=1
+    names = keys(components)
+    formulations, partners, parents = discover_interfaces(components, interfaces)
+    states = map(surface_state, components) # All the values the coupler needs from the components 
+    for (interface, roles) in pairs(partners)
+        lower   = only(roles.lower)
+        derived = derived_state(formulations[interface], components[lower])
+        states  = merge(states, (; lower => merge_distinct(states[lower], derived)))
     end
 
-    ocean   isa Simulation && remove_default_stop_callbacks!(ocean)
-    sea_ice isa Simulation && remove_default_stop_callbacks!(sea_ice)
-
-    # Enforce a single clock time type across all components
-    radiation  = adopt_clock(radiation, clock)
-    atmosphere = adopt_clock(atmosphere, clock)
-    land       = adopt_clock(land, clock)
-    sea_ice    = adopt_clock(sea_ice, clock)
-    ocean      = adopt_clock(ocean, clock)
-
-    if atmosphere isa Simulation
-        if !isnothing(atmosphere.callbacks)
-            pop!(atmosphere.callbacks, :stop_time_exceeded, nothing)
-            pop!(atmosphere.callbacks, :stop_iteration_exceeded, nothing)
-            pop!(atmosphere.callbacks, :wall_time_limit_exceeded, nothing)
-            pop!(atmosphere.callbacks, :nan_checker, nothing)
+    # A component's grid is the grid of its first value with a location.
+    grids = NamedTuple()
+    for name in names
+        for value in states[name]
+            if value isa AbstractArray && !(value isa AbstractField{Nothing, Nothing, Nothing})
+                grids = merge(grids, (; name => value.grid))
+                break
+            end
         end
     end
 
-    sea_ice = materialize_sea_ice!(sea_ice, ocean)
-
-    # Contains information about flux contributions: bulk formula, prescribed fluxes, etc.
-    if isnothing(interfaces) && !(isnothing(atmosphere) && isnothing(sea_ice))
-        interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                         radiation,
-                                         land,
-                                         ocean_reference_density,
-                                         ocean_heat_capacity,
-                                         sea_ice_reference_density,
-                                         sea_ice_heat_capacity,
-                                         interface_kw...)
+    surfaces = ()
+    for roles in earth_system_partners
+        surface = only(roles.lower)
+        if haskey(components, surface) && !(surface in surfaces)
+            haskey(states[surface], :area_fraction) || throw(ArgumentError("the $surface presents no area_fraction"))
+            surfaces = (surfaces..., surface)
+        end
     end
 
-    # Bind the interfaces' skin temperature into the radiation, then materialize the
-    # atmosphere's radiation skeletons against it — in that order, so the atmosphere's
-    # proxy aliases the bound radiation. Both are no-ops by default.
-    radiation  = materialize_earth_system_surface_properties(radiation, interfaces)
-    atmosphere = materialize_earth_system_radiation!(atmosphere, radiation)
-
-    arch = architecture(interfaces.exchanger.grid)
-
-    # Allocate per-surface InterfaceRadiationFlux on the exchange grid.
-    surfaces = present_surfaces(ocean, sea_ice, land)
-    allocate_interface_fluxes!(radiation, interfaces.exchanger.grid, surfaces)
-
-    earth_system_model = EarthSystemModel(arch,
-                                          clock,
-                                          radiation,
-                                          atmosphere,
-                                          land,
-                                          sea_ice,
-                                          ocean,
-                                          interfaces)
-
-    # Make sure the initial temperature of the ocean
-    # is not below freezing and above melting near the surface
-    above_freezing_ocean_temperature!(ocean, interfaces.exchanger.grid, sea_ice)
-    reconcile_state!(earth_system_model)
-
-    return earth_system_model
-end
-
-"""
-$(SIGNATURES)
-
-Keyword-only constructor for `EarthSystemModel`. Equivalent to the positional
-form, but lets you pass only the components you actually have:
-
-```julia
-EarthSystemModel(; atmosphere, ocean)                       # ocean + atmosphere
-EarthSystemModel(; atmosphere, sea_ice, ocean, radiation)   # full coupled
-```
-
-All keyword arguments accepted by the positional constructor are forwarded.
-"""
-EarthSystemModel(; radiation = nothing,
-                   atmosphere = nothing,
-                   land = nothing,
-                   sea_ice = nothing,
-                   ocean = nothing,
-                   kw...) =
-    EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean; kw...)
-
-"""
-    components(model::ESM)
-
-Return a named tuple of the non-`nothing` components of an Earth System `model`.
-"""
-function components(model::ESM)
-    all_components = (atmosphere = model.atmosphere,
-                      radiation  = model.radiation,
-                      ocean      = model.ocean,
-                      land       = model.land,
-                      sea_ice    = model.sea_ice,)
-
-    return (; filter(p -> !isnothing(last(p)), pairs(all_components))...)
-end
-
-# Determine which surfaces are present in the model — used to allocate
-# per-surface diagnostic radiation flux buffers.
-function present_surfaces(ocean, sea_ice, land)
-    surfaces = Symbol[]
-    isnothing(ocean)   || push!(surfaces, :ocean)
-    isnothing(sea_ice) || push!(surfaces, :sea_ice)
-    isnothing(land)    || push!(surfaces, :land)
-    return Tuple(surfaces)
-end
-
-# Blacklist predicates for catching swapped positional arguments to the convenience
-# constructors below. The fallback returns `true` so unfamiliar component types are
-# permitted; specializations in `Oceans` and `SeaIces` set the obviously-wrong cases
-# (e.g. a sea ice simulation supplied where an ocean is expected) to `false`.
-is_sea_ice_component(component) = true
-is_ocean_component(component) = true
-
-function invalid_component(constructor, position, expected, received)
-    return ArgumentError("$constructor expects $expected as positional argument $position, " *
-                         "got a $(typeof(received)) instead")
-end
-
-"""
-$(SIGNATURES)
-
-Construct an ocean-only model without a sea ice component.
-This is a convenience constructor for [`EarthSystemModel`](@ref) that sets `sea_ice`
-to `FreezingLimitedOceanTemperature` (a simple freezing limiter that does not evolve sea ice variables).
-
-The `atmosphere`, `radiation`, and `land` keywords can be used to specify prescribed
-components (e.g., `JRA55PrescribedAtmosphere`). All other keyword arguments are forwarded
-to `EarthSystemModel`.
-
-```jldoctest
-using NumericalEarth, Oceananigans
-
-grid = LatitudeLongitudeGrid(GPU();
-                             size = (20, 20, 4),
-                             z = (-100, 0),
-                             latitude = (-80, 80),
-                             longitude = (0, 360),
-                             halo = (6, 6, 4))
-
-ocean = ocean_simulation(grid, closure=nothing)
-set!(ocean.model, T=20, S=35, u=0.01, v=-0.005)
-
-ocean = OceanOnlyModel(ocean)
-# output
-
-EarthSystemModel{GPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: FreezingLimitedOceanTemperature
-├── ocean: HydrostaticFreeSurfaceModel{CUDAGPU, LatitudeLongitudeGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
-```
-"""
-function OceanOnlyModel(ocean; atmosphere=nothing, land=nothing, radiation=nothing, kw...)
-    is_ocean_component(ocean) || throw(invalid_component(:OceanOnlyModel, 1, "an ocean simulation", ocean))
-    return EarthSystemModel(radiation, atmosphere, land, default_sea_ice(), ocean; kw...)
-end
-
-"""
-$(SIGNATURES)
-
-Construct a coupled ocean--sea ice model.
-
-This is a convenience constructor for [`EarthSystemModel`](@ref) with explicit ocean and sea ice components
-and optional prescribed atmosphere, prescribed radiation, and prescribed land.
-
-Positional arguments are `ocean` then `sea_ice`.
-
-Example
-=======
-
-```jldoctest
-using NumericalEarth, Oceananigans
-
-grid = LatitudeLongitudeGrid(size = (20, 20, 4),
-                             z = (-100, 0),
-                             latitude = (-80, 80),
-                             longitude = (0, 360),
-                             halo = (6, 6, 4))
-
-ocean = ocean_simulation(grid, closure=nothing)
-set!(ocean.model, T=20, S=35, u=0.01, v=-0.005)
-
-sea_ice = sea_ice_simulation(grid, ocean)
-
-hi(λ, φ) = φ > 70 || φ < -70
-set!(sea_ice.model, h=hi, ℵ=hi)
-
-coupled_model = OceanSeaIceModel(ocean, sea_ice)
-
-# output
-
-EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
-├── atmosphere: Nothing
-├── land: Nothing
-├── sea_ice: SeaIceModel{CPU, LatitudeLongitudeGrid}(time = 0 seconds, iteration = 0)
-├── ocean: HydrostaticFreeSurfaceModel{CPU, LatitudeLongitudeGrid}(time = 0 seconds, iteration = 0)
-└── interfaces: ComponentInterfaces
-```
-"""
-function OceanSeaIceModel(ocean, sea_ice; atmosphere=nothing, land=nothing, radiation=nothing, kw...)
-    is_ocean_component(ocean) || throw(invalid_component(:OceanSeaIceModel, 1, "an ocean simulation", ocean))
-    is_sea_ice_component(sea_ice) || throw(invalid_component(:OceanSeaIceModel, 2, "a sea ice simulation", sea_ice))
-    return EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean; kw...)
-end
-
-"""
-    AtmosphereOceanModel(atmosphere, ocean; kw...)
-
-Construct a coupled atmosphere--ocean model.
-Convenience constructor for [`EarthSystemModel`](@ref) with an atmosphere and ocean
-but no sea ice. All keyword arguments are forwarded to `EarthSystemModel`.
-"""
-function AtmosphereOceanModel(atmosphere, ocean; land=nothing, radiation=nothing, kw...)
-    is_ocean_component(ocean) || throw(invalid_component(:AtmosphereOceanModel, 2, "an ocean simulation", ocean))
-    return EarthSystemModel(radiation, atmosphere, land, nothing, ocean; kw...)
-end
-
-"""
-$(SIGNATURES)
-
-Construct a coupled atmosphere--land model.
-Convenience constructor for [`EarthSystemModel`](@ref) with an atmosphere and
-land but no ocean or sea ice. All keyword arguments are forwarded to
-`EarthSystemModel`.
-
-The atmosphere--land turbulent fluxes are computed via
-`SimilarityTheoryFluxes` using land-side roughness and a β-reduced surface
-specific humidity (`qᵃᵗ + β·[qⁱⁿ - qᵃᵗ]`).
-"""
-AtmosphereLandModel(atmosphere, land; radiation=nothing, kw...) =
-    EarthSystemModel(radiation, atmosphere, land, nothing, nothing; kw...)
-
-time(coupled_model::EarthSystemModel) = coupled_model.clock.time
-
-# Check for NaNs in the first prognostic field (generalizes to prescribed velocities).
-function Oceananigans.Diagnostics.default_nan_checker(model::EarthSystemModel)
-    if isnothing(model.ocean)
-        # Fall back to the surface skin temperature held at the atmosphere-land
-        # interface when there is no ocean. If neither ocean nor the
-        # atmosphere-land interface is present, return no NaN checker.
-        T_land = surface_temperature(model.interfaces)
-        isnothing(T_land) && return nothing
-        return NaNChecker((; T_land))
+    for (surface, parent) in pairs(parents)
+        same_horizontal_cells(grids[surface], grids[parent]) ||
+            throw(ArgumentError("$surface and the $parent it lies on must share their horizontal cells"))
     end
 
-    T_ocean = ocean_temperature(model.ocean)
-    return NaNChecker((; T_ocean))
+    #####
+    ##### The exchange grid of the participants (the receivers, and the surfaces an interface computes fluxes over), and
+    ##### every component's values on it
+    #####
+
+    declared = map(boundaries, components)
+    computed_over = ()
+    for (interface, roles) in pairs(partners)
+        if !isempty(interface_outputs(formulations[interface]))
+            computed_over = (computed_over..., only(roles.lower))
+        end
+    end
+
+    participants = ()
+    for name in names
+        if name in computed_over || !isempty(declared[name])
+            participants = (participants..., name)
+        end
+    end
+
+    grid, regridders = exchange_grid(Tuple(grids[name] for name in participants))
+    regridders       = NamedTuple{participants}(regridders)
+
+    values               = NamedTuple()
+    component_regridders = NamedTuple()
+    for name in names
+        sharing = nothing
+        for participant in participants
+            if same_horizontal_cells(grids[participant], grids[name])
+                sharing = participant
+            end
+        end
+
+        if same_horizontal_cells(grids[name], grid) # A component on the exchange grid's cells: its values are read in place
+            interpolation_indices = nothing
+            regridder             = nothing
+
+        elseif !isnothing(sharing) # A component on a participant's grid: each piece takes the value of the participant's cell it lies in
+            interpolation_indices = regridders[sharing].interpolation_indices
+            regridder             = regridders[sharing].to_grid
+
+        else # A component on a grid no participant has: its values are interpolated bilinearly at each cell of the exchange grid
+            interpolation_indices = fractional_indices(grid, grids[name])
+            regridder             = nothing
+        end
+
+        values               = merge(values, (; name => component_values(states[name], grids[name], grid, interpolation_indices)))
+        component_regridders = merge(component_regridders, (; name => regridder))
+        interpolate_values!(values[name])
+    end
+
+    # Read on the exchange grid, the fractions of surfaces on different grids of the exchange grid's cells combine.
+    fractions = NamedTuple()
+    for surface in surfaces
+        ℵ         = KernelFunctionOperation{Center, Center, Nothing}(exchange_fraction, grid, values[surface].area_fraction)
+        fractions = merge(fractions, (; surface => ℵ))
+    end
+
+    # The ocean's fraction is exact: the land covers what the ocean leaves.
+    if haskey(fractions, :ocean) && haskey(fractions, :land)
+        fractions = merge(fractions, (; land = min(fractions.land, 1 - fractions.ocean)))
+    end
+
+    # Where the atmosphere receives, the surfaces it exchanges fluxes with tile the cell, and each radiates where it
+    # receives their radiation.
+    if haskey(declared, :atmosphere) && !isempty(declared.atmosphere)
+        tiling = ()
+        for (interface, roles) in pairs(partners)
+            surface          = only(roles.lower)
+            under_atmosphere = :atmosphere in roles.upper
+            lies_on_nothing  = !haskey(parents, surface)
+            computes_fluxes  = !isempty(interface_outputs(formulations[interface]))
+            if under_atmosphere && lies_on_nothing && computes_fluxes
+                tiling = (tiling..., fractions[surface])
+            end
+
+            receives_radiation = haskey(declared.atmosphere, interface) && :absorbed_longwave in declared.atmosphere[interface]
+            if receives_radiation && !radiates(formulations[interface])
+                throw(ArgumentError("the $surface has no radiative properties, which the atmosphere's radiation needs"))
+            end
+        end
+        coverage = Field{Center, Center, Nothing}(grid)
+        set!(coverage, reduce(+, tiling))
+        covered = minimum(interior(coverage))
+        covered > 1 - 1e-6 || throw(ArgumentError("the surfaces under the atmosphere cover only $covered of a cell"))
+    end
+
+    #####
+    ##### The interfaces: active where the surface their lower partner lies within is present, with a field for each
+    ##### output, and the fraction of each piece they act on (an interface between two surfaces the whole lower surface,
+    ##### an atmosphere interface the part no other surface lies on)
+    #####
+
+    model_interfaces = NamedTuple()
+
+    for name in keys(partners)
+        formulation = formulations[name]
+        roles       = partners[name]
+        lower       = only(roles.lower)
+        outputs     = interface_outputs(formulation)
+        inputs      = partner_values(roles, values, formulation)
+        validate_formulation(formulation, inputs, grid)
+
+        area_fraction = fractions[lower]
+        if haskey(parents, lower)
+            area_fraction = fractions[parents[lower]] * area_fraction
+        end
+
+        lying_fractions = ()
+        for (surface, parent) in pairs(parents)
+            if parent === lower
+                lying_fractions = (lying_fractions..., fractions[surface])
+            end
+        end
+        if !(first(roles.upper) in surfaces) && !isempty(lying_fractions)
+            area_fraction = area_fraction * (1 - reduce(+, lying_fractions))
+        end
+
+        is_present = Field{Center, Center, Nothing}(grid, Bool)
+        launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_present_cells!, is_present,
+                fractions[get(parents, lower, lower)], grid)
+        cells, _   = labeled_indices(grid, view(is_present.data, :, :, 1), (true,))
+
+        state     = NamedTuple{outputs}(Tuple(Field(cell_centers, grid) for output in outputs))
+        interface = ComponentInterface(grid, formulation, roles, cells, area_fraction, inputs, state, clock)
+
+        model_interfaces = merge(model_interfaces, (; name => interface))
+    end
+
+    #####
+    ##### What each component receives, by origin: the outputs of an interface, the values of a component
+    #####
+
+    exchanged = values
+    for (name, interface) in pairs(model_interfaces)
+        exchanged = merge(exchanged, (; name => interface.state))
+    end
+
+    received  = NamedTuple()
+    for receiver in names
+        receiver_boundaries = NamedTuple()
+        for (origin, field_names) in pairs(declared[receiver])
+            fields = NamedTuple()
+            for field_name in field_names
+                if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its interface or component is absent
+                    boundary = ZeroField()
+
+                elseif haskey(grids, origin) && same_horizontal_cells(grids[origin], grids[receiver]) # A value of a component on the receiver's cells
+                    boundary = states[origin][field_name]
+
+                elseif isnothing(component_regridders[receiver]) # The receiver is on the exchange grid
+                    boundary = exchanged[origin][field_name]
+
+                else # Regridded from the exchange grid at every coupling point
+                    boundary = Field(cell_centers, grids[receiver])
+                end
+                fields = merge(fields, (; field_name => boundary))
+            end
+            receiver_boundaries = merge(receiver_boundaries, (; origin => fields))
+        end
+        received = merge(received, (; receiver => receiver_boundaries))
+    end
+
+    exchanger = (; regridders = component_regridders, values, boundaries = received)
+    model     = EarthSystemModel(architecture(grid), clock, components, model_interfaces, exchanger)
+
+    reconcile_state!(model)
+
+    return model
 end
 
-@kernel function _above_freezing_ocean_temperature!(Tᵒᶜ, grid, Sᵒᶜ, ℵˢⁱ, liquidus)
+@inline exchange_fraction(i, j, k, grid, ℵ) = getvalue(ℵ, i, j, k, grid)
+
+@kernel function _label_present_cells!(is_present, fraction, grid)
     i, j = @index(Global, NTuple)
-    Nz = size(grid, 3)
+    Nx, Ny, _ = size(grid)
+    # Halo filling past a bounded edge writes the first halo cell across the edge, and not the corners
+    in_x_extended_interior = (i ≥ 0) & (i ≤ Nx + 1) & (j ≥ 1) & (j ≤ Ny)
+    in_y_extended_interior = (i ≥ 1) & (i ≤ Nx) & (j ≥ 0) & (j ≤ Ny + 1)
+    in_extended_interior   = in_x_extended_interior | in_y_extended_interior
+    @inbounds is_present[i, j, 1] = in_extended_interior & (getvalue(fraction, i, j, 1, grid) > 0)
+end
 
-    @inbounds begin
-        for k in 1:Nz
-            z  = znode(i, j, k, grid, Center(), Center(), Center())
-            Tm = melting_temperature(liquidus, Sᵒᶜ[i, j, k], z)
-            Tᵒᶜ[i, j, k] = max(Tᵒᶜ[i, j, k], Tm)
+"""
+The interfaces of an Earth system model, by name: the roles of their partners. An interface exists when both its
+partners are present.
+"""
+const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere,), lower = (:ocean,)),
+                               atmosphere_sea_ice = (upper = (:atmosphere,), lower = (:sea_ice,)),
+                               atmosphere_land    = (upper = (:atmosphere,), lower = (:land,)),
+                               sea_ice_ocean      = (upper = (:sea_ice,), lower = (:ocean,)),
+                               land_ocean         = (upper = (:land,), lower = (:ocean,)))
+
+"""
+The surfaces that lie on another, with the surface each lies on.
+"""
+const earth_system_parents = (; sea_ice = :ocean)
+
+"""
+$(SIGNATURES)
+
+The interfaces of `components` that `earth_system_partners` declares: by name, the formulation and the partners by role
+of each (the surface its lower partner lies on as `base`), and the surface each present surface lies on. A formulation
+of `overrides` replaces the default by the interface's name, a `NamedTuple` replaces the fields it names, and a field
+given as a `NamedTuple` keeps the entries of the default it does not name.
+"""
+function discover_interfaces(components, overrides)
+    roles_of_the_table = ()
+    for roles in earth_system_partners
+        roles_of_the_table = (roles_of_the_table..., roles.upper..., roles.lower...)
+    end
+    for name in keys(components)
+        name in roles_of_the_table || throw(ArgumentError("$name is not a role of an Earth system model"))
+    end
+
+    parents = NamedTuple()
+    for (surface, parent) in pairs(earth_system_parents)
+        if haskey(components, surface)
+            haskey(components, parent) || throw(ArgumentError("the $surface lies on the $parent, which is absent"))
+            parents = merge(parents, (; surface => parent))
         end
     end
-end
 
-function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
-    Tᵒᶜ = ocean_temperature(ocean)
-    Sᵒᶜ = ocean_salinity(ocean)
-    ℵˢⁱ = sea_ice_concentration(sea_ice)
-    liquidus = sea_ice.model.phase_transitions.liquidus
+    formulations = NamedTuple()
+    partners     = NamedTuple()
+    for (name, roles) in pairs(earth_system_partners)
+        upper = only(roles.upper)
+        lower = only(roles.lower)
+        if haskey(components, upper) && haskey(components, lower)
+            if haskey(overrides, name) && !(overrides[name] isa NamedTuple)
+                formulation = overrides[name]
+            else
+                formulation = default_formulation(Val(name), components[upper], components[lower])
+                if isnothing(formulation)
+                    throw(ArgumentError("no `default_formulation` couples the $upper with the $lower, and `interfaces` has no $name"))
+                end
+                if haskey(overrides, name)
+                    for (field, value) in pairs(overrides[name])
+                        if value isa NamedTuple
+                            value = setproperties(getproperty(formulation, field), value)
+                        end
+                        formulation = setproperties(formulation, (; field => value))
+                    end
+                end
+            end
 
-    arch = architecture(grid)
-    launch!(arch, grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ℵˢⁱ, liquidus)
-    fill_halo_regions!(Tᵒᶜ, ocean.model.clock, Oceananigans.fields(ocean.model))
-
-    return nothing
-end
-
-# nothing sea-ice
-above_freezing_ocean_temperature!(ocean, grid, ::Nothing) = nothing
-
-#####
-##### Checkpointing
-#####
-
-function Oceananigans.prognostic_state(esm::EarthSystemModel)
-    return (clock = prognostic_state(esm.clock),
-            radiation = prognostic_state(esm.radiation),
-            ocean = prognostic_state(esm.ocean),
-            atmosphere = prognostic_state(esm.atmosphere),
-            land = prognostic_state(esm.land),
-            sea_ice = prognostic_state(esm.sea_ice),
-            interfaces = prognostic_state(esm.interfaces))
-end
-
-function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
-    restore_prognostic_state!(esm.clock, state.clock)
-    # Backwards-compatible: older checkpoints may not have a `radiation` entry
-    if hasproperty(state, :radiation)
-        restore_prognostic_state!(esm.radiation, state.radiation)
+            present = (upper = roles.upper, lower = roles.lower)
+            if haskey(parents, lower)
+                present = merge(present, (; base = (parents[lower],)))
+            end
+            formulations = merge(formulations, (; name => formulation))
+            partners     = merge(partners, (; name => present))
+        end
     end
-    restore_prognostic_state!(esm.interfaces, state.interfaces)
-    restore_prognostic_state!(esm.ocean, state.ocean)
-    restore_prognostic_state!(esm.atmosphere, state.atmosphere)
-    restore_prognostic_state!(esm.land, state.land)
-    restore_prognostic_state!(esm.sea_ice, state.sea_ice)
-    update_state!(esm)
-    return esm
+
+    for name in keys(overrides)
+        haskey(partners, name) || throw(ArgumentError("the components make no interface named $name, only $(keys(partners))"))
+    end
+
+    coupled = ()
+    for roles in partners
+        coupled = (coupled..., roles.upper..., roles.lower...)
+    end
+    if length(components) > 1
+        for name in keys(components)
+            name in coupled || throw(ArgumentError("the $name couples with nothing"))
+        end
+    end
+
+    return formulations, partners, parents
 end
 
-Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, ::Nothing) = esm
+function merge_distinct(first_values, second_values)
+    common = intersect(keys(first_values), keys(second_values))
+    isempty(common) || throw(ArgumentError("$(Tuple(common)) is presented twice"))
+    return merge(first_values, second_values)
+end
+
+#####
+##### Checkpointing and checks
+#####
+
+Oceananigans.prognostic_state(model::EarthSystemModel) = (clock      = prognostic_state(model.clock),
+                                                          components = prognostic_state(model.components),
+                                                          interfaces = prognostic_state(model.interfaces))
+
+# The coupling point of the restored state.
+function Oceananigans.restore_prognostic_state!(model::EarthSystemModel, state)
+    restore_prognostic_state!(model.clock, state.clock)
+    restore_prognostic_state!(model.components, state.components)
+    restore_prognostic_state!(model.interfaces, state.interfaces)
+    update_state!(model)
+    return model
+end
+
+Oceananigans.restore_prognostic_state!(model::EarthSystemModel, ::Nothing) = model
+
+# NaNs show first in the interfaces' state.
+function Oceananigans.Diagnostics.default_nan_checker(model::EarthSystemModel)
+    watched = NamedTuple()
+    for (name, interface) in pairs(model.interfaces)
+        if !isempty(interface.state)
+            watched = merge(watched, (; name => first(interface.state)))
+        end
+    end
+    if isempty(watched)
+        return nothing
+    else
+        return NaNChecker(watched)
+    end
+end

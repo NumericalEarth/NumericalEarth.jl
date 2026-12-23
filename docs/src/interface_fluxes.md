@@ -10,7 +10,7 @@ computing turbulent fluxes between model components.
 
 ## Component interfaces we consider
 
-The `EarthSystemModel` has atmosphere, ocean, sea ice, land, and radiation components.
+The `EarthSystemModel` has atmosphere, ocean, sea ice, and land components.
 We envision that the tutorial will eventually cover all turbulent flux computations; for the time being we
 focus on atmosphere-ocean fluxes.
 Future expansions of this tutorial should cover atmosphere-sea ice fluxes, ocean-sea ice fluxes, ocean-land fluxes,
@@ -18,12 +18,10 @@ and surface optical computations for radiation.
 
 ## Land surface configuration and prognostic state
 
-The interface's `formulation.state` specifies how to compute the interface state. For an
-ordinary surface it holds separate `temperature` and `specific_humidity` formulations in
-a named tuple. A `CanopyInterface` occupies `formulation.state` directly and solves
-the coupled canopy and ground balances. The computed fluxes are stored in `interface.fluxes`, and the
-temperatures and humidity in `interface.state`: a `TemperatureHumidityState`, or a `CanopyState`
-for a `CanopyInterface`.
+The `interface_state` of the `atmosphere_land` coupling's formulation specifies how to compute the interface state. For
+an ordinary surface it holds separate `temperature` and `specific_humidity` formulations in a named tuple. A
+`CanopyInterface` is the `interface_state` itself and solves the coupled canopy and ground balances. The computed
+temperatures, humidity, and fluxes are the outputs of the interface, in `model.interfaces.atmosphere_land.state`.
 
 The atmosphere–land interface state is prognostic when its formulation has a capacity: a
 `canopy_air_depth` on a `CanopyInterface` for canopy-air temperature and humidity, a
@@ -47,20 +45,19 @@ soil_humidity = DryLayerHumidity(
                                                 molecular_diffusivity = 2.4e-5))
 canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
-land_model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state=canopy,
-                                radiation=PrescribedRadiation(land_grid))
+interfaces = (; atmosphere_land = (; interface_state = canopy))
+land_model = EarthSystemModel((; atmosphere, land); interfaces)
 ```
 
-Each coupled time step first advances the interface state with `step_interface!`, which computes
-step-mean canopy fluxes and an analytical canopy-air update using fixed effective conductances and
-source states over the step. Prognostic ground temperature uses backward Euler with Newton
-refinement. The components then step with those step-mean fluxes, and `update_state!` diagnoses the
-interface from the new state, holding the prognostic state fixed. Output writers and callbacks
-run after `update_state!`, so they see the diagnosed fluxes rather than the step-mean fluxes.
-The interface state is checkpointed with the interface.
+Each coupled time step first advances the interface state with `time_step!(model.interfaces.atmosphere_land, Δt)`,
+which computes step-mean canopy fluxes and an analytical canopy-air update using fixed effective conductances and
+source states over the step. Prognostic ground temperature uses backward Euler with Newton refinement. The components
+then step with those step-mean fluxes, and `update_state!` diagnoses the interface from the new state, holding the
+prognostic state fixed. Output writers and callbacks run after `update_state!`, so they see the diagnosed fluxes rather
+than the step-mean fluxes. The interface state is checkpointed with the interface.
 
 For vegetated and bare tiles, pass
-`atmosphere_land_interface = TiledLandInterface(grid, atmosphere, land; vegetated = canopy, cover_fraction = 0.6)`.
+`interfaces = (; atmosphere_land = TiledLandInterface(; vegetated = canopy, cover_fraction = 0.6))`.
 The bare tile defaults to a soil skin sharing the canopy's ground heat flux and soil humidity.
 The canopy water store is kept per unit vegetated area: when the cover shrinks, the water on the
 removed leaves reaches the soil, and new leaves start dry. Separate tile roughnesses can be
@@ -407,22 +404,22 @@ and a "coefficient model" with a constant drag coefficient ``C_D = 2 × 10^{-3}`
 
 ```@example interface_fluxes
 neutral_similarity_fluxes = SimilarityTheoryFluxes(stability_functions=nothing)
-interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=neutral_similarity_fluxes)
-default_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+interfaces = (; atmosphere_ocean = (; turbulent_fluxes = neutral_similarity_fluxes))
+default_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 
 momentum_roughness_length = MomentumRoughnessLength(wave_formulation=0.04)
 neutral_similarity_fluxes = SimilarityTheoryFluxes(stability_functions=nothing; momentum_roughness_length)
-interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=neutral_similarity_fluxes)
-increased_roughness_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+interfaces = (; atmosphere_ocean = (; turbulent_fluxes = neutral_similarity_fluxes))
+increased_roughness_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 
 coefficient_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 2e-3, 2e-3))
-interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=coefficient_fluxes)
-coefficient_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+interfaces = (; atmosphere_ocean = (; turbulent_fluxes = coefficient_fluxes))
+coefficient_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
                                    solver = FixedPointSolver(FixedIterations(5)))
-interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=ly_fluxes)
-ly_model = OceanOnlyModel(ocean; atmosphere, interfaces)
+interfaces = (; atmosphere_ocean = (; turbulent_fluxes = ly_fluxes))
+ly_model = EarthSystemModel((; atmosphere, ocean); interfaces)
 ```
 
 Note that `EarthSystemModel` computes fluxes upon instantiation, so after constructing
@@ -430,7 +427,7 @@ the models we are ready to analyze the results.
 We first verify that the similarity model friction velocity has been computed successfully,
 
 ```@example interface_fluxes
-u★ = default_model.interfaces.atmosphere_ocean_interface.fluxes.friction_velocity
+u★ = default_model.interfaces.atmosphere_ocean.state.friction_velocity
 u★ = interior(u★, :, 1, 1)
 extrema(u★)
 ```
@@ -449,7 +446,7 @@ We'll also re-compute the drag coefficient for the coefficient model
 specified:
 
 ```@example interface_fluxes
-u★_coeff = coefficient_model.interfaces.atmosphere_ocean_interface.fluxes.friction_velocity
+u★_coeff = coefficient_model.interfaces.atmosphere_ocean.state.friction_velocity
 u★_coeff = interior(u★_coeff, :, 1, 1)
 Cᴰ_coeff = @. (u★_coeff / uᵃᵗ)^2
 extrema(Cᴰ_coeff)
@@ -458,7 +455,7 @@ extrema(Cᴰ_coeff)
 We also extract the drag coefficient from the Large & Yeager transfer coefficient model:
 
 ```@example interface_fluxes
-u★_ly = ly_model.interfaces.atmosphere_ocean_interface.fluxes.friction_velocity
+u★_ly = ly_model.interfaces.atmosphere_ocean.state.friction_velocity
 u★_ly = interior(u★_ly, :, 1, 1)
 Cᴰ_ly = @. (u★_ly / uᵃᵗ)^2
 extrema(Cᴰ_ly)
@@ -497,7 +494,7 @@ using CairoMakie
 set_theme!(Theme(fontsize=14, linewidth=4))
 
 # Extract u★ and compute Cᴰ for increased roughness model
-u★_rough = increased_roughness_model.interfaces.atmosphere_ocean_interface.fluxes.friction_velocity
+u★_rough = increased_roughness_model.interfaces.atmosphere_ocean.state.friction_velocity
 u★_rough = interior(u★_rough, :, 1, 1)
 Cᴰ_rough = @. (u★_rough / uᵃᵗ)^2
 
@@ -760,9 +757,8 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: surface_specific_h
 pᵃᵗ = 101325 # guess (Pa)
 Tᵒᶜ = 273.15 + 20 # in Kelvin
 Sᵒᶜ = 35
-interfaces = default_model.interfaces
-ℂᵃᵗ = interfaces.atmosphere_properties
-q_formulation = interfaces.atmosphere_ocean_interface.formulation.state.specific_humidity
+ℂᵃᵗ = atmosphere.thermodynamics_parameters
+q_formulation = default_model.interfaces.atmosphere_ocean.formulation.interface_state.specific_humidity
 qⁱⁿ = surface_specific_humidity(q_formulation, ℂᵃᵗ, pᵃᵗ, Tᵒᶜ, Sᵒᶜ)
 @show qⁱⁿ
 ```
@@ -778,11 +774,10 @@ Tᵃᵗ = reshape(Tᵃᵗ, 1, Ny)
 interior(atmosphere.temperature) .= Tᵃᵗ
 
 # Build a model with the default (Edson) stability functions to show non-neutral effects
-stability_interfaces = ComponentInterfaces(atmosphere, ocean)
-stability_model = OceanOnlyModel(ocean; atmosphere, interfaces=stability_interfaces)
+stability_model = EarthSystemModel((; atmosphere, ocean))
 
-u★ = stability_model.interfaces.atmosphere_ocean_interface.fluxes.friction_velocity
-θ★ = stability_model.interfaces.atmosphere_ocean_interface.fluxes.temperature_scale
+u★ = stability_model.interfaces.atmosphere_ocean.state.friction_velocity
+θ★ = stability_model.interfaces.atmosphere_ocean.state.temperature_scale
 
 fig = Figure(size=(800, 600))
 axu = Axis(fig[2, 1], xlabel="Wind speed uᵃᵗ (m s⁻¹)", ylabel="Air-sea temperature difference (K)")
@@ -839,8 +834,7 @@ where ``d`` is the zero-plane displacement. `surface_layer_diagnostics` returns 
 and are re-evaluated wherever they are computed:
 
 ```@example interface_fluxes
-diagnostics = surface_layer_diagnostics(stability_model,
-                                        stability_model.interfaces.atmosphere_ocean_interface)
+diagnostics = surface_layer_diagnostics(stability_model, :atmosphere_ocean)
 
 # fields are computed on demand
 u₁₀ = Field(diagnostics.u)
@@ -1024,12 +1018,11 @@ ocean temperatures for fixed ocean salinity ``S_o = 34 \, \mathrm{g \, kg^{-1}}`
 using CairoMakie
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux
-using Oceananigans.Fields: ZeroField, ConstantField
 
 # Formulations
 flux¹ = IceBathHeatFlux()
 flux² = ThreeEquationHeatFlux()
-flux³ = ThreeEquationHeatFlux(ConductiveFlux(conductivity=2), ConstantField(-40), 0.0095, 0.0095/35, 0.02)
+flux³ = ThreeEquationHeatFlux(ConductiveFlux(conductivity=2), 0.0095, 0.0095/35, 0.02)
 
 # Parameters
 liquidus = LinearLiquidus()
@@ -1096,8 +1089,9 @@ The plots reveal key differences between the formulations:
 
 ### Configuring sea ice-ocean fluxes
 
-Sea ice-ocean heat flux formulation is specified via the `sea_ice_ocean_heat_flux` keyword argument
-when constructing `ComponentInterfaces`. The default is `ThreeEquationHeatFlux()`.
+The sea ice-ocean heat flux formulation is the `heat_flux` of the `sea_ice_ocean` coupling, given to `EarthSystemModel`
+through `interfaces`. The default is `ThreeEquationHeatFlux(sea_ice)`, which takes the conduction through the ice from
+the sea ice simulation.
 
 To use the bulk formulation instead:
 
@@ -1114,15 +1108,13 @@ custom_flux = ThreeEquationHeatFlux(heat_transfer_coefficient = 0.01,
                                     friction_velocity = MomentumBasedFrictionVelocity())
 ```
 
-These formulations are then passed to `ComponentInterfaces`:
+These formulations are then passed to `EarthSystemModel` through `interfaces`:
 
-```julia
-interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                 sea_ice_ocean_heat_flux = custom_flux)
+```@example interface_fluxes
+sea_ice = sea_ice_simulation(ocean_grid, ocean)
+interfaces = (; sea_ice_ocean = (; heat_flux = custom_flux))
+sea_ice_model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces)
 ```
-
-Note: The `ComponentInterfaces` call above is illustrative; it requires fully constructed
-`atmosphere`, `ocean`, and `sea_ice` simulation objects.
 
 ### References for sea ice-ocean fluxes
 

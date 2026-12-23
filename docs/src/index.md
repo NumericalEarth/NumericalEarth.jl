@@ -42,7 +42,7 @@ NumericalEarth can be used in five complementary ways:
 2. Build a standalone atmosphere simulation with [`atmosphere_simulation`](@ref).
 3. Build a standalone sea ice simulation with [`sea_ice_simulation`](@ref).
 4. Build a standalone land simulation with [`land_simulation`](@ref).
-5. Couple ocean, atmosphere, sea ice, land, and other components with [`EarthSystemModel`](@ref), `OceanOnlyModel`, `OceanSeaIceModel`, `AtmosphereOceanModel`, or `AtmosphereLandModel`.
+5. Couple ocean, atmosphere, sea ice, land, and other components with [`EarthSystemModel`](@ref).
 
 The following script implements a near-global ocean simulation initialized from the [ECCO state estimate](https://doi.org/10.5194/gmd-8-3071-2015) and coupled to a prescribed atmosphere derived from the [JRA55-do reanalysis](@cite tsujino2018jra):
 
@@ -74,7 +74,7 @@ set!(ocean.model,
 
 # Build and run an EarthSystemModel (with no sea ice component) forced by JRA55 reanalysis
 atmosphere = NumericalEarth.JRA55PrescribedAtmosphere(arch)
-coupled_model = NumericalEarth.OceanOnlyModel(ocean; atmosphere)
+coupled_model = NumericalEarth.EarthSystemModel((; atmosphere, ocean))
 simulation = Simulation(coupled_model, Δt=20minutes, stop_time=30days)
 run!(simulation)
 ```

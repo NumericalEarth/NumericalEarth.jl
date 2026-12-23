@@ -1,7 +1,7 @@
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: ConstantField, ZeroField
+using Oceananigans.Fields: ConstantField, ZeroField, field
 
-struct SlabOcean{FT, G, Clk, T, F, H, ρ, C}
+struct SlabOcean{FT, G, Clk, T, F, H, ρ, C, A}
     grid :: G
     clock :: Clk
     temperature :: T
@@ -9,6 +9,7 @@ struct SlabOcean{FT, G, Clk, T, F, H, ρ, C}
     depth :: H
     density :: ρ
     heat_capacity :: C
+    area_fraction :: A
 end
 
 """
@@ -42,25 +43,28 @@ Keyword Arguments
 - `heat_capacity`: Seawater specific heat capacity in J/(kg·K). Default: 4000.
 - `clock`: Clock for tracking slab ocean time. Default: `Clock{FT}(time=0)` where `FT` is the
   float type of the grid.
+- `area_fraction`: The share of each cell the ocean covers, `ℵᵒᶜ` (a number or a field). Default: 1.
 """
 function SlabOcean(grid;
                    FT = eltype(grid),
                    depth = 50,
                    density = 1025,
                    heat_capacity = 4000,
-                   clock = Clock{FT}(time=0))
+                   clock = Clock{FT}(time=0),
+                   area_fraction = 1)
 
     temperature = CenterField(grid)
     temperature_flux = CenterField(grid)
+    ℵ = field((Center(), Center(), nothing), convert_if_number(FT, area_fraction), grid)
 
     return SlabOcean{FT}(grid, clock, temperature,
-                         temperature_flux, depth, density, heat_capacity)
+                         temperature_flux, depth, density, heat_capacity, ℵ)
 end
 
 # Inner constructor that captures FT
-SlabOcean{FT}(grid, clock, T, tf, d, ρ, c) where FT =
+SlabOcean{FT}(grid, clock, T, tf, d, ρ, c, ℵ) where FT =
     SlabOcean{FT, typeof(grid), typeof(clock), typeof(T),
-              typeof(tf), typeof(d), typeof(ρ), typeof(c)}(grid, clock, T, tf, d, ρ, c)
+              typeof(tf), typeof(d), typeof(ρ), typeof(c), typeof(ℵ)}(grid, clock, T, tf, d, ρ, c, ℵ)
 
 function Oceananigans.set!(ocean::SlabOcean; T=nothing)
     !isnothing(T) && set!(ocean.temperature, T)
@@ -69,15 +73,15 @@ function Oceananigans.set!(ocean::SlabOcean; T=nothing)
 end
 
 function Base.summary(ocean::SlabOcean{FT}) where FT
-    A = nameof(typeof(architecture(ocean.grid)))
-    G = nameof(typeof(ocean.grid))
+    A = nameof(typeof(architecture(Grids.grid(ocean))))
+    G = nameof(typeof(Grids.grid(ocean)))
     return string("SlabOcean{$FT, $A, $G}",
                   "(time = ", prettytime(ocean.clock.time), ", iteration = ", ocean.clock.iteration, ")")
 end
 
 function Base.show(io::IO, ocean::SlabOcean)
     print(io, summary(ocean), "\n",
-          "├── grid: ", summary(ocean.grid), "\n",
+          "├── grid: ", summary(Grids.grid(ocean)), "\n",
           "├── depth: ", prettysummary(ocean.depth), "\n",
           "├── density: ", prettysummary(ocean.density), "\n",
           "└── heat_capacity: ", prettysummary(ocean.heat_capacity))
@@ -87,54 +91,28 @@ Base.eltype(::SlabOcean{FT}) where FT = FT
 Grids.grid(ocean::SlabOcean) = ocean.grid
 
 #####
-##### EarthSystemModels interface
+##### What the slab ocean presents
 #####
 
-EarthSystemModels.reference_density(ocean::SlabOcean) = ocean.density
-EarthSystemModels.heat_capacity(ocean::SlabOcean) = ocean.heat_capacity
-EarthSystemModels.exchange_grid(atmosphere, ocean::SlabOcean, sea_ice, land=nothing) = ocean.grid
-EarthSystemModels.temperature_units(::SlabOcean) = DegreesKelvin()
-EarthSystemModels.ocean_temperature(ocean::SlabOcean) = ocean.temperature
-EarthSystemModels.ocean_salinity(ocean::SlabOcean{FT}) where FT = ConstantField(convert(FT, 35))
-EarthSystemModels.ocean_surface_temperature(ocean::SlabOcean) = ocean.temperature
-EarthSystemModels.ocean_surface_salinity(ocean::SlabOcean{FT}) where FT = ConstantField(convert(FT, 35))
-EarthSystemModels.ocean_surface_velocities(::SlabOcean{FT}) where FT = ZeroField(FT), ZeroField(FT)
+reference_density(ocean::SlabOcean) = ocean.density
+heat_capacity(ocean::SlabOcean)     = ocean.heat_capacity
 
-#####
-##### InterfaceComputations interface
-#####
-
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::SlabOcean, exchange_grid)
-    T = ocean.temperature
-    S = ocean_surface_salinity(ocean)
-    u, v = ocean_surface_velocities(ocean)
-    return ComponentExchanger((; u, v, T, S), nothing)
-end
-
-function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::SlabOcean)
-    grid = ocean.grid
-    Jˢ = CenterField(grid)
-    τx = CenterField(grid)
-    τy = CenterField(grid)
-    Jʷ = CenterField(grid)
-    Jᴴ = CenterField(grid)
-    return (T=ocean.temperature_flux, S=Jˢ, u=τx, v=τy, η=Jʷ, freshwater_heat_content=Jᴴ, u_coefficient=nothing, v_coefficient=nothing)
-end
-
-# No interpolation needed: the slab ocean IS on the exchange grid
-EarthSystemModels.interpolate_state!(exchanger, grid, ::SlabOcean, coupled_model) = nothing
-
-# Assemble net ocean fluxes from interface computations
-EarthSystemModels.update_net_fluxes!(coupled_model, ocean::SlabOcean) =
-    update_net_ocean_fluxes!(coupled_model, ocean, ocean.grid)
+EarthSystemModels.surface_state(ocean::SlabOcean{FT}) where FT =
+    merge((temperature = ocean.temperature,
+           salinity    = ConstantField(convert(FT, 35)),
+           x_velocity  = ZeroField(FT),
+           y_velocity  = ZeroField(FT)),
+          ocean_constants(ocean),
+          (temperature_units = DegreesKelvin(),
+           area_fraction     = ocean.area_fraction))
 
 # `FT` is not inferable from the fields, so rebuild explicitly to preserve it.
 function EarthSystemModels.adopt_clock(ocean::SlabOcean{FT}, clock) where FT
     new_clock = EarthSystemModels.matching_clock(ocean.clock, clock)
     isnothing(new_clock) && return ocean
     EarthSystemModels.warn_clock_coercion(ocean, new_clock)
-    return SlabOcean{FT}(ocean.grid, new_clock, ocean.temperature,
-                         ocean.temperature_flux, ocean.depth, ocean.density, ocean.heat_capacity)
+    return SlabOcean{FT}(Grids.grid(ocean), new_clock, ocean.temperature,
+                         ocean.temperature_flux, ocean.depth, ocean.density, ocean.heat_capacity, ocean.area_fraction)
 end
 
 #####
@@ -148,7 +126,7 @@ end
 
 function Oceananigans.TimeSteppers.time_step!(ocean::SlabOcean, Δt)
     tick!(ocean.clock, Δt)
-    grid = ocean.grid
+    grid = Grids.grid(ocean)
     arch = architecture(grid)
     launch!(arch, grid, :xy, _step_slab_temperature!,
             ocean.temperature, ocean.temperature_flux, Δt, ocean.depth)

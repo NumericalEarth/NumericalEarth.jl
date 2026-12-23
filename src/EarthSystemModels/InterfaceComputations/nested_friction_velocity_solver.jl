@@ -252,7 +252,7 @@ end
     scales = InterfaceFluxScales(convert(FT, u★), Ψⁱⁿ.fluxes.θ★, Ψⁱⁿ.fluxes.q★, convert(FT, Ξθ), convert(FT, Ξq))
     Ψⁱⁿ = rebuild_interface_state(Ψⁱⁿ, scales, Ψⁱⁿ.temperature, Ψⁱⁿ.specific_humidity)
     T = skin_temperature_at_conductance(t, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
-    q = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.state), T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
+    q = compute_interface_humidity(specific_humidity_formulation(ℙⁱⁿ.interface_state), T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ)
     return rebuild_interface_state(Ψⁱⁿ, Ψₐ, ℙₐ, T, q)
 end
 
