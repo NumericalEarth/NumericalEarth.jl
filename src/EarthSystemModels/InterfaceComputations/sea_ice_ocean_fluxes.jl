@@ -1,6 +1,6 @@
 using Oceananigans.Grids: inactive_node, znode, rnode
 using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, top_height
-using Oceananigans.Operators: Δzᶜᶜᶜ, Δrᶜᶜᶜ
+using Oceananigans.Operators: Δzᶜᶜᶜ
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, update_external_stress!
 
