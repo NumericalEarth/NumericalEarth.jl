@@ -111,6 +111,10 @@ fluxes are computed, so they are not stored on the interface.
 ocean state feeding the melt-rate solver is averaged, default 30 m
 (Mathiot et al., 2017).
 
+On a grid with a `MutableVerticalDiscretization` the meltwater enters as a real
+volume flux, so pass the model's `free_surface` to build the `freshwater` flux on
+the free-surface grid.
+
 The fluxes are computed by `compute_ice_shelf_fluxes!(interface, ocean)`, where `ocean` is a
 `Simulation` or an ocean model. Call it every time step so that the fluxes applied by
 [`ice_shelf_tracer_forcing`](@ref) stay in sync with the ocean state, for example with
@@ -123,7 +127,8 @@ function IceShelfOceanInterface(grid;
                                 ice_concentration = 1,
                                 latent_heat = 334e3,
                                 ice_salinity = 0,
-                                boundary_layer_thickness = 30)
+                                boundary_layer_thickness = 30,
+                                free_surface = nothing)
 
     FT = eltype(grid)
 
@@ -134,7 +139,7 @@ function IceShelfOceanInterface(grid;
     fluxes = (interface_heat          = F(grid),
               temperature             = F(grid),
               salt                    = F(grid),
-              freshwater              = F(grid),
+              freshwater              = F(free_surface_grid(grid, free_surface)),
               freshwater_heat_content = F(grid))
 
     temperature = F(grid)
