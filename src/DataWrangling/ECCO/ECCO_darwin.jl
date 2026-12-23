@@ -57,7 +57,12 @@ DataWrangling.dataset_variable_name(data::ECCODarwinMetadata) = ECCO_darwin_data
 DataWrangling.longitude_name(           ::ECCODarwinMetadata) = "longitude"
 DataWrangling.latitude_name(            ::ECCODarwinMetadata) = "latitude"
 DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = NaN
-DataWrangling.missing_value(            ::ECCODarwinMetadata) = -999
+# The missing value for ECCODarwinMetadata is set to 0, NOT -999 like the metadata claims.
+DataWrangling.missing_value(            ::ECCODarwinMetadata) = 0
+# Darwin tracers are inpainted all the way, as temperature and salinity are: the generic ECCO default of
+# 5 passes leaves the interior of the continents (and any ocean cell more than a few cells from data) as NaN,
+# which `inpaint_mask!` then fills with zeros.
+DataWrangling.default_inpainting(       ::ECCODarwinMetadata) = NearestNeighborInpainting(Inf)
 DataWrangling.is_three_dimensional(     ::ECCODarwinMetadata) = true
 
 ECCO_darwin_dataset_variable_names = Dict(
@@ -112,6 +117,19 @@ DataWrangling.binary_data_size(::ECCO2DarwinMonthly) = (270, 3510, 50)
 
 DataWrangling.longitude_interfaces(::ECCO4DarwinMonthly) = (-180, 180)
 
+# The binary files store exact zeros in some cells that `hFacC` considers wet, and small negative
+# values (numerical noise) for several tracers. Neither is data: left in place, `MeshArrays.Interpolate`
+# averages them into neighboring ocean cells, giving spuriously low (or negative) values. Setting them
+# to NaN on the native grid makes the interpolation skip them. Works face by face because broadcasting
+# scalars over a `MeshArray` is not supported.
+function mask_nonpositive!(layer)
+    for f in 1:length(layer.fSize)
+        face = layer[f]
+        face[face .<= 0] .= NaN
+    end
+    return layer
+end
+
 """
     retrieve_data(metadata::Metadatum{<:Union{ECCO4DarwinMonthly, ECCO2DarwinMonthly}})
 
@@ -145,6 +163,12 @@ function DataWrangling.retrieve_data(metadata::Metadatum{<:Union{ECCO4DarwinMont
     # from contaminating coastal ocean cells during interpolation.
     for k in 1:Nz
         masked_layer = meshed_data[:, k] .* land_mask(native_grid_fac_center[:, k])
+
+        # Zero is a valid temperature and salinity anomaly, so those are left alone.
+        if metadata.name ∉ (:temperature, :salinity)
+            mask_nonpositive!(masked_layer)
+        end
+
         i, j, c = MeshArrays.Interpolate(masked_layer, coeffs)
         data[:, :, k] = c
     end
