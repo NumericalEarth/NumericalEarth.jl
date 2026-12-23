@@ -9,7 +9,7 @@ using NumericalEarth.DataWrangling: longitude_interfaces, latitude_interfaces, z
 using NumericalEarth.DataWrangling.OpenLandMap: assemble_raster_window, raster_window_indices,
                                                 cog_window_to_netcdf, read_cog_window, cog_window_coordinates,
                                                 validate_wgs84_longitude_latitude,
-                                                validate_geographic_northup
+                                                validate_geographic_northup, averages_by_area
 
 using ArchGDAL
 using NCDatasets: NCDataset, defDim, defVar
@@ -303,6 +303,68 @@ end
         @test size(tiled) == size(reference)
         @test isequal(tiled, reference)
     end
+end
+
+@testset "OpenLandMapSoilDB area means on $arch" for arch in test_architectures
+    dir = mktempdir()
+
+    # A tile on the dataset's global lattice. The native grid is Float32, so the tile sits near
+    # the origin, where Float32 places the lattice faces within a small fraction of a cell.
+    nx, ny = 96, 64
+    x0, y0, dx, dy = 0.0995, 0.5005, 0.00025, -0.00025
+    raw = Float32[20 + (i % 13) + 2 * (j % 7) for i in 1:nx, j in 1:ny]   # (lon, lat), north-first
+    raw[15:38, 15:38] .= -1.0   # masks the target's north-west cell whole and its neighbors in part
+
+    tif = write_synthetic_tile(joinpath(dir, "means.tif");
+                               nx, ny, x0, y0, dx, dy, scale = 1.0, offset = 0.0,
+                               nodata = -1.0, raw, dtype = Float32)
+
+    # Target cells 16 lattice cells wide, their faces off the lattice's so that lattice cells
+    # straddle them.
+    Nx, Ny = 4, 2
+    longitude = [x0 + (16.37 + 16 * (i - 1)) * dx for i in 1:Nx+1]
+    latitude = reverse([y0 + (16.61 + 16 * (j - 1)) * dy for j in 1:Ny+1])
+    z = [-1.0, -0.6, -0.3, 0.0]
+    grid = LatitudeLongitudeGrid(arch; size = (Nx, Ny, 3), longitude, latitude, z)
+    region = BoundingBox(grid)
+
+    metadatum = Metadatum(:clay_fraction; dataset = OpenLandMapSoilDB(), region, dir)
+    cog_window_to_netcdf(fill(tif, 3), metadata_path(metadatum), "clay", region)
+
+    # Each target cell's mean of the unmasked lattice cells, weighted by the area they share
+    # with it, in kg/kg.
+    overlap(a₁, a₂, b₁, b₂) = max(0, min(a₂, b₂) - max(a₁, b₁))
+    expected = fill(NaN, Nx, Ny)
+    for i in 1:Nx, j in 1:Ny
+        weighted = 0.0
+        area = 0.0
+        for r in 1:ny, c in 1:nx
+            raw[c, r] == -1 && continue
+            width = overlap(longitude[i], longitude[i+1], x0 + (c - 1) * dx, x0 + c * dx)
+            height = overlap(sind(latitude[j]), sind(latitude[j+1]), sind(y0 + r * dy), sind(y0 + (r - 1) * dy))
+            weighted += width * height * raw[c, r]
+            area += width * height
+        end
+        area > 0 && (expected[i, j] = weighted / area / 100)
+    end
+
+    @test isnan(expected[1, Ny])
+    @test count(isnan, expected) == 1
+
+    for tile_bytes in (typemax(Int), 10_000)
+        clay = Array(interior(Field(metadatum, grid; tile_bytes)))
+        for k in 1:3
+            @test isequal(isnan.(clay[:, :, k]), isnan.(expected))
+            @test filter(!isnan, clay[:, :, k]) ≈ filter(!isnan, expected) rtol = 1e-4
+        end
+    end
+
+    # Only a grid whose layers are the depth intervals takes area means.
+    @test averages_by_area(grid, OpenLandMapSoilDB())
+    two_layers = LatitudeLongitudeGrid(arch; size = (Nx, Ny, 2), longitude, latitude, z = (-1, 0))
+    @test !averages_by_area(two_layers, OpenLandMapSoilDB())
+    columns = LatitudeLongitudeGrid(arch; size = (Nx, Ny), longitude, latitude, topology = (Bounded, Bounded, Flat))
+    @test !averages_by_area(columns, OpenLandMapSoilDB())
 end
 
 @testset "windowed retrieval matches the whole-file read" begin
