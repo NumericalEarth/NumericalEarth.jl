@@ -18,10 +18,11 @@ using NumericalEarth:
     surface_elevation
 
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
-using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, boundary_strips, relaxation_zone_width, default_relaxation_width
+using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, EarthSystemModel, boundary_strips,
+                                        relaxation_zone_width, default_relaxation_width
 using NumericalEarth.DataWrangling: default_download_directory, default_horizontal_padding, matching_single_level_dataset
 using NumericalEarth.NestedModels: NestedModel, parent_boundary_conditions, parent_forcings, blend_parent_terrain!,
-                                   VectorComponent, initialize_on!
+                                   VectorComponent, interpolate_from_parent!, initialize_on!
 
 using Oceananigans:
     Oceananigans,
@@ -39,8 +40,9 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.DistributedComputations: all_reduce
 using Oceananigans.Coriolis: SphericalCoriolis
 using Oceananigans.Fields: AbstractField, interior, interpolate!
+using Oceananigans.OutputReaders: FieldTimeSeries
 using Oceananigans.Forcings: Relaxation, FieldTimeSeriesTarget
-using Oceananigans.Grids: znode, minimum_xspacing, x_domain, y_domain
+using Oceananigans.Grids: znode, ξnode, ηnode, rnode, minimum_xspacing, x_domain, y_domain
 using Oceananigans.Grids: OrthogonalSphericalShellGrid
 using Oceananigans.Operators: intrinsic_vector
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, geographic_to_conformal_conic
@@ -64,6 +66,40 @@ using Breeze:
     moisture_prognostic_name
 
 using Breeze.AtmosphereModels: prognostic_field_names, continuity_density
+
+# A terrain-following grid's `znodes` are its reference levels, so a terrain-following parent is
+# sampled at the child's reference node.
+@inline NumericalEarth.NestedModels.interpolation_node(i, j, k, grid, ℓx, ℓy, ℓz, ::TerrainFollowingGrid) =
+    (ξnode(i, j, k, grid, ℓx, ℓy, ℓz), ηnode(i, j, k, grid, ℓx, ℓy, ℓz), rnode(i, j, k, grid, ℓx, ℓy, ℓz))
+
+# The height of a terrain-following grid's lowest face.
+NumericalEarth.DataWrangling.surface_elevation(grid::TerrainFollowingGrid) =
+    KernelFunctionOperation{Center, Center, Nothing}(znode, grid, Center(), Center(), Face()) |> Field
+
+#####
+##### Live parents: a Breeze model, a nest whose child is one, or a coupled model whose atmosphere is
+#####
+
+const LiveParentAtmosphere = Union{BreezeAtmosphere, NestedModel, EarthSystemModel}
+
+# The parent's own fields, under the keys of the state exchanger's derived prognostics.
+function parent_prognostic(parent::LiveParentAtmosphere, moisture_name)
+    f = Oceananigans.fields(parent)
+    return (ρᵈ = f.ρᵈ, ρu = f.ρu, ρv = f.ρv, ρθ = f.ρθ, ρqᵛᵉ = f[moisture_name], θ = f.θ, u = f.u, v = f.v)
+end
+
+parent_prognostic(coupled_model::EarthSystemModel, moisture_name) =
+    parent_prognostic(component_model(coupled_model.atmosphere), moisture_name)
+
+state_exchanger(::LiveParentAtmosphere, pˢᵗ, constants; kw...) = nothing
+default_parent_condensates(::LiveParentAtmosphere) = nothing
+resident_time_indices(::LiveParentAtmosphere) = nothing
+
+NumericalEarth.DataWrangling.surface_elevation(parent::LiveParentAtmosphere) =
+    surface_elevation(first(Oceananigans.fields(parent)).grid)
+
+NumericalEarth.DataWrangling.surface_elevation(coupled_model::EarthSystemModel) =
+    surface_elevation(component_model(coupled_model.atmosphere))
 
 # Default child microphysics: 1-moment bulk mixed-phase (rain + snow) precipitation with
 # saturation-adjustment cloud formation when Breeze's `CloudMicrophysics` extension is loaded,
@@ -312,10 +348,20 @@ those precomputed prognostics (via `parent_boundary_conditions` / `parent_forcin
 prognostics hold `time_indices_in_memory` time levels, by default as many as the parent holds, so a parent
 with every snapshot in memory gives a window that never moves; fewer (at least 3) stream a moving window.
 
+`parent_Δt` is the step taken by a parent that integrates its own dynamics: `nothing` keeps it in
+lockstep with the child, a number is a fixed parent `Δt`, and a `TimeStepWizard` sizes it from the parent's own
+CFL. A prescribed parent is sampled at the end of every child step, whatever the value.
+
 When `parent_atmosphere` is a `BoundaryPrescribedComponent` of `PrescribedAtmosphere`s, each side's boundary conditions
 interpolate that side's strip, and the lateral boundary relaxation acts only on the cells of each strip's
 relaxation zone, through a tendency callback the `NestedModel` adds to the child's at every time step.
 `parent_condensates` is then keyed by side.
+
+`parent_atmosphere` may instead be a live Breeze `AtmosphereModel`, a `NestedModel` whose child is
+one, or an `EarthSystemModel` (e.g. an `AtmosphereLandModel`) whose atmosphere is either, so nests
+telescope, each level with its own surface: `nested_atmosphere_model(nested_atmosphere_model(coarse_grid, dataset; dates), fine_grid)`.
+The child's boundary conditions and relaxation then sample the parent's own fields, its terrain blends
+toward the parent's, and it starts from the parent's state, balanced unless `balancer = false`.
 
 `relaxation_time_discretization` is the time discretization of the lateral boundary relaxation. Only
 `ExplicitTimeDiscretization()`, the default, is supported.
@@ -361,8 +407,10 @@ or overridden directly with `terrain_blend_width`), so the terrain at the open b
 orography the parent state was produced with — and the blend slope stays fixed across resolutions
 rather than steepening. `parent_surface_elevation` replaces the parent's own surface elevation in that blend.
 """
-function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::Union{PrescribedAtmosphere, BoundaryPrescribedComponent},
-                                                              child_grid;
+function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::Union{PrescribedAtmosphere,
+                                                                                      BoundaryPrescribedComponent,
+                                                                                      LiveParentAtmosphere},
+                                                             child_grid;
     relaxation_rate = nothing,
     relaxation_width = default_relaxation_width,
     relaxation_mask = boundary_relaxation_mask(child_grid, relaxation_width),
@@ -391,9 +439,10 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
                                        time_discretization_kwargs, sponge_mask = relaxation_mask),
     boundary_conditions = NamedTuple(),
     forcing = NamedTuple(),
+    parent_Δt = nothing,
     time_indices_in_memory = resident_time_indices(parent_atmosphere),
     initialize = !(parent_atmosphere isa BoundaryPrescribedComponent),
-    balancer = false,
+    balancer = parent_atmosphere isa LiveParentAtmosphere,
     kw...)
 
     validate_relaxation_time_discretization(relaxation_time_discretization)
@@ -411,7 +460,7 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
     # slides the resident window from the parent each step when it holds fewer levels than the parent's times.
     exchanger  = state_exchanger(parent_atmosphere, pˢᵗ, thermodynamic_constants; condensates = parent_condensates,
                                  moisture_name, time_indices_in_memory)
-    prognostic = parent_prognostic(exchanger)
+    prognostic = isnothing(exchanger) ? parent_prognostic(parent_atmosphere, moisture_name) : parent_prognostic(exchanger)
 
     ρqᵛᵉ = prognostic.ρqᵛᵉ
     moist_variables = NamedTuple{tuple(moisture_name)}(tuple(ρqᵛᵉ))
@@ -491,8 +540,8 @@ function NumericalEarth.NestedModels.nested_atmosphere_model(parent_atmosphere::
                       (boundary_relaxation(child, prognostic, relaxation_rate, relax_mask, relaxation_width,
                                           relaxation_time_discretization),)
 
-    nested_model = NestedModel(parent_atmosphere, child, exchanger, child_callbacks)
-    initialize && initialize_nested_child!(nested_model; balancer)
+    nested_model = NestedModel(parent_atmosphere, child, exchanger, child_callbacks; parent_Δt)
+    initialize && initialize_nested_child!(nested_model; balancer, prognostic)
     return nested_model
 end
 
@@ -594,16 +643,16 @@ vector_component(::Val{C}, eastward::NamedTuple, northward::NamedTuple) where C 
 @inline rotated_x_component(i, j, k, grid, uᵉ, vᵉ) = @inbounds intrinsic_vector(i, j, k, grid, uᵉ, vᵉ)[1]
 @inline rotated_y_component(i, j, k, grid, uᵉ, vᵉ) = @inbounds intrinsic_vector(i, j, k, grid, uᵉ, vᵉ)[2]
 
-function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid, t₀)
-    interpolate!(ρu, prognostic.ρu[Time(t₀)])
-    interpolate!(ρv, prognostic.ρv[Time(t₀)])
+function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid)
+    interpolate_from_parent!(ρu, initial_snapshot(prognostic.ρu))
+    interpolate_from_parent!(ρv, initial_snapshot(prognostic.ρv))
     return nothing
 end
 
 # Rotate at cell centers with `intrinsic_vector`, then interpolate to the staggered locations.
-function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid::OrthogonalSphericalShellGrid, t₀)
-    ρuᵉ = interpolate_to_child(prognostic.ρu, child_grid, t₀)
-    ρvᵉ = interpolate_to_child(prognostic.ρv, child_grid, t₀)
+function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid::OrthogonalSphericalShellGrid)
+    ρuᵉ = interpolate_to_child(prognostic.ρu, child_grid)
+    ρvᵉ = interpolate_to_child(prognostic.ρv, child_grid)
     ρuᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_x_component, child_grid, ρuᵉ, ρvᵉ)
     ρvᶜᶜᶜ = KernelFunctionOperation{Center, Center, Center}(rotated_y_component, child_grid, ρuᵉ, ρvᵉ)
     set!(ρu, ρuᶜᶜᶜ)
@@ -611,11 +660,11 @@ function interpolate_child_momentum!(ρu, ρv, prognostic, child_grid::Orthogona
     return nothing
 end
 
-function interpolate_to_child(fts, child_grid, t₀, loc = (Center, Center, Center))
-    field = Field{loc...}(child_grid)
-    interpolate!(field, fts[Time(t₀)])
-    return field
-end
+interpolate_to_child(source, child_grid) =
+    interpolate_from_parent!(Field{Center, Center, Center}(child_grid), initial_snapshot(source))
+
+initial_snapshot(fts::FieldTimeSeries) = fts[Time(@allowscalar first(fts.times))]
+initial_snapshot(field) = field
 
 # Initialize the nested model from its parent, in one call: set the child from the parent-derived
 # `prognostic` (by default the exchanger's, filled when the exchanger is built: the SAME state that drives
@@ -642,14 +691,13 @@ function initialize_nested_child!(nested_model, balancer, prognostic)
     child = nested_model.child
     fields = prognostic_fields(child)
     moisture_name = moisture_prognostic_name(child.microphysics)
-    t₀ = @allowscalar first(prognostic.ρᵈ.times)
 
     ρᵈ, ρu, ρv, ρθ = fields.ρᵈ, fields.ρu, fields.ρv, fields.ρθ
     ρqᵛᵉ = fields[moisture_name]
-    interpolate!(ρᵈ,   prognostic.ρᵈ[Time(t₀)])
-    interpolate!(ρθ,   prognostic.ρθ[Time(t₀)])
-    interpolate!(ρqᵛᵉ, prognostic.ρqᵛᵉ[Time(t₀)])
-    interpolate_child_momentum!(ρu, ρv, prognostic, child.grid, t₀)
+    interpolate_from_parent!(ρᵈ,   initial_snapshot(prognostic.ρᵈ))
+    interpolate_from_parent!(ρθ,   initial_snapshot(prognostic.ρθ))
+    interpolate_from_parent!(ρqᵛᵉ, initial_snapshot(prognostic.ρqᵛᵉ))
+    interpolate_child_momentum!(ρu, ρv, prognostic, child.grid)
 
     moisture = NamedTuple{(moisture_name,)}((ρqᵛᵉ,))
     set!(nested_model; ρᵈ, ρu, ρv, ρθ, moisture..., compute_reference_state = true)
