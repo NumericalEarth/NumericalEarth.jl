@@ -6,7 +6,7 @@ using Oceananigans.Forcings: Forcing
 
 # Spread the flux over the sensed boundary layer, weighted by cell thickness
 @inline function ice_shelf_tracer_flux_forcing(i, j, k, grid, clock, model_fields, p)
-    kt = @inbounds p.k_draft[i, j, 1]
+    kt = ice_draft_cell(i, j, grid)
     kt_safe = max(kt, 1)
 
     FT = eltype(grid)
@@ -34,12 +34,11 @@ using Oceananigans.Forcings: Forcing
     return ifelse(own_weight > zero(FT), J * own_weight / total_weight / Δz_own, zero(grid))
 end
 
-@inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, grid, p, fields) =
-    @inbounds p.fluxes.interface_heat[i, j, 1] / (p.reference_density * p.heat_capacity)
+@inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, grid, p, fields) = @inbounds p.fluxes.temperature[i, j, 1]
 
 # The meltwater volume enters at the interface temperature, cancelling the topmost wet cell's temperature it carries in
 @inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, grid::MutableGridOfSomeKind, p, fields) =
-    @inbounds p.fluxes.interface_heat[i, j, 1] / (p.reference_density * p.heat_capacity) -
+    @inbounds p.fluxes.temperature[i, j, 1] -
               p.fluxes.freshwater_heat_content[i, j, 1] + fields.T[i, j, k] * p.fluxes.freshwater[i, j, 1]
 
 # The meltwater volume dilutes the column at the salinity of its topmost wet cell
@@ -50,7 +49,7 @@ end
 $(TYPEDSIGNATURES)
 
 Return a `NamedTuple` `(T = Forcing(...), S = Forcing(...))` that injects the
-ice shelf melt/heat/salt fluxes computed by [`compute_ice_shelf_fluxes!`](@ref)
+ice shelf melt/heat/salt fluxes computed by `compute_ice_shelf_fluxes!`
 as an explicit tracer tendency (Losch, 2008). The tendency is spread, weighted by
 cell thickness, across the same boundary layer (thickness
 `interface.properties.boundary_layer_thickness`) that the ocean state is averaged
@@ -78,12 +77,8 @@ keys(forcing)
 ```
 """
 function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
-    properties = interface.properties
-    parameters = (k_draft = interface.k_draft,
-                  fluxes = interface.fluxes,
-                  boundary_layer_thickness = properties.boundary_layer_thickness,
-                  reference_density = properties.reference_density,
-                  heat_capacity = properties.heat_capacity)
+    parameters = (fluxes = interface.fluxes,
+                  boundary_layer_thickness = interface.properties.boundary_layer_thickness)
 
     temperature_parameters = merge(parameters, (; tracer = Val(:T)))
     salinity_parameters = merge(parameters, (; tracer = Val(:S)))
@@ -91,7 +86,7 @@ function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
     tracer_forcing = (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = temperature_parameters),
                       S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = salinity_parameters))
 
-    return merge(tracer_forcing, freshwater_forcing(interface.k_draft.grid, interface.fluxes.freshwater))
+    return merge(tracer_forcing, freshwater_forcing(interface.fluxes.temperature.grid, interface.fluxes.freshwater))
 end
 
 freshwater_forcing(grid, Jʷ) = NamedTuple()

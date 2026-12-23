@@ -61,7 +61,6 @@ end
                 Sˢⁱ = 4
                 model, interface = freshwater_test_model(grid, free_surface, timestepper; ice_salinity = Sˢⁱ)
                 fluxes = interface.fluxes
-                ρc = interface.properties.reference_density * interface.properties.heat_capacity
 
                 volume = CenterField(grid)
                 set!(volume, 1)
@@ -80,7 +79,7 @@ end
                 @test volume_integral(volume) - V₀ ≈ t * area_integral(fluxes.freshwater) rtol = 1e-8
                 @test volume_integral(model.tracers.S) - ΣS₀ ≈ t * Sˢⁱ * area_integral(fluxes.freshwater) rtol = 1e-8
                 @test volume_integral(model.tracers.T) - ΣT₀ ≈ t * (area_integral(fluxes.freshwater_heat_content) -
-                                                                    area_integral(fluxes.interface_heat) / ρc) rtol = 1e-8
+                                                                    area_integral(fluxes.temperature)) rtol = 1e-8
             end
         end
 
