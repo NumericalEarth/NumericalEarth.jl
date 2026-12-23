@@ -75,8 +75,13 @@ DataWrangling.metadata_filename(::ECCO2DarwinClimatology, name, date, region) = 
 DataWrangling.dataset_variable_name(data::ECCODarwinMetadata) = ECCO_darwin_dataset_variable_names[data.name]
 DataWrangling.longitude_name(           ::ECCODarwinMetadata) = "longitude"
 DataWrangling.latitude_name(            ::ECCODarwinMetadata) = "latitude"
-DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = -999
-DataWrangling.missing_value(            ::ECCODarwinMetadata) = -999
+DataWrangling.default_mask_value(       ::ECCODarwinMetadata) = NaN
+# The missing value for ECCODarwinMetadata is set to 0, NOT -999 like the metadata claims.
+DataWrangling.missing_value(            ::ECCODarwinMetadata) = 0
+# Darwin tracers are inpainted all the way, as temperature and salinity are: the generic ECCO default of
+# 5 passes leaves the interior of the continents (and any ocean cell more than a few cells from data) as NaN,
+# which `inpaint_mask!` then fills with zeros.
+DataWrangling.default_inpainting(       ::ECCODarwinMetadata) = NearestNeighborInpainting(Inf)
 DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinMonthly}) = true
 DataWrangling.is_three_dimensional(::Metadata{<:ECCODarwinClimatology}) = false
 DataWrangling.dataset_location(::ECCODarwinClimatology, name) = (Center, Center, Nothing)
@@ -154,6 +159,19 @@ DataWrangling.binary_data_size(::ECCO2Darwin) = (270, 3510, 50)
 # at -180ᵒ (-179.875ᵒ ... 179.875ᵒ for LLC270), whereas `ECCODataset` defaults to (0, 360).
 DataWrangling.longitude_interfaces(::ECCODarwin) = (-180, 180)
 
+# The binary files store exact zeros in some cells that `hFacC` considers wet, and small negative
+# values (numerical noise) for several tracers. Neither is data: left in place, `MeshArrays.Interpolate`
+# averages them into neighboring ocean cells, giving spuriously low (or negative) values. Setting them
+# to NaN on the native grid makes the interpolation skip them. Works face by face because broadcasting
+# scalars over a `MeshArray` is not supported.
+function mask_nonpositive!(layer)
+    for f in 1:length(layer.fSize)
+        face = layer[f]
+        face[face .<= 0] .= NaN
+    end
+    return layer
+end
+
 """
     retrieve_data(metadata::Metadatum{<:ECCODarwinMonthly})
 
@@ -187,6 +205,12 @@ function DataWrangling.retrieve_data(metadata::Metadatum{<:ECCODarwinMonthly})
     # from contaminating coastal ocean cells during interpolation.
     for k in 1:Nz
         masked_layer = meshed_data[:, k] .* land_mask(native_grid_fac_center[:, k])
+
+        # Zero is a valid temperature and salinity anomaly, so those are left alone.
+        if metadata.name ∉ (:temperature, :salinity)
+            mask_nonpositive!(masked_layer)
+        end
+
         i, j, c = MeshArrays.Interpolate(masked_layer, coeffs)
         data[:, :, k] = c
     end
@@ -239,6 +263,8 @@ function DataWrangling.retrieve_data(metadata::Metadatum{<:ECCODarwinClimatology
 
     # Mask land as NaN before interpolating so it can't contaminate coastal ocean cells
     masked_layer = meshed_data[:, month_idx] .* land_mask(native_grid_fac_center[:, 1])
+    mask_nonpositive!(masked_layer)
+
     i, j, c = MeshArrays.Interpolate(masked_layer, coeffs)
     data[:, :, 1] = c
 
