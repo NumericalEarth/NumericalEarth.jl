@@ -196,6 +196,9 @@ Returns `(Q, Tb, Sb, q)` where:
     return Qᵢₒ, Tₘ, Sᵒᶜ, q
 end
 
+# The internal temperature is a field of the ice
+@regional ThreeEquationHeatFlux
+
 const NoInternalFluxTEF{FT} = ThreeEquationHeatFlux{<:Nothing, <:Nothing, FT} where FT
 const ConductiveFluxTEF{FT} = ThreeEquationHeatFlux{<:ConductiveFlux, <:AbstractField, FT} where FT
 
