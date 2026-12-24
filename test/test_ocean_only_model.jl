@@ -2,6 +2,7 @@ include("runtests_setup.jl")
 
 using CUDA
 using Oceananigans.OrthogonalSphericalShellGrids
+using SeawaterPolynomials.TEOS10: θ_from_Θ
 
 @testset "OceanOnly Time stepping test" begin
     for arch in test_architectures
@@ -156,6 +157,23 @@ end
                          T[Hx+1:Hx+Nx, Hy, 1], T[Hx+1:Hx+Nx, Hy+Ny+1, 1])
 
             @test all(isapprox.(edges, T₀; rtol = 1e-4))
+        end
+    end
+end
+
+@testset "Exchanger holds the surface potential temperature of a nonhydrostatic ocean" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @testset "on $A" begin
+            grid = RectilinearGrid(arch, size = (8, 8, 4), halo = (5, 5, 5), x = (0, 100), y = (0, 100), z = (-10, 0))
+            ocean = ocean_simulation(grid; model = :nonhydrostatic, Δt = 1)
+            set!(ocean.model, T = 15, S = 35)
+
+            model = OceanOnlyModel(ocean)
+            Oceananigans.TimeSteppers.update_state!(model)
+
+            T = Array(interior(model.interfaces.exchanger.ocean.state.T))
+            @test all(T .≈ θ_from_Θ(35, 15))
         end
     end
 end
