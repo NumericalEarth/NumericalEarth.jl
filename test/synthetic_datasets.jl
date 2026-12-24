@@ -111,9 +111,9 @@ function Downloads.download(metadata::Metadata{<:Synthetic})
     return metadata_path(metadata)
 end
 
-synthetic_field_time_series(name, arch; dates = all_dates(SyntheticAtmosphere(), name), time_indices_in_memory = 2) =
+synthetic_field_time_series(name, arch; dates = all_dates(SyntheticAtmosphere(), name), time_indices_in_memory = 2, kw...) =
     FieldTimeSeries(Metadata(name; dataset = SyntheticAtmosphere(), dates), arch;
-                    time_indices_in_memory, inpainting = nothing)
+                    time_indices_in_memory, inpainting = nothing, kw...)
 
 function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), kw...)
     u  = synthetic_field_time_series(:eastward_velocity, arch; kw...)

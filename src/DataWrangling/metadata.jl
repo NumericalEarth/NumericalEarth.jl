@@ -698,23 +698,24 @@ end
 """
 $(SIGNATURES)
 
-Extract the time values from the given `metadata`, calculate the time difference
-from the `start_time`, and return an array of time differences in seconds.
+The times of the samples in `metadata`: the time axis of a `FieldTimeSeries` built from it.
+Each sample sits at its [`window_center`](@ref), which for a time average is the midpoint of
+its [`averaging_window`](@ref) rather than the date its file is stamped with.
 
-Argument
-========
+Arguments
+=========
 - `metadata`: The metadata containing the date information.
+- `time_type`: How the times are represented. A float type (`Float64` by default) counts the
+               seconds since `start_time`; `DateTime` keeps the dates themselves, which a
+               calendar `Clock` indexes and which output writers decode to a CF time axis.
 
 Keyword Argument
 ================
-- `start_time`: The start time for calculating the time difference. Defaults to the first
-                date in the metadata.
-
-Times are measured to each sample's [`window_center`](@ref), which for a time average is the
-midpoint of its [`averaging_window`](@ref) rather than the date its file is stamped with.
+- `start_time`: The reference the seconds are counted from. Defaults to the first date in the
+                metadata. Not taken by a `DateTime` axis, which has no reference.
 """
-function native_times(metadata; start_time=first(metadata).dates)
-    times = zeros(length(metadata))
+function native_times(metadata, ::Type{FT} = Float64; start_time = first(metadata).dates) where FT <: AbstractFloat
+    times = zeros(FT, length(metadata))
     reference = comparable_datetime(start_time)
 
     for (t, data) in enumerate(metadata)
@@ -724,6 +725,8 @@ function native_times(metadata; start_time=first(metadata).dates)
 
     return times
 end
+
+native_times(metadata, ::Type{DateTime}) = [window_center(data) for data in metadata]
 
 """
     averaging_window(metadatum)
