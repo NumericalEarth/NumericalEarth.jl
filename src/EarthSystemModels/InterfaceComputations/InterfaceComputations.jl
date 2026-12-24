@@ -68,6 +68,7 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AltitudeCorrection,
     atmosphere_land_interface,
+    AboveDisplacement,
     surface_layer_diagnostics,
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
