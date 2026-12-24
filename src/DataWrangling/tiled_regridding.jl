@@ -9,8 +9,9 @@ using Oceananigans.Utils: KernelParameters
     windowed_retrieval(dataset)
 
 Whether `dataset` serves a horizontal subwindow of its file through `retrieve_window`, which lets
-`Field(metadatum, grid)` regrid it in tiles. A dataset that overrides `interpolate_physical!`
-regrids by its own scheme and leaves this `false`. Default `false`.
+`Field(metadatum, grid)` regrid it in tiles. Each tile hands `interpolate_physical!` the source
+cells under a block of whole target cells, widened by one source cell, so a dataset whose
+`interpolate_physical!` reaches further than that leaves this `false`. Default `false`.
 """
 windowed_retrieval(dataset) = false
 
@@ -97,14 +98,13 @@ function tile_count(native, FT, tile_bytes)
     return max(1, ceil(Int, sqrt(total / tile_bytes)))
 end
 
-# Horizontal cell centers of a target grid, or `nothing` for a grid with no one-dimensional
-# longitude/latitude axes.
-horizontal_centers(grid) = nothing
+# Horizontal cell faces of a target grid, halos included, or `nothing` for a grid with no
+# one-dimensional longitude/latitude axes.
+horizontal_faces(grid) = nothing
 
-horizontal_centers(grid::ImmersedBoundaryGrid) = horizontal_centers(grid.underlying_grid)
+horizontal_faces(grid::ImmersedBoundaryGrid) = horizontal_faces(grid.underlying_grid)
 
-horizontal_centers(grid::LatitudeLongitudeGrid) =
-    (λnodes(grid, Center(), Center(), Center()), φnodes(grid, Center(), Center(), Center()))
+horizontal_faces(grid::LatitudeLongitudeGrid) = (grid.λᶠᵃᵃ, grid.φᵃᶠᵃ)
 
 """
     regrid_in_tiles!(target, metadata, native, tile_bytes)
@@ -121,7 +121,7 @@ function regrid_in_tiles!(target, metadata, native, tile_bytes = default_tile_by
 
     native_longitude = on_architecture(CPU(), λnodes(native, Center(), Center(), Center()))
     native_latitude = on_architecture(CPU(), φnodes(native, Center(), Center(), Center()))
-    target_longitude, target_latitude = horizontal_centers(grid)
+    target_longitude, target_latitude = horizontal_faces(grid)
     target_longitude = on_architecture(CPU(), target_longitude)
     target_latitude = on_architecture(CPU(), target_latitude)
 
@@ -137,10 +137,11 @@ function regrid_in_tiles!(target, metadata, native, tile_bytes = default_tile_by
         target_i = tile_indices(Nx, ni, tile_i)
         target_j = tile_indices(Ny, nj, tile_j)
 
+        # Faces, so that each tile's source spans its target cells whole.
         west  = target_longitude[first(target_i)]
-        east  = target_longitude[last(target_i)]
+        east  = target_longitude[last(target_i) + 1]
         south = target_latitude[first(target_j)]
-        north = target_latitude[last(target_j)]
+        north = target_latitude[last(target_j) + 1]
 
         source_i = bracketing_indices(native_longitude, west, east)
         source_j = bracketing_indices(native_latitude, south, north)
@@ -169,7 +170,7 @@ function tiled_native_grid(target, metadata, inpainting, halo)
     windowed_retrieval(metadata.dataset) || return nothing
     isnothing(inpainting) || return nothing
     metadata.region isa BoundingBox || return nothing
-    isnothing(horizontal_centers(target.grid)) && return nothing
+    isnothing(horizontal_faces(target.grid)) && return nothing
 
     native = native_grid(metadata, child_architecture(target.grid); halo)
     same_grid(target.grid, native) && return nothing
@@ -177,6 +178,9 @@ function tiled_native_grid(target, metadata, inpainting, halo)
 
     return native
 end
+
+# Tiles interpolate only the interior, leaving the halos facing neighbouring ranks unset
+tiled_native_grid(::LocallyConnectedField, metadata, inpainting, halo) = nothing
 
 # A dataset with one vertical level carries a placeholder vertical extent, so only a resolved
 # vertical axis is compared. The 1% slack covers pressure-level data whose per-timestep extent
@@ -189,7 +193,7 @@ function validate_vertical_extent(target_grid, native, metadata)
 end
 
 """
-    regrid_from_metadata!(target, metadata; tile_bytes = default_tile_bytes, kw...)
+$(SIGNATURES)
 
 Fill `target` from `metadata`, regridding in tiles of at most `tile_bytes` of source each where
 the dataset reads windows, and in a single pass otherwise. Remaining keyword arguments go to

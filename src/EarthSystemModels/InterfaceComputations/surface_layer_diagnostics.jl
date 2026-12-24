@@ -5,7 +5,7 @@ using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ
 using ..EarthSystemModels: DegreesKelvin
 
 # Per-cell scales re-derived from what the flux solve stored: the characteristic scales,
-# the Monin--Obukhov length, and the resolved roughness lengths.
+# the Monin--Obukhov length as bounded at the surface-layer height, and the resolved roughness lengths.
 @inline function local_similarity_scales(i, j, interface_state)
     ℱ = local_flux_formulation(interface_state.flux_formulation, i, j)
     ℂᵃᵗ = interface_state.thermodynamics_parameters
@@ -19,13 +19,13 @@ using ..EarthSystemModels: DegreesKelvin
     end
 
     b★ = buoyancy_scale(θ★, q★, ℂᵃᵗ, Tⁱⁿ, qⁱⁿ, interface_state.gravitational_acceleration)
-    L★ = monin_obukhov_length(u★, b★, ℱ.von_karman_constant)
+    Δh = state2dindex(interface_state.surface_layer_height, i, j)
+    _, L★ = displaced_obukhov_length(ℱ, Δh, monin_obukhov_length(u★, b★, ℱ.von_karman_constant))
 
     # The admissible roughness formulations do not read the bulk velocity.
     U = zero(u★)
     ℓu₀ = roughness_length(ℱ.roughness_lengths.momentum, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓθ₀ = roughness_length(ℱ.roughness_lengths.temperature, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
-    ℓq₀ = roughness_length(ℱ.roughness_lengths.water_vapor, ℓu₀, u★, U, ℂᵃᵗ, Tⁱⁿ)
+    ℓθ₀, ℓq₀ = similarity_scalar_roughness_lengths(ℱ, ℓu₀, u★, U, Tⁱⁿ, ℂᵃᵗ)
 
     return (; formulation = ℱ, L★, Tⁱⁿ, qⁱⁿ, u★, θ★, q★, ℓu₀, ℓθ₀, ℓq₀)
 end
@@ -81,19 +81,49 @@ end
            Δv * Πu / Πh * (scales.u★ != 0)
 end
 
-@inline function similarity_theory_x_velocity(i, j, k, grid, interface_state, z)
+"""
+    AboveDisplacement(height)
+
+A surface-layer diagnostic height measured from the zero-plane displacement `d` instead of from
+the interface, so that it sits at the geometric height `height + d`. A plain number is measured
+from the interface.
+"""
+struct AboveDisplacement{FT}
+    height :: FT
+end
+
+convert_height(FT, height::Number) = convert(FT, height)
+convert_height(FT, above_displacement::AboveDisplacement) = AboveDisplacement(convert(FT, above_displacement.height))
+
+@inline geometric_height(i, j, interface_state, height::Number) = height
+
+@inline function geometric_height(i, j, interface_state, above_displacement::AboveDisplacement)
+    d = state2dindex(interface_state.flux_formulation.zero_plane_displacement, i, j)
+    return above_displacement.height + d
+end
+
+validate_height(flux_formulation, height::Number) = validate_zero_plane_displacement(flux_formulation, height)
+
+validate_height(flux_formulation, above_displacement::AboveDisplacement) =
+    above_displacement.height > 0 ||
+        throw(ArgumentError("AboveDisplacement heights must be positive, found $(above_displacement.height) m"))
+
+@inline function similarity_theory_x_velocity(i, j, k, grid, interface_state, height)
+    z = geometric_height(i, j, interface_state, height)
     Δu, Δv = similarity_theory_velocity_difference(i, j, grid, interface_state.include_subgrid_velocities,
                                                    interface_state, z)
     return ℑxᶜᵃᵃ(i, j, size(grid, 3), grid, interface_state.surface_velocities.u) + Δu
 end
 
-@inline function similarity_theory_y_velocity(i, j, k, grid, interface_state, z)
+@inline function similarity_theory_y_velocity(i, j, k, grid, interface_state, height)
+    z = geometric_height(i, j, interface_state, height)
     Δu, Δv = similarity_theory_velocity_difference(i, j, grid, interface_state.include_subgrid_velocities,
                                                    interface_state, z)
     return ℑyᵃᶜᵃ(i, j, size(grid, 3), grid, interface_state.surface_velocities.v) + Δv
 end
 
-@inline function similarity_theory_temperature(i, j, k, grid, interface_state, z)
+@inline function similarity_theory_temperature(i, j, k, grid, interface_state, height)
+    z = geometric_height(i, j, interface_state, height)
     scales = local_similarity_scales(i, j, interface_state)
     ℱ = scales.formulation
     Πθ = displaced_similarity_profile(ℱ, ℱ.stability_functions.temperature, z, scales.ℓθ₀, scales.L★)
@@ -105,7 +135,8 @@ end
     return θ - interface_state.gravitational_acceleration * z / cᵖᵐ
 end
 
-@inline function similarity_theory_specific_humidity(i, j, k, grid, interface_state, z)
+@inline function similarity_theory_specific_humidity(i, j, k, grid, interface_state, height)
+    z = geometric_height(i, j, interface_state, height)
     scales = local_similarity_scales(i, j, interface_state)
     ℱ = scales.formulation
     Πq = displaced_similarity_profile(ℱ, ℱ.stability_functions.water_vapor, z, scales.ℓq₀, scales.L★)
@@ -151,6 +182,12 @@ height `Δh`, so that
 With `include_subgrid_velocities = true` the wind is built from the stored `u_★` and exceeds the
 profile of the atmosphere wind alone. `T` and `q` are unaffected: their scales are built from the
 resolved increments.
+
+A height wrapped in [`AboveDisplacement`](@ref) is measured from each cell's zero-plane
+displacement `d` instead of from the interface: `temperature_height = AboveDisplacement(2)`
+evaluates `T` 2 m above `d`, at the geometric height `2 + d`. Over cities or canopies
+whose displacement exceeds the observation heights, this gives the screen-level diagnostics
+above the displaced surface, where the default heights would sit inside the roughness elements.
 """
 function surface_layer_diagnostics(model, interface = model.interfaces.atmosphere_land_interface;
                                    velocity_height = 10,
@@ -171,7 +208,7 @@ function surface_layer_diagnostics(model, interface = model.interfaces.atmospher
         throw(ArgumentError("surface_layer_diagnostics cannot resolve a WindDependentWaveFormulation roughness length from the stored scales"))
 
     for z in (velocity_height, temperature_height, specific_humidity_height)
-        validate_zero_plane_displacement(flux_formulation, z)
+        validate_height(flux_formulation, z)
     end
 
     interfaces = model.interfaces
@@ -198,8 +235,8 @@ function surface_layer_diagnostics(model, interface = model.interfaces.atmospher
     FT = eltype(grid)
 
     interface_state = (fluxes = interface.fluxes,
-                       temperature = interface_node_temperature(interface.temperature),
-                       specific_humidity = interface.specific_humidity,
+                       temperature = interface.state.temperature,
+                       specific_humidity = interface.state.specific_humidity,
                        atmosphere_specific_humidity = interfaces.exchanger.atmosphere.state.q,
                        atmosphere_velocities = (u = interfaces.exchanger.atmosphere.state.u,
                                                 v = interfaces.exchanger.atmosphere.state.v),
@@ -213,10 +250,10 @@ function surface_layer_diagnostics(model, interface = model.interfaces.atmospher
 
     SurfaceLayerOperation = KernelFunctionOperation{Center, Center, Nothing}
 
-    return (u = SurfaceLayerOperation(similarity_theory_x_velocity, grid, interface_state, convert(FT, velocity_height)),
-            v = SurfaceLayerOperation(similarity_theory_y_velocity, grid, interface_state, convert(FT, velocity_height)),
-            T = SurfaceLayerOperation(similarity_theory_temperature, grid, interface_state, convert(FT, temperature_height)),
-            q = SurfaceLayerOperation(similarity_theory_specific_humidity, grid, interface_state, convert(FT, specific_humidity_height)))
+    return (u = SurfaceLayerOperation(similarity_theory_x_velocity, grid, interface_state, convert_height(FT, velocity_height)),
+            v = SurfaceLayerOperation(similarity_theory_y_velocity, grid, interface_state, convert_height(FT, velocity_height)),
+            T = SurfaceLayerOperation(similarity_theory_temperature, grid, interface_state, convert_height(FT, temperature_height)),
+            q = SurfaceLayerOperation(similarity_theory_specific_humidity, grid, interface_state, convert_height(FT, specific_humidity_height)))
 end
 
 function surface_layer_diagnostics(model, interface::TiledLandInterface; kw...)

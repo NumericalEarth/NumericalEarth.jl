@@ -9,6 +9,7 @@ NumericalEarth currently ships connectors for the following data products:
 | `GEBCO2026`        | [Supported variables](@ref dataset-gebco2024-vars)        | [GEBCO 2024 overview](https://www.gebco.net/data-products/gridded-bathymetry-data)                 |
 | `IBCSOv2`          | [Supported variables](@ref dataset-ibcsov2-vars)          | [IBCSO overview](https://ibcso.org/ibcso-2024-annual-release/)                                     |
 | `IBCAOv5`          | [Supported variables](@ref dataset-ibcaov5-vars)          | [IBCAO overview](https://www.gebco.net/data-products/gridded-bathymetry-data/arctic-ocean)         |
+| `RTopo2`           | [Supported variables](@ref dataset-rtopo2-vars)           | [RTopo-2.0.4 (PANGAEA)](https://doi.org/10.1594/PANGAEA.905295)                                    |
 | `GLO30`            | [Supported variables](@ref dataset-glo30-vars)            | [Copernicus DEM GLO-30 (Earth Data Hub)](https://earthdatahub.destine.eu/collections/copernicus-dem/datasets/GLO-30) |
 | `GLO90`            | [Supported variables](@ref dataset-glo90-vars)            | [Copernicus DEM GLO-90 (Earth Data Hub)](https://earthdatahub.destine.eu/collections/copernicus-dem/datasets/GLO-90) |
 | `ORCAOne`          | `:bottom_height`, `:mesh_mask`                            | [eORCA1 mesh and bathymetry (Zenodo)](https://zenodo.org/records/4436658)                          |
@@ -23,9 +24,12 @@ NumericalEarth currently ships connectors for the following data products:
 | `EN4Monthly`       | [Supported variables](@ref dataset-en4monthly-vars)       | [Met Office EN4 overview](https://www.metoffice.gov.uk/hadobs/en4/)                                |
 | `GLORYSDaily`      | [Supported variables](@ref dataset-glorysdaily-vars)      | [Copernicus GLORYS product page](https://data.marine.copernicus.eu/product/GLOBAL_MULTIYEAR_PHY_001_030/description) |
 | `GLORYSMonthly`    | [Supported variables](@ref dataset-glorysmonthly-vars)    | [Copernicus GLORYS product page](https://data.marine.copernicus.eu/product/GLOBAL_MULTIYEAR_PHY_001_030/description) |
+| `TOPAZ4bDaily`       | [Supported variables](@ref dataset-topaz4bdaily-vars)       | [Copernicus Arctic physics reanalysis](https://data.marine.copernicus.eu/product/ARCTIC_MULTIYEAR_PHY_002_003/description) |
+| `TOPAZ4bMonthly`     | [Supported variables](@ref dataset-topaz4bmonthly-vars)     | [Copernicus Arctic physics reanalysis](https://data.marine.copernicus.eu/product/ARCTIC_MULTIYEAR_PHY_002_003/description) |
 | `WOAAnnual`        | `:temperature`, `:salinity`, `:phosphate`, `:nitrate`, `:silicate`, `:dissolved_oxygen` | [World Ocean Atlas overview](https://www.ncei.noaa.gov/products/world-ocean-atlas) |
 | `WOAMonthly`       | `:temperature`, `:salinity`, `:phosphate`, `:nitrate`, `:silicate`, `:dissolved_oxygen` | [World Ocean Atlas overview](https://www.ncei.noaa.gov/products/world-ocean-atlas) |
 | **Biogeochemical reanalysis** |                                             |                                                                                                     |
+| `TOPAZECOSMOMonthly`    | `:nitrate`, `:phosphate`, `:silicate`, `:dissolved_oxygen`, `:chlorophyll`, `:phytoplankton_carbon`, `:zooplankton_carbon` | [Copernicus Arctic biogeochemistry reanalysis](https://data.marine.copernicus.eu/product/ARCTIC_MULTIYEAR_BGC_002_005/description) |
 | `ECCO2DarwinMonthly` | `:temperature`, `:salinity`, `:dissolved_inorganic_carbon`, `:alkalinity`, `:phosphate`, `:nitrate`, `:dissolved_organic_phosphorus`, `:particulate_organic_phosphorus`, `:dissolved_iron`, `:dissolved_silicate`, `:dissolved_oxygen` | [ECCO Darwin overview](https://ecco.jpl.nasa.gov/products/all/) |
 | `ECCO4DarwinMonthly` | `:temperature`, `:salinity`, `:dissolved_inorganic_carbon`, `:alkalinity`, `:phosphate`, `:nitrate`, `:dissolved_organic_phosphorus`, `:particulate_organic_phosphorus`, `:dissolved_iron`, `:dissolved_silicate`, `:dissolved_oxygen` | [ECCO Darwin overview](https://ecco.jpl.nasa.gov/products/all/) |
 | **Atmospheric forcing and reanalysis** |                                  |                                                                                                     |
@@ -127,6 +131,32 @@ NumericalEarth currently ships connectors for the following data products:
 - `:free_surface` - Sea surface height (m).
 - `:depth` - Static bathymetry/depth (m).
 
+## [Supported variables for TOPAZ4bDaily](@id dataset-topaz4bdaily-vars)
+
+- `:temperature` - Potential temperature (degC).
+- `:salinity` - Practical salinity (psu).
+- `:u_velocity` - Eastward velocity (m s⁻¹).
+- `:v_velocity` - Northward velocity (m s⁻¹).
+- `:free_surface` - Sea surface height (m).
+- `:sea_ice_concentration` - Sea-ice area fraction (dimensionless).
+- `:sea_ice_thickness` - Sea-ice thickness (m).
+- `:snow_thickness` - Snow thickness on sea ice (m).
+- `:sea_ice_u_velocity` - Eastward sea-ice drift (m s⁻¹).
+- `:sea_ice_v_velocity` - Northward sea-ice drift (m s⁻¹).
+
+## [Supported variables for TOPAZ4bMonthly](@id dataset-topaz4bmonthly-vars)
+
+- `:temperature` - Potential temperature (degC).
+- `:salinity` - Practical salinity (psu).
+- `:u_velocity` - Eastward velocity (m s⁻¹).
+- `:v_velocity` - Northward velocity (m s⁻¹).
+- `:free_surface` - Sea surface height (m).
+- `:sea_ice_concentration` - Sea-ice area fraction (dimensionless).
+- `:sea_ice_thickness` - Sea-ice thickness (m).
+- `:snow_thickness` - Snow thickness on sea ice (m).
+- `:sea_ice_u_velocity` - Eastward sea-ice drift (m s⁻¹).
+- `:sea_ice_v_velocity` - Northward sea-ice drift (m s⁻¹).
+
 ## [Supported variables for RepeatYearJRA55](@id dataset-repeatyearjra55-vars)
 
 - `:temperature` - 2 m air temperature (K).
@@ -188,3 +218,8 @@ Same variables as [ERA5HourlyLand](@ref dataset-era5hourlyland-vars), as monthly
 ## [Supported variables for IBCAOv5](@id dataset-ibcaov5-vars)
 
 - `:bottom_height` - Arctic Ocean bathymetry at 100 m resolution, north of 64°N, including Greenland ice sheet surface elevation (m).
+
+## [Supported variables for RTopo2](@id dataset-rtopo2-vars)
+
+- `:bottom_height` - Global bedrock topography at 30 arc-second resolution, including the bed under grounded and floating ice (m).
+- `:ice_draft` - Height of the ice base for the Antarctic and Greenland ice sheets and ice shelves, zero where there is no ice (m). Regrid with `regrid_ice_draft`.

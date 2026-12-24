@@ -2,20 +2,16 @@ module GHSL
 
 export GHSBuiltH, GHSBuiltS, GHSBuiltSResolution, GHSBuiltS10m, GHSBuiltS100m, GHSBuilt
 
+using Oceananigans.Utils: TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF
 using Downloads: Downloads
-using Oceananigans: Center, CPU
+
+using Oceananigans: Oceananigans, Center, CPU
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: dimension_faces
 using Oceananigans.Grids: x_domain, y_domain, λnodes, φnodes
-
-using NumericalEarth.Lands: Lands
-
-using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum,
-                       metadata_path, native_grid, BoundingBox, bounding_box_suffix
-
-using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
-
-import Oceananigans
+using ..DataWrangling: DataWrangling, AbstractStaticDataset, Metadatum, BoundingBox, bounding_box_suffix, native_grid,
+                       metadata_path
 
 download_GHSL_cache::String = ""
 function __init__()
@@ -137,7 +133,7 @@ Base.show(io::IO, dataset::AbstractGHSLDataset) = print(io, summary(dataset))
 """
 $(TYPEDEF)
 
-The GHSL built-up pair that [`building_morphometry`](@ref NumericalEarth.Lands.building_morphometry) reads together: the built-up
+The GHSL built-up pair that [`building_morphometry`](@ref NumericalEarth.DataWrangling.building_morphometry) reads together: the built-up
 `surface` ([`GHSBuiltS`](@ref)) and the building `height` ([`GHSBuiltH`](@ref)).
 Provides `:built_up_fraction` and `:building_volume` (m³ per m²) on a common grid at
 the surface product's resolution: the volume of each surface pixel is its built fraction
@@ -214,13 +210,10 @@ function Base.size(dataset::AbstractGHSLDataset, variable)
 end
 
 dataset_prefix(::GHSBuiltH) = "GHSBuiltH"
-dataset_prefix(dataset::GHSBuiltS) =
-    string("GHSBuiltS_", native_resolution(dataset), "m_", dataset.epoch)
-dataset_prefix(dataset::GHSBuilt) =
-    string("GHSBuilt_", native_resolution(dataset), "m_", dataset.surface.epoch, "_measured_moments")
+dataset_prefix(dataset::GHSBuiltS) = string("GHSBuiltS_", native_resolution(dataset), "m_", dataset.epoch)
+dataset_prefix(dataset::GHSBuilt) =  string("GHSBuilt_", native_resolution(dataset), "m_", dataset.surface.epoch, "_measured_moments")
 
-DataWrangling.metadata_filename(dataset::AbstractGHSLDataset, name, date, region) =
-    string(dataset_prefix(dataset), "_", bounding_box_suffix(region), ".nc")
+DataWrangling.metadata_filename(dataset::AbstractGHSLDataset, name, date, region) = string(dataset_prefix(dataset), "_", bounding_box_suffix(region), ".nc")
 
 function DataWrangling.validate_dataset_coverage(grid, metadata::GHSLMetadatum)
     region = metadata.region
@@ -525,7 +518,7 @@ at most `maximum_raster_cells` native pixels (default `100_000_000`) per product
 when a grid cell spans multiple windows. Missing ocean tiles contribute zero built area
 and volume. Downloaded source tiles remain cached. Requires `using ArchGDAL`.
 """
-Lands.building_morphometry(grid, dataset::GHSBuilt; kw...) =
+DataWrangling.building_morphometry(grid, dataset::GHSBuilt; kw...) =
     error("Reading $(summary(dataset)) building morphometry requires `using ArchGDAL`.")
 
 end # module GHSL

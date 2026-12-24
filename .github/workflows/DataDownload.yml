@@ -86,12 +86,15 @@ jobs:
                      test_copernicus_albedo_downloading
                      test_copernicus_dem_downloading
                      test_glorys_downloading
+                     test_topaz_downloading
                      test_aviso_downloading
                      test_globfp3d_downloading
                      test_ghsl_downloading
                      test_esaworldcover_downloading
                      test_glofas_downloading
-                     test_openlandmap_downloading)
+                     test_geus_downloading
+                     test_openlandmap_downloading
+                     test_soilgrids_downloading)
           # ASTER GED needs NASA Earthdata credentials
           if [[ -n "${EARTHDATA_USERNAME}" ]]; then
             TEST_ARGS+=(test_asterged_downloading)

@@ -5,6 +5,7 @@ using KernelAbstractions: KernelAbstractions, @index, @kernel
 using Oceananigans: Oceananigans
 using Oceananigans.Grids: Center
 using Oceananigans.Fields: Field, interior
+using Oceananigans.Utils: SIGNATURES
 using NumericalEarth: NumericalEarth
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using NumericalEarth.EarthSystemModels: EarthSystemModels
