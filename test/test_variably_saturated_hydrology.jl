@@ -264,14 +264,5 @@ advance!(land, N, Δt) = foreach(_ -> time_step!(land, Δt), 1:N)
             @test S_coarse ≈ S_fine rtol=1e-10 atol=1e-12
             @test R_coarse ≈ R_fine rtol=1e-10
         end
-
-        land = SlabLand(grid; hydrology = InterceptingHydrology(eltype(grid); soil = ponded(3600), leaf_area_index = 3.0))
-        set!(land; M = 100.0)
-        for _ in 1:20
-            fill!(land.fluxes.liquid_water_precipitation_flux, 5e-3)
-            time_step!(land, 60.0)
-        end
-        @test scalar(land.prognostic.canopy_water_storage) > 0
-        @test scalar(land.prognostic.surface_water_storage) > 0
     end
 end

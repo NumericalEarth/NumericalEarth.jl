@@ -69,7 +69,7 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
     unscaled = nested(BoundaryTides(harmonics, TPXO10Atlas(); scale_transport_to_depth = false, dir))
     tideless = nested(nothing)
 
-    grid = on_architecture(CPU(), tidal.child.grid)
+    grid = on_architecture(CPU(), tidal.child.model.grid)
     Nx, Ny, Nz = size(grid)
     depth_ratio = grid.Lz / H
     t = 5000.0
@@ -78,10 +78,10 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
     in_phase = sum(@. harmonics.nodal_factors * cos(arguments))
     quadrature = -sum(@. harmonics.nodal_factors * sin(arguments))
 
-    exterior(model, U, side, s) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.free_surface.barotropic_velocities, U).boundary_conditions, side).condition),
+    exterior(model, U, side, s) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.model.free_surface.barotropic_velocities, U).boundary_conditions, side).condition),
                                         s, 1, grid, (; time = t))
 
-    normal_velocity(model, u, side, s, k) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.velocities, u).boundary_conditions, side).condition),
+    normal_velocity(model, u, side, s, k) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.model.velocities, u).boundary_conditions, side).condition),
                                                   s, k, grid, (; time = t))
 
     for (U, u, side, N, transport) in ((:U, :u, :west, Ny, Û * in_phase), (:U, :u, :east, Ny, Û * in_phase),
@@ -103,7 +103,7 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
         time_step!(tidal, 600)
     end
 
-    @test all(isfinite, Array(interior(tidal.child.free_surface.displacement)))
+    @test all(isfinite, Array(interior(tidal.child.model.free_surface.displacement)))
 end
 
 @inline forcing_difference(i, j, k, grid, F, Fᵒ, clock, fields, fieldsᵒ) =
@@ -124,8 +124,8 @@ end
         model = nested_ocean_model(tides_test_parent(arch), tides_test_child_grid(arch); tides,
                                    parent_includes_inverse_barometer = true,
                                    free_surface = SplitExplicitFreeSurface(; substeps = 10, gravitational_acceleration = g))
-        model.child.clock.time = 5000
-        return model.child
+        model.child.model.clock.time = 5000
+        return model.child.model
     end
 
     tidal = nested(BoundaryTides(harmonics, TPXO10Atlas(); dir))
@@ -159,15 +159,15 @@ end
         model = nested_ocean_model(tides_test_parent(arch), tides_test_child_grid(arch); tides,
                                    parent_includes_inverse_barometer = true,
                                    free_surface = SplitExplicitFreeSurface(; substeps = 60, gravitational_acceleration = g))
-        η = model.child.free_surface.displacement
+        η = model.child.model.free_surface.displacement
         set!(η, (λ, φ, z) -> 0.2 * sind(40λ) * cosd(30φ))
-        fill_halo_regions!(η, model.child.clock, Oceananigans.fields(model.child))
+        fill_halo_regions!(η, model.child.model.clock, Oceananigans.fields(model.child.model))
         return model
     end
 
     loaded = nested(BoundaryTides(harmonics, TPXO10Atlas(); self_attraction_and_loading = β, dir))
     unloaded = nested(BoundaryTides(harmonics, TPXO10Atlas(); dir))
-    child, childᵒ = loaded.child, unloaded.child
+    child, childᵒ = loaded.child.model, unloaded.child.model
     grid, η = child.grid, child.free_surface.displacement
 
     for (name, loc, pull) in ((:u, (Face, Center, Center), x_self_attraction_pull),
