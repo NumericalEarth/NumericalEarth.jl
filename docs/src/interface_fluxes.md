@@ -16,47 +16,54 @@ focus on atmosphere-ocean fluxes.
 Future expansions of this tutorial should cover atmosphere-sea ice fluxes, ocean-sea ice fluxes, ocean-land fluxes,
 and surface optical computations for radiation.
 
-## Land surface configuration and storage
+## Land surface configuration and prognostic state
 
 The interface's `formulation.state` specifies how to compute the interface state. For an
 ordinary surface it holds separate `temperature` and `specific_humidity` formulations in
 a named tuple. A `CanopyInterface` occupies `formulation.state` directly and solves
-the coupled canopy and ground balances. The computed temperatures, humidity, and fluxes
-are stored on the interface.
+the coupled canopy and ground balances. The computed fluxes are stored in `interface.fluxes`, and the
+temperatures and humidity in `interface.state`: a `TemperatureHumidityState`, or a `CanopyState`
+for a `CanopyInterface`.
 
-`SlabLand` stores prognostic canopy-air state or ground temperature through `surface_storage`.
-Use `PrognosticCanopyAir` for canopy-air temperature and humidity, `PrognosticSkin` for
-ground temperature, or `nothing` (the default) for diagnostic interface balances.
+The atmosphere–land interface state is prognostic when its formulation has a capacity: a
+`canopy_air_depth` on a `CanopyInterface` for canopy-air temperature and humidity, a
+`capacity_per_leaf_area` on a `CanopyInterface` for the canopy water store, or a
+`heat_capacity` on an `EnergyBalanceTemperature` for ground temperature. Without a capacity (the
+default) the interface balances are diagnostic. The canopy water store intercepts rain and loses
+it to wet-canopy evaporation and drip; the land receives the throughfall as its liquid water
+input.
 
 ```@example interface_fluxes
 using NumericalEarth
 using Oceananigans
 
 land_grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
-land = SlabLand(land_grid; surface_storage=PrognosticCanopyAir())
+land = SlabLand(land_grid)
 set!(land; T=298, M=45)
 soil_humidity = DryLayerHumidity(
     dry_layer_depth = StorageBasedDryLayerDepth(maximum_dry_layer_depth = 0.015,
                                                dry_layer_onset_saturation = 0.5),
     vapor_exchange = DryLayerVaporPistonVelocity(minimum_dry_layer_depth = 1e-3,
                                                 molecular_diffusivity = 2.4e-5))
-canopy = CanopyInterface(; soil_humidity)
+canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
 land_model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state=canopy,
                                 radiation=PrescribedRadiation(land_grid))
 ```
 
-The interface solve computes step-mean canopy fluxes and an analytical canopy-air update
-using fixed effective conductances and source states over each time step. Prognostic ground
-temperature uses backward Euler with Newton refinement in the interface solve. The land
-step applies each candidate update once. Canopy-air and ground heat storage
-are checkpointed with the land. Checkpoints also preserve interface temperatures and flux
-partitions from the completed step so diagnostics remain consistent immediately after pickup.
+Each coupled time step first advances the interface state with `step_interface!`, which computes
+step-mean canopy fluxes and an analytical canopy-air update using fixed effective conductances and
+source states over the step. Prognostic ground temperature uses backward Euler with Newton
+refinement. The components then step with those step-mean fluxes, and `update_state!` diagnoses the
+interface from the new state, holding the prognostic state fixed. Output writers and callbacks
+run after `update_state!`, so they see the diagnosed fluxes rather than the step-mean fluxes.
+The interface state is checkpointed with the interface.
 
 For vegetated and bare tiles, pass
 `atmosphere_land_interface = TiledLandInterface(grid, atmosphere, land; vegetated = canopy, cover_fraction = 0.6)`.
 The bare tile defaults to a soil skin sharing the canopy's ground heat flux and soil humidity.
-Pass the same `cover_fraction` to `InterceptingHydrology`. Separate tile roughnesses can be
+The canopy water store is kept per unit vegetated area: when the cover shrinks, the water on the
+removed leaves reaches the soil, and new leaves start dry. Separate tile roughnesses can be
 supplied through the `vegetated_fluxes` and `bare_fluxes` keywords.
 
 Soil retention curves, porosity, and water storage remain in land hydrology. The interface
@@ -212,7 +219,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransfe
 
 ly = LargeYeagerTransferCoefficients()
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = ly,
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 ```
 
 ### Similarity theory for neutral boundary layers
@@ -413,7 +420,7 @@ interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=coef
 coefficient_model = OceanOnlyModel(ocean; atmosphere, interfaces)
 
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
-                                   solver_stop_criteria = FixedIterations(5))
+                                   solver = FixedPointSolver(FixedIterations(5)))
 interfaces = ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes=ly_fluxes)
 ly_model = OceanOnlyModel(ocean; atmosphere, interfaces)
 ```
@@ -990,6 +997,11 @@ where ``k_i`` is the ice thermal conductivity and ``h_i`` is the ice thickness. 
 ice thickness exceeds the consolidation threshold. The conductive flux modifies the heat balance equation,
 coupling ice thermodynamics more tightly with the ocean.
 
+The conductive flux only enters the interface balance that determines ``T_*``, ``S_*`` and ``q``.
+The heat flux returned to the ocean and to the base of the sea ice is the turbulent ocean flux
+``\rho_o c_o \gamma_T (T_o - T_*)`` alone, because the sea-ice thermodynamics already accounts for
+conduction through the ice in its surface energy balance.
+
 ### Choosing a formulation
 
 | Feature | `IceBathHeatFlux` | `ThreeEquationHeatFlux` |
@@ -1079,8 +1091,8 @@ The plots reveal key differences between the formulations:
    additional heat sink from the cold ice.
 
 3. **Heat flux**: The three-equation formulation captures the feedback between interface salinity, freezing point
-   depression, and heat flux. When conductive flux is included, the cold ice interior extracts heat from the
-   interface, shifting the heat flux toward freezing (more negative values) across all ocean temperatures.
+   depression, and heat flux. When conductive flux is included, the cold ice interior lowers the interface
+   temperature, which increases the turbulent heat flux drawn from the ocean across all ocean temperatures.
 
 ### Configuring sea ice-ocean fluxes
 

@@ -202,8 +202,8 @@ Nt = length(dates)
 λ, φ, _ = nodes(precip_series[1])
 λ_plot = @. ifelse(λ > 180, λ - 360, λ)
 
-## ERA5 `total_precipitation` is in m/hour; convert to mm/day.
-to_mm_day = 1000 * 24
+## `total_precipitation` is loaded as a mass flux in kg m⁻² s⁻¹; 1 kg m⁻² of water is 1 mm.
+to_mm_day = 86400
 to_g_per_kg = 1000
 
 n = Observable(1)
@@ -255,7 +255,7 @@ nothing #hide
 #   A `Column(...; interpolation = Nearest())` option is also available.
 # - We explicitly load all fields in the timeseries into memory through
 #   `FieldTimeSeries...; time_indices_in_memory = Nt)` whereas the default is
-#   to load only two snapshots at a time. Having the full timeseries in memory
+#   to load only three snapshots at a time. Having the full timeseries in memory
 #   facilitates any operations we want to perform on the data — in this case,
 #   a units conversion.
 #
@@ -267,16 +267,16 @@ precip_col_meta = Metadata(:total_precipitation; dataset, dates, region = rico_c
 precip_col_series = @suppress_out FieldTimeSeries(precip_col_meta; time_indices_in_memory = Nt)
 nothing #hide
 
-# ERA5 `total_precipitation` is in m (liquid-water-equivalent depth). Note
-# that this is an *accumulated* rather than instantaneous quantity (more
-# discussion [here](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation#ERA5:datadocumentation-Meanrates/fluxesandaccumulations))
-# with an accumulation period of 1 hour. We convert to a latent-heat-equivalent
-# flux in W/m² to compare with [vanZanten2011](@citet)'s reported 21 W m⁻² mean.
+# ERA5 `total_precipitation` is an *accumulated* rather than instantaneous quantity
+# (more discussion [here](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation#ERA5:datadocumentation-Meanrates/fluxesandaccumulations)):
+# a liquid-water-equivalent depth in m accumulated over 1 hour. NumericalEarth converts
+# it on load to a mass flux in kg m⁻² s⁻¹. We multiply by the latent heat of vaporization
+# to get a latent-heat-equivalent flux in W m⁻² to compare with the 21 W m⁻² mean value
+# reported by [vanZanten2011](@citet).
 
-ρᴸ = 1000   # kg/m³
 Lᵛ = 2.5e6  # J/kg, latent heat of vaporization
 
-to_W_per_m2 = ρᴸ * Lᵛ / 3600  # m/hr → W/m²
+to_W_per_m2 = Lᵛ  # kg m⁻² s⁻¹ → W/m²
 
 precip_W_m2 = interior(precip_col_series, 1, 1, 1, :)
 precip_W_m2 .*= to_W_per_m2
@@ -559,10 +559,16 @@ bottom_height = regrid_bathymetry(ocean_grid; minimum_depth = 5)
 ocean_grid = ImmersedBoundaryGrid(ocean_grid, GridFittedBottom(bottom_height))
 nothing #hide
 
-# `GloFASPrescribedLand` downloads the discharge, locates the river mouths from
-# the land/ocean boundary, and spreads each mouth over the active ocean cells of
-# `ocean_grid` around it — conserving the total volume of freshwater (see
-# [`build_river_routing`](@ref)).
+# `GloFASPrescribedLand` downloads the discharge and locates the river mouths
+# from LISFLOOD's local drainage direction map, a static map of GloFAS
+# ([`GloFASStaticMaps`](@ref)) downloaded alongside the discharge. Every
+# catchment ends in exactly one *pit*, a cell that drains nowhere; the mouths
+# are the pits within `maximum_coastal_distance` (100 km by default) of the
+# ocean, so each river is counted once. The cutoff drops inland pits, such as
+# the endorheic sink of the Caspian Sea, while keeping estuaries that GloFAS
+# treats as land, whose pit sits a few cells inland. Each mouth is then spread
+# over the active ocean cells of `ocean_grid` around it, conserving the total
+# volume of freshwater (see [`build_river_routing`](@ref NumericalEarth.Lands.build_river_routing)).
 
 land = @suppress_out GloFASPrescribedLand(ocean_grid; dataset = glofas,
                                           start_date = discharge_date,
@@ -572,16 +578,18 @@ land = @suppress_out GloFASPrescribedLand(ocean_grid; dataset = glofas,
 nothing #hide
 
 # The resulting `RiverRouting` records, for each river mouth, the coastal ocean
-# cells that receive its discharge. We overlay the mouths (on the GloFAS network)
-# and their destination ocean cells (on the coastline) on the discharge map to
-# visualize the relocation.
+# cells that receive its discharge. We overlay the mouths (on the GloFAS network,
+# sized by their discharge) and their destination ocean cells (on the coastline)
+# on the discharge map to visualize the relocation.
 
 routing = land.river_routing.rivers
 
 λn = λnodes(land.grid, Center(), Center(), Center())
 φn = φnodes(land.grid, Center(), Center(), Center())
-mouth_λ = [λn[i] for i in Array(routing.contribution_outlet_i)]
-mouth_φ = [φn[j] for j in Array(routing.contribution_outlet_j)]
+mouths = unique(zip(Array(routing.contribution_outlet_i), Array(routing.contribution_outlet_j)))
+mouth_λ = [λn[i] for (i, j) in mouths]
+mouth_φ = [φn[j] for (i, j) in mouths]
+mouth_discharge = [discharge_data[i, j] for (i, j) in mouths]
 
 λo = λnodes(ocean_grid, Center(), Center(), Center())
 φo = φnodes(ocean_grid, Center(), Center(), Center())
@@ -592,15 +600,19 @@ fig6 = Figure(size=(800, 600))
 ax6 = Axis(fig6[1, 1]; title = "GloFAS river mouths routed to the ocean coastline",
            xlabel = "Longitude (°)", ylabel = "Latitude (°)")
 hm6 = heatmap!(ax6, λd, φd, log_discharge; colormap = :grays)
-scatter!(ax6, mouth_λ, mouth_φ; color = :dodgerblue, markersize = 4, label = "river mouths")
 scatter!(ax6, target_λ, target_φ; color = :crimson, marker = :xcross,
          markersize = 8, label = "ocean injection cells")
+scatter!(ax6, mouth_λ, mouth_φ; color = :dodgerblue, strokecolor = :black, strokewidth = 0.5,
+         markersize = 3 .+ 4 .* log10.(max.(mouth_discharge, 1)), label = "river mouths")
 Colorbar(fig6[1, 2], hm6; label = "log₁₀ discharge [m³ s⁻¹]")
 axislegend(ax6; position = :rb)
 
 fig6
 
 # The red crosses mark where freshwater enters the ocean — on the coastline,
-# regardless of the (coarser) ocean grid resolution. Passing `land` to a coupled
-# ocean simulation injects this discharge as a conservative surface freshwater
-# flux, lowering coastal sea-surface salinity near the Amazon plume.
+# regardless of the (coarser) ocean grid resolution. Only the discharge at the
+# mouths reaches the ocean: the channels leading to them, such as the Amazon's
+# main stem through the estuary GloFAS treats as land, are routing on land.
+# Passing `land` to a coupled ocean simulation injects this discharge as a
+# conservative surface freshwater flux, lowering coastal sea-surface salinity
+# near the Amazon plume.

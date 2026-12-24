@@ -39,7 +39,7 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
     sea_ice = coupled_model.sea_ice
     ice_concentration = sea_ice_concentration(sea_ice)
 
-    interface_temperature = ao_interface.temperature
+    interface_temperature = ao_interface.state.temperature
     ocean_properties = coupled_model.interfaces.ocean_properties
     penetrating_radiation = get_radiative_forcing(ocean)
     compute_absorption_coefficient!(penetrating_radiation, Time(clock.time))
@@ -82,7 +82,7 @@ apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean::Simulation)
     time = Time(clock.time)
 
     @inbounds begin
-        ℵᵢ = ice_concentration[i, j, 1]
+        ℵˢⁱ = ice_concentration[i, j, 1]
         Tⁱⁿ = ocean_surface_temperature[i, j, 1]
     end
     Tⁱⁿ = convert_to_kelvin(ocean_properties.temperature_units, Tⁱⁿ)
@@ -94,9 +94,9 @@ apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean::Simulation)
     ℐₜˢʷ = transmitted_shortwave_radiation(rs.α, rs.ℐꜜˢʷ)
 
     # Multiply by ocean fraction (only the parts not blocked by ice)
-    ℐₐˡʷ *= (1 - ℵᵢ)
-    ℐₜˢʷ *= (1 - ℵᵢ)
-    ℐꜛˡʷ_ocean = ℐꜛˡʷ * (1 - ℵᵢ)
+    ℐₐˡʷ *= (1 - ℵˢⁱ)
+    ℐₜˢʷ *= (1 - ℵˢⁱ)
+    ℐꜛˡʷ_ocean = ℐꜛˡʷ * (1 - ℵˢⁱ)
 
     Qss = shortwave_radiative_forcing(i, j, grid, penetrating_radiation, ℐₜˢʷ, ocean_properties)
 

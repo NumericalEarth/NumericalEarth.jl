@@ -34,7 +34,7 @@ function _apply_air_sea_ice_radiative_fluxes_dispatch!(coupled_model::EarthSyste
     rk = kernel_radiation_properties(radiation)
 
     ice_concentration = sea_ice_concentration(sea_ice)
-    surface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.temperature
+    surface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.state.temperature
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
 
     launch!(arch, grid, :xy,
@@ -67,7 +67,7 @@ end
     time = Time(clock.time)
 
     @inbounds begin
-        ℵᵢ = ice_concentration[i, j, 1]
+        ℵˢⁱ = ice_concentration[i, j, 1]
         Ts = surface_temperature[i, j, kᴺ]
     end
     Ts = convert_to_kelvin(sea_ice_properties.temperature_units, Ts)
@@ -77,7 +77,7 @@ end
     ℐꜛˡʷ = emitted_longwave_radiation(Ts, rs.σ, rs.ϵ)
     ℐₐˡʷ = absorbed_longwave_radiation(rs.ϵ, rs.ℐꜜˡʷ)
     ℐₜˢʷ = transmitted_shortwave_radiation(rs.α, rs.ℐꜜˢʷ)
-    ΣQ  = (ℐꜛˡʷ + ℐₐˡʷ + ℐₜˢʷ) * ℵᵢ
+    ΣQ  = (ℐꜛˡʷ + ℐₐˡʷ + ℐₜˢʷ) * ℵˢⁱ
 
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 

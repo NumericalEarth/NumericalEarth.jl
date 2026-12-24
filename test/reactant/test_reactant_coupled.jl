@@ -3,24 +3,16 @@ using Reactant
 using Reactant: @trace
 using Oceananigans: Oceananigans, CPU, interior, set!
 using Oceananigans.Architectures: ReactantState
-using Oceananigans.Grids: Bounded, Flat, LatitudeLongitudeGrid, Periodic, RectilinearGrid
+using Oceananigans.Grids: Bounded, Flat, LatitudeLongitudeGrid, Periodic
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
 using Oceananigans.TimeSteppers: Clock, time_step!, update_state!, first_time_step!
-using Oceananigans.Units: minutes
+using Oceananigans.Units: minutes, days
 using NumericalEarth
-using Breeze: CompressibleDynamics, SplitExplicitTimeDiscretization
-using CUDA
 using Statistics: mean
 
-gpu_test = get(ENV, "GPU_TEST", "false") == "true"
+include("setup.jl")
 
-if gpu_test
-    Reactant.set_default_backend("gpu")
-else
-    Reactant.set_default_backend("cpu")
-end
-
-@testset "Reactant extension tests" begin
+@testset "OceanOnlyModel with a prescribed atmosphere on ReactantState" begin
     arch = ReactantState()
     grid = LatitudeLongitudeGrid(arch;
                                  size = (256, 128, 10),
@@ -38,7 +30,7 @@ end
                                                        longitude=(0, 360),
                                                        topology=(Periodic, Bounded, Flat))
 
-    atmos_times = range(0, 360Oceananigans.Units.days, length=10)
+    atmos_times = range(0, 360days, length=10)
     atmosphere  = PrescribedAtmosphere(atmos_grid, atmos_times)
 
     coupled_model = OceanOnlyModel(ocean; atmosphere)
@@ -54,26 +46,6 @@ end
     @test any(state.T .!= 0)
 end
 
-@testset "Reactant land energy flux assembly" begin
-    for (temperature, expected_flux) in ((BulkTemperature(), 200),
-                                        (SoilSkinTemperature(1.5, 0.05), -150))
-        grid = LatitudeLongitudeGrid(ReactantState(); size = 1, latitude = 10, longitude = 10,
-                                     z = (-1, 0), topology = (Flat, Flat, Bounded))
-        atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
-        land = SlabLand(grid)
-        fluxes = SimilarityTheoryFluxes(; solver_stop_criteria=FixedIterations(8))
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes=fluxes, atmosphere_land_interface_state=(; temperature, specific_humidity=BulkHumidity()))
-        interface = model.interfaces.atmosphere_land_interface
-        set!(land; T=290)
-        set!(interface.temperature, 295)
-        set!(interface.fluxes.sensible_heat, 80)
-        set!(interface.fluxes.latent_heat, 120)
-
-        Reactant.@jit NumericalEarth.EarthSystemModels.update_net_fluxes!(model, land)
-        @test only(Array(interior(land.fluxes.surface_energy_flux))) ≈ expected_flux
-    end
-end
-
 # A coupled model whose state is `set!` *after* construction must reconcile that state on the
 # first compiled step (issue #403): under `@trace` the `if clock.iteration == 0` guard can't
 # branch on the traced iteration, so the Reactant extension no-ops `maybe_prepare_first_time_step!`
@@ -84,7 +56,7 @@ end
     make_land_grid(arch) = LatitudeLongitudeGrid(arch; latitude = (0, 1), longitude = (0, 1),
                                                  size = (1, 1), topology = (Bounded, Bounded, Flat))
 
-    function build_atmosphere_land_model(arch)
+    function build_atmosphere_land_model(arch; interface_kw...)
         grid  = make_land_grid(arch)
         atmos = PrescribedAtmosphere(grid, [0.0, 1.0e8])
         set!(atmos.velocities.u, 4)
@@ -101,8 +73,8 @@ end
                                            momentum_roughness_length    = 0.1,
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
-                                           solver_stop_criteria         = IC.FixedIterations(8))
-        interface = atmosphere_land_interface(grid, atmos, land; fluxes)
+                                           solver                       = IC.DefaultInterfaceSolver(IC.FixedIterations(8)))
+        interface = atmosphere_land_interface(grid, atmos, land; fluxes, interface_kw...)
         return AtmosphereLandModel(atmos, land; clock = Clock(grid), atmosphere_land_interface = interface)
     end
 
@@ -132,34 +104,42 @@ end
     end
 
     reactant_model = build_atmosphere_land_model(ReactantState())
-    compiled_run = Reactant.@compile raise=true raise_first=true sync=true run_reactant(reactant_model, Δt, N)
-    T_reactant = Reactant.to_number(compiled_run(reactant_model, Δt, N))
+    compiled_run = with_profile("coupled") do
+        Reactant.@compile raise=true raise_first=true sync=true run_reactant(reactant_model, Δt, N)
+    end
+    T_reactant = with_profile("coupled") do
+        Reactant.to_number(compiled_run(reactant_model, Δt, N))
+    end
 
     @test T_reactant ≈ T_cpu rtol=1e-4
-end
 
-# `atmosphere_model` defaults to `Clock(grid)`, a device clock on ReactantState, so a compiled step
-# advances it; a host clock stays where tracing left it (issue #810).
-@testset "atmosphere_model's clock advances through compiled steps" begin
-    grid = RectilinearGrid(ReactantState(); size = (8, 8, 8), x = (0, 8e3), y = (0, 8e3), z = (0, 8e3),
-                           topology = (Periodic, Periodic, Bounded), halo = (5, 5, 5))
-    dynamics = CompressibleDynamics(SplitExplicitTimeDiscretization(substeps = 4); reference_potential_temperature = 300)
-    model = atmosphere_model(grid; dynamics, microphysics = nothing)
-    @test model.clock.time isa Reactant.ConcreteRNumber
+    # The first compiled step starts a prognostic skin from the massless interface,
+    # and a host `update_state!` after compiled steps keeps the stepped skin.
+    @testset "Prognostic skin" begin
+        state = (; temperature = IC.SoilSkinTemperature(1.5, 0.05; heat_capacity = 1e5),
+                   specific_humidity = IC.BulkHumidity())
+        interface_temperature(model) = Array(interior(model.interfaces.atmosphere_land_interface.state.temperature))
 
-    step! = @compile raise_first = true raise = true time_step!(model, 1.0)
-    step!(model, 1.0)
-    step!(model, 1.0)
-    @test Reactant.to_number(model.clock.time) == 2
-end
+        cpu_skin_model = build_atmosphere_land_model(CPU(); state)
+        for _ in 1:N
+            time_step!(cpu_skin_model, Δt)
+        end
 
-# Broadcasting into `interior` of a ReactantState field reads device memory element by element, which
-# Reactant refuses, so the level pressure goes through `set!`.
-@testset "ERA5 pressure_level_field on ReactantState" begin
-    levels = Float32[1000, 850, 500] .* 100
-    for arch in (CPU(), ReactantState())
-        grid = LatitudeLongitudeGrid(arch, Float32; size = (4, 4, 3), longitude = (0, 1), latitude = (0, 1), z = (0, 1))
-        pressure = NumericalEarth.DataWrangling.ERA5.pressure_level_field(grid, (; pressure_levels = levels), arch)
-        @test all(Array(interior(pressure))[i, j, :] == levels for i in 1:4, j in 1:4)
+        function run_skin(model, Δt, n)
+            first_time_step!(model, Δt)
+            @trace track_numbers=false for _ in 1:(n - 1)
+                time_step!(model, Δt)
+            end
+            return nothing
+        end
+
+        skin_model = build_atmosphere_land_model(ReactantState(); state)
+        compiled_skin_run = Reactant.@compile raise=true raise_first=true sync=true run_skin(skin_model, Δt, N)
+        compiled_skin_run(skin_model, Δt, N)
+        stepped_temperature = interface_temperature(skin_model)
+        @test stepped_temperature ≈ interface_temperature(cpu_skin_model) rtol=1e-4
+
+        Reactant.@jit update_state!(skin_model)
+        @test interface_temperature(skin_model) == stepped_temperature
     end
 end
