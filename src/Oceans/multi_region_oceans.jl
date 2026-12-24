@@ -2,6 +2,7 @@ using Oceananigans: location
 using Oceananigans.BoundaryConditions: BoundaryConditions
 using Oceananigans.Fields: instantiated_location
 using Oceananigans.MultiRegion: MultiRegionField
+using Oceananigans.TurbulenceClosures: with_penetrative_radiation
 using Oceananigans.Utils: Utils, MultiRegionObject, construct_regionally, getregion, _getregion, regions
 
 # Surface fluxes and forcings of an ocean on a multi-region grid: each region receives its own part
@@ -9,6 +10,10 @@ using Oceananigans.Utils: Utils, MultiRegionObject, construct_regionally, getreg
 
 @inline Utils.getregion(c::IMEXFlux, r)  = IMEXFlux(_getregion(c.explicit_flux, r), _getregion(c.implicit_coefficient, r))
 @inline Utils._getregion(c::IMEXFlux, r) = IMEXFlux(getregion(c.explicit_flux, r), getregion(c.implicit_coefficient, r))
+
+# CATKE carries the penetrating radiation, whose surface flux is a field
+@inline Utils.getregion(c::CATKEVerticalDiffusivity, r)  = with_penetrative_radiation(c, _getregion(c.penetrative_radiation, r))
+@inline Utils._getregion(c::CATKEVerticalDiffusivity, r) = with_penetrative_radiation(c, getregion(c.penetrative_radiation, r))
 
 # The indices of a multi-region `Field` are a `MultiRegionObject`, which the method for `Field` rejects
 function BoundaryConditions.regularize_boundary_condition(condition::MultiRegionField, grid, loc, dim, side, args...)
