@@ -158,6 +158,7 @@ end
                     @test Array(interior(restored_fields[name])) == Array(interior(field))
                 end
                 @test Array(interior(restored.land.temperature)) == Array(interior(model.land.temperature))
+                @test Array(interior(restored.land.fluxes.surface_energy_flux)) ≈ Array(interior(model.land.fluxes.surface_energy_flux))
             end
         end
     end
