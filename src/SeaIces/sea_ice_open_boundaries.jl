@@ -130,7 +130,7 @@ function nested_sea_ice_boundary_conditions(ocean::Simulation, parent_ice::Named
                                             tracer_scheme = default_tracer_scheme())
 
     nested = ocean.model
-    grid = nested.child.grid
+    grid = component_model(nested.child).grid
     bands = nested.exchanger.bands
     surface = size(grid, 3)
 
@@ -207,7 +207,7 @@ function nested_sea_ice_simulation(ocean::Simulation, parent_dataset; dates,
                                    time_indices_in_memory = 2,
                                    kw...)
 
-    grid = ocean.model.child.grid
+    grid = component_model(ocean.model.child).grid
     parent_ice = parent_sea_ice(grid, parent_dataset; dates, dir, parent_padding, time_indices_in_memory)
 
     return nested_sea_ice_simulation(ocean, parent_ice; kw...)
@@ -225,7 +225,7 @@ function nested_sea_ice_simulation(ocean::Simulation, parent_ice::NamedTuple;
                                    boundary_conditions = NamedTuple(),
                                    kw...)
 
-    grid = ocean.model.child.grid
+    grid = component_model(ocean.model.child).grid
     nested_bcs = nested_sea_ice_boundary_conditions(ocean, parent_ice; tracer_scheme)
     boundary_conditions = merge_by_name(merge_boundary_conditions, NamedTuple(boundary_conditions), nested_bcs)
 

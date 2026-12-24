@@ -65,6 +65,15 @@ function Base.show(io::IO, component::BoundaryPrescribedComponent)
     end
 end
 
+Oceananigans.prognostic_state(component::BoundaryPrescribedComponent) = (; clock = prognostic_state(component.clock))
+
+function Oceananigans.restore_prognostic_state!(component::BoundaryPrescribedComponent, state)
+    restore_prognostic_state!(component.clock, state.clock)
+    return component
+end
+
+Oceananigans.restore_prognostic_state!(component::BoundaryPrescribedComponent, ::Nothing) = component
+
 #####
 ##### Boundary strips built from a dataset
 #####
