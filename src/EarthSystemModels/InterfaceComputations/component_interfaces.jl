@@ -170,6 +170,9 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::SeaIceOceanFluxes) =
                       on_architecture(arch, fluxes.x_momentum_coefficient),
                       on_architecture(arch, fluxes.y_momentum_coefficient))
 
+# Split into panels by `@apply_regionally` on a multi-region grid
+@regional AtmosphereSurfaceFluxes, SeaIceOceanFluxes
+
 # ZeroFluxes is returned by computed_fluxes(::Nothing) for absent interfaces.
 # It contains the union of all flux field names across interface types.
 struct ZeroFluxes{Z}

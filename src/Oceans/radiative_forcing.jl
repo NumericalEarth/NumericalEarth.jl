@@ -178,6 +178,8 @@ function Base.show(io::IO, R::TwoColorRadiation)
               "└── blue-green chlorophyll: ", blue_green)
 end
 
+@regional TwoColorRadiation
+
 """
 $(TYPEDSIGNATURES)
 
@@ -190,7 +192,7 @@ function compute_absorption_coefficient!(R::TwoColorRadiation{<:Any, <:Field}, t
     κ₂ = R.second_absorption_coefficient
     grid = κ₂.grid
     update_field_time_series!(R.chlorophyll, time)
-    launch!(architecture(grid), grid, :xy, _compute_absorption_coefficient!,
+    @apply_regionally launch!(architecture(grid), grid, :xy, _compute_absorption_coefficient!,
             κ₂, grid, R.chlorophyll, R.chlorophyll_optics, time)
     return nothing
 end

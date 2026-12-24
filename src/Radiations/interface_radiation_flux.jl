@@ -32,3 +32,5 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::InterfaceRadiationFlux)
     InterfaceRadiationFlux(on_architecture(arch, fluxes.upwelling_longwave),
                            on_architecture(arch, fluxes.downwelling_longwave),
                            on_architecture(arch, fluxes.downwelling_shortwave))
+
+@regional InterfaceRadiationFlux
