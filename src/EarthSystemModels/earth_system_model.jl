@@ -563,10 +563,8 @@ refresh_atmosphere_fields!(model) = nothing
 
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
-    # Backwards-compatible: older checkpoints may not have a `radiation` entry
-    if hasproperty(state, :radiation)
-        restore_prognostic_state!(esm.radiation, state.radiation)
-    end
+    # Older checkpoints may not have a `radiation` entry
+    restore_prognostic_state!(esm.radiation, get(state, :radiation, nothing))
     restore_prognostic_state!(esm.interfaces, state.interfaces)
     restore_prognostic_state!(esm.ocean, state.ocean)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)

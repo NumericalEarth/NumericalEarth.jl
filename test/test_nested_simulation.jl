@@ -26,6 +26,8 @@ using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatur
                              with_temperature
 using Breeze.Microphysics: compute_temperature
 using Breeze.AtmosphereModels: prognostic_field_names
+using RRTMGP # activates Breeze's `RadiativeTransferModel`
+using Dates: DateTime
 using Test
 
 @testset "PrescribedAtmosphere: grid vertical topology selects surface vs volumetric fields" begin
@@ -1753,6 +1755,69 @@ function telescope_land(extent)
 end
 
 land_coupled(nest, extent) = AtmosphereLandModel(Simulation(nest; Δt = 0.5, verbose = false), telescope_land(extent))
+
+# A nest in a live parent, coupled to land and to a radiative transfer model that solves every `interval` steps.
+function radiating_nest(interval)
+    nest = telescope_nest(live_telescope_root(4.0), 2.0)
+    child = component_model(nest.child)
+    radiation = RadiativeTransferModel(child.grid, GrayOptics(), child.thermodynamic_constants;
+                                       solar_position = ApparentSolarPosition(epoch = DateTime(2024, 3, 20, 18)),
+                                       surface_albedo = 0.2, surface_emissivity = 0.95,
+                                       schedule = IterationInterval(interval))
+    model = AtmosphereLandModel(Simulation(nest; Δt = 2, verbose = false), telescope_land(2.0); radiation)
+    return Simulation(model; Δt = 2, verbose = false)
+end
+
+# Before 0.15.6 Breeze refills some density halos without a clock, which reads an older parent snapshot,
+# and its radiative transfer model reads the pressure halo. Neither resumes exactly.
+const breeze_resumes_exactly = pkgversion(Breeze) >= v"0.15.6"
+
+@testset "A radiating nest resumes with the saved fluxes (solve every $interval)" for interval in (2, 100)
+    # Iteration 4 is on the schedule of `interval = 2`, so the first resumed step solves for the fluxes.
+    reference = radiating_nest(interval)
+    for _ in 1:4
+        time_step!(reference)
+    end
+    resumed = radiating_nest(interval)
+    mktempdir() do dir
+        filepath = joinpath(dir, "radiating_nest.jld2")
+        Oceananigans.OutputWriters.checkpoint(reference; filepath)
+        set!(resumed; checkpoint = filepath)
+    end
+
+    child(simulation) = component_model(component_model(simulation.model.atmosphere).child)
+    saved_flux = Array(interior(reference.model.radiation.upwelling_longwave_flux))
+
+    # Initializing the resumed atmosphere updates its state, but not the restored fluxes.
+    update_state!(child(resumed))
+    @test Array(interior(resumed.model.radiation.upwelling_longwave_flux)) == saved_flux
+
+    time_step!(reference)
+    time_step!(resumed)
+    @test Array(interior(reference.model.radiation.upwelling_longwave_flux)) != saved_flux
+    if breeze_resumes_exactly
+        @test interior(resumed.model.radiation.upwelling_longwave_flux) ≈
+              interior(reference.model.radiation.upwelling_longwave_flux) atol=1e-7
+    end
+    for (name, field) in pairs(prognostic_fields(child(reference)))
+        difference = maximum(abs, interior(prognostic_fields(child(resumed))[name]) .- interior(field))
+        @test difference < (breeze_resumes_exactly ? 1e-9 : 1e-3)
+    end
+    @test interior(resumed.model.land.temperature) ≈ interior(reference.model.land.temperature) atol=1e-10
+end
+
+@testset "A checkpoint without radiation solves for the fluxes after pickup" begin
+    reference = radiating_nest(100)
+    for _ in 1:3
+        time_step!(reference)
+    end
+    state = Base.structdiff(Oceananigans.prognostic_state(reference.model), NamedTuple{(:radiation,)})
+    resumed = radiating_nest(100)
+    fill!(parent(resumed.model.radiation.upwelling_longwave_flux), 0)
+    Oceananigans.restore_prognostic_state!(resumed.model, state)
+    time_step!(resumed)
+    @test all(>(0), interior(resumed.model.radiation.upwelling_longwave_flux))
+end
 
 # A prescribed parent drives three Breeze nests, each coupled to its own land and each the live parent
 # of the next; every level steps once per exchange.

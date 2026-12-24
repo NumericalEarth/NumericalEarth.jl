@@ -18,6 +18,7 @@
 #####
 
 using Accessors: @set
+using Breeze.AtmosphereModels: radiation_cache_is_valid
 using NumericalEarth.NestedModels: NestedModel
 using NumericalEarth.EarthSystemModels.InterfaceComputations: initialize_land_interface!, update_surface_temperature!
 
@@ -49,7 +50,11 @@ radiatively decoupled with zero extra allocation.
 struct CoupledRadiation{F, R}
     flux_divergence          :: F
     radiative_transfer_model :: R
+    holds_restored_fluxes    :: Base.RefValue{Bool} # true from a checkpoint restore to the first stage of the next step
 end
+
+CoupledRadiation(flux_divergence, radiative_transfer_model) =
+    CoupledRadiation(flux_divergence, radiative_transfer_model, Ref(false))
 
 CoupledRadiation() = CoupledRadiation(nothing, nothing)
 
@@ -75,11 +80,28 @@ Breeze.AtmosphereModels.radiation_flux_divergence(r::CoupledRadiation) = r.flux_
 # same memory as `r.flux_divergence`, so the atmosphere sees the update on
 # the next tendency.
 Breeze.AtmosphereModels.update_radiation!(::CoupledRadiation{Nothing, Nothing}, model) = nothing
-Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model) =
-    Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)
+function Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model)
+    # An uninterrupted run enters a step with the fluxes that the previous step left. Initializing a
+    # restored model updates its state outside a step (stage 1), when the surface temperature has already
+    # advanced, so updating the fluxes there would change the first tendency. At iteration 0 both solve.
+    if r.holds_restored_fluxes[]
+        model.clock.iteration > 0 && model.clock.stage == 1 && return nothing
+        r.holds_restored_fluxes[] = false
+    end
+    return Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)
+end
 
 # The proxy carries no state of its own: what it aliases is checkpointed with the radiative transfer model.
 Oceananigans.prognostic_state(::CoupledRadiation) = nothing
+
+# The coupled model restores the radiative transfer model before the atmosphere. Without valid saved
+# fluxes, the next `update_state!` solves for them.
+function Oceananigans.restore_prognostic_state!(r::CoupledRadiation, ::Nothing)
+    r.holds_restored_fluxes[] = radiation_cache_is_valid(r.radiative_transfer_model)
+    return r
+end
+
+Oceananigans.restore_prognostic_state!(r::CoupledRadiation{Nothing, Nothing}, ::Nothing) = r
 
 # Time step at the EarthSystemModel level is a no-op for the RTM: the
 # atmosphere's own `update_state!` (which runs each step) drives the radiation
