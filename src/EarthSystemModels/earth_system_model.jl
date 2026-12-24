@@ -180,11 +180,13 @@ and `components` (or at zero when there is none), since a `Simulation`'s state i
 A `Simulation` atmosphere's clock type is fixed by its grid and cannot be coerced, so the coupled clock
 adopts it (e.g. a `Float32` atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to
 `Float64`: prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
-authoritative model clock rather than the other way around. On `ReactantState` the coupled clock of a
-`Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
+authoritative model clock rather than the other way around. A calendar clock cannot be coerced either
+way, so an atmosphere keeping `DateTime` time gives a coupled clock on its calendar, at its time: a
+calendar has no zero to start from. On `ReactantState` the coupled clock of a `Simulation` atmosphere
+is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
 """
 function default_earth_system_clock(atmosphere, components...)
-    clock = atmosphere isa Simulation ? zero(atmosphere.model.clock) : Clock{Float64}(time = 0)
+    clock = start_clock(atmosphere)
     simulations = filter(component -> component isa Simulation, (atmosphere, components...))
     isempty(simulations) && return clock
     time = first(simulations).model.clock.time
@@ -193,7 +195,13 @@ function default_earth_system_clock(atmosphere, components...)
     return clock
 end
 
-# A clock at time zero with the time type of `clock`; NumericalEarthReactantExt extends it for device clocks
+# The clock a run starts from: zero in the time type of a `Simulation` atmosphere (NumericalEarthReactantExt
+# extends `zero` for device clocks), `Float64` zero otherwise, and a calendar atmosphere's own time, since
+# a calendar has no zero to start from.
+start_clock(atmosphere::Simulation) = zero(atmosphere.model.clock)
+start_clock(atmosphere) = Clock{Float64}(time = 0)
+start_clock(atmosphere::AbstractPrescribedComponent) =
+    atmosphere.clock.time isa Dates.AbstractTime ? Clock(time = atmosphere.clock.time) : Clock{Float64}(time = 0)
 Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)
 
 """

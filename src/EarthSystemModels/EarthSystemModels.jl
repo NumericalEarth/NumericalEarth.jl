@@ -67,7 +67,7 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 
 using Oceananigans: Oceananigans, AbstractModel, initialize!,
                     prognostic_state, restore_prognostic_state!
-using Oceananigans.Architectures: architecture, AbstractArchitecture, ReactantState
+using Oceananigans.Architectures: architecture, AbstractArchitecture, ReactantState, CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
 using Oceananigans.Fields: ZeroField
