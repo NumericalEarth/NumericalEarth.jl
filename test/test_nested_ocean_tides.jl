@@ -64,7 +64,7 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
     unscaled = nested(BoundaryTides(harmonics, TPXO10Atlas(); scale_transport_to_depth = false, dir))
     tideless = nested(nothing)
 
-    grid = on_architecture(CPU(), tidal.child.grid)
+    grid = on_architecture(CPU(), tidal.child.model.grid)
     Nx, Ny, Nz = size(grid)
     depth_ratio = grid.Lz / H
     t = 5000.0
@@ -73,10 +73,10 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
     in_phase = sum(@. harmonics.nodal_factors * cos(arguments))
     quadrature = -sum(@. harmonics.nodal_factors * sin(arguments))
 
-    exterior(model, U, side, s) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.free_surface.barotropic_velocities, U).boundary_conditions, side).condition),
+    exterior(model, U, side, s) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.model.free_surface.barotropic_velocities, U).boundary_conditions, side).condition),
                                         s, 1, grid, (; time = t))
 
-    normal_velocity(model, u, side, s, k) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.velocities, u).boundary_conditions, side).condition),
+    normal_velocity(model, u, side, s, k) = getbc(on_architecture(CPU(), getproperty(getproperty(model.child.model.velocities, u).boundary_conditions, side).condition),
                                                   s, k, grid, (; time = t))
 
     for (U, u, side, N, transport) in ((:U, :u, :west, Ny, Û * in_phase), (:U, :u, :east, Ny, Û * in_phase),
@@ -98,5 +98,5 @@ tides_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), ha
         time_step!(tidal, 600)
     end
 
-    @test all(isfinite, Array(interior(tidal.child.free_surface.displacement)))
+    @test all(isfinite, Array(interior(tidal.child.model.free_surface.displacement)))
 end

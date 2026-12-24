@@ -58,7 +58,7 @@ conjure_time_step_wizard!(simulation; cfl = 0.8, max_change = 1.1, max_Δt = 3ho
 ##### Diagnostics and output
 #####
 
-child = ocean.model.child
+child = ocean.model.child.model
 wall = Ref(time_ns())
 function progress(sim)
     u, v, w = child.velocities

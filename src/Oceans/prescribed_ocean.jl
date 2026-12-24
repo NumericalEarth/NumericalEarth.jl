@@ -1,5 +1,6 @@
 using Oceananigans.Architectures: CPU, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: Field
 using Oceananigans.OutputReaders: Clamp, update_field_time_series!, FieldTimeSeries, cpu_interpolating_time_indices
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
@@ -8,20 +9,27 @@ using KernelAbstractions: @kernel, @index
 using NumericalEarth.DataWrangling: BoundingBox, Metadata, bracketing_dates, default_download_directory
 using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
 
-mutable struct PrescribedOcean{FT, G, C, T, S, U, E, TI, R, HC} <: AbstractPrescribedComponent
+mutable struct PrescribedOcean{FT, G, C, T, S, U, E, SF, TI, R, HC} <: AbstractPrescribedComponent
     grid :: G
     clock :: C
     temperature :: T
     salinity :: S
     velocities :: U
     free_surface :: E
+    surface :: SF
     times :: TI
     density :: R
     heat_capacity :: HC
 
-    function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, TI, R, HC}
-        return new{FT, G, C, T, S, U, E, TI, R, HC}(grid, clock, temperature, salinity, u, η, times, ρ, cp)
+    function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, surface::SF, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, SF, TI, R, HC}
+        return new{FT, G, C, T, S, U, E, SF, TI, R, HC}(grid, clock, temperature, salinity, u, η, surface, times, ρ, cp)
     end
+end
+
+# The top level of the prescribed state at the ocean clock, which the surface accessors return
+function prescribed_surface_fields(grid)
+    surface_field() = Field{Center, Center, Nothing}(grid)
+    return (T = surface_field(), S = surface_field(), u = surface_field(), v = surface_field())
 end
 
 # Surface fields on a single-level grid, volumetric ones on a grid that resolves the vertical
@@ -101,11 +109,13 @@ function PrescribedOcean(grid, times=[zero(grid)];
                                 salinity,
                                 velocities,
                                 free_surface,
+                                prescribed_surface_fields(grid),
                                 times,
                                 convert(FT, density),
                                 convert(FT, heat_capacity))
 
     fill_prescribed_halo_regions!(ocean)
+    interpolate_prescribed_state!(ocean.surface, ocean)
 
     return ocean
 end
@@ -155,6 +165,7 @@ function Oceananigans.set!(ocean::PrescribedOcean; T=nothing, S=nothing, u=nothi
     !isnothing(v) && set!(ocean.velocities.v, v)
     !isnothing(η) && set!(ocean.free_surface, η)
     fill_prescribed_halo_regions!(ocean)
+    interpolate_prescribed_state!(ocean.surface, ocean)
     return nothing
 end
 
@@ -198,15 +209,18 @@ function EarthSystemModels.adopt_clock(ocean::PrescribedOcean{FT}, clock) where 
     new_clock = EarthSystemModels.matching_clock(ocean.clock, clock)
     isnothing(new_clock) && return ocean
     EarthSystemModels.warn_clock_coercion(ocean, new_clock)
-    return PrescribedOcean{FT}(ocean.grid,
-                               new_clock,
-                               ocean.temperature,
-                               ocean.salinity,
-                               ocean.velocities,
-                               ocean.free_surface,
-                               ocean.times,
-                               ocean.density,
-                               ocean.heat_capacity)
+    new_ocean = PrescribedOcean{FT}(ocean.grid,
+                                    new_clock,
+                                    ocean.temperature,
+                                    ocean.salinity,
+                                    ocean.velocities,
+                                    ocean.free_surface,
+                                    ocean.surface,
+                                    ocean.times,
+                                    ocean.density,
+                                    ocean.heat_capacity)
+    interpolate_prescribed_state!(new_ocean.surface, new_ocean)
+    return new_ocean
 end
 
 EarthSystemModels.reference_density(ocean::PrescribedOcean) = ocean.density
@@ -215,9 +229,9 @@ EarthSystemModels.temperature_units(::PrescribedOcean) = DegreesKelvin()
 
 EarthSystemModels.ocean_temperature(ocean::PrescribedOcean) = ocean.temperature
 EarthSystemModels.ocean_salinity(ocean::PrescribedOcean) = ocean.salinity
-EarthSystemModels.ocean_surface_temperature(ocean::PrescribedOcean) = ocean.temperature
-EarthSystemModels.ocean_surface_salinity(ocean::PrescribedOcean) = ocean.salinity
-EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.velocities.u, ocean.velocities.v
+EarthSystemModels.ocean_surface_temperature(ocean::PrescribedOcean) = ocean.surface.T
+EarthSystemModels.ocean_surface_salinity(ocean::PrescribedOcean) = ocean.surface.S
+EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.surface.u, ocean.surface.v
 
 #####
 ##### InterfaceComputations interface
@@ -242,7 +256,7 @@ EarthSystemModels.InterfaceComputations.biogeochemical_interface(exchanger, ::Pr
 EarthSystemModels.interpolate_state!(exchanger, grid, ocean::PrescribedOcean, coupled_model) =
     interpolate_prescribed_state!(exchanger.state, ocean)
 
-# Read each series at the ocean clock, linearly interpolating between the two snapshots that bracket it.
+# Read each series at the ocean clock, linearly interpolating between the two snapshots that bracket it, into `state`'s top level.
 # The interface flux kernels run over the halo columns too (`interface_kernel_parameters` spans 0:N+1), and
 # the atmosphere's face-centered momentum fluxes average them into the first interior face, so the
 # interpolation covers those columns rather than leaving them at zero (#754).
@@ -258,22 +272,23 @@ function interpolate_prescribed_state!(state, ocean::PrescribedOcean)
 
     # The surface is the top level: the only level of a surface series, the last of a volumetric one
     kᴺ = size(Tᵒ, 3)
+    kˢ = size(state.T, 3)
 
     launch!(arch, grid, interface_kernel_parameters(grid), _interpolate_prescribed_ocean_state!,
             state.T, state.S, state.u, state.v,
-            Tᵒ, Sᵒ, uᵒ, vᵒ, kᴺ,
+            Tᵒ, Sᵒ, uᵒ, vᵒ, kᴺ, kˢ,
             interpolator(Tᵒ), interpolator(Sᵒ), interpolator(uᵒ), interpolator(vᵒ))
 
     return nothing
 end
 
-@kernel function _interpolate_prescribed_ocean_state!(T, S, u, v, Tᵒ, Sᵒ, uᵒ, vᵒ, kᴺ, τT, τS, τu, τv)
+@kernel function _interpolate_prescribed_ocean_state!(T, S, u, v, Tᵒ, Sᵒ, uᵒ, vᵒ, kᴺ, kˢ, τT, τS, τu, τv)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        T[i, j, 1] = Tᵒ[i, j, kᴺ, τT]
-        S[i, j, 1] = Sᵒ[i, j, kᴺ, τS]
-        u[i, j, 1] = uᵒ[i, j, kᴺ, τu]
-        v[i, j, 1] = vᵒ[i, j, kᴺ, τv]
+        T[i, j, kˢ] = Tᵒ[i, j, kᴺ, τT]
+        S[i, j, kˢ] = Sᵒ[i, j, kᴺ, τS]
+        u[i, j, kˢ] = uᵒ[i, j, kᴺ, τu]
+        v[i, j, kˢ] = vᵒ[i, j, kᴺ, τv]
     end
 end
 
@@ -297,6 +312,7 @@ function Oceananigans.TimeSteppers.update_state!(ocean::PrescribedOcean)
     update_field_time_series!(ocean.velocities.u, time)
     update_field_time_series!(ocean.velocities.v, time)
     isnothing(ocean.free_surface) || update_field_time_series!(ocean.free_surface, time)
+    interpolate_prescribed_state!(ocean.surface, ocean)
     return nothing
 end
 

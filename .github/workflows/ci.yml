@@ -185,6 +185,10 @@ jobs:
         timeout-minutes: 45
         shell: bash
         run: |
+          # The depot outlives jobs on this runner, and an interrupted clone of a
+          # `[sources]` url leaves a bare repo with an unborn HEAD that Pkg reuses
+          # ("invalid git HEAD (reference 'refs/heads/master' not found)").
+          rm -rf "${JULIA_DEPOT_PATH%%:*}/clones"
           julia --project=test --color=yes --check-bounds=yes -e '
               using Pkg;
               Pkg.instantiate()

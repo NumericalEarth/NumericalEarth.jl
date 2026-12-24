@@ -78,10 +78,10 @@ dates = (DateTime(2000, 1, 1), DateTime(2000, 1, 16))
 
 ocean = nested_ocean_simulation(grid, GLORYSDaily(); dates)
 
-# The simulation's model is a `NestedModel`. Its child is an ordinary `HydrostaticFreeSurfaceModel`
+# The simulation's model is a `NestedModel`. Its child is a `Simulation` of an ordinary `HydrostaticFreeSurfaceModel`
 # on the blended bathymetry.
 
-child = ocean.model.child
+child = ocean.model.child.model
 
 # ### Atmosphere and coupled model
 #
