@@ -85,7 +85,7 @@ function Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model)
     # restored model updates its state outside a step (stage 1), when the surface temperature has already
     # advanced, so updating the fluxes there would change the first tendency. At iteration 0 both solve.
     if r.holds_restored_fluxes[]
-        model.clock.iteration > 0 && model.clock.stage == 1 && return nothing
+        model.clock.stage == 1 && model.clock.iteration > 0 && return nothing
         r.holds_restored_fluxes[] = false
     end
     return Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)

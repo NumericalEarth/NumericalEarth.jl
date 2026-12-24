@@ -561,6 +561,15 @@ end
 
 refresh_atmosphere_fields!(model) = nothing
 
+# Breeze does not checkpoint its tendencies: `initialize!` computes them before the first step. A simulation
+# that has already run must initialize again to step from a restored state.
+request_initialization!(component) = nothing
+
+function request_initialization!(simulation::Simulation)
+    simulation.initialized = false
+    return nothing
+end
+
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
     # Older checkpoints may not have a `radiation` entry
@@ -571,6 +580,7 @@ function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.land, state.land)
     restore_prognostic_state!(esm.sea_ice, state.sea_ice)
     refresh_atmosphere_fields!(component_model(esm.atmosphere))
+    request_initialization!(esm.atmosphere)
     update_state!(esm)
     return esm
 end

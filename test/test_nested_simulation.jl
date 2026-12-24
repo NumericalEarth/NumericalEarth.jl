@@ -25,7 +25,7 @@ using Breeze: ThermodynamicConstants, dry_air_gas_constant, vapor_gas_constant, 
 using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatureState, temperature,
                              with_temperature
 using Breeze.Microphysics: compute_temperature
-using Breeze.AtmosphereModels: prognostic_field_names
+using Breeze.AtmosphereModels: prognostic_field_names, radiation_cache_is_valid
 using RRTMGP # activates Breeze's `RadiativeTransferModel`
 using Dates: DateTime
 using Test
@@ -1772,13 +1772,18 @@ end
 # and its radiative transfer model reads the pressure halo. Neither resumes exactly.
 const breeze_resumes_exactly = pkgversion(Breeze) >= v"0.15.6"
 
-@testset "A radiating nest resumes with the saved fluxes (solve every $interval)" for interval in (2, 100)
+@testset "A radiating nest resumes with the saved fluxes (solve every $interval, $steps_before_pickup steps before pickup)" for
+        (interval, steps_before_pickup) in ((2, 0), (100, 0), (100, 6))
     # Iteration 4 is on the schedule of `interval = 2`, so the first resumed step solves for the fluxes.
     reference = radiating_nest(interval)
     for _ in 1:4
         time_step!(reference)
     end
+    # Pickup must also discard the tendencies of a simulation that has already run past the checkpoint.
     resumed = radiating_nest(interval)
+    for _ in 1:steps_before_pickup
+        time_step!(resumed)
+    end
     mktempdir() do dir
         filepath = joinpath(dir, "radiating_nest.jld2")
         Oceananigans.OutputWriters.checkpoint(reference; filepath)
@@ -1813,10 +1818,11 @@ end
     end
     state = Base.structdiff(Oceananigans.prognostic_state(reference.model), NamedTuple{(:radiation,)})
     resumed = radiating_nest(100)
-    fill!(parent(resumed.model.radiation.upwelling_longwave_flux), 0)
+    @test radiation_cache_is_valid(resumed.model.radiation) # construction solves for the initial state
     Oceananigans.restore_prognostic_state!(resumed.model, state)
+    @test !radiation_cache_is_valid(resumed.model.radiation)
     time_step!(resumed)
-    @test all(>(0), interior(resumed.model.radiation.upwelling_longwave_flux))
+    @test radiation_cache_is_valid(resumed.model.radiation)
 end
 
 # A prescribed parent drives three Breeze nests, each coupled to its own land and each the live parent

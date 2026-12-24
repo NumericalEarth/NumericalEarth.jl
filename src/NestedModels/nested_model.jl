@@ -199,6 +199,8 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.parent))
     exchange_state!(nm.exchanger, nm.clock.time)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.child))
+    EarthSystemModels.request_initialization!(nm.parent)
+    EarthSystemModels.request_initialization!(nm.child)
     return nm
 end
 
