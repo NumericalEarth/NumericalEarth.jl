@@ -57,6 +57,7 @@ export
     ThreeEquationHeatFlux,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity,
+    LawOfTheWallFrictionVelocity,
     default_stop_time,
     TotalWaterNormalization
 

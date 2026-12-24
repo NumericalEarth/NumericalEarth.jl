@@ -74,7 +74,8 @@ export
     IceBathHeatFlux,
     ThreeEquationHeatFlux,
     # Friction velocity formulations
-    MomentumBasedFrictionVelocity
+    MomentumBasedFrictionVelocity,
+    LawOfTheWallFrictionVelocity
 
 using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,

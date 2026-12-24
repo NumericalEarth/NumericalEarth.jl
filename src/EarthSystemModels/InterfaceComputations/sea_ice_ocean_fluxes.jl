@@ -204,16 +204,14 @@ end
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
     sea_ice_fields = (; u = sea_ice_u_velocity, v = sea_ice_v_velocity, h = ice_thickness, ℵ = ice_concentration)
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, Nz, grid,
-                               sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
 
     # =============================================
     # Part 3: Interface heat flux (formulation-specific)
     # =============================================
     # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
-    𝒬ⁱᵒ, Tb, Sb, q = compute_interface_heat_flux(flux_formulation,
-                                                 ocean_surface_state, ice_state,
-                                                 liquidus, ocean_properties, ℰ, u★)
+    𝒬ⁱᵒ, Tb, Sb, q = interface_heat_flux(flux_formulation.friction_velocity, flux_formulation,
+                                         i, j, Nz, grid, sea_ice_ocean_stresses, clock, sea_ice_fields,
+                                         ocean_surface_state, ice_state, liquidus, ocean_properties, ℰ)
 
     # Store interface values and heat flux
     @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ

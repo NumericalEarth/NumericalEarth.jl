@@ -2,10 +2,12 @@ include("runtests_setup.jl")
 
 using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
-                                        MomentumBasedFrictionVelocity
+                                        MomentumBasedFrictionVelocity,
+                                        LawOfTheWallFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
                                                               get_friction_velocity,
+                                                              interface_heat_flux,
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces
@@ -517,7 +519,8 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(),
                                         ThreeEquationHeatFlux(),
-                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity())]
+                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity()),
+                                        ThreeEquationHeatFlux(friction_velocity = LawOfTheWallFrictionVelocity(roughness_length = 0.01))]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
@@ -574,5 +577,93 @@ end
 
         # Only the velocity difference matters
         @test all(friction_velocity(0.3, 0.3 - Δu) .≈ expected)
+    end
+end
+
+@testset "Law-of-the-wall friction velocity" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing LawOfTheWallFrictionVelocity on $A"
+
+        Δz = 2.0
+        grid = RectilinearGrid(arch, size = (4, 4, 1), extent = (1, 1, Δz), topology = (Periodic, Periodic, Bounded))
+
+        uᵒ = XFaceField(grid)
+        vᵒ = YFaceField(grid)
+        uⁱ = XFaceField(grid)
+        vⁱ = YFaceField(grid)
+
+        τₛ     = SemiImplicitStress(uₑ = uᵒ, vₑ = vᵒ, ρₑ = 1026.0, Cᴰ = 5.5e-3)
+        fields = (; u = uⁱ, v = vⁱ)
+        clock  = Clock{Float64}(time = 0)
+        u★     = CenterField(grid)
+        ρᵒᶜ    = 1026.0
+        z₀     = 0.01
+        ϰ      = 0.4
+
+        function friction_velocity(fv, uᵒ₀, uⁱ₀)
+            set!(uᵒ, uᵒ₀)
+            set!(uⁱ, uⁱ₀)
+            fill_halo_regions!((uᵒ, vᵒ, uⁱ, vⁱ))
+            launch!(arch, grid, :xy, _compute_friction_velocity!, u★, fv, grid, τₛ, clock, fields, ρᵒᶜ)
+            return Array(interior(u★))
+        end
+
+        Δu = 0.1
+
+        # Top-cell reference: the log profile is averaged over the top cell
+        top_cell = LawOfTheWallFrictionVelocity(roughness_length = z₀)
+        @test all(friction_velocity(top_cell, Δu, 0) .≈ ϰ * Δu / (log(Δz / z₀) - 1))
+        @test all(friction_velocity(top_cell, Δu, Δu) .== 0)
+        @test all(friction_velocity(top_cell, 0.3, 0.3 - Δu) .≈ ϰ * Δu / (log(Δz / z₀) - 1))
+
+        # Layer-mean reference: the layer thickness replaces the top cell
+        H = 10.0
+        layer = LawOfTheWallFrictionVelocity(roughness_length = z₀, reference_depth = H)
+        @test all(friction_velocity(layer, Δu, 0) .≈ ϰ * Δu / (log(H / z₀) - 1))
+    end
+
+    @testset "Stable buoyancy flux reduces the friction velocity" begin
+        grid = RectilinearGrid(CPU(), size = (1, 1, 1), extent = (1, 1, 2), topology = (Periodic, Periodic, Bounded))
+        uᵒ = XFaceField(grid)
+        set!(uᵒ, 0.1)
+        fill_halo_regions!(uᵒ)
+        τₛ     = SemiImplicitStress(uₑ = uᵒ, vₑ = YFaceField(grid), ρₑ = 1026.0, Cᴰ = 5.5e-3)
+        fields = (; u = XFaceField(grid), v = YFaceField(grid))
+        clock  = Clock{Float64}(time = 0)
+
+        liquidus = LinearLiquidus(Float64)
+        ocean_properties = (reference_density = 1025.0, heat_capacity = 3991.0)
+        ℰ  = 334e3
+        ice_state = (; S = 5.0, h = 1.0, hc = 0.1, ℵ = 1.0, T = 0.0)
+
+        fv  = LawOfTheWallFrictionVelocity(roughness_length = 0.01)
+        u★₀ = get_friction_velocity(fv, 1, 1, 1, grid, τₛ, clock, fields, ocean_properties.reference_density)
+
+        heat_flux(flux, ocean_state) = interface_heat_flux(fv, flux, 1, 1, 1, grid, τₛ, clock, fields,
+                                                           ocean_state, ice_state, liquidus, ocean_properties, ℰ)
+
+        neutral_heat_flux(flux, ocean_state) = compute_interface_heat_flux(flux, ocean_state, ice_state,
+                                                                           liquidus, ocean_properties, ℰ, u★₀)
+
+        three_equation = ThreeEquationHeatFlux()
+
+        # Melting: fresh melt water stabilizes the boundary layer and weakens the exchange
+        warm = (; T = 1.0, S = 34.0)
+        Q, = heat_flux(three_equation, warm)
+        Q₀, = neutral_heat_flux(three_equation, warm)
+        @test 0 < Q < Q₀
+        @test Q ≥ Q₀ / 2
+
+        # At the freezing point there is no buoyancy flux and the neutral law of the wall holds
+        freezing = (; T = melting_temperature(liquidus, 34.0), S = 34.0)
+        Q, Tb, Sb, q = heat_flux(three_equation, freezing)
+        Q₀, Tb₀, Sb₀, q₀ = neutral_heat_flux(three_equation, freezing)
+        @test Q ≈ Q₀ atol = 1e-12
+        @test q ≈ q₀ atol = 1e-12
+
+        # The ice bath has no salt exchange, so warm water only destabilizes and the neutral value holds
+        ice_bath = IceBathHeatFlux()
+        @test heat_flux(ice_bath, warm)[1] ≈ neutral_heat_flux(ice_bath, warm)[1]
     end
 end

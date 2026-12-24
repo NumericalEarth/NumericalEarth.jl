@@ -20,7 +20,7 @@ Fields
 ======
 
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `LawOfTheWallFrictionVelocity`)
 
 Example
 =======
@@ -91,7 +91,7 @@ Fields
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
 - `salt_transfer_coefficient::FT`: turbulent salt exchange coefficient ``\\alpha_s`` (dimensionless)
 - `internal_heat_flux::FT`: diffusive flux inside the sea ice (`ConductiveFlux`)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `LawOfTheWallFrictionVelocity`)
 
 Example
 =======
@@ -325,6 +325,42 @@ Returns `(T★, S★, q)` where q is the melt rate (positive for melting).
     q = η * (Tᵒᶜ - T★) + κ * (Tˢⁱ - T★)
 
     return T★, S★, q
+end
+
+#####
+##### Interface heat flux with friction velocity
+#####
+
+@inline salt_transfer_coefficient(::IceBathHeatFlux{FT}) where FT = zero(FT)
+@inline salt_transfer_coefficient(flux::ThreeEquationHeatFlux) = flux.salt_transfer_coefficient
+
+@inline function interface_heat_flux(friction_velocity, flux_formulation, i, j, k, grid, τₛ, clock, fields,
+                                     ocean_state, ice_state, liquidus, ocean_properties, ℰ)
+    ρᵒᶜ = ocean_properties.reference_density
+    u★ = get_friction_velocity(friction_velocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)
+    return compute_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
+end
+
+# The neutral solution gives Tb and Sb for the buoyancy flux, which sets the stable u★ for the final solution
+@inline function interface_heat_flux(fv::LawOfTheWallFrictionVelocity, flux_formulation, i, j, k, grid, τₛ, clock, fields,
+                                     ocean_state, ice_state, liquidus, ocean_properties, ℰ)
+    ρᵒᶜ = ocean_properties.reference_density
+    u★₀ = get_friction_velocity(fv, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)
+    _, Tb, Sb, _ = compute_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★₀)
+
+    Tᵒᶜ = ocean_state.T
+    Sᵒᶜ = ocean_state.S
+    Z = zero(Tᵒᶜ)
+    α = SeawaterPolynomials.thermal_expansion(Tᵒᶜ, Sᵒᶜ, Z, fv.equation_of_state)
+    β = SeawaterPolynomials.haline_contraction(Tᵒᶜ, Sᵒᶜ, Z, fv.equation_of_state)
+    αₕ = flux_formulation.heat_transfer_coefficient
+    αₛ = salt_transfer_coefficient(flux_formulation)
+    g  = fv.gravitational_acceleration
+    b̃  = g * (β * αₛ * (Sᵒᶜ - Sb) - α * αₕ * (Tᵒᶜ - Tb))
+
+    u★ = stable_friction_velocity(fv, i, j, k, grid, τₛ, fields, b̃)
+
+    return compute_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
 end
 
 #####
