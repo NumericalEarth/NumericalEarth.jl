@@ -1,25 +1,32 @@
 module NumericalEarthReactantExt
 
-using Oceananigans: Oceananigans
+using Oceananigans: Oceananigans, AbstractModel, Simulation
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!
 
 using NumericalEarth: EarthSystemModel
-using NumericalEarth.EarthSystemModels: EarthSystemModels, compute_land_fluxes!, initialize_land_surface!
+using NumericalEarth.EarthSystemModels: EarthSystemModels
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations
 using NumericalEarth.NestedModels: NestedModels
 
 using Reactant: Reactant, @jit, @trace
 
-const OceananigansReactantExt = Base.get_extension(
-     Oceananigans, :OceananigansReactantExt
-)
+const ReactantModel{TS} = Union{
+    AbstractModel{TS, <:ReactantState},
+    AbstractModel{TS, <:Distributed{<:ReactantState}},
+}
 
 # Any EarthSystemModel (every component combination) carried on `ReactantState`.
 const ReactantESM{R, A, L, I, O, F, C} = Union{
     EarthSystemModel{R, A, L, I, O, F, C, <:ReactantState},
     EarthSystemModel{R, A, L, I, O, F, C, <:Distributed{ReactantState}},
 }
+
+function NestedModels.initialize_on!(::ReactantState, initialize!, args...)
+    @jit initialize!(args...)
+    return nothing
+end
 
 function Oceananigans.TimeSteppers.reconcile_state!(model::ReactantESM)
     @jit Oceananigans.initialize!(model.interfaces.exchanger, model)
@@ -34,14 +41,6 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantESM, Δt, cal
 function Oceananigans.TimeSteppers.first_time_step!(model::ReactantESM, Δt)
     update_state!(model)
     time_step!(model, Δt)
-    return nothing
-end
-
-function EarthSystemModels.maybe_initialize_land_surface!(model::ReactantESM)
-    @trace track_numbers=false if model.clock.iteration == 0
-        compute_land_fluxes!(model, 0)
-        initialize_land_surface!(model.land)
-    end
     return nothing
 end
 
@@ -66,6 +65,16 @@ EarthSystemModels.default_clock(::ReactantState, FT) =
             stage = 1, last_Δt = Reactant.ConcreteRNumber(Inf),
             last_stage_Δt = Reactant.ConcreteRNumber(Inf), kernel_time_type = FT)
 
+# A compiled simulation fixes its stop criterion at construction. Keep the exchange time
+# on the device and pass each step size directly to the simulation.
+function NestedModels.step_until!(simulation::Simulation{<:ReactantModel}, time)
+    @trace track_numbers=false while simulation.model.clock.time < time
+        Δt = min(simulation.Δt, time - simulation.model.clock.time)
+        time_step!(simulation, Δt)
+    end
+    return nothing
+end
+
 # A nested parent following the child's clock inside a compiled step: write the child's values into the
 # parent's own traced numbers, as Oceananigans' traced `tick!` does, rather than rebinding the parent's
 # fields to the child's. Rebinding leaves both clocks holding one result buffer after the call, which the
@@ -77,6 +86,13 @@ function NestedModels.copy_clock!(clock::TracedClock, source)
     assign!(clock.iteration, source.iteration)
     assign!(clock.last_Δt, source.last_Δt)
     assign!(clock.last_stage_Δt, source.last_stage_Δt)
+    return nothing
+end
+
+function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
+    @trace track_numbers=false if clock.iteration == 0
+        InterfaceComputations.initialize_atmosphere_land_state!(coupled_model, interface)
+    end
     return nothing
 end
 
