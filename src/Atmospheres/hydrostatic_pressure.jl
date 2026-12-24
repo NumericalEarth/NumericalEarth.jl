@@ -2,7 +2,7 @@
 ##### hydrostatic_pressure_from_surface: balanced pressure from a surface-pressure anchor
 #####
 
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.Fields: CenterField, interior
 using Oceananigans.Grids: znode
@@ -22,19 +22,16 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Hydrostatically-balanced pressure on the grid of `temperature`, integrating
-`d(ln p)/dz = −g/(Rᵐ T)` upward from `surface_pressure` (the surface pressure at the `orography`
-height) with the moist mixture gas constant `Rᵐ = qᵈ Rᵈ + qᵛ Rᵛ`, `qᵈ = 1 − qᵛ − qᶜ − qⁱ`.
+Hydrostatically-balanced pressure on the grid of `temperature`, integrating `d(ln p)/dz = −g/(Rᵐ T)` upward from `surface_pressure`
+(the surface pressure at the `orography` height) with the moist mixture gas constant `Rᵐ = qᵈ Rᵈ + qᵛ Rᵛ`, `qᵈ = 1 − qᵛ − qᶜ − qⁱ`.
 
-Each column is anchored at the grid's bottom face — the terrain surface on a terrain-following
-grid, the domain bottom on a regular height grid — and `surface_pressure` is reduced
-hydrostatically from `orography` to that face. Anchoring on the surface pressure (rather than
-interpolating pressure to the node heights) avoids the spurious near-surface density a
-sub-surface-clamped pressure interpolation produces over high terrain.
+Each column is anchored at the grid's bottom face — the terrain surface on a terrain-following grid, the domain bottom on a regular
+height grid — and `surface_pressure` is reduced hydrostatically from `orography` to that face. Anchoring on the surface pressure 
+(rather than interpolating pressure to the node heights) avoids the spurious near-surface density a sub-surface-clamped pressure
+interpolation produces over high terrain.
 
-`surface_pressure` and `orography` are `(Nx, Ny)` arrays. The moisture fields `qᵛ`, `qᶜ`, `qⁱ`
-are optional `Field`s; omitting them gives the dry result (`Rᵐ = Rᵈ`). The calculation launches
-one kernel thread per horizontal column, integrating upward through `k`.
+`surface_pressure` and `orography` are `(Nx, Ny)` arrays. The moisture fields `qᵛ`, `qᶜ`, `qⁱ` are optional `Field`s; omitting them
+gives the dry result (`Rᵐ = Rᵈ`). The calculation launches one kernel thread per horizontal column, integrating upward through `k`.
 
 ```jldoctest
 using Oceananigans

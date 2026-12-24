@@ -14,7 +14,6 @@
 
 using Oceananigans.Fields: Field, compute!, location
 using Oceananigans.AbstractOperations: KernelFunctionOperation
-using NumericalEarth: stateindex
 using Breeze: ThermodynamicConstants, dry_air_gas_constant, vapor_gas_constant
 using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatureState, with_temperature
 

@@ -20,6 +20,7 @@
 # path lands upstream in Oceananigans (parallel to PR #5575 for `Relaxation`).
 
 using Adapt: Adapt, adapt
+using GPUArraysCore: @allowscalar
 
 using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
 using Oceananigans.BoundaryConditions: LeftBoundary, RightBoundary
@@ -148,7 +149,7 @@ function boundary_coordinate_extent(coordinate, grid, dim, SideType, ::Type{LX},
     j = dim == 2 ? (SideType === LeftBoundary ? (1:1) : (Ny:Ny)) : 1:Ny
     line = Field(operation; indices = (i, j, 1:1), compute = false)
     Oceananigans.AbstractOperations.compute_computed_field!(line)
-    return extrema(interior(line))
+    return @allowscalar extrema(interior(line))
 end
 
 function validate_axis_bracket(label, (src_lo, src_hi), (sim_lo, sim_hi), enforce)
@@ -164,10 +165,11 @@ function validate_bracket(source, grid, dim, SideType, ::Type{LX}, ::Type{LY}, e
     source_loc  = Oceananigans.instantiated_location(source)
     source_grid = source.grid
 
-    validate_axis_bracket("x", extrema(ξnodes(source_grid, source_loc...)),
+    # On ReactantState these are views of device arrays, which only reduce element by element on the host
+    validate_axis_bracket("x", @allowscalar(extrema(ξnodes(source_grid, source_loc...))),
                           boundary_coordinate_extent(ξnode, grid, dim, SideType, LX, LY), enforce)
 
-    validate_axis_bracket("y", extrema(ηnodes(source_grid, source_loc...)),
+    validate_axis_bracket("y", @allowscalar(extrema(ηnodes(source_grid, source_loc...))),
                           boundary_coordinate_extent(ηnode, grid, dim, SideType, LX, LY), enforce)
 
     return nothing
@@ -222,7 +224,7 @@ validate_source_bracket(source, grid, dim, SideType,
 end
 
 @inline function Oceananigans.Forcings.evaluate_target(i, j, k, grid, target::VectorComponent, ℓ, time)
-    X = node(i, j, k, grid, ℓ...)
+    X = interpolation_node(i, j, k, grid, ℓ..., target.grid)
     return _query_source(target, target.grid, X, ℓ, time, i, j, k, grid)
 end
 
@@ -241,20 +243,20 @@ end
     # center node). A Value BC's value is the value AT the boundary, so for a Center
     # field this must be the face, not the half-cell-inside center; for a Face-normal
     # field (the normal velocity) this is unchanged (its location is already Face).
-    X = node(i, j, k, grid, Face(), LY(), LZ())
+    X = interpolation_node(i, j, k, grid, Face(), LY(), LZ(), bc.source_grid)
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
 @inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{2, S, LX, LY, LZ},
                                                        i::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     j = _boundary_index(S, grid.Ny)
-    X = node(i, j, k, grid, LX(), Face(), LZ())   # boundary face in the y-normal direction
+    X = interpolation_node(i, j, k, grid, LX(), Face(), LZ(), bc.source_grid)   # boundary face in the y-normal direction
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
 @inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{3, S, LX, LY, LZ},
                                                        i::Integer, j::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     k = _boundary_index(S, grid.Nz)
-    X = node(i, j, k, grid, LX(), LY(), Face())   # boundary face in the z-normal direction
+    X = interpolation_node(i, j, k, grid, LX(), LY(), Face(), bc.source_grid)   # boundary face in the z-normal direction
     return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end

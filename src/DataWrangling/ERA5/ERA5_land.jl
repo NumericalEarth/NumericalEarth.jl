@@ -1,4 +1,4 @@
-using NumericalEarth: TYPEDSIGNATURES
+using Oceananigans.Utils: TYPEDSIGNATURES
 
 """
 $(TYPEDSIGNATURES)
