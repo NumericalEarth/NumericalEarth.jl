@@ -117,6 +117,9 @@ freshwater_exchange(J::Field) = (; carrying_flux = Field{Center, Center, Nothing
 default_free_surface(grid) = SplitExplicitFreeSurface(grid; cfl=0.7)
 default_tracer_advection() = WENO(order=5)
 
+# The freshwater flux lives on the free surface's grid, which has extended halos only if the free surface asks for them
+extends_halos(::SplitExplicitFreeSurface{extend_halos}) where extend_halos = extend_halos
+
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
 estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
 
@@ -486,7 +489,7 @@ function hydrostatic_ocean_simulation(grid;
     implicit_meridional_momentum_coefficient = λʸ = Field{Center, Face, Nothing}(grid)
 
     TX, TY, _ = topology(grid)
-    η_grid = if free_surface isa SplitExplicitFreeSurface
+    η_grid = if free_surface isa SplitExplicitFreeSurface && extends_halos(free_surface)
         maybe_extend_halos(TX, TY, grid, free_surface.substepping)
     else
         grid
