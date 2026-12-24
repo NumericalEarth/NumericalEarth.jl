@@ -320,7 +320,7 @@ end
     narrow = TracerReservoir(inflow_length_scale = 5e3, outflow_length_scale = 0)
     wide   = TracerReservoir(inflow_length_scale = 5e4, outflow_length_scale = 0)
     tracer_scheme = (west = narrow, east = wide, south = narrow, north = wide)
-    child = nested_ocean_model(nesting_test_parent(arch), nesting_test_child_grid(arch); tracer_scheme).child
+    child = nested_ocean_model(nesting_test_parent(arch), nesting_test_child_grid(arch); tracer_scheme).child.model
 
     for side in lateral_sides, name in (:T, :S)
         scheme = getproperty(child.tracers[name].boundary_conditions, side).classification.scheme
