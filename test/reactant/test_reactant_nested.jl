@@ -42,9 +42,9 @@ include("patches.jl")
 
     @info "Constructed in $(round(construction_time, digits=1)) s (peak memory $(peak_memory()))"
     @test all(>(0), Array(interior(model.exchanger.prognostic.ρᵈ[1])))
-    @test all(>(0), Array(interior(model.child.dynamics.reference_state.pressure)))
-    @test all(isfinite, Array(interior(model.child.momentum.ρu)))
-    @test all(>(0), Array(interior(model.child.dynamics.dry_density)))
+    @test all(>(0), Array(interior(model.child.model.dynamics.reference_state.pressure)))
+    @test all(isfinite, Array(interior(model.child.model.momentum.ρu)))
+    @test all(>(0), Array(interior(model.child.model.dynamics.dry_density)))
 
     Δt = 0.5
     @info "Compiling (raised) time_step!..."
@@ -57,6 +57,6 @@ include("patches.jl")
     end
     @info "Ran one step (peak memory $(peak_memory()))"
     @test Reactant.to_number(model.clock.time) ≈ Δt
-    @test all(isfinite, Array(interior(model.child.momentum.ρu)))
+    @test all(isfinite, Array(interior(model.child.model.momentum.ρu)))
     @info "Nested atmosphere Reactant test done"
 end

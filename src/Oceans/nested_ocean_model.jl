@@ -112,8 +112,8 @@ $(TYPEDSIGNATURES)
 Build a regional hydrostatic ocean on `grid` nested one-way in `parent`, wrapped in a [`NestedModel`](@ref). The parent
 is a volumetric [`PrescribedOcean`](@ref), or a
 [`BoundaryPrescribedComponent`](@ref NumericalEarth.EarthSystemModels.BoundaryPrescribedComponent) of them that knows the
-parent only on strips along the boundaries. Each time step steps the parent first, samples it onto bands along the open
-sides of `grid`, then steps the child.
+parent only on strips along the boundaries. Each exchange brings the parent to the next exchange time, samples it onto
+bands along the open sides of `grid`, then steps the child, a `Simulation` of the regional ocean, to the same time.
 
 The `open_sides` (default: the walls of `grid` that touch water) are made `Open` and get oblique radiation on the
 boundary-normal and tangential velocities (`normal_velocity_scheme`, `tangential_velocity_scheme`; nudged toward the
@@ -191,9 +191,12 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
 
     isnothing(initial_state) || set_from_parent!(child, initial_state, time)
 
-    child_callbacks = inverse_barometer_callbacks(child, inverse_barometer_sea_level)
+    simulation = Simulation(child; Δt = Inf, verbose = false)
+    for callback in inverse_barometer_callbacks(child, inverse_barometer_sea_level)
+        add_callback!(simulation, callback; name = :inverse_barometer)
+    end
 
-    return NestedModel(parent, child, exchanger, child_callbacks)
+    return NestedModel(parent, simulation, exchanger)
 end
 
 """

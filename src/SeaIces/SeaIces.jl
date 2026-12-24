@@ -19,7 +19,7 @@ using Oceananigans.Units: minutes
 using Oceananigans.Utils: launch!, SIGNATURES
 using KernelAbstractions: @kernel, @index
 
-using ..EarthSystemModels: EarthSystemModels, default_stop_time
+using ..EarthSystemModels: EarthSystemModels, component_model, default_stop_time
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger, ThreeEquationHeatFlux
 
 include("freezing_limited_ocean_temperature.jl")

@@ -40,7 +40,7 @@ end
 
 @testset "set_parent_sea_ice! makes the parent's thickness and concentration consistent on $(arch)" for arch in test_architectures
     ocean = nested_sea_ice_test_ocean(arch)
-    grid = ocean.model.child.grid
+    grid = ocean.model.child.model.grid
     parent_ice = nested_sea_ice_test_parent(grid)
 
     # Negative thickness, thickness without concentration, concentration above one, and missing concentration
@@ -79,7 +79,7 @@ end
 
 @testset "nested_sea_ice_boundary_conditions: the ice opens where the ocean does on $(arch)" for arch in test_architectures
     ocean = nested_sea_ice_test_ocean(arch)
-    grid = ocean.model.child.grid
+    grid = ocean.model.child.model.grid
     parent_ice = nested_sea_ice_test_parent(grid)
 
     bcs = nested_sea_ice_boundary_conditions(ocean, parent_ice)
@@ -120,7 +120,7 @@ end
 
 @testset "nested sea ice: boundary halos and a coupled step on $(arch)" for arch in test_architectures
     ocean = nested_sea_ice_test_ocean(arch)
-    grid = ocean.model.child.grid
+    grid = ocean.model.child.model.grid
     parent_ice = nested_sea_ice_test_parent(grid)
 
     # A plain value condition puts the parent on the boundary face
@@ -161,12 +161,12 @@ end
 
     @test all(isfinite, Array(interior(sea_ice.model.ice_thickness)))
     @test all(isfinite, Array(interior(sea_ice.model.velocities.u)))
-    @test all(isfinite, Array(interior(ocean.model.child.velocities.u)))
+    @test all(isfinite, Array(interior(ocean.model.child.model.velocities.u)))
 end
 
 @testset "nested_sea_ice_simulation starts from the parent and steps with the ocean on $(arch)" for arch in test_architectures
     ocean = nested_sea_ice_test_ocean(arch)
-    grid = ocean.model.child.grid
+    grid = ocean.model.child.model.grid
     parent_ice = nested_sea_ice_test_parent(grid)
 
     sea_ice = nested_sea_ice_simulation(ocean, parent_ice)
@@ -189,7 +189,7 @@ end
 
 @testset "nested sea ice: parent ice flows into an ice-free boundary row on $(arch)" for arch in test_architectures
     ocean = nested_sea_ice_test_ocean(arch)
-    grid = ocean.model.child.grid
+    grid = ocean.model.child.model.grid
     parent_ice = nested_sea_ice_test_parent(grid)
 
     sea_ice = nested_sea_ice_simulation(ocean, parent_ice; Δt = 10minutes, advection = IncrementalRemapping())

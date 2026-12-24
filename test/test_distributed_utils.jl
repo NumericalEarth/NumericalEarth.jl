@@ -318,7 +318,7 @@ end
         for _ in 1:5
             time_step!(nested, 60)
         end
-        return nested.child
+        return nested.child.model
     end
 
     serial = nested_child(CPU())
@@ -385,7 +385,7 @@ end
                                    tangential_velocity_scheme = default_velocity_scheme(),
                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
         ocean = Simulation(model; Δt = 60)
-        grid = model.child.grid
+        grid = model.child.model.grid
 
         times = [0.0, 864000.0]
         series(LX, LY) = FieldTimeSeries{LX, LY, Nothing}(grid, times)
@@ -409,7 +409,7 @@ end
         for _ in 1:5
             time_step!(coupled, 60)
         end
-        return sea_ice.model, ocean.model.child
+        return sea_ice.model, ocean.model.child.model
     end
 
     serial_ice, serial_ocean = nested_sea_ice_child(CPU())
@@ -567,7 +567,7 @@ end
         for _ in 1:4
             time_step!(model, 0.5)
         end
-        return model.child
+        return model.child.model
     end
 
     function blended_terrain(child_arch)

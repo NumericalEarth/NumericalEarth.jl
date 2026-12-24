@@ -58,7 +58,7 @@ end
 end
 
 function check_nested_ocean(nested, grid)
-    model = nested.child
+    model = nested.child.model
     u, v, w = model.velocities
     T, S = model.tracers
     Nx, Ny, Nz = size(grid)
@@ -105,16 +105,16 @@ end
     check_nested_ocean(nested, grid)
 
     # The interior starts from the parent's full-domain snapshot
-    @test wet_maximum(nested.child.velocities.u) ≈ 0.1 rtol = 1e-6
-    @test wet_maximum(nested.child.free_surface.displacement) ≈ 0.2 rtol = 1e-6
+    @test wet_maximum(nested.child.model.velocities.u) ≈ 0.1 rtol = 1e-6
+    @test wet_maximum(nested.child.model.free_surface.displacement) ≈ 0.2 rtol = 1e-6
 
     # The parent steps first, and the bands then bracket the child's step
     time_step!(nested, 60)
-    @test nested.parent.clock.time == nested.child.clock.time == 60
+    @test nested.parent.clock.time == nested.child.model.clock.time == 60
     @test (nested.exchanger.times.previous, nested.exchanger.times.current) == (0, 60)
     time_step!(nested, 60)
-    @test !any(isnan, interior(nested.child.velocities.u))
-    @test !any(isnan, interior(nested.child.tracers.T))
+    @test !any(isnan, interior(nested.child.model.velocities.u))
+    @test !any(isnan, interior(nested.child.model.tracers.T))
 end
 
 @testset "nested_ocean_simulation wraps the nested ocean in a Simulation on $(arch)" for arch in test_architectures
@@ -129,8 +129,8 @@ end
     ocean.stop_iteration = 2
     run!(ocean)
     @test iteration(ocean) == 2
-    @test ocean.model.parent.clock.time == ocean.model.child.clock.time == 120
-    @test !any(isnan, interior(ocean.model.child.tracers.T))
+    @test ocean.model.parent.clock.time == ocean.model.child.model.clock.time == 120
+    @test !any(isnan, interior(ocean.model.child.model.tracers.T))
 end
 
 band_levels(band) = (Array(parent(band.previous)), Array(parent(band.current)))
@@ -153,7 +153,7 @@ exchanger_state(exchanger) = (exchanger.times.previous, exchanger.times.current,
     end
 
     restore_prognostic_state!(restarted, prognostic_state(continuous))
-    @test restarted.parent.clock.time == restarted.child.clock.time == 180
+    @test restarted.parent.clock.time == restarted.child.model.clock.time == 180
     @test (restarted.exchanger.times.previous, restarted.exchanger.times.current) == (180, 180)
 
     time_step!(continuous, 60)
@@ -172,15 +172,15 @@ end
     check_nested_ocean(nested, child_grid)
 
     # The open sides are `Open` on the child's grid; the grid passed in keeps its walls
-    @test topology(nested.child.grid)[1:2] == (TwoSided{Closed, Open}, TwoSided{Open, Open})
+    @test topology(nested.child.model.grid)[1:2] == (TwoSided{Closed, Open}, TwoSided{Open, Open})
     @test topology(child_grid)[1:2] == (Bounded, Bounded)
-    @test wet_maximum(nested.child.velocities.u) ≈ 0.1 rtol = 1e-6
+    @test wet_maximum(nested.child.model.velocities.u) ≈ 0.1 rtol = 1e-6
 
     time_step!(nested, 60)
     time_step!(nested, 60)
-    @test prescribed.clock.time == nested.child.clock.time == 120
+    @test prescribed.clock.time == nested.child.model.clock.time == 120
     @test nested.exchanger.times.current == 120
-    @test !any(isnan, interior(nested.child.velocities.u))
+    @test !any(isnan, interior(nested.child.model.velocities.u))
 end
 
 @testset "A nested ocean couples like an ocean on $(arch)" for arch in test_architectures
@@ -196,8 +196,8 @@ end
         time_step!(coupled_model, 60)
     end
 
-    @test nested.child.clock.time == nested.parent.clock.time == 120
-    @test !any(isnan, interior(nested.child.tracers.T))
+    @test nested.child.model.clock.time == nested.parent.clock.time == 120
+    @test !any(isnan, interior(nested.child.model.tracers.T))
 end
 
 #####
@@ -272,7 +272,7 @@ end
 
 @testset "nested_ocean_model: boundary conditions land where the nest needs them on $(arch)" for arch in test_architectures
     model = nested_ocean_model(nesting_test_parent(arch), nesting_test_child_grid(arch))
-    child = model.child
+    child = model.child.model
 
     free_surface = child.free_surface
     U_bcs = free_surface.barotropic_velocities.U.boundary_conditions
@@ -334,7 +334,7 @@ end
     model = nested_ocean_model(nesting_test_parent(arch; u = 0, T = T₀, S = S₀), nesting_test_child_grid(arch); tracer_scheme)
 
     for side in lateral_sides, name in (:T, :S)
-        @test getproperty(model.child.tracers[name].boundary_conditions, side).classification.scheme isa NormalRadiation
+        @test getproperty(model.child.model.tracers[name].boundary_conditions, side).classification.scheme isa NormalRadiation
     end
 
     set!(model, T = T₀, S = S₀, u = 0, v = 0)
@@ -344,8 +344,8 @@ end
         time_step!(model, 60.0)
     end
 
-    @test maximum(abs, Array(interior(model.child.tracers.T)) .- T₀) < 1e-10
-    @test maximum(abs, Array(interior(model.child.tracers.S)) .- S₀) < 1e-10
+    @test maximum(abs, Array(interior(model.child.model.tracers.T)) .- T₀) < 1e-10
+    @test maximum(abs, Array(interior(model.child.model.tracers.S)) .- S₀) < 1e-10
 end
 
 @testset "nested_ocean_model: a quiescent parent leaves the child unchanged on $(arch)" for arch in test_architectures
@@ -358,8 +358,8 @@ end
         time_step!(model, 60.0)
     end
 
-    T = Array(interior(model.child.tracers.T))
-    S = Array(interior(model.child.tracers.S))
+    T = Array(interior(model.child.model.tracers.T))
+    S = Array(interior(model.child.model.tracers.S))
 
     # Radiating boundaries on all four sides must not manufacture a gradient out of a uniform state
     @test maximum(abs, T .- T₀) < 1e-10
@@ -407,7 +407,7 @@ end
     uₑ, vₑ = 0.1, -0.05
 
     nested = rotated_nested_ocean(arch; north_pole = (-150, 40), longitude = (118, 122), latitude = (-2, 2), uₑ, vₑ)
-    grid = nested.child.grid
+    grid = nested.child.model.grid
     Nx, Ny, Nz = size(grid)
     @test topology(grid, 1) == topology(grid, 2) == TwoSided{Open, Open}
     @test keys(nested.exchanger.bands) == lateral_sides
@@ -415,8 +415,8 @@ end
     u★, v★ = velocities_along_grid_axes(grid, uₑ, vₑ)
     @test !(u★[1, 1] ≈ uₑ) && !(v★[1, 1] ≈ vₑ)
 
-    u = Array(interior(nested.child.velocities.u))
-    v = Array(interior(nested.child.velocities.v))
+    u = Array(interior(nested.child.model.velocities.u))
+    v = Array(interior(nested.child.model.velocities.v))
     @test all(isapprox(u[:, :, k], u★; atol = 1e-4) for k in 1:Nz)
     @test all(isapprox(v[:, :, k], v★; atol = 1e-4) for k in 1:Nz)
 
@@ -431,15 +431,15 @@ end
         time_step!(nested, 60)
     end
 
-    @test !any(isnan, Array(interior(nested.child.velocities.u)))
-    @test maximum(abs, Array(interior(nested.child.tracers.T)) .- 15) < 1e-10
+    @test !any(isnan, Array(interior(nested.child.model.velocities.u)))
+    @test maximum(abs, Array(interior(nested.child.model.tracers.T)) .- 15) < 1e-10
 
     # A few degrees from the pole the axes turn by degrees per cell, so a face needs its own angle, not a centre's
     nested = rotated_nested_ocean(arch; north_pole = (180, 0), longitude = (172, 176), latitude = (-2, 2), uₑ, vₑ)
-    grid = on_architecture(CPU(), nested.child.grid)
+    grid = on_architecture(CPU(), nested.child.model.grid)
     u★, v★ = velocities_along_grid_axes(grid, uₑ, vₑ)
-    u = Array(interior(nested.child.velocities.u))[:, :, Nz]
-    v = Array(interior(nested.child.velocities.v))[:, :, Nz]
+    u = Array(interior(nested.child.model.velocities.u))[:, :, Nz]
+    v = Array(interior(nested.child.model.velocities.v))[:, :, Nz]
 
     θ = [rotation_angle(i, j, grid, Center(), Center()) for i in 1:Nx+1, j in 1:Ny+1]
     uᶜ = [uₑ * cos(θ[i, j]) - vₑ * sin(θ[i, j]) for i in 1:Nx+1, j in 1:Ny]
@@ -449,12 +449,12 @@ end
 
     # The x axis of this grid points south at its center, and its y axis east
     nested = rotated_nested_ocean(arch; north_pole = (90, 0), longitude = (-122, -118), latitude = (-2, 2), uₑ, vₑ)
-    u = Array(interior(nested.child.velocities.u))
-    v = Array(interior(nested.child.velocities.v))
+    u = Array(interior(nested.child.model.velocities.u))
+    v = Array(interior(nested.child.model.velocities.v))
     @test u[Nx÷2 + 1, Ny÷2, Nz] ≈ -vₑ atol = 1e-3
     @test v[Nx÷2, Ny÷2 + 1, Nz] ≈ uₑ atol = 1e-3
     time_step!(nested, 60)
-    @test !any(isnan, Array(interior(nested.child.velocities.v)))
+    @test !any(isnan, Array(interior(nested.child.model.velocities.v)))
 end
 
 @testset "Split-explicit substeps past the child step hold the parent, not extrapolate it, on $(arch)" for arch in test_architectures
@@ -468,7 +468,7 @@ end
     Δt = 600.0
     time_step!(model, Δt)
 
-    U_condition = on_architecture(CPU(), model.child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
+    U_condition = on_architecture(CPU(), model.child.model.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
     η_parent(t) = t / 10days
     η_boundary(t) = getbc(U_condition, 10, 1, on_architecture(CPU(), grid), (; time = t))[2]
 
@@ -480,7 +480,7 @@ end
 @testset "Flather adds the child's inverse-barometer sea level to the parent's on $(arch)" for arch in test_architectures
     η₀ = 0.2
     model = nested_ocean_model(nesting_test_parent(arch; η = η₀), nesting_test_child_grid(arch))
-    child = model.child
+    child = model.child.model
     grid = child.grid
     Nx, Ny, Nz = size(grid)
 
@@ -496,7 +496,7 @@ end
     p = Array(interior(pᵃ, :, :, 1))
     Az = [Azᶜᶜᶜ(i, j, Nz, cpu_grid) for i in 1:Nx, j in 1:Ny]
     p̄ = sum(p .* Az) / sum(Az)
-    inverse_barometer = only(model.child_callbacks).parameters
+    inverse_barometer = model.child.callbacks[:inverse_barometer].parameters
     ηᴵᴮ = Array(interior(inverse_barometer.sea_level, :, :, 1))
     wet = Array(interior(inverse_barometer.wet_surface_area, :, :, 1)) .> 0
 
@@ -540,7 +540,7 @@ end
     for parent_includes_inverse_barometer in (false, true), pressure in (false, true)
         model = nested_ocean_model(nesting_test_parent(arch; η = η₀), nesting_test_child_grid(arch);
                                    parent_includes_inverse_barometer)
-        child = model.child
+        child = model.child.model
         grid = child.grid
         _, Ny, Nz = size(grid)
 
@@ -559,7 +559,7 @@ end
         west = on_architecture(CPU(), child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
         η_west = [getbc(west, j, 1, cpu_grid, (; time = 0.0))[2] for j in 1:Ny]
 
-        @test length(model.child_callbacks) == !parent_includes_inverse_barometer
+        @test haskey(model.child.callbacks, :inverse_barometer) == !parent_includes_inverse_barometer
         @test η_west ≈ expected
     end
 end
@@ -567,12 +567,12 @@ end
 @testset "A nested ocean without atmospheric pressure takes the parent's sea level on $(arch)" for arch in test_architectures
     η₀ = 0.2
     model = nested_ocean_model(nesting_test_parent(arch; η = η₀), nesting_test_child_grid(arch); atmospheric_pressure = false)
-    child = model.child
+    child = model.child.model
     grid = child.grid
     _, Ny, _ = size(grid)
 
     @test isnothing(forcing_barotropic_potential(model))
-    @test isempty(model.child_callbacks)
+    @test !haskey(model.child.callbacks, :inverse_barometer)
 
     update_state!(model)
     cpu_grid = on_architecture(CPU(), grid)
@@ -598,19 +598,19 @@ end
     update_state!(coupled_model)
 
     ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
-    Nx, Ny, _ = size(model.child.grid)
-    Hx, Hy, _ = halo_size(model.child.grid)
-    potential = Array(parent(forcing_barotropic_potential(model.child)))[Hx+1:Hx+Nx, Hy+1:Hy+Ny, 1]
+    Nx, Ny, _ = size(model.child.model.grid)
+    Hx, Hy, _ = halo_size(model.child.model.grid)
+    potential = Array(parent(forcing_barotropic_potential(model.child.model)))[Hx+1:Hx+Nx, Hy+1:Hy+Ny, 1]
     @test all(potential .> 9e4 / ρᵒᶜ)
 
     time_step!(coupled_model, 600)
-    @test all(isfinite, Array(interior(model.child.free_surface.displacement)))
+    @test all(isfinite, Array(interior(model.child.model.free_surface.displacement)))
 end
 
 @testset "Open boundary conditions move to the CPU with the child's fields on $(arch)" for arch in test_architectures
     # As when output written on `arch` is read back on the CPU
     model = nested_ocean_model(nesting_test_parent(arch), nesting_test_child_grid(arch))
-    child = model.child
+    child = model.child.model
     fields = (u = child.velocities.u, v = child.velocities.v, T = child.tracers.T)
 
     for name in keys(fields)
@@ -643,7 +643,7 @@ end
 
     model = nested_ocean_model(parent_ocean, zstar_grid(arch))
     time_step!(model, 60.0)
-    @test all(isfinite, Array(interior(model.child.tracers.T)))
+    @test all(isfinite, Array(interior(model.child.model.tracers.T)))
 end
 
 @testset "nested_ocean_model: Flather holds the volume budget on $(arch)" for arch in test_architectures
@@ -652,10 +652,10 @@ end
     set!(model, T = 15, S = 35, u = u₀, v = 0)
     update_state!(model)
 
-    grid = on_architecture(CPU(), model.child.grid)
+    grid = on_architecture(CPU(), model.child.model.grid)
     Nx, Ny, _ = size(grid)
     cell_area = [Azᶜᶜᶜ(i, j, 1, grid) for i in 1:Nx, j in 1:Ny]
-    displacement = model.child.free_surface.displacement
+    displacement = model.child.model.free_surface.displacement
     total_volume() = sum(Array(interior(displacement))[:, :, 1] .* cell_area)
 
     initial_volume = total_volume()
@@ -681,7 +681,7 @@ end
 
     grid = nesting_test_child_grid(arch)
     model = nested_ocean_model(parent_ocean, grid; parent_bottom_height)
-    child = model.child
+    child = model.child.model
     clock = child.clock
     Nz = size(grid, 3)
     Δz = 1000 / Nz
@@ -714,7 +714,7 @@ end
     model = nested_ocean_model(parent_ocean, grid; parent_bottom_height, open_sides = (:west, :east, :north))
 
     # The parent's seafloor in the open sides' boundary cells, the child's beyond the blend, on the closed side and on land
-    bottom_height = Array(interior(bottom_height_field(model.child.grid)))
+    bottom_height = Array(interior(bottom_height_field(model.child.model.grid)))
     @test bottom_height[1, 10, 1] ≈ -500
     @test bottom_height[20, 10, 1] ≈ -500
     @test bottom_height[10, 20, 1] ≈ -500
@@ -730,7 +730,7 @@ end
                                              active_cells_map = true)
     set!(parent_bottom_height, -350)
     model = nested_ocean_model(parent_ocean, partial_cell_grid; parent_bottom_height, open_sides = (:west, :east, :north))
-    child_grid = model.child.grid
+    child_grid = model.child.model.grid
     @test child_grid.immersed_boundary isa PartialCellBottom
     @test child_grid.immersed_boundary.minimum_fractional_cell_height ≈ 0.3
     @test has_active_cells_map(child_grid)
@@ -759,7 +759,7 @@ end
     set!(parent_bottom_height, (λ, φ) -> -500 - 100 * (abs(λ) + abs(φ - 30)))
 
     model = nested_ocean_model(parent_ocean, grid; parent_bottom_height, open_sides = (:west, :east, :north))
-    h = Array(interior(bottom_height_field(model.child.grid)))[:, :, 1]
+    h = Array(interior(bottom_height_field(model.child.model.grid)))[:, :, 1]
     parent_on_child = Field{Center, Center, Nothing}(underlying_grid)
     interpolate!(parent_on_child, parent_bottom_height)
     hᵖ = Array(interior(parent_on_child))[:, :, 1]
@@ -778,7 +778,7 @@ end
 
     # A one-cell blend still levels the boundary with the parent's seafloor one cell inward
     model = nested_ocean_model(parent_ocean, grid; parent_bottom_height, open_sides = (:north,), bathymetry_blend_width = 1)
-    h = Array(interior(bottom_height_field(model.child.grid)))[:, :, 1]
+    h = Array(interior(bottom_height_field(model.child.model.grid)))[:, :, 1]
     @test h[Nx÷2, Ny] ≈ h[Nx÷2, Ny-1] ≈ hᵖ[Nx÷2, Ny-1]
     @test h[Nx÷2, Ny-2] ≈ -1000
 end
@@ -804,7 +804,7 @@ end
     # A sheared child current under a uniform parent one: the relaxation removes the shear, not the transport
     model = nested_ocean_model(nesting_test_parent(CPU(); u = 0.1), grid; coriolis = nothing)
     set!(model, u = (λ, φ, z) -> 0.1 + 1e-4 * (z + 500), v = 0, T = 15, S = 35)
-    child = model.child
+    child = model.child.model
     forcing = child.forcing.u
     model_fields = merge(child.velocities, child.tracers)
     column = [forcing(2, 10, k, grid, child.clock, model_fields) for k in 1:size(grid, 3)]
@@ -826,7 +826,7 @@ end
     # An eastward current enters through the west side and leaves through the east side
     model = nested_ocean_model(nesting_test_parent(CPU(); u = 0.1, T = 15), grid; coriolis = nothing, relaxation_rate = rate)
     set!(model, u = (λ, φ, z) -> 0.1 + 1e-4 * (z + 500), v = 0, T = 10, S = 35)
-    child = model.child
+    child = model.child.model
     model_fields = merge(child.velocities, child.tracers)
     T_forcing(i) = [child.forcing.T(i, j, k, grid, child.clock, model_fields) for k in 1:Nz]
     u_forcing(i) = [child.forcing.u(i, j, k, grid, child.clock, model_fields) for k in 1:Nz]
@@ -844,7 +844,7 @@ end
                                coriolis = nothing, relaxation_rate = (inflow = 1e-4, outflow = 0))
     set!(model, u = 0.1, v = 0, T = 10, S = 35)
     time_step!(model, 60)
-    T = Array(interior(model.child.tracers.T))
+    T = Array(interior(model.child.model.tracers.T))
     @test all(isfinite, T)
     @test maximum(T) > 10
 end

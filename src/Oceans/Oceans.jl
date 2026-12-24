@@ -25,7 +25,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Operators: active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
-using Oceananigans.Simulations: Simulation
+using Oceananigans.Simulations: Simulation, add_callback!
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
@@ -37,6 +37,7 @@ using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
 using ..EarthSystemModels: EarthSystemModels,
+                           component_model,
                            ocean_surface_velocities,
                            ocean_surface_salinity,
                            DegreesKelvin,
@@ -87,7 +88,7 @@ include("ocean_boundary_bathymetry.jl")
 include("ocean_boundary_exchanger.jl")
 include("nested_ocean_model.jl")
 
-forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(nm.child)
+forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(component_model(nm.child))
 
 #####
 ##### Extend utility functions to grab the state of the ocean
