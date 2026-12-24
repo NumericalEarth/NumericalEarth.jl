@@ -72,6 +72,9 @@ function Oceananigans.Simulations.reset_clock!(model::ESM)
     # Keep prescribed atmospheric forcing synchronized during component resets.
     update_state!(model.atmosphere)
 
+    # Prognostic interface state is kept, as the state of every component is.
+    model.interfaces.initialized = true
+
     return nothing
 end
 
@@ -86,6 +89,26 @@ end
 function Oceananigans.TimeSteppers.reconcile_state!(model::ESM)
     initialize!(model)
     update_state!(model)
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the prognostic state of the atmosphere--land interface, e.g.
+`set!(model; atmosphere_land_interface = (; T = 288, q = 0.01))`, and diagnose the fluxes from it.
+Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
+[`CanopyInterface`](@ref) with a `canopy_air_depth`, `Mᶜⁿᵖʸ` (the canopy water store, per unit
+vegetated area) for a `CanopyInterface` with a `capacity_per_leaf_area`, and `T` for an
+[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
+takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
+`Oceananigans.set!` accepts. The set state replaces the initial state, the solution of a
+massless interface over an empty canopy water store.
+"""
+function Oceananigans.set!(model::ESM; atmosphere_land_interface)
+    InterfaceComputations.set_interface_state!(model.interfaces.atmosphere_land_interface; atmosphere_land_interface...)
+    model.interfaces.initialized = true
+    reconcile_state!(model)
     return nothing
 end
 
@@ -522,6 +545,7 @@ function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
 
     arch = architecture(grid)
     launch!(arch, grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ℵˢⁱ, liquidus)
+    fill_halo_regions!(Tᵒᶜ, ocean.model.clock, Oceananigans.fields(ocean.model))
 
     return nothing
 end
@@ -543,17 +567,28 @@ function Oceananigans.prognostic_state(esm::EarthSystemModel)
             interfaces = prognostic_state(esm.interfaces))
 end
 
+refresh_atmosphere_fields!(model) = nothing
+
+# Breeze does not checkpoint its tendencies: `initialize!` computes them before the first step. A simulation
+# that has already run must initialize again to step from a restored state.
+request_initialization!(component) = nothing
+
+function request_initialization!(simulation::Simulation)
+    simulation.initialized = false
+    return nothing
+end
+
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
-    # Backwards-compatible: older checkpoints may not have a `radiation` entry
-    if hasproperty(state, :radiation)
-        restore_prognostic_state!(esm.radiation, state.radiation)
-    end
+    # Older checkpoints may not have a `radiation` entry
+    restore_prognostic_state!(esm.radiation, get(state, :radiation, nothing))
     restore_prognostic_state!(esm.interfaces, state.interfaces)
     restore_prognostic_state!(esm.ocean, state.ocean)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)
     restore_prognostic_state!(esm.land, state.land)
     restore_prognostic_state!(esm.sea_ice, state.sea_ice)
+    refresh_atmosphere_fields!(component_model(esm.atmosphere))
+    request_initialization!(esm.atmosphere)
     update_state!(esm)
     return esm
 end
