@@ -79,6 +79,7 @@ include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
 include("assemble_net_ocean_fluxes.jl")
+include("multi_region_oceans.jl")
 
 #####
 ##### Extend utility functions to grab the state of the ocean
@@ -93,12 +94,12 @@ EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean
 
 function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
     kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
+    return surface_level(ocean.model.tracers.S.data, kᴺ)
 end
 
 function EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations)
     kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
+    return surface_level(ocean.model.tracers.T.data, kᴺ)
 end
 
 function EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations)
@@ -202,22 +203,21 @@ end
 
 function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::OceananigansModelSimulations)
     # TODO: Generalize this to work with any ocean model
-    u_top = ocean.model.velocities.u.boundary_conditions.top.condition
-    v_top = ocean.model.velocities.v.boundary_conditions.top.condition
-    net_ocean_surface_fluxes = (; u = net_flux(u_top),
-                                  v = net_flux(v_top),
-                                  u_coefficient = net_flux_coefficient(u_top),
-                                  v_coefficient = net_flux_coefficient(v_top))
+    u, v, _ = ocean.model.velocities
+    net_ocean_surface_fluxes = (; u = top_condition_field(net_flux, u),
+                                  v = top_condition_field(net_flux, v),
+                                  u_coefficient = top_condition_field(net_flux_coefficient, u),
+                                  v_coefficient = top_condition_field(net_flux_coefficient, v))
 
     tracers = ocean.model.tracers
-    ocean_surface_tracer_fluxes = NamedTuple(name => net_flux(tracers[name].boundary_conditions.top.condition) for name in keys(tracers))
+    ocean_surface_tracer_fluxes = NamedTuple(name => top_condition_field(net_flux, tracers[name]) for name in keys(tracers))
 
-    freshwater_volume_flux = extract_freshwater_flux(ocean.model.tracers.S.boundary_conditions.top.condition)
-    heat_exchange = freshwater_exchange(ocean.model.tracers.T.boundary_conditions.top.condition)
+    freshwater_volume_flux = top_condition_field(extract_freshwater_flux, tracers.S)
+    freshwater_heat_content = top_condition_field(condition -> freshwater_exchange(condition).content_flux, tracers.T)
 
     fluxes = merge(ocean_surface_tracer_fluxes, net_ocean_surface_fluxes,
                    (; η = freshwater_volume_flux,
-                      freshwater_heat_content = heat_exchange.content_flux))
+                      freshwater_heat_content))
 
     return fluxes
 end
