@@ -74,7 +74,7 @@ validate_zero_plane_displacement(interface::TiledLandInterface, zᵃᵗ) =
     foreach(tile -> validate_zero_plane_displacement(tile, zᵃᵗ), (interface.vegetated, interface.bare))
 
 EarthSystemModels.surface_temperature(interface::TiledLandInterface) = interface.state.temperature
-EarthSystemModels.surface_temperature(interface::TiledLandInterface, ocean_interface) =
+EarthSystemModels.surface_temperature(interface::TiledLandInterface, interfaces) =
     EarthSystemModels.surface_temperature(interface)
 
 function compute_atmosphere_land_fluxes!(coupled_model, interface::TiledLandInterface)

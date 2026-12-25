@@ -1,15 +1,15 @@
 using Oceananigans.Grids: inactive_node
 
 using ..EarthSystemModels: EarthSystemModel, sea_ice_concentration
-using ..EarthSystemModels.InterfaceComputations: kernel_radiation_properties, convert_to_kelvin
+using ..EarthSystemModels.InterfaceComputations: kernel_radiation_properties, convert_to_kelvin, maybe_write!
 using ..Oceans: shortwave_radiative_forcing, get_radiative_forcing, compute_absorption_coefficient!
 
 """
     apply_air_sea_radiative_fluxes!(coupled_model)
 
-Add the radiative contribution to the net ocean heat flux `Jᵀ` and write
-the diagnostic radiative fluxes (upwelling LW, absorbed LW, transmitted SW)
-into `coupled_model.radiation.interface_fluxes.ocean`.
+Add the radiative contribution to the net ocean heat flux `Jᵀ` and, for a radiation
+that keeps them, write the diagnostic radiative fluxes (upwelling LW, absorbed LW,
+transmitted SW) into `coupled_model.radiation.interface_fluxes.ocean`.
 
 When `coupled_model.radiation === nothing`, this is a no-op.
 """
@@ -23,18 +23,20 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
     ao_interface = coupled_model.interfaces.atmosphere_ocean_interface
     isnothing(ao_interface) && return nothing
 
+    # An ocean without net fluxes (prescribed sea surface temperature) is not heated.
+    net_ocean_fluxes = coupled_model.interfaces.net_fluxes.ocean
+    isnothing(net_ocean_fluxes) && return nothing
+
+    # Skip when the radiation was not configured with an ocean surface.
     radiation = coupled_model.radiation
-    interface_fluxes = radiation.interface_fluxes
-    isnothing(interface_fluxes) && return nothing
-    haskey(interface_fluxes, :ocean) || return nothing
+    rk = kernel_radiation_properties(radiation, coupled_model.interfaces.exchanger.radiation)
+    haskey(rk.surface_properties, :ocean) || return nothing
 
     grid = coupled_model.interfaces.exchanger.grid
     arch = architecture(grid)
     clock = coupled_model.clock
 
-    net_ocean_fluxes = coupled_model.interfaces.net_fluxes.ocean
     radiation_state = coupled_model.interfaces.exchanger.radiation.state
-    rk = kernel_radiation_properties(radiation)
 
     sea_ice = coupled_model.sea_ice
     ice_concentration = sea_ice_concentration(sea_ice)
@@ -47,7 +49,7 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
     launch!(arch, grid, :xy,
             _apply_air_sea_radiative_fluxes!,
             net_ocean_fluxes,
-            interface_fluxes.ocean,
+            ocean_interface_radiation_flux(radiation),
             penetrating_radiation,
             grid,
             clock,
@@ -61,6 +63,10 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
 
     return nothing
 end
+
+# Diagnostic radiative fluxes at the ocean surface; a radiation that keeps none gets empty slots.
+ocean_interface_radiation_flux(radiation) = InterfaceRadiationFlux(nothing, nothing, nothing)
+ocean_interface_radiation_flux(radiation::PrescribedRadiation) = radiation.interface_fluxes.ocean
 
 apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry) = nothing
 apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean::Simulation) =
@@ -109,10 +115,9 @@ apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean::Simulation)
 
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
-    @inbounds begin
-        net_ocean_fluxes.T[i, j, 1] += ifelse(inactive, zero(grid), Jᵀ_rad)
-        interface_radiative_flux.upwelling_longwave[i, j, 1]    = ℐꜛˡʷ
-        interface_radiative_flux.downwelling_longwave[i, j, 1]  = ℐₐˡʷ
-        interface_radiative_flux.downwelling_shortwave[i, j, 1] = ℐₜˢʷ
-    end
+    @inbounds net_ocean_fluxes.T[i, j, 1] += ifelse(inactive, zero(grid), Jᵀ_rad)
+
+    maybe_write!(interface_radiative_flux.upwelling_longwave,    i, j, ℐꜛˡʷ)
+    maybe_write!(interface_radiative_flux.downwelling_longwave,  i, j, ℐₐˡʷ)
+    maybe_write!(interface_radiative_flux.downwelling_shortwave, i, j, ℐₜˢʷ)
 end

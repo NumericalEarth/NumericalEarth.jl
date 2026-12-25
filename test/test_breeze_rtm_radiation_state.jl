@@ -163,3 +163,54 @@ end
         end
     end
 end
+
+@testset "Breeze RadiativeTransferModel heats a slab ocean" begin
+    for arch in test_architectures
+        A = typeof(arch)
+
+        @testset "Slab ocean surface energy budget on $A" begin
+            FT = Float64
+            grid = RectilinearGrid(arch, FT; size = (rtm_Nx, rtm_Nx), halo = (rtm_Hx, rtm_Hx),
+                                   x = (-1kilometer, 1kilometer), z = (0, 1kilometer),
+                                   topology = (Periodic, Flat, Bounded))
+
+            constants = ThermodynamicConstants(FT)
+            atmosphere = atmosphere_simulation(grid; thermodynamic_constants = constants,
+                                              potential_temperature = 295)
+            set!(atmosphere.model, θ = atmosphere.model.dynamics.reference_state.surface_potential_temperature, u = 2)
+
+            ocean_grid = RectilinearGrid(arch, FT; size = grid.Nx, halo = grid.Hx,
+                                         x = (-1kilometer, 1kilometer),
+                                         topology = (Periodic, Flat, Flat))
+
+            ocean = SlabOcean(ocean_grid, depth = 50, density = 1025, heat_capacity = 4000)
+            set!(ocean, T = 298)
+
+            radiation = RadiativeTransferModel(grid, GrayOptics(), constants;
+                                               solar_position = ApparentSolarPosition(coordinate = (0, 30),
+                                                                                     epoch = DateTime(2024, 3, 20, 12)),
+                                               surface_albedo = rtm_albedo,
+                                               surface_emissivity = rtm_emissivity,
+                                               schedule = IterationInterval(1))
+
+            model = AtmosphereOceanModel(atmosphere, ocean; radiation)
+            interface = model.interfaces.atmosphere_ocean_interface
+
+            ℐꜜˡʷ = Array(interior(model.radiation.downwelling_longwave_flux))[:, :, 1]
+            ℐꜜˢʷ = Array(interior(model.radiation.downwelling_shortwave_flux))[:, :, 1]
+            ℐꜛˡʷ = Array(interior(model.radiation.upwelling_longwave_flux))[:, :, 1]
+            Tⁱⁿ = Array(interior(interface.state.temperature))
+            𝒬 = Array(interior(interface.fluxes.sensible_heat)) .+
+                Array(interior(interface.fluxes.latent_heat))
+            Jᵀ = Array(interior(ocean.temperature_flux))
+
+            @test all(ℐꜜˢʷ .< 0)
+
+            # The RTM emits from the ocean's skin, and the ocean absorbs what the RTM's surface does not reflect.
+            σ = NumericalEarth.Radiations.default_stefan_boltzmann_constant
+            @test ℐꜛˡʷ ≈ rtm_emissivity .* σ .* Tⁱⁿ .^ 4 .- (1 - rtm_emissivity) .* ℐꜜˡʷ
+            @test 1025 * 4000 .* Jᵀ ≈ 𝒬 .+ rtm_emissivity .* σ .* Tⁱⁿ .^ 4 .+
+                                      rtm_emissivity .* ℐꜜˡʷ .+ (1 - rtm_albedo) .* ℐꜜˢʷ
+        end
+    end
+end
