@@ -2,7 +2,7 @@
 ##### Optional melt physics: stratification feedback, convective limit, ice heat conduction
 #####
 
-using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
 
 """
 $(TYPEDEF)
@@ -37,30 +37,26 @@ Defaults are the fit of [yung2025](@citet) (Table 1), whose caps are
 `ThreeEquationHeatFlux(heat_transfer_coefficient = 0.012, salt_transfer_coefficient = 3.9e-4)`
 with drag coefficient ``C_d = 0.0025``.
 
-$(TYPEDFIELDS)
+Its fields are `heat_prefactor`, the heat prefactor ``A_T``; `heat_exponent`, the heat exponent
+``n_T``; `salt_prefactor`, the salt prefactor ``A_S``; `salt_exponent`, the salt exponent ``n_S``;
+`molecular_viscosity`, the molecular kinematic viscosity ``ν`` (m² s⁻¹); `von_karman_constant`, the
+von Kármán constant ``k``; `thermal_expansion`, the thermal expansion coefficient ``α`` (K⁻¹);
+`haline_contraction`, the haline contraction coefficient ``β`` (psu⁻¹);
+`gravitational_acceleration`, the gravitational acceleration ``g`` (m s⁻²); `relaxation`, the
+fraction of the way ``L^+`` moves toward its new value at each iteration; `iterations`, the number
+of ``L^+`` iterations.
 """
 struct StratFeedback{FT}
-    "heat prefactor ``A_T``"
     heat_prefactor :: FT
-    "heat exponent ``n_T``"
     heat_exponent :: FT
-    "salt prefactor ``A_S``"
     salt_prefactor :: FT
-    "salt exponent ``n_S``"
     salt_exponent :: FT
-    "molecular kinematic viscosity ``ν`` (m² s⁻¹)"
     molecular_viscosity :: FT
-    "von Kármán constant ``k``"
     von_karman_constant :: FT
-    "thermal expansion coefficient ``α`` (K⁻¹)"
     thermal_expansion :: FT
-    "haline contraction coefficient ``β`` (psu⁻¹)"
     haline_contraction :: FT
-    "gravitational acceleration ``g`` (m s⁻²)"
     gravitational_acceleration :: FT
-    "fraction of the way ``L^+`` moves toward its new value at each iteration"
     relaxation :: FT
-    "number of ``L^+`` iterations"
     iterations :: Int
 end
 
@@ -122,24 +118,21 @@ The transfer coefficients are ``\\max(γ, γ^{conv})``. The thermal contribution
 to the buoyancy is neglected, as in [yung2025](@citet). Requires the
 `basal_slope` keyword of [`IceShelfOceanInterface`](@ref).
 
-$(TYPEDFIELDS)
+Its fields are `coefficient`, the convective prefactor ``χ``; `molecular_viscosity`, the molecular
+kinematic viscosity ``ν`` (m² s⁻¹); `prandtl_number`, the Prandtl number ``ν / κ_T``;
+`schmidt_number`, the Schmidt number ``ν / κ_S``; `haline_contraction`, the haline contraction
+coefficient ``β`` (psu⁻¹); `gravitational_acceleration`, the gravitational acceleration ``g`` (m
+s⁻²); `ice_density`, the ice density ``ρ_I`` (kg m⁻³); `iterations`, the number of interface solves
+when used without [`StratFeedback`](@ref).
 """
 struct ConvectiveMeltLimit{FT}
-    "convective prefactor ``χ``"
     coefficient :: FT
-    "molecular kinematic viscosity ``ν`` (m² s⁻¹)"
     molecular_viscosity :: FT
-    "Prandtl number ``ν / κ_T``"
     prandtl_number :: FT
-    "Schmidt number ``ν / κ_S``"
     schmidt_number :: FT
-    "haline contraction coefficient ``β`` (psu⁻¹)"
     haline_contraction :: FT
-    "gravitational acceleration ``g`` (m s⁻²)"
     gravitational_acceleration :: FT
-    "ice density ``ρ_I`` (kg m⁻³)"
     ice_density :: FT
-    "number of interface solves when used without [`StratFeedback`](@ref)"
     iterations :: Int
 end
 
@@ -216,30 +209,26 @@ The interface is first solved with ``η_* = 1``; ``η_*`` is then iterated
 from the latest interface state. The `heat_transfer_coefficient` and
 `salt_transfer_coefficient` of the interface's `ThreeEquationHeatFlux` are not used.
 
-$(TYPEDFIELDS)
+Its fields are `stability_constant`, the dimensionless stability constant ``ξ_N``;
+`critical_richardson_number`, the critical flux Richardson number ``R_c``; `prandtl_number`, the
+Prandtl number ``ν / κ_T``; `schmidt_number`, the Schmidt number ``ν / κ_S``; `molecular_viscosity`,
+the molecular kinematic viscosity ``ν`` (m² s⁻¹); `von_karman_constant`, the von Kármán constant
+``k``; `thermal_expansion`, the thermal expansion coefficient ``α`` (K⁻¹); `haline_contraction`, the
+haline contraction coefficient ``β`` (psu⁻¹); `gravitational_acceleration`, the gravitational
+acceleration ``g`` (m s⁻²); `relaxation`, the fraction of the way ``η_*`` moves toward its new value
+at each iteration; `iterations`, the number of ``η_*`` iterations.
 """
 struct RotatingBoundaryLayerTransfer{FT}
-    "dimensionless stability constant ``ξ_N``"
     stability_constant :: FT
-    "critical flux Richardson number ``R_c``"
     critical_richardson_number :: FT
-    "Prandtl number ``ν / κ_T``"
     prandtl_number :: FT
-    "Schmidt number ``ν / κ_S``"
     schmidt_number :: FT
-    "molecular kinematic viscosity ``ν`` (m² s⁻¹)"
     molecular_viscosity :: FT
-    "von Kármán constant ``k``"
     von_karman_constant :: FT
-    "thermal expansion coefficient ``α`` (K⁻¹)"
     thermal_expansion :: FT
-    "haline contraction coefficient ``β`` (psu⁻¹)"
     haline_contraction :: FT
-    "gravitational acceleration ``g`` (m s⁻²)"
     gravitational_acceleration :: FT
-    "fraction of the way ``η_*`` moves toward its new value at each iteration"
     relaxation :: FT
-    "number of ``η_*`` iterations"
     iterations :: Int
 end
 
@@ -313,18 +302,16 @@ otherwise; ``κ_I`` is then not used.
 
 The ocean is cooled by the turbulent heat flux only.
 
-$(TYPEDFIELDS)
+Its fields are `ice_density`, the ice density ``ρ_I`` (kg m⁻³); `ice_heat_capacity`, the ice heat
+capacity ``c_I`` (J kg⁻¹ K⁻¹); `ice_diffusivity`, the ice thermal diffusivity ``κ_I`` (m² s⁻¹);
+`surface_temperature`, the ice surface temperature ``T_s`` (°C); `flux`, the diffusive or
+advective–diffusive ice heat flux.
 """
 struct IceHeatConduction{FT, F}
-    "ice density ``ρ_I`` (kg m⁻³)"
     ice_density :: FT
-    "ice heat capacity ``c_I`` (J kg⁻¹ K⁻¹)"
     ice_heat_capacity :: FT
-    "ice thermal diffusivity ``κ_I`` (m² s⁻¹)"
     ice_diffusivity :: FT
-    "ice surface temperature ``T_s`` (°C)"
     surface_temperature :: FT
-    "diffusive or advective–diffusive ice heat flux"
     flux :: F
 end
 
