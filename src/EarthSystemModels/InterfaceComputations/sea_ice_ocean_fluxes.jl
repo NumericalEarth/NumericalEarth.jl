@@ -113,26 +113,13 @@ end
 ##### Sea ice in the shared ice–ocean column kernel
 #####
 
-"""
-$(TYPEDEF)
-
-Sea ice over the top cell of each ocean column, for `compute_ice_ocean_fluxes!`.
-The ocean receives the mass the sea-ice model exchanged with it during its previous step.
-
-$(TYPEDFIELDS)
-"""
+# Sea ice over the top ocean cell; the ocean receives the mass exchanged during the previous sea-ice step
 struct SeaIceColumn{H, C, A, S, I, N}
-    "sea ice thickness"
     ice_thickness :: H
-    "thickness above which sea ice conducts heat"
     ice_consolidation_thickness :: C
-    "sea ice concentration"
     ice_concentration :: A
-    "sea ice salinity"
     ice_salinity :: S
-    "ice mass flux from the sea ice to the ocean"
     ice_ocean_mass_flux :: I
-    "snow mass flux from the sea ice to the ocean"
     snow_ocean_mass_flux :: N
 end
 
