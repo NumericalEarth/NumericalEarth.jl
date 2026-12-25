@@ -105,3 +105,11 @@ end
     @test Reactant.to_number(clock.time) == 1
     @test Reactant.to_number(clock.iteration) == 1
 end
+
+@testset "default_stop_time on sharded Reactant architecture" begin
+    arch = Oceananigans.Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Oceananigans.Partition(1, 1))
+    grid = Oceananigans.RectilinearGrid(arch; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
+    clock = Oceananigans.TimeSteppers.Clock(; time = 0.0)
+    @test isnothing(NumericalEarth.EarthSystemModels.default_stop_time(arch, clock))
+    @test isnothing(NumericalEarth.EarthSystemModels.default_stop_time(grid, clock))
+end
