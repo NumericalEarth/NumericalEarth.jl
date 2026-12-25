@@ -39,6 +39,7 @@ using NumericalEarth.DataWrangling.GHSL: GHSBuilt, GHSBuiltH, GHSBuiltS, GHSLMet
 using NumericalEarth.DataWrangling.MODISLand: MODISLand, granule_urls, regional_lattice,
                                               stored_granule_layers, write_lattice_file
 using NumericalEarth.DataWrangling.OpenLandMap: assemble_raster_window, raster_window_indices, decode_raster_values,
+                                                raster_window_coordinates,
                                                 validate_wgs84_longitude_latitude, validate_geographic_northup
 using NumericalEarth.DataWrangling.SoilGrids: SoilGrids2Metadatum,
                                               soilgrids_raster_geometry,
