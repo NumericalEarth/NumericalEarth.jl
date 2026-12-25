@@ -25,7 +25,9 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentInterface
                                                               compute_interface_humidity,
                                                               saturation_specific_humidity,
                                                               ImpureSaturationSpecificHumidity,
-                                                              GillSaturationEnhancement
+                                                              GillSaturationEnhancement,
+                                                              atmosphere_sea_ice_stability_functions,
+                                                              stability_profile
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using Statistics: mean, std
 using Thermodynamics
@@ -140,7 +142,7 @@ end
             @test all(Array(interior(assessed_diffusivity)) .≈ 3e-3)
 
             # The skin temperature solve runs with the assessed diffusivity
-            Tⁱⁿ = interfaces.atmosphere_ocean_interface.temperature
+            Tⁱⁿ = interfaces.atmosphere_ocean_interface.state.temperature
             @test all(isfinite, Array(interior(Tⁱⁿ)))
 
             # The diffusivity operation is stripped from the kernel arguments
@@ -455,4 +457,15 @@ end
 
     @test surface_specific_humidity(unenhanced, ℂ, pᵃᵗ, Tⁱⁿ, Sₛ) ≈ qᵛ⁺(pᵛ⁺)
     @test surface_specific_humidity(enhanced, ℂ, pᵃᵗ, Tⁱⁿ, Sₛ) ≈ qᵛ⁺(fᵛ * pᵛ⁺)
+end
+
+@testset "Sheba stability function preserves float type" begin
+    for FT in (Float32, Float64)
+        ψ = atmosphere_sea_ice_stability_functions(FT)
+        for ζ in (FT(-0.5), FT(0.0), FT(0.5))
+            @test @inferred(stability_profile(ψ.momentum, ζ)) isa FT
+            @test @inferred(stability_profile(ψ.temperature, ζ)) isa FT
+            @test @inferred(stability_profile(ψ.water_vapor, ζ)) isa FT
+        end
+    end
 end
