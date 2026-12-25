@@ -22,10 +22,10 @@ EarthSystemModels.boundary_layer_height(nm::NestedModel) =
     EarthSystemModels.boundary_layer_height(component_model(nm.child))
 
 InterfaceComputations.ComponentExchanger(nm::NestedModel, exchange_grid; kw...) =
-    ComponentExchanger(component_model(nm.child), exchange_grid; kw...)
+    ComponentExchanger(nm.child, exchange_grid; kw...)
 
 EarthSystemModels.interpolate_state!(exchanger, exchange_grid, nm::NestedModel, coupled_model) =
-    EarthSystemModels.interpolate_state!(exchanger, exchange_grid, component_model(nm.child), coupled_model)
+    EarthSystemModels.interpolate_state!(exchanger, exchange_grid, nm.child, coupled_model)
 
 InterfaceComputations.net_fluxes(nm::NestedModel) = InterfaceComputations.net_fluxes(component_model(nm.child))
 

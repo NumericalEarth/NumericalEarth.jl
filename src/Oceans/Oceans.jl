@@ -130,30 +130,23 @@ EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations) 
     @inbounds Tᵉˣ[i, j, 1] = θ_from_Θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
 end
 
-function EarthSystemModels.interpolate_state!(exchanger, grid, model::HydrostaticFreeSurfaceModel, coupled_model)
+function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model)
     Tᵉˣ = exchanger.state.T
-    Tᵒᶜ = model.tracers.T
-    Sᵒᶜ = model.tracers.S
-    kᴺ = size(model.grid, 3)
-    arch = architecture(model.grid)
+    Tᵒᶜ = ocean.model.tracers.T
+    Sᵒᶜ = ocean.model.tracers.S
+    kᴺ = size(ocean.model.grid, 3)
+    arch = architecture(ocean.model.grid)
     launch!(arch, grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     return nothing
 end
 
-EarthSystemModels.interpolate_state!(exchanger, grid, ::NonhydrostaticModel, coupled_model) = nothing
-
-EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model) =
-    EarthSystemModels.interpolate_state!(exchanger, grid, ocean.model, coupled_model)
-
-InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid) = ComponentExchanger(ocean.model, grid)
-
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(model::OceananigansOceanModels, grid)
-    ocean_grid = model.grid
+function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid)
+    ocean_grid = ocean.model.grid
 
     if ocean_grid == grid
-        u = model.velocities.u
-        v = model.velocities.v
-        S = model.tracers.S
+        u = ocean.model.velocities.u
+        v = ocean.model.velocities.v
+        S = ocean.model.tracers.S
     else
         u = Field{Center, Center, Nothing}(grid)
         v = Field{Center, Center, Nothing}(grid)
@@ -164,6 +157,7 @@ function EarthSystemModels.InterfaceComputations.ComponentExchanger(model::Ocean
 
     # Near-surface vertical tracer diffusivity, evaluated lazily inside the
     # interface flux kernel by formulations that consume it (`InteriorDiffusivity`).
+    model = ocean.model
     temperature_index = findfirst(name -> name === :T, collect(keys(model.tracers)))
     κ = KernelFunctionOperation{Center, Center, Nothing}(Σκzᴺ,
                                                          ocean_grid,

@@ -22,6 +22,11 @@ Keyword Arguments
 
 - `time_indexing`: The time indexing scheme to use. Default: `Cyclical()`.
 
+- `time_type`: The type of the time axis: a float type counting the seconds since the first
+               sample, or `DateTime` for the sample dates themselves, which a calendar `Clock`
+               indexes and which output writers decode to a CF time axis. Default: `Float64`,
+               like the model clock; past 2^28 s a `Float32` axis rounds the nodes by up to 32 s.
+
 - `inpainting`: The inpainting algorithm to use for the interpolation.
                 The only option is `NearestNeighborInpainting(maxiter)`,
                 where an average of the valid surrounding values is used `maxiter` times.
@@ -44,6 +49,7 @@ end
 function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::AbstractGrid;
                                                     time_indices_in_memory = 3,
                                                     time_indexing = Cyclical(),
+                                                    time_type = Float64,
                                                     inpainting = default_inpainting(metadata),
                                                     cache_inpainted_data = true,
                                                     start_time = first(metadata).dates,
@@ -54,15 +60,8 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
     grid = local_serial_grid(grid)
 
     # Float64 like the model clock: past 2^28 s a Float32 axis rounds the nodes by up to 32 s
-    times = native_times(metadata; start_time)
-
-    # A window-averaged series repeats over the span its windows tile, not over the span of its
-    # nodes, which sit half a window inside it at each end. Oceananigans infers the latter.
-    if time_indexing isa Cyclical{Nothing}
-        period = window_span(metadata)
-        isnothing(period) || (time_indexing = Cyclical(convert(eltype(grid), period)))
-    end
-
+    times = native_times(metadata, time_type; start_time)
+    time_indexing = cyclical_time_indexing(metadata, time_indexing, time_type)
     validate_time_coverage(metadata, time_indexing)
 
     # Make sure we do not use more indices then the ones available!
@@ -141,6 +140,37 @@ left_side(::Type{TwoSided{L, R}}) where {L, R} = L()
 
 right_side(topology) = nothing
 right_side(::Type{TwoSided{L, R}}) where {L, R} = R()
+
+"""
+$(TYPEDSIGNATURES)
+
+`time_indexing` with the period of a `Cyclical()` series built from `metadata` on a `time_type`
+axis filled in, where Oceananigans would infer it from the node spacing. A window-averaged series
+repeats over the span its windows tile, not over the span of its nodes, which sit half a window
+inside it at each end. On a calendar axis a whole seasonal climatology repeats by calendar year,
+so that it reads the same calendar date every year whatever the leap days in between. Any other
+scheme, or a period given, passes through.
+"""
+cyclical_time_indexing(metadata, time_indexing, time_type) = time_indexing
+
+function cyclical_time_indexing(metadata, ::Cyclical{Nothing}, ::Type{FT}) where FT <: AbstractFloat
+    period = window_span(metadata)
+    return isnothing(period) ? Cyclical() : Cyclical(convert(FT, period))
+end
+
+function cyclical_time_indexing(metadata, ::Cyclical{Nothing}, ::Type{DateTime})
+    spans_whole_cycle(metadata) && return Cyclical(Dates.Year(1))
+    period = window_span(metadata)
+    return isnothing(period) ? Cyclical() : Cyclical(Dates.Millisecond(round(Int, 1000period)))
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+The `time_type` of a series that `clock` indexes: `DateTime` for a calendar clock, whose time
+cannot find a node on an axis of seconds, and `FT` (`Float64` by default) for a numeric clock.
+"""
+clock_time_type(clock, FT = Float64) = clock.time isa Dates.AbstractTime ? DateTime : FT
 
 """
     validate_time_coverage(metadata, time_indexing)
