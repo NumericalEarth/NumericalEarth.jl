@@ -47,13 +47,9 @@ is an RMS tidal velocity that keeps the friction velocity (and thus the melt
 rate) from vanishing when the resolved flow is at rest (ISOMIP+ uses
 ``u_\\mathrm{tidal} = 0.01`` m/s; default 0). Under an ice shelf ``|Δ\\boldsymbol{u}|^2`` is the
 ocean speed averaged over the boundary layer beneath the ice base.
-
-$(TYPEDFIELDS)
 """
 struct VelocityBasedFrictionVelocity{FT}
-    "quadratic drag coefficient ``C_d``"
     drag_coefficient :: FT
-    "RMS tidal velocity, which keeps ``u_*`` from vanishing at rest"
     tidal_velocity :: FT
 end
 
