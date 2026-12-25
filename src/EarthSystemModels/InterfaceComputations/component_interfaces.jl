@@ -218,7 +218,7 @@ using ..EarthSystemModels: DegreesCelsius, temperature_units, exchange_grid,
 Base.summary(crf::ComponentInterfaces) = "ComponentInterfaces"
 Base.show(io::IO, crf::ComponentInterfaces) = print(io, summary(crf))
 
-# Diagnostic surface (skin) temperature — what the atmosphere "sees"; for skin-temperature
+# Diagnostic surface (skin) temperature in Kelvin — what the atmosphere "sees"; for skin-temperature
 # closures it differs from `land.temperature`. With both land and ocean interfaces the
 # surface partition's blended temperature wins; otherwise the land interface, then the
 # atmosphere-ocean interface; `nothing` when the atmosphere touches neither.
@@ -227,15 +227,23 @@ EarthSystemModels.surface_temperature(interface::AtmosphereInterface) = interfac
 function EarthSystemModels.surface_temperature(interfaces::ComponentInterfaces)
     Tⁱⁿ = interfaces.surface_partition.surface_temperature
     isnothing(Tⁱⁿ) || return Tⁱⁿ
-    return EarthSystemModels.surface_temperature(interfaces.atmosphere_land_interface,
-                                                 interfaces.atmosphere_ocean_interface)
+    return EarthSystemModels.surface_temperature(interfaces.atmosphere_land_interface, interfaces)
 end
 
-EarthSystemModels.surface_temperature(land_interface::AtmosphereInterface, ocean_interface) =
+EarthSystemModels.surface_temperature(land_interface::AtmosphereInterface, interfaces) =
     land_interface.state.temperature
-EarthSystemModels.surface_temperature(::Nothing, ocean_interface::AtmosphereInterface) =
-    ocean_interface.state.temperature
-EarthSystemModels.surface_temperature(::Nothing, ::Nothing) = nothing
+
+# The ocean interface temperature is stored in the ocean's units.
+function EarthSystemModels.surface_temperature(::Nothing, interfaces::ComponentInterfaces)
+    ocean_interface = interfaces.atmosphere_ocean_interface
+    isnothing(ocean_interface) && return nothing
+    return KernelFunctionOperation{Center, Center, Nothing}(kelvin_temperature, interfaces.exchanger.grid,
+                                                            interfaces.ocean_properties.temperature_units,
+                                                            ocean_interface.state.temperature)
+end
+
+@inline kelvin_temperature(i, j, k, grid, units, temperature) =
+    convert_to_kelvin(units, state2dindex(temperature, i, j))
 
 # The land's radiating surface, blended with the ocean's where the surface partition shares a cell.
 # Emissivity and albedos are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.

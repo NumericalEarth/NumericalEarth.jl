@@ -129,7 +129,7 @@ EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations) 
     @inbounds Tᵉˣ[i, j, 1] = θ_from_Θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
 end
 
-function EarthSystemModels.interpolate_state!(exchanger, grid, model::HydrostaticFreeSurfaceModel, coupled_model)
+function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model)
     Tᵉˣ = exchanger.state.T
     Tᵒᶜ = model.tracers.T
     Sᵒᶜ = model.tracers.S
@@ -139,15 +139,8 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, model::Hydrostati
     return nothing
 end
 
-EarthSystemModels.interpolate_state!(exchanger, grid, ::NonhydrostaticModel, coupled_model) = nothing
-
-EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model) =
-    EarthSystemModels.interpolate_state!(exchanger, grid, ocean.model, coupled_model)
-
-InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid) = ComponentExchanger(ocean.model, grid)
-
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(model::OceananigansOceanModels, grid)
-    ocean_grid = model.grid
+function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid)
+    ocean_grid = ocean.model.grid
 
     if ocean_grid == grid
         u = model.velocities.u
