@@ -1,5 +1,6 @@
+using Oceananigans.Grids: inactive_node, znode, rnode
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, top_height
 using Oceananigans.Operators: Δzᶜᶜᶜ
-using Oceananigans.Grids: znode
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, update_external_stress!
 
@@ -158,6 +159,10 @@ end
 
     δ𝒬ᶠʳᶻ = zero(grid)
 
+    # No frazil under an ice shelf, where the surface liquidus is wrong
+    covered = inactive_node(i, j, Nz, grid, Center(), Center(), Center()) |
+       (immersed_top_height(i, j, grid) < rnode(i, j, Nz+1, grid, Center(), Center(), Face()))
+
     for k = Nz:-1:1
         @inbounds begin
             Δz = Δzᶜᶜᶜ(i, j, k, grid)
@@ -168,7 +173,7 @@ end
         # Melting/freezing temperature at this depth
         z  = znode(i, j, k, grid, Center(), Center(), Center())
         Tₘ = melting_temperature(liquidus, Sᵏ, z)
-        freezing = Tᵏ < Tₘ
+        freezing = !covered & (Tᵏ < Tₘ)
 
         # Compute change in ocean heat energy due to freezing.
         # When Tᵏ < Tₘ, we heat the ocean back to melting temperature
@@ -211,9 +216,9 @@ end
     # Part 3: Interface heat flux (formulation-specific)
     # =============================================
     # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
-    𝒬ⁱᵒ, Tb, Sb, q = compute_interface_heat_flux(flux_formulation,
-                                                 ocean_surface_state, ice_state,
-                                                 liquidus, ocean_properties, ℰ, u★)
+    zᵈ = znode(i, j, Nz + 1, grid, Center(), Center(), Face())
+    𝒬ⁱᵒ, Tb, Sb, q = ice_ocean_interface_heat_flux(flux_formulation, ocean_surface_state, ice_state,
+                                                   liquidus, zᵈ, ocean_properties, ℰ, u★)
 
     # Store interface values and heat flux
     @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
@@ -235,3 +240,7 @@ end
         Jᴴ[i, j, 1] = - Tb * Eᵢᵒ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0
     end
 end
+
+# Reference (r) height of the immersed top, or of the domain top in columns without one
+@inline immersed_top_height(i, j, grid) = rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face())
+@inline immersed_top_height(i, j, ibg::ImmersedTopIBG) = top_height(i, j, ibg)
