@@ -1,8 +1,8 @@
 using Oceananigans.Grids: inactive_node, znode, rnode
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, immersed_cell
-using Oceananigans.Operators: Δzᶜᶜᶜ, Δrᶜᶜᶜ
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, top_height
+using Oceananigans.Operators: Δzᶜᶜᶜ
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
-using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient
+using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, update_external_stress!
 
 using ..EarthSystemModels: ocean_temperature, ocean_salinity
 
@@ -64,6 +64,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
         τₛ = dynamics.external_momentum_stresses.bottom
+        update_external_stress!(τₛ, grid)
         launch!(arch, grid, kernel_parameters, _compute_sea_ice_ocean_stress!,
                 fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
     else
@@ -140,8 +141,6 @@ end
     Jˢ = fluxes.salt
     Jʷ = fluxes.freshwater
     Jᴴ = fluxes.freshwater_heat_content
-    τˣ = fluxes.x_momentum
-    τʸ = fluxes.y_momentum
     T★ = interface_temperature
     S★ = interface_salinity
     Tᵒᶜ = ocean_temperature
@@ -162,7 +161,7 @@ end
 
     # No frazil under an ice shelf, where the surface liquidus is wrong
     covered = inactive_node(i, j, Nz, grid, Center(), Center(), Center()) |
-              (ice_base_height(i, j, Nz, grid) < rnode(i, j, Nz+1, grid, Center(), Center(), Face()))
+       (immersed_top_height(i, j, grid) < rnode(i, j, Nz+1, grid, Center(), Center(), Face()))
 
     for k = Nz:-1:1
         @inbounds begin
@@ -209,8 +208,9 @@ end
     ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
 
-    # Compute friction velocity
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, τˣ, τʸ, ρᵒᶜ)
+    sea_ice_fields = (; u = sea_ice_u_velocity, v = sea_ice_v_velocity, h = ice_thickness, ℵ = ice_concentration)
+    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, Nz, grid,
+                               sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
 
     # =============================================
     # Part 3: Interface heat flux (formulation-specific)
@@ -241,20 +241,6 @@ end
     end
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Return the height of the top of wet cell `k` in column `(i, j)`, which lies below the top face
-of `k` when an immersed top cuts the cell partially.
-"""
-@inline function ice_base_height(i, j, k, grid)
-    rᵏ  = rnode(i, j, k,   grid, Center(), Center(), Face())
-    rᵏ⁺ = rnode(i, j, k+1, grid, Center(), Center(), Face())
-    Δr  = Δrᶜᶜᶜ(i, j, k, grid)
-    # A partial cell over a wet cell is cut from above; over an immersed cell it is cut from below
-    top_cut = (Δr < full_Δrᶜᶜᶜ(i, j, k, grid)) & !immersed_cell(i, j, k-1, grid)
-    return ifelse(top_cut, rᵏ + Δr, rᵏ⁺)
-end
-
-@inline full_Δrᶜᶜᶜ(i, j, k, grid) = Δrᶜᶜᶜ(i, j, k, grid)
-@inline full_Δrᶜᶜᶜ(i, j, k, ibg::ImmersedBoundaryGrid) = Δrᶜᶜᶜ(i, j, k, ibg.underlying_grid)
+# Reference (r) height of the immersed top, or of the domain top in columns without one
+@inline immersed_top_height(i, j, grid) = rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face())
+@inline immersed_top_height(i, j, ibg::ImmersedTopIBG) = top_height(i, j, ibg)

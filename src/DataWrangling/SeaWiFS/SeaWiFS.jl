@@ -8,7 +8,6 @@ using NCDatasets: Dataset
 using Oceananigans.DistributedComputations: @root
 using Oceananigans.Fields: Center
 
-using ...NumericalEarth: NumericalEarth
 using ..DataWrangling: DataWrangling, Metadata, Metadatum, metadata_filename, metadata_path,
                        dataset_variable_name, download_with_retries
 
@@ -27,7 +26,9 @@ mission record September 1997 to December 2010. Provides `:chlorophyll` in mg mâ
 The native product is mapped at 1/12Â°; `resolution` is the degree spacing actually requested. Files come from the NOAA CoastWatch ERDDAP server, which needs no credentials.
 
 A `FieldTimeSeries` built over a twelve-month window of `Metadata(:chlorophyll; dataset=SeaWiFSMonthly(), dates)` drives a run of any length with a repeating seasonal cycle, under
-the default `Cyclical()` time indexing.
+`Cyclical` time indexing. The default `Cyclical()` repeats over the span of the twelve months, which is 366 days
+for a leap year such as 2000, so the cycle slips a day behind a 365-day calendar every year. Pass the period the
+run's calendar repeats over, for example `time_indexing = Cyclical(365days)`.
 """
 struct SeaWiFSMonthly
     resolution :: Int

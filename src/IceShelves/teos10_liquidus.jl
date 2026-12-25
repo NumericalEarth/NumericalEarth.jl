@@ -1,4 +1,4 @@
-using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
 
 """
 $(TYPEDEF)
@@ -8,24 +8,17 @@ Absolute Salinity ``Sᴬ`` (g/kg) freezes at sea pressure ``p`` (dbar), from the
 `gsw_CT_freezing_poly` of the Gibbs SeaWater toolbox (McDougall et al., 2014), which is
 accurate to 6 × 10⁻⁴ K. The sea pressure at depth ``z ≤ 0`` is ``p = - ρ₀ g z``.
 
-It is the default liquidus of [`IceShelfOceanInterface`](@ref) (see [`ice_shelf_liquidus`](@ref)).
-The liquidus is nonlinear in ``Sᴬ``, so the three-equation solve is repeated `iterations` times,
-each with the liquidus linearized about the previous interface salinity.
-
-$(TYPEDFIELDS)
+It is the default liquidus of [`IceShelfOceanInterface`](@ref). The `saturation_fraction` of
+dissolved air lies between 0 (air-free) and 1 (air-saturated). The liquidus is nonlinear in ``Sᴬ``,
+so the three-equation solve is repeated `iterations` times, each with the liquidus linearized about
+the previous interface salinity.
 """
 struct TEOS10Liquidus{FT}
-    "reference density ``ρ₀`` converting depth to pressure (kg/m³)"
     reference_density :: FT
-    "gravitational acceleration ``g`` (m/s²)"
     gravitational_acceleration :: FT
-    "saturation fraction of dissolved air, between 0 (air-free) and 1 (air-saturated)"
     saturation_fraction :: FT
-    "number of relinearizations of the liquidus in the three-equation solve"
     iterations :: Int
-    "coefficients ``c₀, …, c₂₂`` of the freezing polynomial"
     polynomial_coefficients :: NTuple{23, FT}
-    "coefficients ``(2.4, a, b, S_SO)`` of the dissolved-air correction"
     air_coefficients :: NTuple{4, FT}
 end
 
@@ -96,12 +89,7 @@ end
     return Θᶠ - air_correction
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Return ``∂Θᶠ/∂Sᴬ``, the derivative of the TEOS-10 freezing temperature with respect to
-Absolute Salinity (K kg/g) at depth `z`.
-"""
+# ∂Θᶠ/∂Sᴬ in K kg/g
 @inline function melting_temperature_salinity_derivative(liquidus::TEOS10Liquidus, Sᴬ, z)
     c₀, c₁, c₂, c₃, c₄, c₅, c₆, c₇, c₈, c₉, c₁₀, c₁₁, c₁₂, c₁₃, c₁₄, c₁₅,
         c₁₆, c₁₇, c₁₈, c₁₉, c₂₀, c₂₁, c₂₂ = liquidus.polynomial_coefficients
@@ -146,13 +134,6 @@ end
     return 𝒬, Tᵦ, Sᵦ, q
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Return the liquidus used by `interface` for the ocean `model`: `interface.liquidus`, or, when
-that is `nothing`, a [`TEOS10Liquidus`](@ref) with the buoyancy's gravitational acceleration and,
-if `model.buoyancy` uses `TEOS10EquationOfState`, its reference density.
-"""
 ice_shelf_liquidus(interface, model) = ice_shelf_liquidus(interface.liquidus, eltype(model.grid), model.buoyancy)
 
 ice_shelf_liquidus(liquidus, FT, buoyancy) = liquidus

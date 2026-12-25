@@ -11,18 +11,23 @@ using NumericalEarth: IceShelfOceanInterface,
                       ice_shelf_boundary_conditions,
                       ice_shelf_tracer_forcing
 
-using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus,
+using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus, ocean_equation_of_state, ice_draft_cell,
                                  melting_temperature_salinity_derivative, U²ᶜᶜᶜ
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux, ice_ocean_interface_fluxes
 
-using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
+using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux, reference_density, heat_capacity
 
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 
 using Oceananigans
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
+
+function ice_draft_cells(grid, j)
+    cpu_grid = on_architecture(CPU(), grid)
+    return [ice_draft_cell(i, j, cpu_grid) for i in 1:size(cpu_grid, 1)]
+end
 
 # Ice wedge whose draft rises from -0.95 at x = 0 to the surface at x ≈ 0.59.
 cavity_test_top_height(x) = min(0.0, -0.95 + 1.6x)
@@ -134,13 +139,13 @@ end
     @test u★ ≈ sqrt(0.0015 * (0.1^2 + 0.2^2))
 
     # Tidal RMS velocity keeps u★ from vanishing at rest (ISOMIP+, Eq. 27)
-    fv_tidal = VelocityBasedFrictionVelocity(drag_coefficient = 2.5e-3, tidal_velocity = 0.01)
+    fv_background = VelocityBasedFrictionVelocity(drag_coefficient = 2.5e-3, background_velocity = 0.01)
     u₀ = XFaceField(grid)
     v₀ = YFaceField(grid)
     U²₀ = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u₀, v₀)
-    u★₀ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U²₀, H_TBL)
+    u★₀ = ice_shelf_friction_velocity(fv_background, 2, 2, 2, grid, U²₀, H_TBL)
     @test u★₀ ≈ sqrt(2.5e-3) * 0.01
-    u★₁ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U², H_TBL)
+    u★₁ = ice_shelf_friction_velocity(fv_background, 2, 2, 2, grid, U², H_TBL)
     @test u★₁ ≈ sqrt(2.5e-3 * (0.1^2 + 0.2^2 + 0.01^2))
 
     # Minimum friction velocity
@@ -277,15 +282,15 @@ melt_physics(; transfer_coefficients = nothing, convective_limit = nothing,
 end
 
 # Immersed-top grids need an Oceananigans release with CliMA/Oceananigans.jl#6175
-if isdefined(Oceananigans, :TopLoad)
+if isdefined(Oceananigans, :TopPressure)
 
 for arch in test_architectures
-    @testset "IceShelfOceanInterface k_draft map [$(typeof(arch))]" begin
+    @testset "IceShelfOceanInterface draft cells [$(typeof(arch))]" begin
         # Four column types along x, z ∈ (-1, 0) with Δz = 1/4:
-        # 1. open ocean          → k_draft = 0
+        # 1. open ocean          → no draft cell (0)
         # 2. iced, draft -0.5    → topmost wet cell k = 2
-        # 3. closed, draft -0.99 → no wet cell, k_draft = 0
-        # 4. raised bottom -0.6, no ice → k_draft = 0
+        # 3. closed, draft -0.99 → no wet cell (0)
+        # 4. raised bottom -0.6, no ice → 0
         underlying_grid = RectilinearGrid(arch, size = (4, 3, 4),
                                           x = (0, 4), y = (0, 3), z = (-1, 0),
                                           topology = (Bounded, Periodic, Bounded))
@@ -296,7 +301,7 @@ for arch in test_architectures
         grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = bottom, top_height))
         interface = IceShelfOceanInterface(grid)
 
-        @test Array(interior(interface.k_draft))[:, 2, 1] == [0, 2, 0, 0]
+        @test ice_draft_cells(grid, 2) == [0, 2, 0, 0]
 
         # An immersed top with zero ice concentration is inert; fluxes scale with the concentration
         rock_interface = IceShelfOceanInterface(grid; ice_concentration = (x, y) -> x > 2,
@@ -342,6 +347,11 @@ for arch in test_architectures
 
         # Meltwater enters at the interface temperature
         @test heat_content[2] ≈ T★ * freshwater[2]
+
+        # The kinematic heat flux uses the ocean's ρ₀ and cₚ
+        equation_of_state = ocean_equation_of_state(Float64, model.buoyancy)
+        ρ₀cₚ = reference_density(equation_of_state) * heat_capacity(equation_of_state)
+        @test Array(interior(interface.fluxes.temperature))[:, 2, 1] ≈ interface_heat ./ ρ₀cₚ
 
         # With a TEOS-10 ocean the interface sits on the TEOS-10 liquidus
         buoyancy = SeawaterBuoyancy(equation_of_state = TEOS10EquationOfState())
@@ -404,7 +414,7 @@ for arch in test_architectures
         grid = ImmersedBoundaryGrid(underlying_grid, PartialCellVerticalBoundaries(; bottom_height = bottom, top_height))
         interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
 
-        @test Array(interior(interface.k_draft))[:, 2, 1] == [0, 4, 2, 0]
+        @test ice_draft_cells(grid, 2) == [0, 4, 2, 0]
 
         model = HydrostaticFreeSurfaceModel(grid; tracers = (:T, :S))
         set!(model, T = 1.0, S = 34.5)
@@ -430,8 +440,8 @@ for arch in test_architectures
 
         T₀, S₀ = 1.0, 34.5
         buoyancy = SeawaterBuoyancy()
-        top_load = TopLoad(buoyancy, (; T = (x, z) -> T₀, S = (x, z) -> S₀))
-        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height = cavity_test_top_height, top_load))
+        top_pressure = TopPressure((; T = (x, z) -> T₀, S = (x, z) -> S₀))
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height = cavity_test_top_height))
 
         # Constant u★: melt starts from rest and spins up the cavity circulation
         interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
@@ -443,6 +453,7 @@ for arch in test_architectures
         model = HydrostaticFreeSurfaceModel(grid;
                                             tracers = (:T, :S),
                                             buoyancy,
+                                            top_pressure,
                                             closure,
                                             boundary_conditions,
                                             forcing)
@@ -464,7 +475,7 @@ for arch in test_architectures
         @test all(isfinite, interior(w))
         @test all(isfinite, interior(interface.fluxes.freshwater))
 
-        k_draft    = Array(interior(interface.k_draft))[:, 1, 1]
+        k_draft    = ice_draft_cells(grid, 1)
         freshwater = Array(interior(interface.fluxes.freshwater))[:, 1, 1]
         Tᵢ = Array(interior(T))[:, 1, :]
         Sᵢ = Array(interior(S))[:, 1, :]
@@ -473,7 +484,7 @@ for arch in test_architectures
         @test length(iced) > 5
 
         # Meltwater volume flux in m s⁻¹ to m of ice per year
-        ρᵒᶜ = interface.properties.reference_density
+        ρᵒᶜ = reference_density(buoyancy.equation_of_state)
         melt_rate_m_yr = freshwater[iced] .* ρᵒᶜ ./ 918 .* 3.156e7
         @test all(melt_rate_m_yr .> 0.1)
         @test all(melt_rate_m_yr .< 1000)
