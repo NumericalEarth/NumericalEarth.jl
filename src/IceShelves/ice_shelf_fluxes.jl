@@ -1,4 +1,4 @@
-using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDSIGNATURES
 
 #####
 ##### Melt-rate computation at the ice shelf base
@@ -47,22 +47,11 @@ end
 ##### Ice shelves in the shared ice–ocean column kernel
 #####
 
-"""
-$(TYPEDEF)
-
-Ice shelf over the cavity columns of the ocean, for `compute_ice_ocean_fluxes!`.
-The ocean receives the melt diagnosed at the ice base.
-
-$(TYPEDFIELDS)
-"""
+# Ice shelf over the cavity columns; `k_draft` is 0 where there is no ice shelf
 struct IceShelfColumn{K, A, U, V}
-    "index of the ocean cell under the ice base, `0` where there is no ice shelf"
     k_draft :: K
-    "ice shelf concentration"
     ice_concentration :: A
-    "friction velocity at the ice base"
     friction_velocity :: U
-    "squared ocean speed"
     U² :: V
 end
 
