@@ -173,9 +173,9 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
     H̃    = cⁱ * (accumulated - Mˢᵘᵇ) * (Tˢⁿ - Tᶠ) + ℒᶠ * (Δt * Pʳⁿ + Δt * Jᵛˢⁿ - Mˢᵘᵇ) -
            Δt * (𝒬ˢⁿ + Σgˢⁿ * (Tᶠ - Tˢⁿ) + Λˢⁿ * (Tᶠ - Tˡᵃ))
 
-    Mᵐᵉˡᵗ  = clamp(H̃ / ℒᶠ, 0, M̃ˢⁿ)
+    Mᵐᵉˡᵗ  = min(max(H̃ / ℒᶠ, 0), M̃ˢⁿ)   # a deficit M̃ˢⁿ < 0, left by a negative rain rate, passes to the land
     Tˢⁿⁿ⁺¹ = ifelse(M̃ˢⁿ > 0, Tᶠ + min(H̃, 0) / (cⁱ * M̃ˢⁿ + Δt * (Σgˢⁿ + Λˢⁿ)), Tᶠ)
-    Hˡᵃ    = ifelse(M̃ˢⁿ > 0, max(H̃ - ℒᶠ * M̃ˢⁿ, 0), H̃)
+    Hˡᵃ    = ifelse(M̃ˢⁿ > 0, max(H̃ - ℒᶠ * M̃ˢⁿ, 0), H̃ - ℒᶠ * M̃ˢⁿ)
     𝒬ˢᵒⁱ   = 𝒬 - Λˢⁿ * (Tˢⁿⁿ⁺¹ - Tˡᵃ) - Σgˢⁿ * (Tˢⁿⁿ⁺¹ - Tˢⁿ) - (Hˡᵃ - cˡ * (Tˡᵃ - Tᶠ) * Mᵐᵉˡᵗ) / Δt
 
     return M̃ˢⁿ - Mᵐᵉˡᵗ, Tˢⁿⁿ⁺¹, Mᵐᵉˡᵗ / Δt, Mˢᵘᵇ / Δt, 𝒬ˢᵒⁱ
