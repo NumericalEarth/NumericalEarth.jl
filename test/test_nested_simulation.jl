@@ -1,7 +1,9 @@
 include("runtests_setup.jl")
 
 using NumericalEarth
-using NumericalEarth.NestedModels: parent_boundary_conditions, nested_atmosphere_model, Interpolated, blend_parent_terrain!
+using NumericalEarth.NestedModels: NestedModel, ParentSnapshots, exchange_state!, parent_boundary_conditions, nested_atmosphere_model,
+                                   interpolate_from_parent!, interpolation_node, step_until!, Interpolated, blend_parent_terrain!
+using NumericalEarth.EarthSystemModels: component_model
 using NumericalEarth.DataWrangling: BoundingBox
 using Oceananigans
 using Oceananigans: prognostic_fields, instantiated_location
@@ -9,7 +11,7 @@ using Oceananigans.OutputReaders: interpolating_time_indices, memory_index, OnDi
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Fields: location, interpolate
-using Oceananigans.Grids: node, Sides, Connected, Closed
+using Oceananigans.Grids: node, rnode, znode, Sides, Connected, Closed
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.BoundaryConditions: ValueBoundaryCondition, FieldBoundaryConditions, fill_halo_regions!,
                                        regularize_boundary_condition, LeftBoundary, RightBoundary, getbc
@@ -23,7 +25,9 @@ using Breeze: ThermodynamicConstants, dry_air_gas_constant, vapor_gas_constant, 
 using Breeze.Thermodynamics: MoistureMassFractions, LiquidIcePotentialTemperatureState, temperature,
                              with_temperature
 using Breeze.Microphysics: compute_temperature
-using Breeze.AtmosphereModels: prognostic_field_names
+using Breeze.AtmosphereModels: prognostic_field_names, radiation_cache_is_valid
+using RRTMGP # activates Breeze's `RadiativeTransferModel`
+using Dates: DateTime
 using Test
 
 @testset "PrescribedAtmosphere: grid vertical topology selects surface vs volumetric fields" begin
@@ -270,35 +274,55 @@ end
         bc_types  = (T = ValueBoundaryCondition,))
 end
 
-# A live model parent (rather than a PrescribedAtmosphere or FieldTimeSeries) drives the child
-# through `Interpolated` BCs, including a Center `ValueBoundaryCondition`. On GPU the source
-# field `Adapt`s to a bare data array inside the halo-fill kernel.
-@testset "NestedSimulation: prognostic (live AbstractField) parent on $(arch)" for arch in test_architectures
+# A live parent drives the child through `ParentSnapshots`, including a Center `ValueBoundaryCondition`.
+@testset "NestedSimulation: live parent through ParentSnapshots on $(arch)" for arch in test_architectures
     parent_grid = RectilinearGrid(arch; size = (16, 16, 4),
                                   x = (-1.5, 1.5), y = (-1.5, 1.5), z = (-0.2, 1.2),
                                   topology = (Bounded, Bounded, Bounded))
     parent = NonhydrostaticModel(parent_grid; tracers = :c)
     set!(parent, u = (x, y, z) -> 0.1, v = (x, y, z) -> 0.05, c = (x, y, z) -> x + y)
+    snapshots = ParentSnapshots((u = parent.velocities.u, v = parent.velocities.v, c = parent.tracers.c), 0)
 
     child_grid = RectilinearGrid(arch; size = (8, 8, 4),
                                  x = (-1, 1), y = (-1, 1), z = (0, 1),
                                  topology = (Bounded, Bounded, Bounded))
     bcs = parent_boundary_conditions(child_grid;
-                                     variables = (u = parent.velocities.u,   # NormalFlow (Face)
-                                                  v = parent.velocities.v,
-                                                  c = parent.tracers.c),      # Value (Center) — the kind that broke
+                                     variables = snapshots.windows,
                                      sides     = (:west, :east, :south, :north),
                                      bc_types  = (c = ValueBoundaryCondition,))
     child = NonhydrostaticModel(child_grid; tracers = :c, boundary_conditions = bcs)
     set!(child, u = (x, y, z) -> 0.1, v = (x, y, z) -> 0.05, c = (x, y, z) -> x + y)
 
-    nested = NestedSimulation(parent, child; Δt = 0.001, stop_iteration = 3, verbose = false)
+    nest = NestedModel(Simulation(parent; Δt = 0.001, verbose = false), child, snapshots)
+    nested = Simulation(nest; Δt = 0.002, stop_iteration = 3, verbose = false)
     run!(nested)
 
-    @test child.clock.iteration == 3
-    @test parent.clock.time ≈ child.clock.time
+    @test parent.clock.time ≈ child.clock.time ≈ 0.006
+    @test snapshots.windows.c.times ≈ range(0.004, 0.006; length = 2)
     @test all(isfinite, Array(interior(child.velocities.u)))
     @test all(isfinite, Array(interior(child.tracers.c)))
+end
+
+@testset "ParentSnapshots interpolate between exchange times" begin
+    grid = RectilinearGrid(size = (2, 2, 2), extent = (1, 1, 1))
+    c = CenterField(grid)
+    set!(c, 1)
+    snapshots = ParentSnapshots((; c), 0)
+    @test interior(snapshots.windows.c[Time(0.5)]) == interior(c)
+
+    set!(c, 3)
+    exchange_state!(snapshots, 2)
+    @test all(interior(snapshots.windows.c[Time(1)]) .≈ 2)
+
+    exchange_state!(snapshots, 2)    # the same time refreshes without shifting
+    @test all(interior(snapshots.windows.c[1]) .≈ 1)
+end
+
+@testset "step_until! lands a Float32 clock on a Float64 time that rounds down" begin
+    grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
+    simulation = Simulation(NonhydrostaticModel(grid); Δt = Inf, verbose = false)
+    step_until!(simulation, 0.7)
+    @test simulation.model.clock.time == Float32(0.7)
 end
 
 # A "rolling FieldTimeSeries" drives a child from a live parent field: a 2-slot FTS whose slots
@@ -591,7 +615,7 @@ end
                                  halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
 
     model = nested_atmosphere_model(parent, child_grid; parent_condensates = nothing, coriolis = nothing)
-    @test model.child.microphysics.solver.abstol isa Float32
+    @test model.child.model.microphysics.solver.abstol isa Float32
 end
 
 @testset "state exchanger: Float32 parent, Float64 constants" begin
@@ -747,7 +771,7 @@ end
 
     nested = nested_atmosphere_model(parent, child_grid; initialize = false, closure,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
-    child_tke_advection = nested.child.advection[tke_name]
+    child_tke_advection = nested.child.model.advection[tke_name]
     @test child_tke_advection isa WENO
     @test !(child_tke_advection isa Centered)
     @test !isnothing(child_tke_advection.bounds)
@@ -771,13 +795,13 @@ end
 
     default = nested_atmosphere_model(parent, child_grid; initialize = false, parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
     breeze_damping = Breeze.SplitExplicitTimeDiscretization().damping
-    @test typeof(default.child.dynamics.time_discretization.damping) == typeof(breeze_damping)
+    @test typeof(default.child.model.dynamics.time_discretization.damping) == typeof(breeze_damping)
 
     nested = nested_atmosphere_model(parent, child_grid; initialize = false,
                                      time_discretization_kwargs = (; damping = Breeze.NoDivergenceDamping()),
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
 
-    time_discretization = nested.child.dynamics.time_discretization
+    time_discretization = nested.child.model.dynamics.time_discretization
     @test time_discretization.damping isa Breeze.NoDivergenceDamping
     @test time_discretization.sponge isa UpperSponge
 end
@@ -801,7 +825,7 @@ end
 
     nested = nested_atmosphere_model(parent, child_grid; initialize = false, relaxation_rate = 1/300, relaxation_width = 3,
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing))
-    child = nested.child
+    child = nested.child.model
     @test !(child.forcing.ρw isa Oceananigans.Forcings.Relaxation)
 
     γ = Array(interior(child.timestepper.substepper.sponge.damping_profile))
@@ -833,7 +857,7 @@ end
                                      parent_condensates = (qᶜˡ = nothing, qᶜⁱ = nothing),
                                      forcing = (θ = Relaxation(rate = 1/600, target = 300.0),))
 
-    ρθ_forcing = nested.child.forcing.ρθ
+    ρθ_forcing = nested.child.model.forcing.ρθ
     @test ρθ_forcing isa MultipleForcings
     @test length(ρθ_forcing.forcings) == 2                       # boundary relaxation + the caller's θ forcing
     @test all(f -> f isa SpecificForcing, ρθ_forcing.forcings)   # both ρᵈ-weighted at kernel time
@@ -892,9 +916,9 @@ end
     @test prog.ρᵈ.backend.start == 1
     @test all(isfinite, Array(interior(prog.ρθ[1])))
 
-    # Cross to a later interval ⇒ the window cycles forward (start = clamp(n₁-1, 1, N-2)).
-    exchange(exchanger, 2.5)                                    # bracket n₁ = 3 ⇒ start = 2 (levels 2, 3, 4)
-    @test prog.ρᵈ.backend.start == 2
+    # Cross to a later interval ⇒ the window cycles forward (start = clamp(n₁, 1, N-2)).
+    exchange(exchanger, 2.5)                                    # bracket n₁ = 3 ⇒ start = 3 (levels 3, 4, 5)
+    @test prog.ρᵈ.backend.start == 3
     @test all(isfinite, Array(interior(prog.ρθ[3])))
     θ = Array(interior(prog.ρθ[3])) ./ Array(interior(prog.ρᵈ[3]))
     @test all(250 .< θ .< 400)                                 # physical potential temperature
@@ -902,6 +926,11 @@ end
     # Cycle back toward the 1st interval.
     exchange(exchanger, 0.5)                                    # bracket n₁ = 1 ⇒ start = 1
     @test prog.ρᵈ.backend.start == 1
+
+    # An exchange interval holds levels from the bracket of its start to the level above its end.
+    exchange(exchanger, 1.5, 2.5)                               # levels 2, 3, 4
+    @test prog.ρᵈ.backend.start == 2
+    @test_throws ArgumentError exchange(exchanger, 0.5, 2.5)    # needs levels 1 to 4
 
     # reconstruct_parent_state reads the parent's FULL-memory fields, not the windowed levels: with the
     # window parked forward, a reconstruction at t = 0 still recovers the parent's t = 0 state
@@ -980,7 +1009,7 @@ end
     prog      = exchanger.prognostic
     exchange  = NumericalEarth.NestedModels.exchange_state!
 
-    exchange(exchanger, 2.1) # start = 2, resident time indices are 2, 3, 4.
+    exchange(exchanger, 1.1) # start = 2, resident time indices are 2, 3, 4.
     fts = prog.ρθ
     @test fts.backend.start == 2
     @test length(fts.backend) == 3
@@ -1052,10 +1081,11 @@ end
     indices = ((1, 1, 1), (2, 2, 2), (8, 8, 4))
 
     for step_end_time in (0.5, 1.1, 2.1, 3.1, 4.1, 5.1)
-        exchange(moving, step_end_time)
-        exchange(full, step_end_time)
+        step_start_time = max(0, step_end_time - 0.2)
+        exchange(moving, step_start_time, step_end_time)
+        exchange(full, step_start_time, step_end_time)
 
-        for query_time in (max(0, step_end_time - 0.2), step_end_time)
+        for query_time in (step_start_time, step_end_time)
             for name in field_names
                 moving_fts = getproperty(moving.prognostic, name)
                 full_fts = getproperty(full.prognostic, name)
@@ -1101,9 +1131,9 @@ end
     θin = Array(interior(prog.ρθ[Time(0.5)])) ./ Array(interior(prog.ρᵈ[Time(0.5)]))
     @test all(isapprox.(θin, θtrue(0.5); rtol = 1e-4))
 
-    # Crossing the node at t = 2: the window advances to start = 2 (times [1, 2, 3]), so the child's
-    # start-of-step query at t = 1.9 still falls inside the resident levels.
-    exchange(exchanger, 2.1)
+    # A step from t = 1.9 to 2.1 crosses the node at t = 2: the window advances to start = 2 (times
+    # [1, 2, 3]), so the child's start-of-step query at t = 1.9 still falls inside the resident levels.
+    exchange(exchanger, 1.9, 2.1)
     @test prog.ρᵈ.backend.start == 2
 
     ρθq = Array(interior(prog.ρθ[Time(1.9)]))
@@ -1152,7 +1182,7 @@ end
 
     @test model.exchanger.prognostic.ρᵈ.backend.start > 1        # actually crossed the window move
     @test model.clock.time ≥ 10.0 - 2.0                          # reached the end (no NaN Δt stall)
-    for (name, field) in pairs(prognostic_fields(model.child))
+    for (name, field) in pairs(prognostic_fields(model.child.model))
         @test all(isfinite, Array(interior(field)))
     end
 end
@@ -1186,8 +1216,8 @@ end
 
     expected_u = XFaceField(child_grid); set!(expected_u, (λ, φ, z) -> parent_u(z))
     expected_v = YFaceField(child_grid); set!(expected_v, (λ, φ, z) -> parent_v(z))
-    @test maximum(abs, Array(interior(model.child.velocities.u)) .- Array(interior(expected_u))) < 0.05
-    @test maximum(abs, Array(interior(model.child.velocities.v)) .- Array(interior(expected_v))) < 0.05
+    @test maximum(abs, Array(interior(model.child.model.velocities.u)) .- Array(interior(expected_u))) < 0.05
+    @test maximum(abs, Array(interior(model.child.model.velocities.v)) .- Array(interior(expected_v))) < 0.05
 end
 
 # `terrain_blend_length` is a physical length converted to a cell count per grid, so the blend slope is
@@ -1259,23 +1289,44 @@ end
         end
     end
 
-    for (name, full_field) in pairs(prognostic_fields(full_model.child))
-        difference(model) = maximum(abs, Field(prognostic_fields(model.child)[name] - full_field))
+    for (name, full_field) in pairs(prognostic_fields(full_model.child.model))
+        difference(model) = maximum(abs, Field(prognostic_fields(model.child.model)[name] - full_field))
         scale = maximum(abs, full_field)
         @test difference(strip_model) ≤ 1e-12 * scale
         name in (:ρθ, :ρu, :ρv) && @test difference(unrelaxed_model) > 1e-6 * scale
     end
 
-    # Running the strip child in two `run!` calls reproduces its continuous run.
-    rerun_model = nest(strips, 1/30)
-    ext.initialize_nested_child!(rerun_model; balancer = false, prognostic = initial_states[2])
-    simulation = Simulation(rerun_model; Δt = 0.5, stop_iteration = 4, verbose = false)
+    # Resume both in memory and from a checkpoint loaded into a fresh child.
+    function strip_simulation(stop_iteration)
+        model = nest(strips, 1/30)
+        ext.initialize_nested_child!(model; balancer = false, prognostic = initial_states[2])
+        return Simulation(model; Δt = 0.5, stop_iteration, verbose = false)
+    end
+
+    simulation = strip_simulation(4)
     run!(simulation)
+    restarted = strip_simulation(8)
+    mktempdir() do dir
+        filepath = joinpath(dir, "strips.jld2")
+        Oceananigans.OutputWriters.checkpoint(simulation; filepath)
+        set!(restarted; checkpoint=filepath)
+    end
+
+    # The surface exchange reads these fields before the first resumed step.
+    for name in (:θ, :u, :v)
+        expected = fields(simulation.model)[name]
+        actual = fields(restarted.model)[name]
+        @test maximum(abs, Field(actual - expected)) == 0
+    end
+    run!(restarted)
     simulation.stop_iteration = 8
     run!(simulation)
 
-    for (name, field) in pairs(prognostic_fields(strip_model.child))
-        @test maximum(abs, Field(prognostic_fields(rerun_model.child)[name] - field)) == 0
+    for resumed in (simulation, restarted)
+        for (name, field) in pairs(prognostic_fields(strip_model.child.model))
+            actual = prognostic_fields(resumed.model.child.model)[name]
+            @test maximum(abs, Field(actual - field)) == 0
+        end
     end
 end
 
@@ -1330,11 +1381,11 @@ end
     snapshot = parent_atmosphere((-2, 2), (34.6, 38.6), times[1:1])
     prognostic = ext.child_prognostic_state(snapshot, nested.exchanger)
     ext.initialize_nested_child!(nested; balancer = false, prognostic)
-    set!(nested.child, θ = 300)
+    set!(nested.child.model, θ = 300)
 
-    Gρθ = nested.child.timestepper.Gⁿ.ρθ
+    Gρθ = nested.child.model.timestepper.Gⁿ.ρθ
     fill!(Gρθ, 0)
-    only(nested.child_callbacks)(nested.child)
+    nested.child.callbacks[:boundary_relaxation](nested.child.model)
     G = Array(interior(Gρθ, :, :, 1))
     @test all(iszero, G[1:width, width+1:Ny-width])
     @test all(!iszero, G[Nx-width+1:Nx, :])
@@ -1367,11 +1418,454 @@ end
     for _ in 1:3
         time_step!(nested, 1.0)
     end
-    @test parent.clock.time == nested.child.clock.time == 3
-    @test parent.clock.iteration == nested.child.clock.iteration == 3
+    @test parent.clock.time == nested.child.model.clock.time == 3
+    @test parent.clock.iteration == nested.child.model.clock.iteration == 3
 
     parent.clock.time = 7
     time_step!(nested, 1.0)
-    @test parent.clock.time == nested.child.clock.time == 4
+    @test parent.clock.time == nested.child.model.clock.time == 4
 end
 
+# A live parent and its child each step with their own Δt and meet at every exchange time.
+function exchange_test_nest(; parent_Δt, child_Δt)
+    grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1), topology = (Periodic, Periodic, Bounded))
+    parent = Simulation(NonhydrostaticModel(grid); Δt = parent_Δt, verbose = false)
+    child = Simulation(NonhydrostaticModel(grid); Δt = child_Δt, verbose = false)
+    return NestedModel(parent, child)
+end
+
+@testset "NestedModel: parent and child subcycle to each exchange time" begin
+    nested = exchange_test_nest(parent_Δt = 0.5, child_Δt = 0.25)
+    parent_clock = nested.parent.model.clock
+    child_clock = nested.child.model.clock
+
+    for n in 1:3
+        time_step!(nested, 1.0)
+        @test parent_clock.time == child_clock.time == nested.clock.time == n
+    end
+    @test parent_clock.iteration == 6
+    @test child_clock.iteration == 12
+    @test nested.clock.iteration == 3
+end
+
+@testset "NestedSimulation advances two models without explicit simulations" begin
+    grid = RectilinearGrid(size = (2, 2, 2), extent = (1, 1, 1))
+    parent = NonhydrostaticModel(grid)
+    child = NonhydrostaticModel(grid)
+    simulation = NestedSimulation(parent, child; Δt = 0.1, stop_iteration = 2, verbose = false)
+    run!(simulation)
+    @test parent.clock.time == child.clock.time == time(simulation) == 0.2
+    @test parent.clock.iteration == child.clock.iteration == 2
+end
+
+@testset "NestedModel lands on exchanges with schedule alignment disabled" begin
+    nested = exchange_test_nest(parent_Δt = 0.4, child_Δt = 0.3)
+    nested.parent.align_time_step = nested.child.align_time_step = false
+    for n in 1:2
+        time_step!(nested, 1.0)
+        @test time(nested.parent) == time(nested.child) == nested.clock.time == n
+    end
+    @test nested.parent.Δt == 0.4
+    @test nested.child.Δt == 0.3
+end
+
+@testset "NestedModel: rounding Float32 exchange times does not add child steps" begin
+    grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
+    parent = Simulation(NonhydrostaticModel(grid); Δt = Inf, verbose = false)
+    child = Simulation(NonhydrostaticModel(grid); Δt = 0.1, verbose = false)
+    nested = NestedModel(parent, child)
+    times = Float64[]
+    add_callback!(child, sim -> push!(times, time(sim)), TimeInterval(Float64(0.3f0)))
+
+    for n in 1:3
+        time_step!(nested, 0.1)
+        @test child.model.clock.iteration == n
+        @test child.model.clock.time == parent.model.clock.time == Float32(nested.clock.time)
+    end
+    @test last(times) == child.model.clock.time
+    @test child.Δt == 0.1f0
+end
+
+@testset "NestedModel: an incommensurate child Δt still lands on the exchange time" begin
+    nested = exchange_test_nest(parent_Δt = 1.0, child_Δt = 0.3)
+    child = nested.child
+
+    time_step!(nested, 1.0)
+    @test child.model.clock.time == 1
+    @test child.model.clock.iteration == 4
+    @test child.Δt == 0.3
+end
+
+@testset "NestedModel: three levels meet at every exchange time" begin
+    grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1), topology = (Periodic, Periodic, Bounded))
+    coarse = Simulation(NonhydrostaticModel(grid); Δt = 1.0, verbose = false)
+    medium = Simulation(NonhydrostaticModel(grid); Δt = 0.5, verbose = false)
+    fine = Simulation(NonhydrostaticModel(grid); Δt = 0.25, verbose = false)
+
+    nest = NestedModel(NestedSimulation(coarse, medium; Δt = 1.0, verbose = false), fine)
+    for _ in 1:2
+        time_step!(nest, 1.0)
+    end
+
+    @test coarse.model.clock.time == medium.model.clock.time == fine.model.clock.time == 2
+    @test (coarse.model.clock.iteration, medium.model.clock.iteration, fine.model.clock.iteration) == (2, 4, 8)
+end
+
+@testset "NestedSimulation: stop_time lands every level" begin
+    nested = exchange_test_nest(parent_Δt = 0.4, child_Δt = 0.15)
+    simulation = Simulation(nested; Δt = 0.4, stop_time = 1.0, verbose = false)
+    run!(simulation)
+
+    @test nested.parent.model.clock.time == nested.child.model.clock.time == 1
+end
+
+@testset "NestedSimulation: picks up from a checkpoint (adaptive = $adaptive)" for adaptive in (false, true)
+    dir = mktempdir()
+    function nested_simulation(stop_time)
+        nested = exchange_test_nest(parent_Δt = 0.5, child_Δt = 0.25)
+        if adaptive
+            for sim in (nested.parent, nested.child)
+                conjure_time_step_wizard!(sim, IterationInterval(1); cfl = 0.4)
+            end
+        end
+        set!(nested.parent.model, u = (x, y, z) -> sin(2π * x) * z, v = (x, y, z) -> cos(2π * y))
+        set!(nested.child.model, u = (x, y, z) -> cos(2π * y) * z, v = (x, y, z) -> sin(2π * x))
+        return Simulation(nested; Δt = 1.0, stop_time, verbose = false)
+    end
+
+    function checkpointed_simulation(stop_time)
+        simulation = nested_simulation(stop_time)
+        simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule = IterationInterval(1), dir, prefix = "nested")
+        return simulation
+    end
+
+    run!(checkpointed_simulation(2))
+    simulation = checkpointed_simulation(3)
+    run!(simulation; pickup = true)
+
+    reference = nested_simulation(3)
+    run!(reference)
+
+    nested = simulation.model
+    @test nested.clock.iteration == 3
+    @test nested.parent.model.clock.time == nested.child.model.clock.time == 3
+    if !adaptive
+        @test nested.child.model.clock.iteration == 12
+    end
+
+    for level in (:parent, :child)
+        restarted = getproperty(nested, level)
+        uninterrupted = getproperty(reference.model, level)
+        @test restarted.Δt == uninterrupted.Δt
+        @test restarted.model.clock.iteration == uninterrupted.model.clock.iteration
+        for name in (:u, :v, :w)
+            @test interior(fields(restarted.model)[name]) == interior(fields(uninterrupted.model)[name])
+        end
+    end
+end
+
+@testset "NestedModel: rejects model callbacks on the outer Simulation" begin
+    nested = exchange_test_nest(parent_Δt = 1.0, child_Δt = 1.0)
+    callback = Callback(model -> nothing, IterationInterval(1); callsite = Oceananigans.TendencyCallsite())
+    @test_throws ArgumentError time_step!(nested, 1.0; callbacks = (callback,))
+end
+
+# `interpolate` locates the vertical through the source grid's `znodes`, which on a terrain-following
+# grid are the reference levels, so a terrain-following source is queried at the reference node.
+@testset "interpolation_node samples a terrain-following source in its own vertical coordinate" begin
+    plateau = 400.0
+    z = collect(range(0, 12000, length = 25))
+    horizontal = (size = (6, 6, length(z) - 1), longitude = (-100, -96), latitude = (34, 38), halo = (5, 5, 5),
+                  topology = (Bounded, Bounded, Bounded))
+    grid = LatitudeLongitudeGrid(; horizontal..., z = TerrainFollowingVerticalDiscretization(z))
+    Breeze.materialize_terrain!(grid, (λ, φ) -> plateau)
+    flat_grid = LatitudeLongitudeGrid(; horizontal..., z)
+
+    reference = interpolation_node(3, 3, 1, grid, Center(), Center(), Center(), grid)
+    physical  = interpolation_node(3, 3, 1, grid, Center(), Center(), Center(), flat_grid)
+    @test reference[3] ≈ rnode(3, 3, 1, grid, Center(), Center(), Center())
+    @test physical[3]  ≈ znode(3, 3, 1, grid, Center(), Center(), Center())
+    @test physical[3] - reference[3] ≈ plateau rtol = 0.05
+
+    source = CenterField(grid)
+    set!(source, (λ, φ, z) -> z)
+    target = interpolate_from_parent!(CenterField(grid), source)
+    @test Array(interior(target)) ≈ Array(interior(source))
+end
+
+telescope_vertical_levels = collect(range(0, 12000, length = 17))
+ridge(λ, φ) = 400 * exp(-((λ + 98)^2 + (φ - 36)^2) / 0.5)
+
+telescope_grid(extent; arch = CPU()) =
+    LatitudeLongitudeGrid(arch; size = (8, 8, length(telescope_vertical_levels) - 1),
+                          longitude = (-98 - extent / 2, -98 + extent / 2),
+                          latitude = (36 - extent / 2, 36 + extent / 2),
+                          z = TerrainFollowingVerticalDiscretization(telescope_vertical_levels), halo = (5, 5, 5),
+                          topology = (Bounded, Bounded, Bounded))
+
+function telescope_terrain(grid)
+    terrain = Field{Center, Center, Nothing}(grid)
+    set!(terrain, ridge)
+    return terrain
+end
+
+function live_telescope_root(extent; arch = CPU())
+    grid = telescope_grid(extent; arch)
+    Breeze.materialize_terrain!(grid, ridge)
+    root = atmosphere_model(grid)
+    set!(root; θ = 300, u = 8, qᵗ = 4e-3)
+    update_state!(root)
+    return root
+end
+
+function telescope_nest(parent, extent; arch = CPU(), kw...)
+    grid = telescope_grid(extent; arch)
+    return nested_atmosphere_model(parent, grid; terrain = telescope_terrain(grid), terrain_blend_width = 2,
+                                   relaxation_rate = 1/300, relaxation_width = 2, balancer = false, kw...)
+end
+
+@testset "Live parents start child clocks and preserve user callbacks" begin
+    @testset "Model at nonzero time" begin
+        root = live_telescope_root(4.0)
+        for _ in 1:6
+            time_step!(root, 0.5)
+        end
+        nest = telescope_nest(root, 2.0)
+        @test nest.child.model.clock.time == nest.clock.time == 3
+        @test nest.child.model.clock.iteration == 0
+        @test nest.child.model.clock !== root.clock
+        time_step!(nest, 0.5)
+        @test root.clock.time == nest.clock.time == time(nest.child) == 3.5
+        @test nest.exchanger.windows.ρᵈ.times == [3.0, 3.5]
+    end
+
+    @testset "Simulation with its own step and output cadence" begin
+        root = live_telescope_root(4.0)
+        parent = Simulation(root; Δt = 0.25, verbose = false)
+        times = Float64[]
+        add_callback!(parent, sim -> push!(times, time(sim)), IterationInterval(2); name = :record_time)
+        for _ in 1:4
+            time_step!(parent)
+        end
+        empty!(times)
+        nest = telescope_nest(parent, 2.0)
+        @test nest.parent === parent
+        @test nest.clock.time == 1
+        @test !haskey(parent.callbacks, :stop_time_exceeded)
+        @test haskey(parent.callbacks, :record_time)
+        for _ in 1:2
+            time_step!(nest, 0.5)
+        end
+        @test times == [1.5, 2.0]
+        @test time(parent) == time(nest.child) == 2
+        @test parent.Δt == 0.25
+        @test root.clock.iteration == 8
+        @test nest.exchanger.windows.ρᵈ.times == [1.5, 2.0]
+    end
+
+    @testset "Explicit child clock" begin
+        root = live_telescope_root(4.0)
+        custom = Clock(time = 0.0)
+        nest = telescope_nest(root, 2.0; clock = custom)
+        @test nest.child.model.clock === custom
+    end
+end
+
+@testset "Parent stop callbacks and accumulated exchange roundoff" begin
+    for (Δt, stop) in ((0.1, 10.0), (12.3, 1230.0)), align in (true, false)
+        nest = exchange_test_nest(parent_Δt = Δt, child_Δt = Δt)
+        @test !haskey(nest.parent.callbacks, :stop_time_exceeded)
+        sim = nest.parent
+        sim.align_time_step = align
+        step_until!(sim, stop)
+        @test time(sim) == stop
+        @test sim.model.clock.iteration == 100
+        @test sim.Δt == Δt
+    end
+    # A short, physically distinct last step is still taken.
+    nest = exchange_test_nest(parent_Δt = 1.0, child_Δt = 0.1)
+    step_until!(nest.child, 1.000001)
+    @test time(nest.child) == 1.000001
+    @test nest.child.model.clock.iteration == 11
+end
+
+@testset "nested_atmosphere_model in a live parent inherits its state and steps with it" begin
+    parent = live_telescope_root(4.0)
+    nest = telescope_nest(parent, 2.0)
+
+    child = nest.child.model
+    @test maximum(abs, Array(interior(child.velocities.u)) .- 8) < 0.1
+
+    nest.child.Δt = 0.25
+    run!(Simulation(nest; Δt = 0.5, stop_iteration = 3))
+
+    @test parent.clock.iteration == 3
+    @test child.clock.iteration == 6
+    @test nest.exchanger.windows.ρᵈ.times == [1.0, 1.5]
+    @test parent.clock.time ≈ child.clock.time
+    for field in prognostic_fields(child)
+        @test all(isfinite, Array(interior(field)))
+    end
+end
+
+@testset "Live atmospheric parent supplies the same boundary data after pickup" begin
+    function live_nest()
+        nest = telescope_nest(live_telescope_root(4.0), 2.0)
+        nest.child.Δt = 0.25
+        return Simulation(nest; Δt=0.5, stop_iteration=3, verbose=false)
+    end
+
+    reference = live_nest()
+    time_step!(reference)
+    time_step!(reference)
+    resumed = live_nest()
+    mktempdir() do dir
+        filepath = joinpath(dir, "nest.jld2")
+        Oceananigans.OutputWriters.checkpoint(reference; filepath)
+        set!(resumed; checkpoint=filepath)
+    end
+
+    # Surface exchange reads the child's diagnostic fields before its first step.
+    for name in (:θ, :u, :v)
+        expected = fields(reference.model)[name]
+        actual = fields(resumed.model)[name]
+        @test interior(actual) ≈ interior(expected) atol=1e-12
+    end
+
+    # The restored parent is the lower time level for the child's first exchange.
+    start = Time(reference.model.clock.time)
+    time_step!(reference)
+    run!(resumed)
+    for name in (:θ, :u, :v)
+        expected = reference.model.exchanger.windows[name][start]
+        actual = resumed.model.exchanger.windows[name][start]
+        @test interior(actual) ≈ interior(expected) atol=1e-12
+    end
+end
+
+function telescope_land(extent)
+    grid = LatitudeLongitudeGrid(size = (8, 8), longitude = (-98 - extent / 2, -98 + extent / 2),
+                                 latitude = (36 - extent / 2, 36 + extent / 2), halo = (5, 5),
+                                 topology = (Bounded, Bounded, Flat))
+    land = SlabLand(grid)
+    set!(land.temperature, 295)
+    set!(land.water_storage, 50)
+    update_state!(land)
+    return land
+end
+
+land_coupled(nest, extent) = AtmosphereLandModel(Simulation(nest; Δt = 0.5, verbose = false), telescope_land(extent))
+
+# A nest in a live parent, coupled to land and to a radiative transfer model that solves every `interval` steps.
+function radiating_nest(interval)
+    nest = telescope_nest(live_telescope_root(4.0), 2.0)
+    child = component_model(nest.child)
+    radiation = RadiativeTransferModel(child.grid, GrayOptics(), child.thermodynamic_constants;
+                                       solar_position = ApparentSolarPosition(epoch = DateTime(2024, 3, 20, 18)),
+                                       surface_albedo = 0.2, surface_emissivity = 0.95,
+                                       schedule = IterationInterval(interval))
+    model = AtmosphereLandModel(Simulation(nest; Δt = 2, verbose = false), telescope_land(2.0); radiation)
+    return Simulation(model; Δt = 2, verbose = false)
+end
+
+# Before 0.15.6 Breeze refills some density halos without a clock, which reads an older parent snapshot,
+# and its radiative transfer model reads the pressure halo. Neither resumes exactly.
+const breeze_resumes_exactly = pkgversion(Breeze) >= v"0.15.6"
+
+@testset "A radiating nest resumes with the saved fluxes (solve every $interval, $steps_before_pickup steps before pickup)" for
+        (interval, steps_before_pickup) in ((2, 0), (100, 0), (100, 6))
+    # Iteration 4 is on the schedule of `interval = 2`, so the first resumed step solves for the fluxes.
+    reference = radiating_nest(interval)
+    for _ in 1:4
+        time_step!(reference)
+    end
+    # Pickup must also discard the tendencies of a simulation that has already run past the checkpoint.
+    resumed = radiating_nest(interval)
+    for _ in 1:steps_before_pickup
+        time_step!(resumed)
+    end
+    mktempdir() do dir
+        filepath = joinpath(dir, "radiating_nest.jld2")
+        Oceananigans.OutputWriters.checkpoint(reference; filepath)
+        set!(resumed; checkpoint = filepath)
+    end
+
+    child(simulation) = component_model(component_model(simulation.model.atmosphere).child)
+    saved_flux = Array(interior(reference.model.radiation.upwelling_longwave_flux))
+
+    # Initializing the resumed atmosphere updates its state, but not the restored fluxes.
+    update_state!(child(resumed))
+    @test Array(interior(resumed.model.radiation.upwelling_longwave_flux)) == saved_flux
+
+    time_step!(reference)
+    time_step!(resumed)
+    @test Array(interior(reference.model.radiation.upwelling_longwave_flux)) != saved_flux
+    if breeze_resumes_exactly
+        @test interior(resumed.model.radiation.upwelling_longwave_flux) ≈
+              interior(reference.model.radiation.upwelling_longwave_flux) atol=1e-7
+    end
+    for (name, field) in pairs(prognostic_fields(child(reference)))
+        difference = maximum(abs, interior(prognostic_fields(child(resumed))[name]) .- interior(field))
+        @test difference < (breeze_resumes_exactly ? 1e-9 : 1e-3)
+    end
+    @test interior(resumed.model.land.temperature) ≈ interior(reference.model.land.temperature) atol=1e-10
+end
+
+@testset "A checkpoint without radiation solves for the fluxes after pickup" begin
+    reference = radiating_nest(100)
+    for _ in 1:3
+        time_step!(reference)
+    end
+    state = Base.structdiff(Oceananigans.prognostic_state(reference.model), NamedTuple{(:radiation,)})
+    resumed = radiating_nest(100)
+    @test radiation_cache_is_valid(resumed.model.radiation) # construction solves for the initial state
+    Oceananigans.restore_prognostic_state!(resumed.model, state)
+    @test !radiation_cache_is_valid(resumed.model.radiation)
+    time_step!(resumed)
+    @test radiation_cache_is_valid(resumed.model.radiation)
+end
+
+# A prescribed parent drives three Breeze nests, each coupled to its own land and each the live parent
+# of the next; every level steps once per exchange.
+@testset "Three-level telescope of land-coupled nests steps every level and every land" begin
+    root_grid = LatitudeLongitudeGrid(size = (12, 12, 16), longitude = (-101, -95), latitude = (33, 39),
+                                      z = (0, 16000), halo = (5, 5, 5), topology = (Bounded, Bounded, Bounded))
+    root = PrescribedAtmosphere(root_grid, [0.0, 3600.0])
+    set!(root.temperature,       (λ, φ, z, t) -> 300 - 6.5e-3 * z)
+    set!(root.specific_humidity, (λ, φ, z, t) -> 4e-3)
+    set!(root.velocities.u,      (λ, φ, z, t) -> 8)
+    set!(root.velocities.v,      (λ, φ, z, t) -> 0)
+    set!(root.pressure,          (λ, φ, z, t) -> 1e5 * exp(-z / 8000))
+
+    outer_grid = telescope_grid(4.0)
+    outer = nested_atmosphere_model(root, outer_grid; terrain = telescope_terrain(outer_grid),
+                                    terrain_blend_width = 2, base_pressure = 1e5, parent_condensates = nothing,
+                                    relaxation_rate = 1/300, relaxation_width = 2)
+
+    outer_alm  = land_coupled(outer, 4.0)
+    middle_alm = land_coupled(telescope_nest(outer_alm, 2.0), 2.0)
+    inner_alm  = land_coupled(telescope_nest(middle_alm, 1.0), 1.0)
+
+    middle = component_model(middle_alm.atmosphere)
+    inner  = component_model(inner_alm.atmosphere)
+    @test middle.parent.model === outer_alm
+    @test inner.parent.model === middle_alm
+
+    Δt = 0.5
+    run!(Simulation(inner_alm; Δt, stop_iteration = 4))
+
+    for alm in (inner_alm, middle_alm, outer_alm)
+        child = component_model(alm.atmosphere).child.model
+        @test alm.clock.iteration == 4
+        @test child.clock.iteration == 4
+        @test alm.land.clock.iteration == 4
+        @test alm.clock.time ≈ 4Δt
+        @test child.clock.time ≈ 4Δt
+        @test alm.land.clock.time ≈ 4Δt
+        for field in prognostic_fields(child)
+            @test all(isfinite, Array(interior(field)))
+        end
+        @test all(isfinite, Array(interior(alm.land.temperature)))
+    end
+    @test root.clock.time ≈ 4Δt
+end
