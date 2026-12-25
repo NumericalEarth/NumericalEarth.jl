@@ -70,6 +70,7 @@ using Oceananigans: Oceananigans, AbstractModel, initialize!,
 using Oceananigans.Architectures: architecture, AbstractArchitecture, ReactantState, CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
+using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Fields: ZeroField
 using Oceananigans.Simulations: reset_clock!, Simulation
 using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!, reconcile_state!
@@ -80,6 +81,7 @@ using Oceananigans.Utils: launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
 default_stop_time(grid, clock) = default_stop_time(architecture(grid), clock)
 default_stop_time(::AbstractArchitecture, clock) = clock.time isa Number ? Inf : Dates.DateTime(9999, 12, 31, 23, 59, 59)
 default_stop_time(::ReactantState, clock) = nothing
+default_stop_time(::Distributed{<:ReactantState}, clock) = nothing
 
 include("components.jl")
 include("boundary_prescribed_component.jl")
