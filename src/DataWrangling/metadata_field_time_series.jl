@@ -34,6 +34,8 @@ Keyword Arguments
 - `cache_inpainted_data`: If `true`, the data is cached to disk after inpainting for later retrieving.
                           Default: `true`.
 
+- `start_time`: The date at time `0` of the series. Default: the first date of `metadata`.
+
 - `prefetch`: If `true`, the next window is loaded on a background task, so that reloading it costs one copy.
               Doubles the memory the series holds, needs at least two Julia threads, and is not available
               on a distributed grid. Default: `false`.
@@ -50,6 +52,7 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
                                                     time_type = Float64,
                                                     inpainting = default_inpainting(metadata),
                                                     cache_inpainted_data = true,
+                                                    start_time = first(metadata).dates,
                                                     prefetch = false)
 
     Downloads.download(metadata)
@@ -57,7 +60,7 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
     grid = local_serial_grid(grid)
 
     # Float64 like the model clock: past 2^28 s a Float32 axis rounds the nodes by up to 32 s
-    times = native_times(metadata, time_type)
+    times = native_times(metadata, time_type; start_time)
     time_indexing = cyclical_time_indexing(metadata, time_indexing, time_type)
     validate_time_coverage(metadata, time_indexing)
 

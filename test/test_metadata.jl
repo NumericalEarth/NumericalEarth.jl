@@ -177,6 +177,11 @@ end
     @test strips.west.region.latitude == (29.5, 38.5)
     @test strips.north.region.longitude == (-102, -88)
     @test strips.north.region.latitude == (35.5, 38.5)
+
+    # A rank of a distributed grid away from every open side has no strips but keeps a clock
+    component = BoundaryPrescribedComponent(stub_strip, grid, nothing, nothing; width = 2, padding = 1, sides = ())
+    @test isempty(boundary_strips(component))
+    @test component.clock.time == 0
 end
 
 @testset "Metadata region keyword" begin

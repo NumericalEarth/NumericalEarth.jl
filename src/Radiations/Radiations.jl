@@ -33,7 +33,7 @@ using Oceananigans.Utils: launch!, prettysummary, interpolator, SIGNATURES, TYPE
 
 using ..DataWrangling: DataWrangling, stateindex
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, sea_ice_concentration, set_prescribed_field!,
-                           default_prescribed_clock
+                           default_prescribed_clock, prognostic_model
 using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters,
                                                  _compute_fractional_indices!,
                                                  ComponentExchanger,

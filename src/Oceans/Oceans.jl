@@ -1,6 +1,6 @@
 module Oceans
 
-export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
+export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
        earth_tidal_harmonics, earth_tidal_constituents
 
@@ -25,7 +25,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Operators: active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
-using Oceananigans.Simulations: Simulation
+using Oceananigans.Simulations: Simulation, add_callback!
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
@@ -37,6 +37,7 @@ using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
 using ..EarthSystemModels: EarthSystemModels,
+                           component_model,
                            ocean_surface_velocities,
                            ocean_surface_salinity,
                            DegreesKelvin,
@@ -79,32 +80,49 @@ include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
 include("assemble_net_ocean_fluxes.jl")
+include("ocean_boundary_bands.jl")
+include("ocean_open_boundaries.jl")
+include("ocean_inverse_barometer.jl")
+include("ocean_boundary_relaxation.jl")
+include("ocean_boundary_bathymetry.jl")
+include("ocean_boundary_exchanger.jl")
+include("nested_ocean_model.jl")
+
+forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(component_model(nm.child))
 
 #####
 ##### Extend utility functions to grab the state of the ocean
 #####
 
-# An ocean simulation is not a sea ice model — used to catch swapped positional
+
+# An ocean is not a sea ice model — used to catch swapped positional
 # args in the convenience constructors (e.g. `OceanSeaIceModel`).
-EarthSystemModels.is_sea_ice_component(::OceananigansModelSimulations) = false
+EarthSystemModels.is_sea_ice_component(::OceananigansOceanModels) = false
 
-EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)    = ocean.model.tracers.S
-EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean.model.tracers.T
+EarthSystemModels.ocean_salinity(model::OceananigansOceanModels)    = model.tracers.S
+EarthSystemModels.ocean_temperature(model::OceananigansOceanModels) = model.tracers.T
 
-function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
-    kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
+function EarthSystemModels.ocean_surface_salinity(model::OceananigansOceanModels)
+    kᴺ = size(model.grid, 3)
+    return view(model.tracers.S.data, :, :, kᴺ:kᴺ)
 end
 
-function EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations)
-    kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
+function EarthSystemModels.ocean_surface_temperature(model::OceananigansOceanModels)
+    kᴺ = size(model.grid, 3)
+    return view(model.tracers.T.data, :, :, kᴺ:kᴺ)
 end
 
-function EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations)
-    kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.velocities.u, :, :, kᴺ), view(ocean.model.velocities.v, :, :, kᴺ)
+function EarthSystemModels.ocean_surface_velocities(model::OceananigansOceanModels)
+    kᴺ = size(model.grid, 3)
+    return view(model.velocities.u, :, :, kᴺ), view(model.velocities.v, :, :, kᴺ)
 end
+
+EarthSystemModels.is_sea_ice_component(ocean::OceananigansModelSimulations) = EarthSystemModels.is_sea_ice_component(ocean.model)
+EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)            = EarthSystemModels.ocean_salinity(ocean.model)
+EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations)         = EarthSystemModels.ocean_temperature(ocean.model)
+EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)    = EarthSystemModels.ocean_surface_salinity(ocean.model)
+EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations) = EarthSystemModels.ocean_surface_temperature(ocean.model)
+EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations)  = EarthSystemModels.ocean_surface_velocities(ocean.model)
 
 @kernel function _ocean_state_to_potential_temperature!(Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     i, j = @index(Global, NTuple)
@@ -198,20 +216,22 @@ end
 @inline net_flux_coefficient(condition) = nothing
 @inline net_flux_coefficient(bc::IMEXFlux) = net_flux(bc.implicit_coefficient)
 
-function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::OceananigansModelSimulations)
+InterfaceComputations.net_fluxes(ocean::OceananigansModelSimulations) = InterfaceComputations.net_fluxes(ocean.model)
+
+function EarthSystemModels.InterfaceComputations.net_fluxes(model::OceananigansOceanModels)
     # TODO: Generalize this to work with any ocean model
-    u_top = ocean.model.velocities.u.boundary_conditions.top.condition
-    v_top = ocean.model.velocities.v.boundary_conditions.top.condition
+    u_top = model.velocities.u.boundary_conditions.top.condition
+    v_top = model.velocities.v.boundary_conditions.top.condition
     net_ocean_surface_fluxes = (; u = net_flux(u_top),
                                   v = net_flux(v_top),
                                   u_coefficient = net_flux_coefficient(u_top),
                                   v_coefficient = net_flux_coefficient(v_top))
 
-    tracers = ocean.model.tracers
+    tracers = model.tracers
     ocean_surface_tracer_fluxes = NamedTuple(name => net_flux(tracers[name].boundary_conditions.top.condition) for name in keys(tracers))
 
-    freshwater_volume_flux = extract_freshwater_flux(ocean.model.tracers.S.boundary_conditions.top.condition)
-    heat_exchange = freshwater_exchange(ocean.model.tracers.T.boundary_conditions.top.condition)
+    freshwater_volume_flux = extract_freshwater_flux(model.tracers.S.boundary_conditions.top.condition)
+    heat_exchange = freshwater_exchange(model.tracers.T.boundary_conditions.top.condition)
 
     fluxes = merge(ocean_surface_tracer_fluxes, net_ocean_surface_fluxes,
                    (; η = freshwater_volume_flux,
