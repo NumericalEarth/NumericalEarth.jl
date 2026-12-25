@@ -5,7 +5,7 @@ using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: launch!, prettysummary, prettytime
 using KernelAbstractions: @kernel, @index
-using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent
+using NumericalEarth.EarthSystemModels: AbstractPrescribedComponent, default_prescribed_clock
 
 """
     PrescribedOcean(grid, times=[zero(grid)];
@@ -34,7 +34,8 @@ Keyword Arguments
 
 - `density`: Seawater density in kg/m³. Default: 1025.
 - `heat_capacity`: Seawater specific heat capacity in J/(kg·K). Default: 4000.
-- `clock`: Clock for tracking ocean time. Default: `Clock{FT}(time=0)`.
+- `clock`: Clock for tracking ocean time. Default: `Clock{FT}(time=0)`, or a calendar clock at the
+           first sample when `times` are `DateTime`s.
 - `sea_surface_temperature`: `FieldTimeSeries` for SST.
 - `sea_surface_salinity`: `FieldTimeSeries` for SSS.
 - `velocities`: `NamedTuple` of `FieldTimeSeries` for `(u, v)`.
@@ -74,7 +75,7 @@ function PrescribedOcean(grid, times=[zero(grid)];
                          FT = eltype(grid),
                          density = 1025,
                          heat_capacity = 4000,
-                         clock = Clock{FT}(time=0),
+                         clock = default_prescribed_clock(times, Clock{FT}(time=0)),
                          sea_surface_temperature = default_prescribed_sst(grid, times),
                          sea_surface_salinity = default_prescribed_sss(grid, times),
                          velocities = default_prescribed_velocities(grid, times))
