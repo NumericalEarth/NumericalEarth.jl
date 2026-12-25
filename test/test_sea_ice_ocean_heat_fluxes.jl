@@ -8,7 +8,9 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
                                                               get_friction_velocity,
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
-                                                              ComponentInterfaces
+                                                              ComponentInterfaces,
+                                                              ZeroHeatContentMeltwater,
+                                                              InterfaceTemperatureMeltwater
 
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
@@ -527,6 +529,63 @@ end
                 @test begin
                     time_step!(coupled_model, 60)
                     true
+                end
+            end
+        end
+    end
+end
+
+@testset "Ice meltwater heat content" begin
+    # Jᴴ is the heat content the ice meltwater carries into the ocean. It must vanish in open water
+    # (h = ℵ = 0) for any friction velocity: the interface melt rate q is per unit ice area, so it is
+    # scaled by ℵ. Note Jᴴ only reaches the temperature equation on mutable (z★) grids, so we check
+    # the flux field itself rather than the ocean temperature.
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing ice meltwater heat content on $A"
+
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+
+        for friction_velocity in (0.002, MomentumBasedFrictionVelocity()),
+            ice_meltwater_enthalpy in (ZeroHeatContentMeltwater(), InterfaceTemperatureMeltwater())
+
+            u★_name = friction_velocity isa Number ? "constant u★" : "momentum-based u★"
+            @testset "$(nameof(typeof(ice_meltwater_enthalpy))) with $u★_name" begin
+                sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity)
+                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                                 radiation,
+                                                 sea_ice_ocean_heat_flux,
+                                                 ice_meltwater_enthalpy)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+
+                Jᴴ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.freshwater_heat_content
+
+                # Open water: warm, moving ocean and no ice
+                set!(ocean.model, T=10.0, S=35.0, u=0.4)
+                set!(sea_ice.model, h=0, ℵ=0)
+                time_step!(coupled_model, 60)
+                @test all(Array(interior(Jᴴ, :, :, 1)) .== 0)
+
+                # Melting ice: meltwater at Conservative Temperature 0 carries no heat content;
+                # meltwater at the interface temperature Tᵦ < 0 removes heat from the ocean
+                set!(ocean.model, T=2.0, S=35.0, u=0)
+                set!(sea_ice.model, h=1, ℵ=1)
+                time_step!(coupled_model, 60)
+                Jᴴ_cpu = Array(interior(Jᴴ, :, :, 1))
+                if ice_meltwater_enthalpy isa ZeroHeatContentMeltwater
+                    @test all(Jᴴ_cpu .== 0)
+                else
+                    @test all(Jᴴ_cpu .< 0)
                 end
             end
         end
