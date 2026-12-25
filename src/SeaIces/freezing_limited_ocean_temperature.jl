@@ -1,8 +1,7 @@
-using ClimaSeaIce.SeaIceThermodynamics: melting_temperature, LinearLiquidus
-using Oceananigans.Grids: znode
-using Oceananigans.Operators: Δzᶜᶜᶜ
+using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus
 
-using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface
+using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface, ocean_frazil
+using ..Oceans: Frazil, add_frazil!
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations
 
 #####
@@ -22,16 +21,22 @@ Not really a "model" per se, however, it is the most simple way to make sure tha
 does not dip below freezing.
 
 The melting temperature is a function of salinity and depth and is controlled by the `liquidus`.
+The clipping is the ocean's [`Frazil`](@ref); an ocean without one gets one with `liquidus`.
 """
 FreezingLimitedOceanTemperature(FT::DataType=Oceananigans.defaults.FloatType; liquidus=LinearLiquidus(FT)) =
     FreezingLimitedOceanTemperature(liquidus, nothing)
 
 const FreezingLimitedEarthSystemModel = EarthSystemModel{R, A, L, <:FreezingLimitedOceanTemperature, O, <:NoSeaIceInterface} where {R, A, L, O}
 
-function EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean)
-    frazil_heat = Field{Center, Center, Nothing}(ocean.model.grid)
-    return FreezingLimitedOceanTemperature(sea_ice.liquidus, frazil_heat)
+function EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean::Simulation)
+    isnothing(ocean_frazil(ocean)) && add_frazil!(ocean, Frazil(sea_ice.liquidus, nothing))
+    frazil = ocean_frazil(ocean)
+    return FreezingLimitedOceanTemperature(frazil.liquidus, frazil.heat)
 end
+
+# An ocean without a three-dimensional temperature has nothing to clip
+EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean) =
+    FreezingLimitedOceanTemperature(sea_ice.liquidus, ZeroField())
 
 EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ::Nothing) = sea_ice
 
@@ -46,7 +51,7 @@ EarthSystemModels.heat_capacity(::FreezingLimitedOceanTemperature) = 0
 Oceananigans.TimeSteppers.time_step!(::FreezingLimitedOceanTemperature, Δt) = nothing
 Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothing
 
-# FreezingLimitedOceanTemperature handles temperature limiting in compute_sea_ice_ocean_fluxes!
+# The ocean's Frazil limits the temperature
 EarthSystemModels.above_freezing_ocean_temperature!(ocean, grid, ::FreezingLimitedOceanTemperature) = nothing
 
 # No atmosphere-sea ice or sea ice-ocean interface for FreezingLimitedOceanTemperature
@@ -71,54 +76,8 @@ EarthSystemModels.update_net_fluxes!(::SingleComponentPlusFreezingLimited, ocean
 # No need to compute fluxes for this "sea ice model"
 InterfaceComputations.compute_atmosphere_sea_ice_fluxes!(cm::FreezingLimitedEarthSystemModel) = nothing
 
-# Same for the sea_ice ocean fluxes
-function InterfaceComputations.compute_sea_ice_ocean_fluxes!(cm::FreezingLimitedEarthSystemModel)
-    ocean   = cm.ocean
-    sea_ice = cm.sea_ice
-    liquidus = sea_ice.liquidus
-    𝒬ᶠʳᶻ = sea_ice.frazil_heat
-    grid = ocean.model.grid
-    arch = architecture(grid)
-    Sᵒᶜ = ocean.model.tracers.S
-    Tᵒᶜ = ocean.model.tracers.T
-    Δt = ocean.Δt
-    ocean_properties = cm.interfaces.ocean_properties
-    ρᵒᶜ = ocean_properties.reference_density
-    cᵒᶜ = ocean_properties.heat_capacity
-
-    # Guard for ocean.model.clock.iteration == 0
-    Δt_frazil = ifelse(ocean.model.clock.iteration == 0, convert(typeof(Δt), Inf), Δt)
-
-    launch!(arch, grid, :xy, _freeze_ocean_temperature!, 𝒬ᶠʳᶻ, Tᵒᶜ, Sᵒᶜ, liquidus, grid, ρᵒᶜ, cᵒᶜ, Δt_frazil)
-
-    return nothing
-end
-
-@kernel function _freeze_ocean_temperature!(𝒬ᶠʳᶻ, Tᵒᶜ, Sᵒᶜ, liquidus, grid, ρᵒᶜ, cᵒᶜ, Δt)
-    i, j = @index(Global, NTuple)
-
-    Nz = size(grid, 3)
-    δ𝒬ᶠʳᶻ = zero(grid)
-
-    for k = Nz:-1:1
-        @inbounds begin
-            Δz = Δzᶜᶜᶜ(i, j, k, grid)
-            Tᵏ = Tᵒᶜ[i, j, k]
-            Sᵏ = Sᵒᶜ[i, j, k]
-        end
-
-        z  = znode(i, j, k, grid, Center(), Center(), Center())
-        Tₘ = melting_temperature(liquidus, Sᵏ, z)
-        freezing = Tᵏ < Tₘ
-        δE = freezing * ρᵒᶜ * cᵒᶜ * (Tₘ - Tᵏ)
-
-        @inbounds Tᵒᶜ[i, j, k] = ifelse(freezing, Tₘ, Tᵏ)
-
-        δ𝒬ᶠʳᶻ -= δE * Δz / Δt
-    end
-
-    @inbounds 𝒬ᶠʳᶻ[i, j, 1] = δ𝒬ᶠʳᶻ
-end
+# The ocean's Frazil computes the frazil heat flux at the end of its step
+InterfaceComputations.compute_sea_ice_ocean_fluxes!(cm::FreezingLimitedEarthSystemModel) = nothing
 
 Base.summary(::FreezingLimitedOceanTemperature) = "FreezingLimitedOceanTemperature"
 

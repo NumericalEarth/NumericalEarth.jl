@@ -44,6 +44,7 @@ ocean_salinity(ocean) = ZeroField()
 ocean_surface_temperature(ocean) = ZeroField()
 ocean_surface_salinity(ocean) = ZeroField()
 ocean_surface_velocities(ocean) = ZeroField(), ZeroField()
+ocean_frazil(ocean) = nothing
 
 """
 $(TYPEDSIGNATURES)

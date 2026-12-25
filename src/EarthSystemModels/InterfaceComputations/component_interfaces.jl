@@ -14,6 +14,7 @@ using ..EarthSystemModels: reference_density,
                            heat_capacity,
                            thermodynamics_parameters,
                            ocean_surface_temperature,
+                           ocean_frazil,
                            ocean_surface_salinity
 
 #####
@@ -122,9 +123,9 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.temperature_transfer_coefficient),
                             on_architecture(arch, fluxes.water_vapor_transfer_coefficient))
 
-struct SeaIceOceanFluxes{C, FX, FY}
+struct SeaIceOceanFluxes{C, Z, FX, FY}
     interface_heat :: C
-    frazil_heat    :: C
+    frazil_heat    :: Z
     salt           :: C
     freshwater     :: C
     freshwater_heat_content :: C
@@ -135,11 +136,12 @@ struct SeaIceOceanFluxes{C, FX, FY}
     y_momentum_coefficient :: FY
 end
 
-function SeaIceOceanFluxes(grid)
+# `frazil_heat` is the ocean's own frazil heat flux, so the ice reads it without a copy.
+function SeaIceOceanFluxes(grid, frazil_heat = ZeroField())
     C  = Field{Center, Center, Nothing}
     x_velocity_bcs = vector_component_boundary_conditions(grid, (Face(), Center(), nothing))
     y_velocity_bcs = vector_component_boundary_conditions(grid, (Center(), Face(), nothing))
-    return SeaIceOceanFluxes(C(grid), C(grid), C(grid), C(grid), C(grid),
+    return SeaIceOceanFluxes(C(grid), frazil_heat, C(grid), C(grid), C(grid),
                              Field{Face, Center, Nothing}(grid; boundary_conditions = x_velocity_bcs),
                              Field{Center, Face, Nothing}(grid; boundary_conditions = y_velocity_bcs),
                              Field{Face, Center, Nothing}(grid),
@@ -375,7 +377,7 @@ Arguments
 - `flux_formulation`: heat flux formulation (`IceBathHeatFlux` or `ThreeEquationHeatFlux`)
 """
 function sea_ice_ocean_interface(grid, sea_ice, ocean, flux_formulation)
-    io_fluxes = SeaIceOceanFluxes(grid)
+    io_fluxes = SeaIceOceanFluxes(grid, frazil_heat(sea_ice, ocean_frazil(ocean)))
 
     # For default flux formulations, interface temperature and salinity point to ocean surface
     Tⁱⁿ = ocean_surface_temperature(ocean)
@@ -385,13 +387,23 @@ function sea_ice_ocean_interface(grid, sea_ice, ocean, flux_formulation)
 end
 
 function sea_ice_ocean_interface(grid, sea_ice, ocean, flux_formulation::ThreeEquationHeatFlux)
-    io_fluxes = SeaIceOceanFluxes(grid)
+    io_fluxes = SeaIceOceanFluxes(grid, frazil_heat(sea_ice, ocean_frazil(ocean)))
 
     # Interface temperature and salinity are computed fields
     Tⁱⁿ = Field{Center, Center, Nothing}(grid)
     Sⁱⁿ = Field{Center, Center, Nothing}(grid)
 
     return SeaIceOceanInterface(io_fluxes, flux_formulation, Tⁱⁿ, Sⁱⁿ)
+end
+
+frazil_heat(sea_ice, ::Nothing) = ZeroField()
+
+# The ocean's frazil freezes at the ice's liquidus
+function frazil_heat(sea_ice, frazil)
+    liquidus = sea_ice.model.phase_transitions.liquidus
+    frazil.liquidus == liquidus ||
+        throw(ArgumentError("the ocean's frazil liquidus $(frazil.liquidus) differs from the sea ice liquidus $liquidus"))
+    return frazil.heat
 end
 
 #####
