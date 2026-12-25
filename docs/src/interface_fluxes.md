@@ -933,15 +933,15 @@ flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006,
                        friction_velocity = MomentumBasedFrictionVelocity())
 ```
 
-Alternatively, the friction velocity can follow the law of the wall in the ice-ocean surface layer
+Alternatively, the friction velocity can follow similarity theory in the ice-ocean surface layer
 with a roughness length ``z_0`` of the ice underside, corrected for the stabilizing buoyancy flux
 of melt water [mcphee2008air](@citep). It changes only the interfacial heat and salt exchange,
 not the sea ice-ocean momentum stress:
 
 ```@example interface_fluxes
-using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux, LawOfTheWallFrictionVelocity
+using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux, SimilarityFrictionVelocity
 
-flux = ThreeEquationHeatFlux(friction_velocity = LawOfTheWallFrictionVelocity(roughness_length = 0.01))
+flux = ThreeEquationHeatFlux(friction_velocity = SimilarityFrictionVelocity(roughness_length = 0.01))
 ```
 
 ### Three-equation formulation (`ThreeEquationHeatFlux`)

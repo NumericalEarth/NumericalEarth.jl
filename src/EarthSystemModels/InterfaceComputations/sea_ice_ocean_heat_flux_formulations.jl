@@ -20,7 +20,7 @@ Fields
 ======
 
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `LawOfTheWallFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `SimilarityFrictionVelocity`)
 
 Example
 =======
@@ -91,7 +91,7 @@ Fields
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
 - `salt_transfer_coefficient::FT`: turbulent salt exchange coefficient ``\\alpha_s`` (dimensionless)
 - `internal_heat_flux::FT`: diffusive flux inside the sea ice (`ConductiveFlux`)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `LawOfTheWallFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (constant `Number`, `MomentumBasedFrictionVelocity` or `SimilarityFrictionVelocity`)
 
 Example
 =======
@@ -342,7 +342,7 @@ end
 end
 
 # The neutral solution gives Tb and Sb for the buoyancy flux, which sets the stable u★ for the final solution
-@inline function interface_heat_flux(fv::LawOfTheWallFrictionVelocity, flux_formulation, i, j, k, grid, τₛ, clock, fields,
+@inline function interface_heat_flux(fv::SimilarityFrictionVelocity, flux_formulation, i, j, k, grid, τₛ, clock, fields,
                                      ocean_state, ice_state, liquidus, ocean_properties, ℰ)
     ρᵒᶜ = ocean_properties.reference_density
     u★₀ = get_friction_velocity(fv, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)

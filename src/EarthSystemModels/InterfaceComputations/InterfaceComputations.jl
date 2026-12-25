@@ -75,7 +75,7 @@ export
     ThreeEquationHeatFlux,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity,
-    LawOfTheWallFrictionVelocity
+    SimilarityFrictionVelocity
 
 using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,

@@ -53,13 +53,13 @@ the total sea ice-ocean stress `τₛ` evaluated at level `k` with the sea ice `
 @inline get_friction_velocity(::MomentumBasedFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = sqrt(τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) / ρᵒᶜ)
 
 #####
-##### Law-of-the-wall friction velocity with stable Monin-Obukhov correction
+##### Similarity-theory friction velocity with stable Monin-Obukhov correction
 #####
 
 """
 $(TYPEDEF)
 
-A friction velocity formulation that computes the friction velocity from the logarithmic law of the wall
+A friction velocity formulation that computes the friction velocity from the logarithmic similarity profile
 in the ice-ocean surface layer, corrected for the stabilizing buoyancy flux of melt water,
 
 ```math
@@ -83,7 +83,7 @@ B = g u_* \\left [ β α_s (S - S_b) - α α_h (T - T_b) \\right ] ,
 follows from the interface temperature ``T_b`` and salinity ``S_b`` of the heat flux formulation, with
 thermal expansion ``α`` and haline contraction ``β`` evaluated from `equation_of_state` at the ocean surface state.
 The correction is applied only when ``B > 0`` (stabilizing, typically under melting ice); otherwise the neutral
-law of the wall is used. In strongly stable conditions where the Monin-Obukhov balance has no solution,
+logarithmic profile is used. In strongly stable conditions where the Monin-Obukhov balance has no solution,
 ``u_*`` takes its minimum value, half of the neutral value.
 
 The friction velocity only enters the interfacial heat and salt exchange: the sea ice-ocean momentum stress
@@ -96,12 +96,12 @@ Example
 =======
 
 ```jldoctest
-using NumericalEarth.EarthSystemModels: LawOfTheWallFrictionVelocity
+using NumericalEarth.EarthSystemModels: SimilarityFrictionVelocity
 
-fv = LawOfTheWallFrictionVelocity(roughness_length = 0.01)
+fv = SimilarityFrictionVelocity(roughness_length = 0.01)
 
 # output
-LawOfTheWallFrictionVelocity{Float64}
+SimilarityFrictionVelocity{Float64}
 ├── roughness_length: 0.01
 ├── reference_depth: top cell
 ├── von_karman_constant: 0.4
@@ -114,7 +114,7 @@ References
 - [mcphee2008air](@citet): McPhee, M. G. (2008). *Air-Ice-Ocean Interaction: Turbulent Ocean Boundary Layer
   Exchange Processes*. Springer.
 """
-struct LawOfTheWallFrictionVelocity{FT, D, E}
+struct SimilarityFrictionVelocity{FT, D, E}
     roughness_length :: FT
     reference_depth :: D
     von_karman_constant :: FT
@@ -126,7 +126,7 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Construct a `LawOfTheWallFrictionVelocity`.
+Construct a `SimilarityFrictionVelocity`.
 
 Keyword Arguments
 =================
@@ -141,7 +141,7 @@ Keyword Arguments
 - `equation_of_state`: equation of state for the thermal expansion and haline contraction.
   Default: `TEOS10EquationOfState(FT)`.
 """
-function LawOfTheWallFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
+function SimilarityFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
                                       roughness_length,
                                       reference_depth = nothing,
                                       von_karman_constant = 0.4,
@@ -151,7 +151,7 @@ function LawOfTheWallFrictionVelocity(FT::DataType = Oceananigans.defaults.Float
 
     reference_depth = convert_reference_depth(FT, reference_depth)
 
-    return LawOfTheWallFrictionVelocity(convert(FT, roughness_length),
+    return SimilarityFrictionVelocity(convert(FT, roughness_length),
                                         reference_depth,
                                         convert(FT, von_karman_constant),
                                         convert(FT, stability_constant),
@@ -162,12 +162,12 @@ end
 convert_reference_depth(FT, ::Nothing) = nothing
 convert_reference_depth(FT, depth) = convert(FT, depth)
 
-Base.summary(::LawOfTheWallFrictionVelocity{FT}) where FT = "LawOfTheWallFrictionVelocity{$FT}"
+Base.summary(::SimilarityFrictionVelocity{FT}) where FT = "SimilarityFrictionVelocity{$FT}"
 
 describe_reference_depth(::Nothing) = "top cell"
 describe_reference_depth(depth) = string(depth, " m")
 
-function Base.show(io::IO, fv::LawOfTheWallFrictionVelocity)
+function Base.show(io::IO, fv::SimilarityFrictionVelocity)
     print(io, summary(fv), '\n')
     print(io, "├── roughness_length: ", fv.roughness_length, '\n')
     print(io, "├── reference_depth: ", describe_reference_depth(fv.reference_depth), '\n')
@@ -185,22 +185,22 @@ end
 @inline reference_layer_thickness(depth, i, j, k, grid) = depth
 
 # Depth where the log profile equals its mean over a layer of thickness D: ln(zᵣ/z₀) = ln(D/z₀) - 1
-@inline function reference_log_factor(fv::LawOfTheWallFrictionVelocity, i, j, k, grid)
+@inline function reference_log_factor(fv::SimilarityFrictionVelocity, i, j, k, grid)
     D = reference_layer_thickness(fv.reference_depth, i, j, k, grid)
     z₀ = fv.roughness_length
     # Floor keeps u★ finite where the reference layer is not much thicker than z₀
     return max(log(D / z₀) - 1, one(z₀))
 end
 
-# Neutral law of the wall
-@inline function get_friction_velocity(fv::LawOfTheWallFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)
+# Neutral logarithmic profile
+@inline function get_friction_velocity(fv::SimilarityFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)
     ϰ = fv.von_karman_constant
     ℓ = reference_log_factor(fv, i, j, k, grid)
     return ϰ * relative_speedᶜᶜᶜ(i, j, k, grid, τₛ, fields) / ℓ
 end
 
 # Solves u★ ℓ + βₘ ϰ zᵣ b̃ / u★ = ϰ |Δu| with B = u★ b̃, the positive root of ℓ u★² - ϰ |Δu| u★ + βₘ ϰ zᵣ b̃ = 0
-@inline function stable_friction_velocity(fv::LawOfTheWallFrictionVelocity, i, j, k, grid, τₛ, fields, b̃)
+@inline function stable_friction_velocity(fv::SimilarityFrictionVelocity, i, j, k, grid, τₛ, fields, b̃)
     ϰ  = fv.von_karman_constant
     βₘ = fv.stability_constant
     ℓ  = reference_log_factor(fv, i, j, k, grid)

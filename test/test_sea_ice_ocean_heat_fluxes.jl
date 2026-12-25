@@ -3,7 +3,7 @@ include("runtests_setup.jl")
 using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
                                         MomentumBasedFrictionVelocity,
-                                        LawOfTheWallFrictionVelocity
+                                        SimilarityFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
                                                               get_friction_velocity,
@@ -520,7 +520,7 @@ end
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(),
                                         ThreeEquationHeatFlux(),
                                         ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity()),
-                                        ThreeEquationHeatFlux(friction_velocity = LawOfTheWallFrictionVelocity(roughness_length = 0.01))]
+                                        ThreeEquationHeatFlux(friction_velocity = SimilarityFrictionVelocity(roughness_length = 0.01))]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
@@ -580,10 +580,10 @@ end
     end
 end
 
-@testset "Law-of-the-wall friction velocity" begin
+@testset "Similarity friction velocity" begin
     for arch in test_architectures
         A = typeof(arch)
-        @info "Testing LawOfTheWallFrictionVelocity on $A"
+        @info "Testing SimilarityFrictionVelocity on $A"
 
         Δz = 2.0
         grid = RectilinearGrid(arch, size = (4, 4, 1), extent = (1, 1, Δz), topology = (Periodic, Periodic, Bounded))
@@ -612,14 +612,14 @@ end
         Δu = 0.1
 
         # Top-cell reference: the log profile is averaged over the top cell
-        top_cell = LawOfTheWallFrictionVelocity(roughness_length = z₀)
+        top_cell = SimilarityFrictionVelocity(roughness_length = z₀)
         @test all(friction_velocity(top_cell, Δu, 0) .≈ ϰ * Δu / (log(Δz / z₀) - 1))
         @test all(friction_velocity(top_cell, Δu, Δu) .== 0)
         @test all(friction_velocity(top_cell, 0.3, 0.3 - Δu) .≈ ϰ * Δu / (log(Δz / z₀) - 1))
 
         # Layer-mean reference: the layer thickness replaces the top cell
         H = 10.0
-        layer = LawOfTheWallFrictionVelocity(roughness_length = z₀, reference_depth = H)
+        layer = SimilarityFrictionVelocity(roughness_length = z₀, reference_depth = H)
         @test all(friction_velocity(layer, Δu, 0) .≈ ϰ * Δu / (log(H / z₀) - 1))
     end
 
@@ -637,7 +637,7 @@ end
         ℰ  = 334e3
         ice_state = (; S = 5.0, h = 1.0, hc = 0.1, ℵ = 1.0, T = 0.0)
 
-        fv  = LawOfTheWallFrictionVelocity(roughness_length = 0.01)
+        fv  = SimilarityFrictionVelocity(roughness_length = 0.01)
         u★₀ = get_friction_velocity(fv, 1, 1, 1, grid, τₛ, clock, fields, ocean_properties.reference_density)
 
         heat_flux(flux, ocean_state) = interface_heat_flux(fv, flux, 1, 1, 1, grid, τₛ, clock, fields,
@@ -655,7 +655,7 @@ end
         @test 0 < Q < Q₀
         @test Q ≥ Q₀ / 2
 
-        # At the freezing point there is no buoyancy flux and the neutral law of the wall holds
+        # At the freezing point there is no buoyancy flux and the neutral logarithmic profile holds
         freezing = (; T = melting_temperature(liquidus, 34.0), S = 34.0)
         Q, Tb, Sb, q = heat_flux(three_equation, freezing)
         Q₀, Tb₀, Sb₀, q₀ = neutral_heat_flux(three_equation, freezing)
