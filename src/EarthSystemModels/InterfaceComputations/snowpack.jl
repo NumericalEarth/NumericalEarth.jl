@@ -76,6 +76,8 @@ freezing temperature, and the land takes in the melt at its own temperature.
 * `critical_water_storage` — `Mᶜʳⁱᵗ` (kg m⁻²), the snow mass that covers the whole cell.
 * `density`, `thermal_conductivity` — snow density `ρˢⁿ` (kg m⁻³) and conductivity `κˢⁿ` (W m⁻¹ K⁻¹).
 * `ice_heat_capacity`, `liquid_heat_capacity` — `cⁱ` and `cˡ` (J kg⁻¹ K⁻¹).
+* `active_water_storage` — `Mᵃᶜᵗ` (kg m⁻²), the largest snow mass that warms and cools with the surface. Deeper snow keeps
+  its mass and insulates, but has no heat capacity. `Inf` counts the whole layer.
 * `latent_heat_of_fusion` — `ℒᶠ` (J kg⁻¹).
 * `freezing_temperature` — `Tᶠ` (K).
 
@@ -99,6 +101,7 @@ struct Snowpack{P, A, FT}
     liquid_heat_capacity   :: FT
     latent_heat_of_fusion  :: FT
     freezing_temperature   :: FT
+    active_water_storage   :: FT
 end
 
 function Snowpack(FT::Type = Oceananigans.defaults.FloatType;
@@ -111,7 +114,8 @@ function Snowpack(FT::Type = Oceananigans.defaults.FloatType;
                   ice_heat_capacity = 2100,
                   liquid_heat_capacity = 4186,
                   latent_heat_of_fusion = 334e3,
-                  freezing_temperature = 273.15)
+                  freezing_temperature = 273.15,
+                  active_water_storage = Inf)
     return Snowpack(phase_partition,
                     convert_if_number(FT, albedo),
                     convert(FT, emissivity),
@@ -121,7 +125,8 @@ function Snowpack(FT::Type = Oceananigans.defaults.FloatType;
                     convert(FT, ice_heat_capacity),
                     convert(FT, liquid_heat_capacity),
                     convert(FT, latent_heat_of_fusion),
-                    convert(FT, freezing_temperature))
+                    convert(FT, freezing_temperature),
+                    convert(FT, active_water_storage))
 end
 
 Adapt.@adapt_structure Snowpack
@@ -170,11 +175,12 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
     accumulated = Mˢⁿ + Δt * Pˢⁿ
     Mˢᵘᵇ = min(Δt * Jᵛˢⁿ, accumulated)
     M̃ˢⁿ  = accumulated - Mˢᵘᵇ + Δt * Pʳⁿ
-    H̃    = cⁱ * (accumulated - Mˢᵘᵇ) * (Tˢⁿ - Tᶠ) + ℒᶠ * (Δt * Pʳⁿ + Δt * Jᵛˢⁿ - Mˢᵘᵇ) -
+    Mᵃᶜᵗ = snowpack.active_water_storage
+    H̃    = cⁱ * min(accumulated - Mˢᵘᵇ, Mᵃᶜᵗ) * (Tˢⁿ - Tᶠ) + ℒᶠ * (Δt * Pʳⁿ + Δt * Jᵛˢⁿ - Mˢᵘᵇ) -
            Δt * (𝒬ˢⁿ + Σgˢⁿ * (Tᶠ - Tˢⁿ) + Λˢⁿ * (Tᶠ - Tˡᵃ))
 
     Mᵐᵉˡᵗ  = min(max(H̃ / ℒᶠ, 0), M̃ˢⁿ)   # a deficit M̃ˢⁿ < 0, left by a negative rain rate, passes to the land
-    Tˢⁿⁿ⁺¹ = ifelse(M̃ˢⁿ > 0, Tᶠ + min(H̃, 0) / (cⁱ * M̃ˢⁿ + Δt * (Σgˢⁿ + Λˢⁿ)), Tᶠ)
+    Tˢⁿⁿ⁺¹ = ifelse(M̃ˢⁿ > 0, Tᶠ + min(H̃, 0) / (cⁱ * min(M̃ˢⁿ, Mᵃᶜᵗ) + Δt * (Σgˢⁿ + Λˢⁿ)), Tᶠ)
     Hˡᵃ    = ifelse(M̃ˢⁿ > 0, max(H̃ - ℒᶠ * M̃ˢⁿ, 0), H̃ - ℒᶠ * M̃ˢⁿ)
     𝒬ˢᵒⁱ   = 𝒬 - Λˢⁿ * (Tˢⁿⁿ⁺¹ - Tˡᵃ) - Σgˢⁿ * (Tˢⁿⁿ⁺¹ - Tˢⁿ) - (Hˡᵃ - cˡ * (Tˡᵃ - Tᶠ) * Mᵐᵉˡᵗ) / Δt
 
