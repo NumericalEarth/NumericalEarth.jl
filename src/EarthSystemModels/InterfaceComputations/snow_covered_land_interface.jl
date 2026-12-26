@@ -373,8 +373,9 @@ end
     @inbounds begin
         fⁿ   = cover_fraction[i, j, 1]
         fⁿ⁺¹ = snow_cover_fraction(snowpack, snow_water_storage[i, j, 1])
-        covered   = ifelse(fⁿ⁺¹ > fⁿ, (fⁿ⁺¹ - fⁿ) / fⁿ⁺¹, zero(fⁿ))
-        uncovered = ifelse(fⁿ⁺¹ < fⁿ, (fⁿ - fⁿ⁺¹) / (1 - fⁿ⁺¹), zero(fⁿ))
+        # Floors, because the compiler drops an `ifelse` around a divisor before it differentiates, which leaves 0 / 0.
+        covered   = ifelse(fⁿ⁺¹ > fⁿ, (fⁿ⁺¹ - fⁿ) / floored_divisor(fⁿ⁺¹), zero(fⁿ))
+        uncovered = ifelse(fⁿ⁺¹ < fⁿ, (fⁿ - fⁿ⁺¹) / floored_divisor(1 - fⁿ⁺¹), zero(fⁿ))
         difference = snow_free[i, j, 1] - snow[i, j, 1]
         snow[i, j, 1]      += covered * difference
         snow_free[i, j, 1] -= uncovered * difference
