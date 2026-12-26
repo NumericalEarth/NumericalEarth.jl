@@ -44,10 +44,10 @@ end
 end
 
 @inline function _air_land_surface_radiation_state(s, rk, exchanger_state, i, j, k, grid, time)
-    FT = eltype(grid)
+    @inbounds ℐꜜˢʷ = exchanger_state.ℐꜜˢʷ[i, j, 1]
+    @inbounds ℐꜜˡʷ = exchanger_state.ℐꜜˡʷ[i, j, 1]
+    FT = typeof(ℐꜜˢʷ) # `eltype(grid)` can be a traced type inside a Reactant kernel
     σ = convert(FT, rk.σ)
-    @inbounds ℐꜜˢʷ = convert(FT, exchanger_state.ℐꜜˢʷ[i, j, 1])
-    @inbounds ℐꜜˡʷ = convert(FT, exchanger_state.ℐꜜˡʷ[i, j, 1])
     α = convert(FT, stateindex(s.albedo,     i, j, k, grid, time, (Center, Center, Center), ℐꜜˢʷ))
     ϵ = convert(FT, stateindex(s.emissivity, i, j, k, grid, time, (Center, Center, Center)))
     return AirLandRadiationState(σ, α, ϵ, ℐꜜˢʷ, ℐꜜˡʷ)

@@ -4,7 +4,7 @@ using Oceananigans: Oceananigans, CPU, interior, set!
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: Bounded, Flat, LatitudeLongitudeGrid, Periodic, RectilinearGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, HydrostaticFreeSurfaceModel
-using Oceananigans.TimeSteppers: time_step!
+using Oceananigans.TimeSteppers: time_step!, update_state!
 using NumericalEarth
 using Breeze: CompressibleDynamics, SplitExplicitTimeDiscretization
 
@@ -29,6 +29,29 @@ include("setup.jl")
         Reactant.@jit NumericalEarth.EarthSystemModels.update_net_fluxes!(model, land)
         @test only(Array(interior(land.fluxes.surface_energy_flux))) ≈ expected_flux
     end
+end
+
+@testset "Compiled land skin temperature with radiation on a latitude-longitude grid" begin
+    function skin_temperature(arch)
+        grid = LatitudeLongitudeGrid(arch; size = (4, 4), latitude = (0, 1), longitude = (0, 1),
+                                     topology = (Bounded, Bounded, Flat))
+        atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
+        set!(atmosphere; u=4, T=290, q=0.004, p=101325)
+        radiation = PrescribedRadiation(grid, [0.0, 1.0e8]; ocean_surface = nothing, sea_ice_surface = nothing,
+                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
+        set!(radiation; downwelling_shortwave=600, downwelling_longwave=350)
+        land = SlabLand(grid)
+        set!(land; T=290)
+        stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
+        fluxes = SimilarityTheoryFluxes(; stability_functions, solver=DefaultInterfaceSolver(FixedIterations(8)))
+        interface_state = (; temperature=SoilSkinTemperature(1.5, 0.05), specific_humidity=BulkHumidity())
+        model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_fluxes=fluxes,
+                                    atmosphere_land_interface_state=interface_state)
+        arch isa CPU ? update_state!(model) : Reactant.@jit update_state!(model)
+        return Array(interior(model.interfaces.atmosphere_land_interface.state.temperature))
+    end
+
+    @test skin_temperature(ReactantState()) ≈ skin_temperature(CPU())
 end
 
 # A compiled step of a NestedModel advances a prescribed parent with the child: the parent takes the
