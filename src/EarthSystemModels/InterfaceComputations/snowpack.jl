@@ -148,6 +148,9 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
 @inline snow_land_conductance(snowpack, Mˢⁿ, Λᵍʳⁿᵈ) =
     1 / (1 / snow_land_conductance(snowpack, Mˢⁿ, nothing) + 1 / (snow_cover_fraction(snowpack, Mˢⁿ) * Λᵍʳⁿᵈ))
 
+# A divisor that vanishes only where the quotient is not used, kept above zero for the reverse of a model.
+@inline floored_divisor(x) = max(x, cbrt(floatmin(typeof(x))))
+
 # One step of the snow layer under snowfall Pˢⁿ and the rain Pʳⁿ that reaches it, the vapor flux Jᵛˢⁿ and energy flux
 # 𝒬ˢⁿ of the snow tile with its slope Σgˢⁿ in the snow temperature, and the energy flux 𝒬 of the snow-free tile, all
 # per unit cell area and the last four positive upward. The snow sublimates Mˢᵘᵇ = min(Δt Jᵛˢⁿ, Mˢⁿ + Δt Pˢⁿ) with the
@@ -180,7 +183,9 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
            Δt * (𝒬ˢⁿ + Σgˢⁿ * (Tᶠ - Tˢⁿ) + Λˢⁿ * (Tᶠ - Tˡᵃ))
 
     Mᵐᵉˡᵗ  = min(max(H̃ / ℒᶠ, 0), M̃ˢⁿ)   # a deficit M̃ˢⁿ < 0, left by a negative rain rate, passes to the land
-    Tˢⁿⁿ⁺¹ = ifelse(M̃ˢⁿ > 0, Tᶠ + min(H̃, 0) / (cⁱ * min(M̃ˢⁿ, Mᵃᶜᵗ) + Δt * (Σgˢⁿ + Λˢⁿ)), Tᶠ)
+    # A floor, because the compiler drops an `ifelse` around the divisor before it differentiates, which leaves 0 / 0.
+    Cˢⁿ    = floored_divisor(cⁱ * min(M̃ˢⁿ, Mᵃᶜᵗ) + Δt * (Σgˢⁿ + Λˢⁿ))
+    Tˢⁿⁿ⁺¹ = ifelse(M̃ˢⁿ > 0, Tᶠ + min(H̃, 0) / Cˢⁿ, Tᶠ)
     Hˡᵃ    = ifelse(M̃ˢⁿ > 0, max(H̃ - ℒᶠ * M̃ˢⁿ, 0), H̃ - ℒᶠ * M̃ˢⁿ)
     𝒬ˢᵒⁱ   = 𝒬 - Λˢⁿ * (Tˢⁿⁿ⁺¹ - Tˡᵃ) - Σgˢⁿ * (Tˢⁿⁿ⁺¹ - Tˢⁿ) - (Hˡᵃ - cˡ * (Tˡᵃ - Tᶠ) * Mᵐᵉˡᵗ) / Δt
 
