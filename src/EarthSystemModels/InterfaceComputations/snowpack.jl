@@ -159,8 +159,8 @@ Base.show(io::IO, snowpack::Snowpack) = print(io, summary(snowpack))
 #     M̃ˢⁿ = Mˢⁿ + Δt (Pˢⁿ + Pʳⁿ) − Mˢᵘᵇ.
 #
 # H̃ > 0 melts Mᵐᵉˡᵗ = min(H̃ / ℒᶠ, M̃ˢⁿ) at Tᶠ. H̃ < 0 cools the snow to Tˢⁿⁿ⁺¹ = Tᶠ + H̃ / (cⁱ M̃ˢⁿ + Δt Σgˢⁿ + Δt Λˢⁿ),
-# and a layer without mass takes Tᶠ. The atmosphere takes 𝒬ˢⁿ, so the land supplies Σgˢⁿ (Tˢⁿⁿ⁺¹ − Tˢⁿ), takes the
-# heat Hˡᵃ the layer cannot hold, and brings the melt from Tᶠ to Tˡᵃ:
+# and a layer without mass takes Tᶠ. Of a mass multiplied by cⁱ at most Mᵃᶜᵗ counts.
+# The atmosphere takes 𝒬ˢⁿ, so the land supplies Σgˢⁿ (Tˢⁿⁿ⁺¹ − Tˢⁿ), takes the heat Hˡᵃ the layer cannot hold, and brings the melt from Tᶠ to Tˡᵃ:
 #
 #     𝒬ˢᵒⁱ = 𝒬 − Λˢⁿ (Tˢⁿⁿ⁺¹ − Tˡᵃ) − Σgˢⁿ (Tˢⁿⁿ⁺¹ − Tˢⁿ) − Hˡᵃ / Δt + cˡ (Tˡᵃ − Tᶠ) Mᵐᵉˡᵗ / Δt.
 #

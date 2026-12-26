@@ -245,6 +245,44 @@ end
     end
 end
 
+# Snow of mass M and temperature T under snowfall Pˢⁿ, rain Pʳⁿ, vapor flux Jᵛ and energy flux 𝒬ˢⁿ, over land at Tˡᵃ
+step_snow(snowpack, M, T; Tˡᵃ = 270.0, Pˢⁿ = 1e-4, Pʳⁿ = 1e-5, Jᵛ = 1e-5, 𝒬ˢⁿ = -100.0, Σgˢⁿ = 10.0, 𝒬 = 5.0, Λᵍʳⁿᵈ = 30.0, Δt = 600.0) =
+    snowpack_update(snowpack, M, T, Tˡᵃ, Pˢⁿ, Pʳⁿ, Jᵛ, 𝒬ˢⁿ, Σgˢⁿ, 𝒬, Λᵍʳⁿᵈ, Δt)
+
+@testset "Limiting the snow that warms and cools conserves water and energy" begin
+    Δt, Tˡᵃ, Pˢⁿ, Pʳⁿ, Jᵛ, 𝒬 = 600.0, 270.0, 1e-4, 1e-5, 1e-5, 5.0
+    for active_water_storage in (Inf, 100.0), M in (0.0, 0.5, 99.99, 5000.0), T in (250.0, 273.0), 𝒬ˢⁿ in (-2000.0, -100.0, 100.0)
+        snowpack = Snowpack(Float64; active_water_storage)
+        Tᶠ, ℒᶠ = snowpack.freezing_temperature, snowpack.latent_heat_of_fusion
+        enthalpy(M, T) = snowpack.ice_heat_capacity * min(M, active_water_storage) * (T - Tᶠ) - ℒᶠ * M
+        M⁺, T⁺, Jᵐᵉˡᵗ, Jˢᵘᵇ, 𝒬ˢᵒⁱ = step_snow(snowpack, M, T; 𝒬ˢⁿ)
+
+        @test M⁺ ≈ M + Δt * (Pˢⁿ + Pʳⁿ - Jˢᵘᵇ - Jᵐᵉˡᵗ) atol = 1e-10
+        @test enthalpy(M⁺, T⁺) - enthalpy(M + Δt * (Pˢⁿ - Jˢᵘᵇ), T) ≈
+              Δt * (ℒᶠ * (Jᵛ - Jˢᵘᵇ) - 𝒬ˢⁿ + 𝒬ˢᵒⁱ - 𝒬 - snowpack.liquid_heat_capacity * (Tˡᵃ - Tᶠ) * Jᵐᵉˡᵗ) atol = 1e-3
+        @test T⁺ <= Tᶠ
+    end
+end
+
+@testset "Only snow deeper than the active mass warms faster" begin
+    whole, limited = Snowpack(Float64), Snowpack(Float64; active_water_storage = 100)
+    warming(snowpack) = step_snow(snowpack, 5000.0, 250.0)[2] - 250
+    # 5000 / 100 = 50, reduced by the heat the warmer layer loses within the step
+    @test 45 < warming(limited) / warming(whole) < 50
+    @test step_snow(limited, 50.0, 250.0) === step_snow(whole, 50.0, 250.0)
+end
+
+@testset "A water deficit passes to the land instead of a negative snow mass" begin
+    snowpack = Snowpack(Float64)
+    # A trace of snow that sublimates in the step, under a throughfall that rounds below zero
+    rain = -2.251e-16
+    M⁺, _, Jᵐᵉˡᵗ, _ = result = step_snow(snowpack, 2.45756e-9, 273.15; Pˢⁿ = 3.564e-12, Pʳⁿ = rain, Jᵛ = 8.456e-11,
+                                            𝒬ˢⁿ = 8.948e-4, Σgˢⁿ = 3.542e-4, Δt = 120.0)
+    @test M⁺ == 0
+    @test Jᵐᵉˡᵗ ≈ rain
+    @test all(isfinite, result)
+end
+
 @testset "Snow under a canopy takes the ground fluxes and leaves the transpiration to the soil" begin
     for arch in test_architectures
         model = snow_model(arch; state = canopy(), air_temperature = 272.0, air_specific_humidity = 0.001, land_temperature = 272.0)
