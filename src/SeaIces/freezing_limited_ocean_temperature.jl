@@ -1,6 +1,7 @@
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus
 
-using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface, ocean_frazil
+using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface, ocean_frazil,
+                          ocean_temperature, ocean_salinity, _above_freezing_ocean_temperature!
 using ..Oceans: Frazil, add_frazil!
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations
 
@@ -51,7 +52,15 @@ EarthSystemModels.heat_capacity(::FreezingLimitedOceanTemperature) = 0
 Oceananigans.TimeSteppers.time_step!(::FreezingLimitedOceanTemperature, Δt) = nothing
 Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothing
 
-# The ocean's Frazil limits the temperature
+# The ocean's Frazil limits the temperature during time stepping; this clips the initial state
+function EarthSystemModels.above_freezing_ocean_temperature!(ocean::Simulation, grid, sea_ice::FreezingLimitedOceanTemperature)
+    Tᵒᶜ = ocean_temperature(ocean)
+    Sᵒᶜ = ocean_salinity(ocean)
+    launch!(architecture(grid), grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ZeroField(), sea_ice.liquidus)
+    fill_halo_regions!(Tᵒᶜ, ocean.model.clock, Oceananigans.fields(ocean.model))
+    return nothing
+end
+
 EarthSystemModels.above_freezing_ocean_temperature!(ocean, grid, ::FreezingLimitedOceanTemperature) = nothing
 
 # No atmosphere-sea ice or sea ice-ocean interface for FreezingLimitedOceanTemperature
