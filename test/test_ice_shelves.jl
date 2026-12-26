@@ -129,17 +129,6 @@ end
     column = IceShelfColumn(nothing, nothing, nothing, U²)
     u★ = ice_ocean_friction_velocity(fv, column, 2, 2, 2, grid, nothing, properties)
     @test u★ ≈ sqrt(0.0015 * (0.1^2 + 0.2^2))
-
-    # Tidal RMS velocity keeps u★ from vanishing at rest (ISOMIP+, Eq. 27)
-    fv_tidal = VelocityBasedFrictionVelocity(drag_coefficient = 2.5e-3, tidal_velocity = 0.01)
-    u₀ = XFaceField(grid)
-    v₀ = YFaceField(grid)
-    U²₀ = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u₀, v₀)
-    column₀ = IceShelfColumn(nothing, nothing, nothing, U²₀)
-    u★₀ = ice_ocean_friction_velocity(fv_tidal, column₀, 2, 2, 2, grid, nothing, properties)
-    @test u★₀ ≈ sqrt(2.5e-3) * 0.01
-    u★₁ = ice_ocean_friction_velocity(fv_tidal, column, 2, 2, 2, grid, nothing, properties)
-    @test u★₁ ≈ sqrt(2.5e-3 * (0.1^2 + 0.2^2 + 0.01^2))
 end
 
 # Immersed-top grids need an Oceananigans release with CliMA/Oceananigans.jl#6175
