@@ -34,7 +34,6 @@
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.AbstractOperations: KernelFunctionOperation
-using Oceananigans.Architectures: on_architecture
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.Operators: Azᶜᶜᶜ, volume
 
@@ -313,12 +312,10 @@ function budget_callback(simulation)
     return nothing
 end
 
-# At `t = Δτ` the atmosphere swaps from freeze to melt. `update_state!` would zero the pending frazil flux
-# (the ocean is at `Tₘ`, no supercooling), stranding the latent energy already deposited into the ocean by
-# the last freeze step's frazil mutation. We preserve `𝒬ᶠʳᶻ` across the refresh and add it back into the
-# sea-ice bottom heat flux that the slab will read. The callback also overwrites the just-recorded flux entries
-# with the melt-phase starting values, which are the ones that drive the next step under rectangle-at-start
-# integration.
+# At `t = Δτ` the atmosphere swaps from freeze to melt. The pending frazil flux `𝒬ᶠʳᶻ` belongs to the ocean's
+# `Frazil` and survives the `update_state!` refresh, so the sea ice still receives the latent energy the last
+# freeze step deposited into the ocean. The callback overwrites the just-recorded flux entries with the
+# melt-phase starting values, which are the ones that drive the next step under rectangle-at-start integration.
 #
 # Oceananigans fires every scheduled callback once at initialization to sync its schedule, so we guard against
 # the `t = 0` fire — we only want to switch at the actual phase boundary.
@@ -329,13 +326,8 @@ function phase_switch_callback(simulation)
     set_forcing!(atmosphere, radiation, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
                  melt_phase.p, melt_phase.ℐꜜˢʷ, melt_phase.ℐꜜˡʷ, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
 
-    𝒬ᵖ   = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
-    𝒬ᶠʳᶻ = simulation.model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
-    ΣQb  = simulation.model.interfaces.net_fluxes.sea_ice.bottom.heat
-    𝒬⁻   = Array(interior(𝒬ᶠʳᶻ))
+    𝒬ᵖ = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
     update_state!(simulation.model)
-    interior(𝒬ᶠʳᶻ) .= on_architecture(arch, 𝒬⁻)
-    interior(ΣQb)  .+= on_architecture(arch, 𝒬⁻)
 
     fx = flux_state(simulation.model)
 
@@ -420,7 +412,7 @@ nothing #hide
 
 # ### Energy
 #
-# The frazil mass gain is deposited by `compute_sea_ice_ocean_fluxes!` at the end of step `n`
+# The frazil mass gain is deposited by the ocean's `Frazil` at the end of its step `n`
 # (mutating ocean `T` and writing `𝒬ᶠʳᶻ`) but the corresponding ice mass gain is consumed only during
 # step `n + 1`. At a diagnostic snapshot the ocean shows the warming while the ice has not yet grown.
 # We anticipate this one-step pending quantity by adding `𝒬ᶠʳᶻ(n) * Δt⁺` to `Eᵢₛ(n)` so the energy budget closure
