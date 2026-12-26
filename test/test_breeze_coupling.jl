@@ -483,7 +483,7 @@ end
 
         @testset "Child rain and snowfall reach the exchanger apart on $A" begin
             model = build_nested_land_test_model(arch; microphysics = P3Microphysics())
-            child = model.atmosphere.model.child
+            child = model.atmosphere.model.child.model
             set!(child; ρqⁱ=1e-3, ρnⁱ=1e4, ρqʳ=1e-3, ρnʳ=1e4)
             update_state!(model)
 
