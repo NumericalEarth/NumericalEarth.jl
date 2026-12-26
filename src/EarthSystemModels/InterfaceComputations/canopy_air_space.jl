@@ -413,8 +413,8 @@ Adapt.@adapt_structure CanopyInterface
 land_state_accessors(c::CanopyInterface) =
     merge(land_state_accessors(c.soil_humidity), land_state_accessors(c.canopy_humidity))
 @inline canopy_leaf_area_index(c::CanopyInterface) = canopy_leaf_area_index(c.canopy_humidity)
-@inline interface_vegetation_state(i, j, grid, c::CanopyInterface, vegetation, time_interpolator) =
-    interface_vegetation_state(i, j, grid, c.canopy_humidity, vegetation, time_interpolator)
+@inline interface_vegetation_state(i, j, FT, c::CanopyInterface, vegetation, time_interpolator) =
+    interface_vegetation_state(i, j, FT, c.canopy_humidity, vegetation, time_interpolator)
 
 # Wetted fraction of the canopy, fʷᵉᵗ = (Mᶜⁿᵖʸ/Mᶜⁿᵖʸ⁺)^(2/3) (Deardorff 1978).
 @inline function wetted_fraction(Mᶜⁿᵖʸ, Mᶜⁿᵖʸ⁺)

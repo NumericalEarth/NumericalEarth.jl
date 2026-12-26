@@ -1,6 +1,6 @@
 using Test
 using Reactant
-using Oceananigans: Oceananigans, CPU, interior, set!
+using Oceananigans: Oceananigans, Center, CPU, Field, interior, set!
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: Bounded, Flat, LatitudeLongitudeGrid, Periodic, RectilinearGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, HydrostaticFreeSurfaceModel
@@ -52,6 +52,36 @@ end
     end
 
     @test skin_temperature(ReactantState()) ≈ skin_temperature(CPU())
+end
+
+@testset "Compiled canopy conductance with absorbed light on a latitude-longitude grid" begin
+    function latent_heat(arch)
+        grid = LatitudeLongitudeGrid(arch, Float32; size = (4, 4), latitude = (0, 1), longitude = (0, 1),
+                                     topology = (Bounded, Bounded, Flat))
+        atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
+        set!(atmosphere; u=4, T=290, q=0.004, p=101325)
+        radiation = PrescribedRadiation(grid, [0.0, 1.0e8]; ocean_surface = nothing, sea_ice_surface = nothing,
+                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
+        set!(radiation; downwelling_shortwave=600, downwelling_longwave=350)
+        land = SlabLand(grid)
+        set!(land; T=290)
+        (; atmosphere_land_stability_functions, AbsorbedPhotosyntheticallyActiveRadiation, CanopyConductanceHumidity) =
+            NumericalEarth.EarthSystemModels.InterfaceComputations
+        fluxes = SimilarityTheoryFluxes(Float32; stability_functions=atmosphere_land_stability_functions(Float32),
+                                        solver=DefaultInterfaceSolver(FixedIterations(8)))
+        leaf_area_index = Field{Center, Center, Nothing}(grid)
+        set!(leaf_area_index, 3)
+        specific_humidity = CanopyConductanceHumidity(Float32; leaf_area_index,
+                                                      absorbed_par=AbsorbedPhotosyntheticallyActiveRadiation(Float32))
+        model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_fluxes=fluxes,
+                                    atmosphere_land_interface_state=(; temperature=BulkTemperature(), specific_humidity))
+        arch isa CPU ? update_state!(model) : Reactant.@jit update_state!(model)
+        return Array(interior(model.interfaces.atmosphere_land_interface.fluxes.latent_heat))
+    end
+
+    native_latent_heat = latent_heat(CPU())
+    @test all(>(0), native_latent_heat)
+    @test latent_heat(ReactantState()) ≈ native_latent_heat
 end
 
 # A compiled step of a NestedModel advances a prescribed parent with the child: the parent takes the

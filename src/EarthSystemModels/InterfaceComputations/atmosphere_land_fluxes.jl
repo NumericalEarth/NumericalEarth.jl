@@ -90,8 +90,8 @@ end
                                              vegetation, time_interpolator, keep_temperature)
     i, j = @index(Global, NTuple)
     formulation = local_interface_formulation(state_formulation, i, j)
-    vegetation_state = interface_vegetation_state(i, j, grid, formulation, vegetation, time_interpolator)
     T = state2dindex(bulk_temperature, i, j, grid, Time(clock.time))
+    vegetation_state = interface_vegetation_state(i, j, typeof(T), formulation, vegetation, time_interpolator)
     Tⁱⁿ = @inbounds ifelse(keep_temperature, state.temperature[i, j, 1], T)
     initialize_interface_state!(state, i, j, Tⁱⁿ, T, formulation, vegetation_state)
 end
@@ -373,7 +373,7 @@ function land_saturation end
 
 # Vegetation state, per humidity formulation. Only the canopy formulations
 # (defined in their own files) pull a leaf area index; everything else is empty.
-@inline interface_vegetation_state(i, j, grid, interface_model, vegetation, time_interpolator) = (;)
+@inline interface_vegetation_state(i, j, FT, interface_model, vegetation, time_interpolator) = (;)
 
 @kernel function _compute_atmosphere_land_interface_state!(interface_fluxes, interface_state, solve_inputs)
     i, j = @index(Global, NTuple)
@@ -405,10 +405,12 @@ end
 
     # The land state at this cell, with its liquid precipitation and the canopy's prescribed vegetation (leaf area
     # index) and water store.
-    vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
+    land_state = state2dindex(inputs.land_state, i, j, grid, time)
+    # `typeof(land_state.T)`, not `eltype(grid)`, which can be a traced type inside a Reactant kernel
+    vegetation_state = interface_vegetation_state(i, j, typeof(land_state.T), specific_humidity_formulation(interface_formulation.state),
                                                   inputs.vegetation, inputs.time_interpolator)
     Pˡ = @inbounds inputs.liquid_precipitation[i, j, 1]
-    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), (; Pˡ), vegetation_state, canopy_water_store(interface_state, i, j))
+    Ψˡᵃ = merge(land_state, (; Pˡ), vegetation_state, canopy_water_store(interface_state, i, j))
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
