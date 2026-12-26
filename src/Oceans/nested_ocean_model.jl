@@ -132,7 +132,8 @@ cells of each open side (default: 1/3°), but no shallower than `minimum_depth`.
 `parent_includes_inverse_barometer = true`, the parent's sea level is taken to lack the inverse-barometer response to the
 atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea level adds the child's own response to the
 pressure it is forced with. With `atmospheric_pressure = false` the child feels no atmospheric pressure and that response
-is left out.
+is left out. `tides`, a [`BoundaryTides`](@ref), adds the barotropic tide of a tidal atlas to the Flather exterior
+transport and sea level of every open side; the parent then should not itself contain the tide.
 
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
@@ -152,6 +153,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             parent_bottom_height = nothing,
                             parent_includes_inverse_barometer = false,
                             atmospheric_pressure = true,
+                            tides = nothing,
                             initial_state = default_initial_state(parent),
                             clock = Clock{Float64}(time = parent.clock.time, kernel_time_type = eltype(grid)),
                             boundary_conditions = NamedTuple(),
@@ -176,7 +178,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     inverse_barometer_sea_level = add_inverse_barometer ? Field{Center, Center, Nothing}(grid) : nothing
 
     nested_bcs = ocean_open_boundary_conditions(grid, exchanger.bands; depth_means = exchanger.depth_means,
-                                                inverse_barometer = inverse_barometer_sea_level,
+                                                inverse_barometer = inverse_barometer_sea_level, tides,
                                                 normal_velocity_scheme, tangential_velocity_scheme, tracer_scheme)
 
     relaxation = isnothing(relaxation_rate) ? NamedTuple() :
