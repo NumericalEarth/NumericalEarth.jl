@@ -323,11 +323,10 @@ end
 end
 
 @testset "Velocity-based friction velocity under sea ice" begin
-    # With the ice at rest and a uniform ocean flow, u★ = √(Cd (u² + v² + u_tidal²)) exactly
+    # With the ice at rest and a uniform ocean flow, u★ = √(Cd (u² + v²)) exactly
     Cᴰ = 2.5e-3
-    uₜ = 0.01
     U, V = 0.1, 0.2
-    u★ = sqrt(Cᴰ * (U^2 + V^2 + uₜ^2))
+    u★ = sqrt(Cᴰ * (U^2 + V^2))
 
     for arch in test_architectures
         grid = LatitudeLongitudeGrid(arch,
@@ -337,7 +336,7 @@ end
                                      z = (-100, 0))
 
         interface_heat = Dict()
-        for (name, friction_velocity) in (("velocity", VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ, tidal_velocity = uₜ)),
+        for (name, friction_velocity) in (("velocity", VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ)),
                                           ("constant", u★))
             ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
             sea_ice = sea_ice_simulation(grid, ocean; dynamics=nothing)
@@ -366,7 +365,7 @@ end
         sea_ice = sea_ice_simulation(grid, ocean)
         atmosphere = synthetic_prescribed_atmosphere(arch)
         radiation = synthetic_prescribed_radiation(arch)
-        friction_velocity = VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ, tidal_velocity = uₜ)
+        friction_velocity = VelocityBasedFrictionVelocity(drag_coefficient = Cᴰ)
         interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
                                          radiation,
                                          sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity))
