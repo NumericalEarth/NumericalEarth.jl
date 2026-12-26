@@ -493,6 +493,7 @@ include("GHSL/GHSL.jl")
 include("CopernicusLandAlbedo/CopernicusLandAlbedo.jl")
 include("MODISLand/MODISLand.jl")
 include("WorldCover/WorldCover.jl")
+include("RACMO/RACMO.jl")
 include("TPXO/TPXO.jl")
 
 using .ETOPO
@@ -521,6 +522,7 @@ using .GHSL
 using .CopernicusLandAlbedo
 using .MODISLand
 using .WorldCover
+using .RACMO
 using .TPXO
 
 function dataset_modules()

@@ -39,6 +39,7 @@ NumericalEarth currently ships connectors for the following data products:
 | `ERA5MonthlySingleLevel` | surface meteorology, flux, radiation, and wave variables | [ERA5 single levels overview](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels-monthly-means?tab=overview) |
 | `ERA5HourlyPressureLevels` | pressure-level temperature, winds, humidity, geopotential, and cloud variables | [ERA5 pressure levels overview](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-pressure-levels?tab=overview) |
 | `ERA5MonthlyPressureLevels` | pressure-level temperature, winds, humidity, geopotential, and cloud variables | [ERA5 pressure levels overview](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-pressure-levels-monthly-means?tab=overview) |
+| `RACMOAntarcticaMonthly` | [Supported variables](@ref dataset-racmoantarcticamonthly-vars) | [RACMO2.3p2 ANT27 monthly (Zenodo)](https://doi.org/10.5281/zenodo.7760491) |
 | **Land** |                                                    |                                                                                                     |
 | `ERA5HourlyLand`   | [Supported variables](@ref dataset-era5hourlyland-vars)   | [ERA5-Land hourly overview](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-land?tab=overview) |
 | `ERA5MonthlyLand`  | [Supported variables](@ref dataset-era5monthlyland-vars)  | [ERA5-Land monthly overview](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-land-monthly-means?tab=overview) |
@@ -218,6 +219,12 @@ Same variables as [ERA5HourlyLand](@ref dataset-era5hourlyland-vars), as monthly
 ## [Supported variables for IBCAOv5](@id dataset-ibcaov5-vars)
 
 - `:bottom_height` - Arctic Ocean bathymetry at 100 m resolution, north of 64°N, including Greenland ice sheet surface elevation (m).
+
+## [Supported variables for RACMOAntarcticaMonthly](@id dataset-racmoantarcticamonthly-vars)
+
+- `:surface_mass_balance` - Surface mass balance (kg m⁻² s⁻¹), the monthly total divided by the month length.
+- `:temperature` - 2 m air temperature (K).
+- `:skin_temperature` - Surface skin temperature (K).
 
 ## [Supported variables for RTopo2](@id dataset-rtopo2-vars)
 
