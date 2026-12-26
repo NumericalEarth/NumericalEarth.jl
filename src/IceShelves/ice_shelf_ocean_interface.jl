@@ -1,71 +1,11 @@
 #####
-##### Friction velocity from ocean velocities under the ice
+##### Ocean speed under the ice
 #####
 
 using DocStringExtensions: TYPEDEF, TYPEDFIELDS, TYPEDSIGNATURES
 
-"""
-$(TYPEDEF)
-
-A friction velocity formulation that computes the friction velocity from the
-ocean velocity averaged over the boundary layer beneath the ice shelf,
-
-```math
-u_*^2 = C_d \\, (u^2 + v^2 + u_\\mathrm{tidal}^2) ,
-```
-
-where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``) and ``u_\\mathrm{tidal}``
-is an RMS tidal velocity that keeps the friction velocity (and thus the melt
-rate) from vanishing when the resolved flow is at rest (ISOMIP+ uses
-``u_\\mathrm{tidal} = 0.01`` m/s; default 0). This is the ice-shelf analog of
-`MomentumBasedFrictionVelocity`, which is built from ice-ocean stress fields
-that do not exist for a static ice shelf.
-
-$(TYPEDFIELDS)
-"""
-struct VelocityBasedFrictionVelocity{FT}
-    "quadratic drag coefficient ``C_d``"
-    drag_coefficient :: FT
-    "RMS tidal velocity, which keeps ``u_*`` from vanishing at rest"
-    tidal_velocity :: FT
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Construct a [`VelocityBasedFrictionVelocity`](@ref).
-"""
-function VelocityBasedFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
-                                       drag_coefficient = 0.0015,
-                                       tidal_velocity = 0)
-    return VelocityBasedFrictionVelocity(convert(FT, drag_coefficient),
-                                         convert(FT, tidal_velocity))
-end
-
 @inline ϕ²(i, j, k, grid, ϕ) = @inbounds ϕ[i, j, k]^2
 @inline U²ᶜᶜᶜ(i, j, k, grid, u, v) = ℑxᶜᵃᵃ(i, j, k, grid, ϕ², u) + ℑyᵃᶜᵃ(i, j, k, grid, ϕ², v)
-
-"""
-$(TYPEDSIGNATURES)
-
-Return the friction velocity at the ice-shelf base for column `(i, j)`.
-A `Number` is returned as-is (constant-``u_*`` formulation);
-`VelocityBasedFrictionVelocity` computes
-``u_* = \\sqrt{C_d (u² + v² + u_tidal²)}`` from `U²` averaged over the top `H_TBL` meters of the wet column.
-"""
-@inline ice_shelf_friction_velocity(u★::Number, i, j, kd, grid, U², H_TBL) = u★
-
-@inline function ice_shelf_friction_velocity(fv::VelocityBasedFrictionVelocity, i, j, kd, grid, U², H_TBL)
-    Ū² = surface_layer_average(i, j, kd, grid, Center(), Center(), U², H_TBL)
-    return sqrt(fv.drag_coefficient * (Ū² + fv.tidal_velocity^2))
-end
-
-Base.summary(::VelocityBasedFrictionVelocity) = "VelocityBasedFrictionVelocity"
-
-function Base.show(io::IO, fv::VelocityBasedFrictionVelocity)
-    print(io, "VelocityBasedFrictionVelocity(drag_coefficient = ", fv.drag_coefficient,
-              ", tidal_velocity = ", fv.tidal_velocity, ")")
-end
 
 #####
 ##### The ice shelf-ocean interface
