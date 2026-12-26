@@ -178,6 +178,10 @@ end
 @inline EarthSystemModels.surface_layer_height(atmos::PrescribedAtmosphere) = atmos.surface_layer_height
 @inline EarthSystemModels.boundary_layer_height(atmos::PrescribedAtmosphere) = atmos.boundary_layer_height
 
+# Total precipitation prescribed as rain, without a snowfall, does not resolve its phase.
+EarthSystemModels.resolves_precipitation_phase(atmos::PrescribedAtmosphere) =
+    !(atmos.precipitation_flux isa PrescribedPrecipitationFlux{<:Any, Nothing})
+
 # No need to compute anything here...
 EarthSystemModels.update_net_fluxes!(coupled_model, ::PrescribedAtmosphere) = nothing
 

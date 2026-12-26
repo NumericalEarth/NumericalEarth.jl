@@ -66,6 +66,21 @@ The canopy water store is kept per unit vegetated area: when the cover shrinks, 
 removed leaves reaches the soil, and new leaves start dry. Separate tile roughnesses can be
 supplied through the `vegetated_fluxes` and `bare_fluxes` keywords.
 
+For a snow layer, pass
+`atmosphere_land_interface = SnowCoveredLandInterface(grid, atmosphere, land; snow_free, snowpack = Snowpack())`,
+where `snow_free` is the interface over snow-free ground and defaults to `atmosphere_land_interface(grid, atmosphere, land)`.
+The interface is solved twice per cell: once over snow-free ground and once over the snow, which is
+saturated over ice at the snow temperature, sublimates, and radiates with the snow albedo and emissivity,
+and the two are weighted by the snow cover fraction. The snow layer is its own surface, so a massless skin
+of the snow-free ground is not solved over snow, and `snow_fluxes` gives snow without a canopy its own
+roughness lengths. The snow mass and temperature are prognostic interface
+state, set with `set!(model; atmosphere_land_interface = (; Mˢⁿ = 20, Tˢⁿ = 270))`. Rain and snowfall are
+taken as the atmosphere gives them; an atmosphere that does not resolve the phase of its precipitation
+has it split by the `Snowpack`'s temperature ramp. The snow layer takes the snowfall, the rain that falls
+on it, and the energy and ground vapor fluxes of its tile; rain freezes in the snow as far as its cold
+content allows. The land receives the remaining rain and the melt as its liquid water input, and warms
+the melt from the freezing temperature to its own. Without a snow layer the land takes the snowfall as rain.
+
 Soil retention curves, porosity, and water storage remain in land hydrology. The interface
 receives saturation, derived moisture-stress endpoints, and vapor diffusivity from land.
 The interface's `SoilConductiveFlux` specifies the conductivity and exchange distance of the
