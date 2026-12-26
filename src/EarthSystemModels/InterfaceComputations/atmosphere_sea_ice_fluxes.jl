@@ -78,12 +78,12 @@ end
 
     i, j = @index(Global, NTuple)
     kᴺ   = size(grid, 3) # index of the top ocean cell
-    FT   = eltype(grid)
     time = Time(clock.time)
 
     @inbounds begin
         # Ocean properties below sea ice
         Tᵒᶜ = convert_to_kelvin(ocean_properties.temperature_units, interior_state.Tᵒᶜ[i, j, kᴺ])
+        FT  = typeof(Tᵒᶜ) # `eltype(grid)` can be a traced type inside a Reactant kernel
         Sᵒᶜ = interior_state.Sᵒᶜ[i, j, kᴺ]
 
         # Sea ice properties
