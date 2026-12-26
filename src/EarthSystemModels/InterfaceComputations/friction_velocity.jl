@@ -43,7 +43,8 @@ u_* = \\sqrt{C_d} \\, |Δ\\boldsymbol{u}| ,
 ```
 
 where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``). Under an ice shelf
-``|Δ\\boldsymbol{u}|^2`` is the ocean speed averaged over the boundary layer beneath the ice base.
+``|Δ\\boldsymbol{u}|^2`` is the ocean speed averaged over the boundary layer beneath the ice base; under sea ice
+it is the speed of the top ocean cell relative to the ice, using the ocean velocities of the sea-ice drag.
 Tides should be resolved explicitly rather than parameterized here.
 """
 struct VelocityBasedFrictionVelocity{FT}
