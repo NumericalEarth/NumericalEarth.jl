@@ -32,14 +32,15 @@ function NumericalEarth.EarthSystemModels.materialize_earth_system_surface_prope
     return @set rtm.surface_radiation.surface_temperature = Tˢ
 end
 
-# The RTM's configured surface optics, which the land kernels read as the ground's. The blue-sky
+# The RTM's configured surface optics, which the land and ocean kernels read as their own. The blue-sky
 # albedo is captured here, before the land's radiating surface replaces the RTM's albedos.
 function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(rtm::BreezeRTM, exchange_grid; kw...)
     ϵ = rtm.surface_radiation.surface_emissivity
     α = Field{Center, Center, Nothing}(exchange_grid)
     state = (; ℐꜜˢʷ = Field{Center, Center, Nothing}(exchange_grid),
                ℐꜜˡʷ = Field{Center, Center, Nothing}(exchange_grid),
-               surface_properties = (; land = SurfaceRadiationProperties(α, ϵ)),
+               surface_properties = (; land = SurfaceRadiationProperties(α, ϵ),
+                                       ocean = SurfaceRadiationProperties(α, ϵ)),
                configured_albedo = blue_sky_albedo(rtm))
 
     return ComponentExchanger(state, nothing)
@@ -92,18 +93,3 @@ end
 
 @inline reflected_shortwave_fraction(i, j, k, grid, ℐꜛˢʷ, ℐꜜˢʷ) =
     @inbounds ifelse(ℐꜜˢʷ[i, j, 1] < 0, - ℐꜛˢʷ[i, j, 1] / ℐꜜˢʷ[i, j, 1], zero(grid))
-
-# The air–sea analog: dispatch peels off no-ocean and prescribed-SST (no net fluxes) cases.
-# A responsive ocean under a Breeze RTM raises a MethodError until its radiative heating
-# is implemented.
-NumericalEarth.EarthSystemModels.apply_air_sea_radiative_fluxes!(
-        coupled_model :: NumericalEarth.EarthSystemModels.EarthSystemModel{<:BreezeRTM}) =
-    apply_breeze_air_sea_radiative_fluxes!(coupled_model, coupled_model.ocean)
-
-apply_breeze_air_sea_radiative_fluxes!(coupled_model, ::Nothing) = nothing
-
-apply_breeze_air_sea_radiative_fluxes!(coupled_model, ocean) =
-    apply_breeze_air_sea_radiative_fluxes!(coupled_model, ocean,
-        NumericalEarth.EarthSystemModels.InterfaceComputations.net_fluxes(ocean))
-
-apply_breeze_air_sea_radiative_fluxes!(coupled_model, ocean, ::Nothing) = nothing

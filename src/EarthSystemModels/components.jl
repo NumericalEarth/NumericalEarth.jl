@@ -168,6 +168,17 @@ before the grid exists (`Clock(grid)` otherwise): `Float64` time, and a device c
 """
 default_clock(architecture, FT) = Clock{Float64}(; time = 0, kernel_time_type = FT)
 
+"""
+$(TYPEDSIGNATURES)
+
+The clock a prescribed component starts with when none is given: `numeric_clock` for data at
+numeric `times`, and a calendar clock at the first sample for data at `DateTime`s, which only
+a calendar clock indexes.
+"""
+default_prescribed_clock(times, numeric_clock) = numeric_clock
+default_prescribed_clock(times::AbstractVector{<:Dates.AbstractTime}, numeric_clock) =
+    Clock(time = first(on_architecture(CPU(), times)))
+
 # Return a clock at `clock`'s time with its time type (or nothing if `old` already is)
 function matching_clock(old::Clock, clock)
     same_time_type(old.time, clock.time) && old.time == clock.time && return nothing
