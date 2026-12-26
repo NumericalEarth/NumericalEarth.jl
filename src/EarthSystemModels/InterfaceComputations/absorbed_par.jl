@@ -63,5 +63,5 @@ Base.show(io::IO, p::AbsorbedPhotosyntheticallyActiveRadiation) = print(io, summ
     downwelling_shortwave = - radiation.ℐꜜˢʷ
     incident_photon_flux  = p.par_fraction * downwelling_shortwave * p.photon_per_joule
     fₐ = (1 - p.leaf_par_albedo) * (1 - canopy_transmittance(p, leaf_area_index, transmittance))
-    return fₐ * incident_photon_flux / max(leaf_area_index, sqrt(eps(leaf_area_index)))   # per-leaf; 0/0 → 0
+    return fₐ * incident_photon_flux / max(leaf_area_index, eps(typeof(leaf_area_index)))   # per-leaf; 0/0 → 0
 end
