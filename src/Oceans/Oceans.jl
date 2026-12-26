@@ -111,19 +111,15 @@ end
     @inbounds Tᵉˣ[i, j, 1] = θ_from_Θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
 end
 
-function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::Simulation{<:HydrostaticFreeSurfaceModel}, coupled_model)
+function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model)
     Tᵉˣ = exchanger.state.T
     Tᵒᶜ = ocean.model.tracers.T
     Sᵒᶜ = ocean.model.tracers.S
     kᴺ = size(ocean.model.grid, 3)
     arch = architecture(ocean.model.grid)
-    # Over the halo columns too, which the interface flux kernels visit: the ocean's own tracer
-    # halos are already filled, so this needs no separate fill of `Tᵉˣ`.
     launch!(arch, grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     return nothing
 end
-
-EarthSystemModels.interpolate_state!(exchanger, grid, ::OceananigansModelSimulations, coupled_model) = nothing
 
 function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid)
     ocean_grid = ocean.model.grid

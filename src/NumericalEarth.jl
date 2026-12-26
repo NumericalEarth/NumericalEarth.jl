@@ -59,8 +59,6 @@ export
     PowerLawTortuosity,
     CanopyConductanceHumidity,
     CanopyInterface,
-    PrognosticCanopyAir,
-    PrognosticSkin,
     AreaIndexUndercanopyVelocity,
     FrictionVelocityUndercanopyVelocity,
     ExponentialSoilResistance,
@@ -99,6 +97,9 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     CoefficientBasedFluxes,
     SimilarityScales,
     MomentumRoughnessLength,
@@ -118,7 +119,6 @@ export
     BucketHydrology,
     WaterCoupledEnergy,
     VariablySaturatedHydrology,
-    InterceptingHydrology,
     VanGenuchtenRetention, VanGenuchtenConductivity,
     WaterViscosity, CosbyConductivity, saturated_conductivity,
     NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
@@ -132,6 +132,7 @@ export
     urban_roughness,
     fill_aerodynamic_roughness_gaps!,
     surface_temperature,
+    AboveDisplacement,
     surface_layer_diagnostics,
     regrid_bathymetry,
     regrid_topography,
@@ -155,6 +156,7 @@ export
     MCD15A2H, MCD12Q1, MODISLAIClimatology, build_lai_climatology!,
     GLORYSDaily, GLORYSMonthly, GLORYSStatic,
     AVISODaily, AVISOMonthly, AVISOMetadatum,
+    TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly,
     RepeatYearJRA55, MultiYearJRA55,
     ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5YearlySingleLevel,
     ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,
@@ -166,6 +168,7 @@ export
     OpenLandMapSoilDB,
     ITSLIVEAntarctica,
     BedMachineAntarctica,
+    Aq1Antarctica,
     SoilGrids2,
     GlobalBuildingFootprints3D, building_morphometry,
     GHSBuiltH, GHSBuiltS, GHSBuiltS10m, GHSBuiltS100m, GHSBuilt,
@@ -289,6 +292,7 @@ using .DataWrangling.CopernicusLandAlbedo
 using .DataWrangling.OpenLandMap
 using .DataWrangling.ITSLIVE
 using .DataWrangling.BedMachine
+using .DataWrangling.Aq1
 using .DataWrangling.GloBFP3D
 using .DataWrangling.GHSL
 using .DataWrangling.MODISLand

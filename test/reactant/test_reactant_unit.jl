@@ -18,11 +18,11 @@ include("setup.jl")
         atmosphere = PrescribedAtmosphere(grid, [0.0, 1.0e8])
         land = SlabLand(grid)
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
-        fluxes = SimilarityTheoryFluxes(; stability_functions, solver_stop_criteria=FixedIterations(8))
+        fluxes = SimilarityTheoryFluxes(; stability_functions, solver=DefaultInterfaceSolver(FixedIterations(8)))
         model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes=fluxes, atmosphere_land_interface_state=(; temperature, specific_humidity=BulkHumidity()))
         interface = model.interfaces.atmosphere_land_interface
         set!(land; T=290)
-        set!(interface.temperature, 295)
+        set!(interface.state.temperature, 295)
         set!(interface.fluxes.sensible_heat, 80)
         set!(interface.fluxes.latent_heat, 120)
 
@@ -33,18 +33,20 @@ end
 
 # A compiled step of a NestedModel advances a prescribed parent with the child: the parent takes the
 # child's (device) clock instead of branching on the traced gap between them (issue #816).
-@testset "NestedModel with a prescribed parent steps under compilation" begin
+@testset "Compiled NestedModel with prescribed parent and child Δt = $Δt" for (Δt, steps) in ((Inf, 2), (0.4, 6))
     grid = RectilinearGrid(ReactantState(); size = (4, 4, 4), extent = (1, 1, 1), topology = (Periodic, Periodic, Bounded))
     parent = PrescribedAtmosphere(grid, [0.0, 10.0])
     # An explicit free surface: the implicit one's FFT solver works on complex arrays, which Reactant cannot raise
     child = HydrostaticFreeSurfaceModel(grid; free_surface = ExplicitFreeSurface())
     nested = NumericalEarth.NestedModels.NestedModel(parent, child)
+    nested.child.Δt = Δt
     @test parent.clock.time isa Reactant.ConcreteRNumber
 
     step! = @compile raise_first = true raise = true time_step!(nested, 1.0)
     step!(nested, 1.0)
     step!(nested, 1.0)
-    @test Reactant.to_number(nested.child.clock.time) == 2
+    @test Reactant.to_number(nested.child.model.clock.time) == 2
+    @test Reactant.to_number(nested.child.model.clock.iteration) == steps
     @test Reactant.to_number(parent.clock.time) == 2
 
     clock = NumericalEarth.EarthSystemModels.default_clock(ReactantState(), Float32)
@@ -102,4 +104,12 @@ end
     @jit Oceananigans.TimeSteppers.tick!(clock, 1.0)
     @test Reactant.to_number(clock.time) == 1
     @test Reactant.to_number(clock.iteration) == 1
+end
+
+@testset "default_stop_time on sharded Reactant architecture" begin
+    arch = Oceananigans.Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Oceananigans.Partition(1, 1))
+    grid = Oceananigans.RectilinearGrid(arch; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
+    clock = Oceananigans.TimeSteppers.Clock(; time = 0.0)
+    @test isnothing(NumericalEarth.EarthSystemModels.default_stop_time(arch, clock))
+    @test isnothing(NumericalEarth.EarthSystemModels.default_stop_time(grid, clock))
 end

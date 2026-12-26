@@ -9,6 +9,7 @@ export validate_dataset_coverage, metadata_filename
 export BoundingBox, ProjectedBoundingBox, Column, Linear, Nearest
 export WOAClimatology, WOAAnnual, WOAMonthly
 export AVISOMetadata, AVISODaily, AVISOMonthly, AVISOMetadatum
+export TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly
 export metadata_time_step, metadata_epoch
 export supported_datasets
 export LinearlyTaperedPolarMask
@@ -469,8 +470,10 @@ end
 # Datasets
 include("ETOPO/ETOPO.jl")
 include("ECCO/ECCO.jl")
+include("copernicus_marine_filenames.jl")
 include("GLORYS/GLORYS.jl")
 include("AVISO/AVISO.jl")
+include("TOPAZ/TOPAZ.jl")
 include("ERA5/ERA5.jl")
 include("SeaWiFS/SeaWiFS.jl")
 include("EN4/EN4.jl")
@@ -483,6 +486,7 @@ include("SoilGrids/SoilGrids.jl")
 include("OpenLandMap/OpenLandMap.jl")
 include("ITSLIVE/ITSLIVE.jl")
 include("BedMachine/BedMachine.jl")
+include("Aq1/Aq1.jl")
 include("IBCSO/IBCSO.jl")
 include("RTopo/RTopo.jl")
 include("GEBCO/GEBCO.jl")
@@ -500,6 +504,7 @@ using .ETOPO
 using .ECCO
 using .GLORYS
 using .AVISO
+using .TOPAZ
 using .ERA5
 using .SeaWiFS
 using .EN4
@@ -512,6 +517,7 @@ using .SoilGrids
 using .OpenLandMap
 using .ITSLIVE
 using .BedMachine
+using .Aq1
 using .IBCSO
 using .RTopo
 using .GEBCO
