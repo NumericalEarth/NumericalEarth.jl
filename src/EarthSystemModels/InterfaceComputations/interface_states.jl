@@ -156,9 +156,7 @@ end
     T     = convert(CT, Tⁱⁿ)
     εᵈᵛ⁻¹ = 1 / AtmosphericThermodynamics.Parameters.Rv_over_Rd(ℂᵃᵗ)
     Rᵛ    = AtmosphericThermodynamics.Parameters.R_v(ℂᵃᵗ)
-    ℒ     = ifelse(phase isa AtmosphericThermodynamics.Liquid,
-                   AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, T),
-                   AtmosphericThermodynamics.latent_heat_sublim(ℂᵃᵗ, T))
+    ℒ     = interface_latent_heat(ℂᵃᵗ, T, phase)
     return qᵛ⁺ * (1 + (1 - εᵈᵛ⁻¹) * qᵛ⁺ / εᵈᵛ⁻¹) * ℒ / (Rᵛ * T^2)
 end
 
@@ -714,7 +712,7 @@ end
 @inline function conductive_skin_energy_imbalance(T, Λ, Tᵇ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ)
     FT  = eltype(Ψⁱⁿ)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    ℒ   = interface_latent_heat(ℂᵃᵗ, Ψₐ.T, Ψⁱⁿ)
+    ℒ   = interface_latent_heat(ℂᵃᵗ, Ψₐ.T, interface_phase(specific_humidity_formulation(ℙⁱⁿ.state)))
     gᵃᵀ = aerodynamic_heat_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
     gᵃᵛ = aerodynamic_vapor_conductance(Ψⁱⁿ, Ψₐ, ℂᵃᵗ)
     Tᵃᵗ = surface_atmosphere_temperature(Ψₐ, ℙₐ)
@@ -1133,6 +1131,10 @@ end
 # the existing sublimation value so their skin solves are unchanged.
 @inline interface_latent_heat(ℂ, T, ::AbstractInterfaceState) = AtmosphericThermodynamics.latent_heat_sublim(ℂ, T)
 @inline interface_latent_heat(ℂ, T, ::AirLandInterfaceState)  = AtmosphericThermodynamics.latent_heat_vapor(ℂ, T)
+
+# Latent heat of the vapor flux from a surface saturated over liquid water or over ice.
+@inline interface_latent_heat(ℂ, T, ::AtmosphericThermodynamics.Liquid) = AtmosphericThermodynamics.latent_heat_vapor(ℂ, T)
+@inline interface_latent_heat(ℂ, T, ::AtmosphericThermodynamics.Ice)    = AtmosphericThermodynamics.latent_heat_sublim(ℂ, T)
 
 # Rebuild the next iterate, carrying the fixed per-surface state forward.
 @inline rebuild_interface_state(Ψ⁻::AirSeaInterfaceState, fluxes, T, q) =

@@ -6,7 +6,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     BulkTemperature, SoilSkinTemperature, ConvectiveGustiness, AirLandInterfaceState,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions,
-    atmosphere_land_solve_inputs, local_atmosphere_land_state, temperature_formulation,
+    atmosphere_land_solve_inputs, land_surface_inputs, local_atmosphere_land_state, temperature_formulation,
     compute_interface_state, interface_state_on_search_lines,
     similarity_transfer_coefficients, buoyancy_scale, monin_obukhov_length,
     velocity_difference, vsgs², surface_atmosphere_temperature
@@ -45,7 +45,7 @@ function soil_skin_column(arch, FT, solver; ℓ, ℓθ = ℓ / 10, ℓq = ℓ / 
     model = tiled_land_model(arch, FT; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = fluxes),
                              air_temperature = 290.0, land_temperature = 290.0, water = 5.0, column...)
     skin = model.interfaces.atmosphere_land_interface.bare
-    inputs = atmosphere_land_solve_inputs(model, skin.formulation)
+    inputs = atmosphere_land_solve_inputs(model, skin.formulation, land_surface_inputs(model))
     Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ = @allowscalar local_atmosphere_land_state(1, 1, inputs, skin.state)
     return skin, (; Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ = inputs.atmosphere_properties)
 end

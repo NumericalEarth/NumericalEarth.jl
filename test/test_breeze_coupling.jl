@@ -1,7 +1,8 @@
 include("runtests_setup.jl")
 
 using Breeze
-using Breeze.Microphysics: DCMIP2016KesslerMicrophysics
+using Breeze.AtmosphereModels: bottom_precipitation_flux
+using Breeze.Microphysics: DCMIP2016KesslerMicrophysics, P3Microphysics
 using Breeze.Thermodynamics: TetensFormula
 using Breeze.TerrainFollowingDiscretization: TerrainFollowingVerticalDiscretization, LinearDecay, materialize_terrain!
 using NumericalEarth
@@ -478,6 +479,25 @@ end
             update_state!(dry)
             Jʳⁿ_dry = dry.interfaces.exchanger.atmosphere.state.Jʳⁿ
             @test all(iszero, Array(interior(Jʳⁿ_dry)))
+        end
+
+        @testset "Child rain and snowfall reach the exchanger apart on $A" begin
+            model = build_nested_land_test_model(arch; microphysics = P3Microphysics())
+            child = model.atmosphere.model.child.model
+            set!(child; ρqⁱ=1e-3, ρnⁱ=1e4, ρqʳ=1e-3, ρnʳ=1e4)
+            update_state!(model)
+
+            state = model.interfaces.exchanger.atmosphere.state
+            rain = Array(interior(state.Jʳⁿ))
+            snowfall = Array(interior(state.Jˢⁿ))
+            @test all(rain .> 0)
+            @test all(snowfall .> 0)
+            @test rain .+ snowfall ≈ Array(interior(compute!(bottom_precipitation_flux(child))))
+
+            # Without a snow layer the land takes both as water.
+            evaporation = Array(interior(model.land.fluxes.evaporation))
+            condensation = evaporation .- Array(interior(model.interfaces.atmosphere_land_interface.fluxes.water_vapor))
+            @test Array(interior(model.land.fluxes.precipitation)) ≈ rain .+ snowfall .+ condensation
         end
     end
 end
