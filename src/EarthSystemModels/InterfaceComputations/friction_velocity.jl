@@ -39,19 +39,16 @@ A friction velocity formulation that computes the friction velocity from the
 speed of the ocean relative to the ice,
 
 ```math
-u_*^2 = C_d \\, (|Δ\\boldsymbol{u}|^2 + u_\\mathrm{tidal}^2) ,
+u_* = \\sqrt{C_d} \\, |Δ\\boldsymbol{u}| ,
 ```
 
-where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``) and ``u_\\mathrm{tidal}``
-is an RMS tidal velocity that keeps the friction velocity (and thus the melt
-rate) from vanishing when the resolved flow is at rest (ISOMIP+ uses
-``u_\\mathrm{tidal} = 0.01`` m/s; default 0). Under an ice shelf ``|Δ\\boldsymbol{u}|^2`` is the
-ocean speed averaged over the boundary layer beneath the ice base; under sea ice it is the speed of the
-top ocean cell relative to the ice, using the ocean velocities of the sea-ice drag.
+where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``). Under an ice shelf
+``|Δ\\boldsymbol{u}|^2`` is the ocean speed averaged over the boundary layer beneath the ice base; under sea ice
+it is the speed of the top ocean cell relative to the ice, using the ocean velocities of the sea-ice drag.
+Tides should be resolved explicitly rather than parameterized here.
 """
 struct VelocityBasedFrictionVelocity{FT}
     drag_coefficient :: FT
-    tidal_velocity :: FT
 end
 
 """
@@ -60,17 +57,14 @@ $(TYPEDSIGNATURES)
 Construct a [`VelocityBasedFrictionVelocity`](@ref).
 """
 function VelocityBasedFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
-                                       drag_coefficient = 0.0015,
-                                       tidal_velocity = 0)
-    return VelocityBasedFrictionVelocity(convert(FT, drag_coefficient),
-                                         convert(FT, tidal_velocity))
+                                       drag_coefficient = 0.0015)
+    return VelocityBasedFrictionVelocity(convert(FT, drag_coefficient))
 end
 
 Base.summary(::VelocityBasedFrictionVelocity) = "VelocityBasedFrictionVelocity"
 
 function Base.show(io::IO, fv::VelocityBasedFrictionVelocity)
-    print(io, "VelocityBasedFrictionVelocity(drag_coefficient = ", fv.drag_coefficient,
-              ", tidal_velocity = ", fv.tidal_velocity, ")")
+    print(io, "VelocityBasedFrictionVelocity(drag_coefficient = ", fv.drag_coefficient, ")")
 end
 
 """
@@ -87,7 +81,7 @@ and `VelocityBasedFrictionVelocity` uses the `relative_speed²` of the ocean ben
 
 @inline function ice_ocean_friction_velocity(fv::VelocityBasedFrictionVelocity, column, i, j, k, grid, fluxes, properties)
     U² = relative_speed²(column, i, j, k, grid, properties)
-    return sqrt(fv.drag_coefficient * (U² + fv.tidal_velocity^2))
+    return sqrt(fv.drag_coefficient * U²)
 end
 
 function relative_speed² end
