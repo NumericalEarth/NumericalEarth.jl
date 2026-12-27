@@ -7,6 +7,7 @@ using Oceananigans.Grids: MutableVerticalDiscretization, CenterFolded, FaceFolde
 using Oceananigans.Operators: volume
 using Oceananigans.Units
 using NumericalEarth.Oceans: get_radiative_forcing
+using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux, MomentumBasedFrictionVelocity
 
 # Heat and freshwater have different noise floors, so they get separate tolerances.
 function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, freshwater_rtol)
@@ -152,7 +153,10 @@ end
                 sea_ice = sea_ice_simulation(new_grid, ocean; dynamics=nothing)
                 set!(ocean.model, T=Tᵢ, S=Sᵢ)
                 set!(sea_ice.model, h=hᵢ, ℵ=ℵᵢ)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+                # Keep the previous constant u★ = 0.002 m/s (without dynamics u★ is the floor)
+                friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002)
+                sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; friction_velocity)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, sea_ice_ocean_heat_flux)
                 tolerance = 2√eps(eltype(new_grid))
                 test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4;
                                    heat_rtol=tolerance,
