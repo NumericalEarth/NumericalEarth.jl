@@ -138,15 +138,10 @@ end
     u★ = ice_shelf_friction_velocity(fv, 2, 2, 2, grid, U², H_TBL)
     @test u★ ≈ sqrt(0.0015 * (0.1^2 + 0.2^2))
 
-    # Tidal RMS velocity keeps u★ from vanishing at rest (ISOMIP+, Eq. 27)
-    fv_background = VelocityBasedFrictionVelocity(drag_coefficient = 2.5e-3, background_velocity = 0.01)
     u₀ = XFaceField(grid)
     v₀ = YFaceField(grid)
     U²₀ = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u₀, v₀)
-    u★₀ = ice_shelf_friction_velocity(fv_background, 2, 2, 2, grid, U²₀, H_TBL)
-    @test u★₀ ≈ sqrt(2.5e-3) * 0.01
-    u★₁ = ice_shelf_friction_velocity(fv_background, 2, 2, 2, grid, U², H_TBL)
-    @test u★₁ ≈ sqrt(2.5e-3 * (0.1^2 + 0.2^2 + 0.01^2))
+    @test ice_shelf_friction_velocity(fv, 2, 2, 2, grid, U²₀, H_TBL) == 0
 
     # Minimum friction velocity
     fv_min = VelocityBasedFrictionVelocity(minimum_friction_velocity = 1e-4)

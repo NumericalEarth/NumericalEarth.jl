@@ -11,13 +11,10 @@ A friction velocity formulation that computes the friction velocity from the
 ocean velocity averaged over the boundary layer beneath the ice shelf,
 
 ```math
-u_* = \\max\\left[\\sqrt{C_d \\, (u^2 + v^2 + u_\\mathrm{bg}^2)}, \\, u_{*,\\min}\\right] ,
+u_* = \\max\\left[\\sqrt{C_d \\, (u^2 + v^2)}, \\, u_{*,\\min}\\right] ,
 ```
 
-where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``) and ``u_\\mathrm{bg}``
-is a `background_velocity` that keeps the friction velocity (and thus the melt
-rate) from vanishing when the resolved flow is at rest, for example to represent
-unresolved tides (ISOMIP+ uses ``u_\\mathrm{bg} = 0.01`` m/s; default 0). This is the ice-shelf analog of
+where ``C_d`` is a quadratic drag coefficient (default ``C_d = 0.0015``). This is the ice-shelf analog of
 `MomentumBasedFrictionVelocity`, which is built from ice-ocean stress fields
 that do not exist for a static ice shelf. The `minimum_friction_velocity` ``u_{*,\\min}``
 (default 0) is the alternative low-velocity limit of [yung2025](@citet), who use
@@ -25,7 +22,6 @@ that do not exist for a static ice shelf. The `minimum_friction_velocity` ``u_{*
 """
 struct VelocityBasedFrictionVelocity{FT}
     drag_coefficient :: FT
-    background_velocity :: FT
     minimum_friction_velocity :: FT
 end
 
@@ -36,10 +32,8 @@ Construct a [`VelocityBasedFrictionVelocity`](@ref).
 """
 function VelocityBasedFrictionVelocity(FT::DataType = Oceananigans.defaults.FloatType;
                                        drag_coefficient = 0.0015,
-                                       background_velocity = 0,
                                        minimum_friction_velocity = 0)
     return VelocityBasedFrictionVelocity(convert(FT, drag_coefficient),
-                                         convert(FT, background_velocity),
                                          convert(FT, minimum_friction_velocity))
 end
 
@@ -51,7 +45,7 @@ end
 
 @inline function ice_shelf_friction_velocity(fv::VelocityBasedFrictionVelocity, i, j, kd, grid, U², H_TBL)
     Ū² = surface_layer_average(i, j, kd, grid, Center(), Center(), U², H_TBL)
-    u★ = sqrt(fv.drag_coefficient * (Ū² + fv.background_velocity^2))
+    u★ = sqrt(fv.drag_coefficient * Ū²)
     return max(u★, fv.minimum_friction_velocity)
 end
 
@@ -59,7 +53,6 @@ Base.summary(::VelocityBasedFrictionVelocity) = "VelocityBasedFrictionVelocity"
 
 function Base.show(io::IO, fv::VelocityBasedFrictionVelocity)
     print(io, "VelocityBasedFrictionVelocity(drag_coefficient = ", fv.drag_coefficient,
-              ", background_velocity = ", fv.background_velocity,
               ", minimum_friction_velocity = ", fv.minimum_friction_velocity, ")")
 end
 
