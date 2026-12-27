@@ -66,6 +66,8 @@ export
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
     ThreeEquationHeatFlux,
+    ZeroHeatContentMeltwater,
+    InterfaceTemperatureMeltwater,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
 

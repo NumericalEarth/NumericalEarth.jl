@@ -194,8 +194,9 @@ ThreeEquationHeatFlux{ClimaSeaIce.SeaIceThermodynamics.ConductiveFlux{Float64, N
 `ThreeEquationHeatFlux(sea_ice; ...)` takes the conduction through the ice from the sea ice simulation.
 
 The fields of `AtmosphereSurfaceFluxes` are `surface`, `turbulent_fluxes`, `interface_state`, `velocity_difference`,
-`radiative_properties` and `altitude_correction`; those of `SeaIceOceanFluxes` are `heat_flux` and
-`drag_reference_depth`. The turbulent fluxes are `SimilarityTheoryFluxes` or `CoefficientBasedFluxes`. The choices of
+`radiative_properties` and `altitude_correction`; those of `SeaIceOceanFluxes` are `heat_flux`, `drag_reference_depth`
+and `meltwater_enthalpy`, the temperature at which the ice's bottom meltwater joins the ocean:
+`ZeroHeatContentMeltwater()` (default) or `InterfaceTemperatureMeltwater()`. The turbulent fluxes are `SimilarityTheoryFluxes` or `CoefficientBasedFluxes`. The choices of
 stability functions for `SimilarityTheoryFluxes` are:
 - `atmosphere_ocean_stability_functions`: based on Edson et al. (2013), the default for ocean surfaces.
 - `atmosphere_sea_ice_stability_functions`: tuned for atmosphere--sea ice interactions.

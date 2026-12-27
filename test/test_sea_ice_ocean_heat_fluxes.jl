@@ -2,6 +2,8 @@ include("runtests_setup.jl")
 
 using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
+                                        ZeroHeatContentMeltwater,
+                                        InterfaceTemperatureMeltwater,
                                         MomentumBasedFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
@@ -221,6 +223,13 @@ end
             @test S★ ≈ S★′
             @test Q ≈ Fᵒ * ℵ
             @test ℰ * q ≈ Fᵒ + Fᶜ
+            @test q★ ≈ q * ℵ
+
+            # Open water melts no ice
+            Q⁰, _, _, q⁰ = compute_interface_heat_flux(flux, ocean_state, (; ice_state..., ℵ = 0.0), liquidus,
+                                                       ocean_properties, ℰ, u★)
+            @test Q⁰ == 0
+            @test q⁰ == 0
         end
 
         Q_bare, T★_bare, = compute_interface_heat_flux(bare, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
@@ -230,6 +239,43 @@ end
         # Cold ice draws the interface colder, so the ocean loses more heat, not less
         @test T★_cond < T★_bare
         @test Q_cond > Q_bare > 0
+    end
+end
+
+@testset "Ice meltwater heat content" begin
+    # The bottom meltwater of the melt rate Q / ℰ carries cᵒᶜ Tb per kilogram with InterfaceTemperatureMeltwater and
+    # nothing with ZeroHeatContentMeltwater, per unit area of the cell: half ice-covered cells and open water
+    for arch in test_architectures
+        grid = LatitudeLongitudeGrid(arch, size = (4, 4, 1), latitude = (-10, 10), longitude = (0, 10), z = (-100, 0))
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        cᵒᶜ = NumericalEarth.Oceans.heat_capacity(ocean)
+        ℰ   = sea_ice.model.phase_transitions.reference_latent_heat
+
+        for heat_flux in (IceBathHeatFlux(), ThreeEquationHeatFlux()),
+            meltwater_enthalpy in (ZeroHeatContentMeltwater(), InterfaceTemperatureMeltwater())
+
+            @testset "$(nameof(typeof(meltwater_enthalpy))) with $(nameof(typeof(heat_flux)))" begin
+                interfaces = (; sea_ice_ocean = (; heat_flux, meltwater_enthalpy))
+                model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces)
+                set!(ocean.model, T = 2.0, S = 35.0)
+                set!(sea_ice.model, h = 1.0, ℵ = (λ, φ) -> λ < 5 ? 0.5 : 0)
+                time_step!(model, 60)
+
+                state = model.interfaces.sea_ice_ocean.state
+                Q  = Array(interior(state.interface_heat))
+                Tb = Array(interior(state.interface_temperature)) .- 273.15
+                meltwater_heat = Array(interior(state.meltwater_heat))
+
+                @test any(Q .> 0)
+                if meltwater_enthalpy isa ZeroHeatContentMeltwater
+                    @test all(meltwater_heat .== 0)
+                else
+                    @test meltwater_heat ≈ - cᵒᶜ .* Tb .* Q ./ ℰ
+                end
+            end
+        end
     end
 end
 

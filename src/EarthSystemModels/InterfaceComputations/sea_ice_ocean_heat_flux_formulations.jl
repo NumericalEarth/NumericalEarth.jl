@@ -206,17 +206,11 @@ Returns `(Q, Tb, Sb, q)` where:
   `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tb, Sb` are the interface temperature and salinity
 - `q` is the three-equation balance's own ocean-driven melt rate (positive for melting),
-  self-consistent with `Tb`/`Sb`
+  self-consistent with `Tb`/`Sb`, per unit area of the cell like `Q`, so zero where there is no ice
 
 `Q` excludes the conductive flux through the ice. The conductive flux enters the interface
 balance that determines `Tb` and `Sb`, but the sea-ice model accounts for it separately, so
 including it in `Q` would count it twice in the sea-ice heat budget and remove it from the ocean.
-
-`q` is purely a function of ocean-interface conditions (`Tᵒᶜ`, `Sᵒᶜ`, `Tb`, `Sb`, the conductive
-term via `ice_state.T`), unlike the sea-ice model's own `ice_ocean_mass_flux`, which also bundles
-in the atmosphere-driven top-surface melt/freeze tendency. Callers that attribute ocean-side
-heat/salt content (`Jᴴ`, `Jˢ`) to ice melting should use `q`, not `ice_ocean_mass_flux`, to avoid
-leaking top-surface melt into the ocean's heat/salt budget.
 """
 @inline function compute_interface_heat_flux(flux::ThreeEquationHeatFlux,
                                              ocean_state, ice_state,
@@ -239,7 +233,7 @@ leaking top-surface melt into the ocean's heat/salt budget.
     # Turbulent ocean flux only: the sea-ice model accounts for conduction through the ice
     Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - T★) * ℵˢⁱ
 
-    return Qᵢₒ, T★, S★, q
+    return Qᵢₒ, T★, S★, q * ℵˢⁱ
 end
 
 # Helper to get conductive flux parameters (κ, Tˢⁱ) - dispatches on flux type
