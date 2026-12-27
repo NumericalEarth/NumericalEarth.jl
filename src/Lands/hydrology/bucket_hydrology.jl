@@ -40,25 +40,28 @@ end
 # The container always allocates `water_storage` (prognostic) and
 # `saturation` (diagnostic, recomputed in `update_diagnostics!`).
 flux_variables(::BucketHydrology) = (:precipitation, :evaporation)
+diagnostic_variables(::BucketHydrology) = (:runoff,)
 
 @inline function bucket_capacity(maximum_water_storage, i, j, k=1)
     M_max = stateindex(maximum_water_storage, i, j, k)
     return max(M_max, 0)
 end
 
-@kernel function _bucket_hydrology_step!(M, P, E, Δt, maximum_water_storage)
+@kernel function _bucket_hydrology_step!(M, R, P, E, Δt, maximum_water_storage)
     i, j = @index(Global, NTuple)
     @inbounds begin
         M_max = bucket_capacity(maximum_water_storage, i, j, 1)
-        # Saturation cap: water above M_max is shed.
-        M[i, j, 1] = clamp(M[i, j, 1] + (P[i, j, 1] - E[i, j, 1]) * Δt, 0, M_max)
+        M★    = M[i, j, 1] + (P[i, j, 1] - E[i, j, 1]) * Δt
+        # The water above M_max runs off over the step.
+        R[i, j, 1] = max(0, M★ - M_max) / Δt
+        M[i, j, 1] = clamp(M★, 0, M_max)
     end
 end
 
 function time_step!(b::BucketHydrology, land, Δt)
     arch = architecture(Grids.grid(land))
     launch!(arch, Grids.grid(land), :xy, _bucket_hydrology_step!,
-            land.water_storage,
+            land.water_storage, land.diagnostics.runoff,
             land.fluxes.precipitation, land.fluxes.evaporation,
             Δt, b.maximum_water_storage)
     return nothing
@@ -86,6 +89,7 @@ function update_diagnostics!(b::BucketHydrology, land)
 end
 
 saturation(::BucketHydrology, land) = land.saturation
+runoff(::BucketHydrology, land)     = land.diagnostics.runoff
 
 Base.summary(b::BucketHydrology) =
     string("BucketHydrology(maximum_water_storage=", prettysummary(b.maximum_water_storage), ")")

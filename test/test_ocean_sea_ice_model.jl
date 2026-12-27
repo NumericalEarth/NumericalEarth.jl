@@ -56,16 +56,16 @@ using ClimaSeaIce.Rheologies
             true
         end
 
-        @info "Testing ocean and sea ice with land on $A..."
-        land = synthetic_prescribed_land(arch)
+        @info "Testing ocean and sea ice with rivers on $A..."
+        rivers = synthetic_prescribed_rivers(arch)
 
         @test begin
-            ocean_with_land = ocean_simulation(grid; free_surface)
-            set!(ocean_with_land.model, initial_state)
-            sea_ice_with_land = sea_ice_simulation(grid, ocean_with_land; advection=WENO(order=7))
+            ocean_with_rivers = ocean_simulation(grid; free_surface)
+            set!(ocean_with_rivers.model, initial_state)
+            sea_ice_with_rivers = sea_ice_simulation(grid, ocean_with_rivers; advection=WENO(order=7))
 
-            coupled_model = EarthSystemModel((; atmosphere, land, sea_ice = sea_ice_with_land, ocean = ocean_with_land))
-            @test haskey(coupled_model.exchanger.values.land, :runoff)
+            coupled_model = EarthSystemModel((; atmosphere, rivers, sea_ice = sea_ice_with_rivers, ocean = ocean_with_rivers))
+            @test haskey(coupled_model.exchanger.values.rivers, :runoff)
             time_step!(coupled_model, 1)
             true
         end

@@ -31,9 +31,9 @@ struct RiverRouting{G, I, W}
     offsets  :: I
 end
 
-# A routed land carries a `NamedTuple` of `RiverRouting`, one per freshwater component
+# Routed rivers carry a `NamedTuple` of `RiverRouting`, one per freshwater component
 # (e.g. `(; rivers, icebergs)`), so each component scatters through its own mouth map.
-const RoutedPrescribedLand = PrescribedLand{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}
+const RoutedPrescribedRivers = PrescribedRivers{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}
 
 """
 $(TYPEDSIGNATURES)
@@ -138,17 +138,7 @@ function build_river_routing(target_grid, outlet_i, outlet_j, outlet_λ, outlet_
 
     arch = architecture(target_grid)
     FT = eltype(target_grid)
-    kᴺ = size(target_grid, 3)
-
-    wet_field   = Field{Center, Center, Nothing}(target_grid, Bool)
-    area_field  = Field{Center, Center, Nothing}(target_grid)
-    depth_field = Field{Center, Center, Nothing}(target_grid)
-    launch!(arch, target_grid, :xy, _compute_wet_mask_area_and_depth!,
-            wet_field, area_field, depth_field, target_grid, kᴺ)
-
-    wet   = Array(interior(wet_field))[:, :, 1]
-    area  = Array(interior(area_field))[:, :, 1]
-    depth = Array(interior(depth_field))[:, :, 1]
+    wet, area, depth = wet_area_and_depth(target_grid)
 
     # TODO: use `target_grid` once Oceananigans' `on_architecture(CPU(), grid)` returns a `Distributed(CPU())`
     # grid for a distributed `grid`; the serial rebuild keeps `Connected` topologies and cannot fill its halos.
@@ -244,6 +234,15 @@ function build_flux_routing(target_grid, flux_time_series;
 
     return build_river_routing(target_grid, outlet_i, outlet_j, outlet_λ, outlet_φ, outlet_weight;
                                maximum_search_radius, spread_radius, maximum_spread_cells)
+end
+
+# The wet cells of the top level of `grid`, with the area and the water-column depth of each cell, on the CPU.
+function wet_area_and_depth(grid)
+    wet   = Field{Center, Center, Nothing}(grid, Bool)
+    area  = Field{Center, Center, Nothing}(grid)
+    depth = Field{Center, Center, Nothing}(grid)
+    launch!(architecture(grid), grid, :xy, _compute_wet_mask_area_and_depth!, wet, area, depth, grid, size(grid, 3))
+    return Array(interior(wet))[:, :, 1], Array(interior(area))[:, :, 1], Array(interior(depth))[:, :, 1]
 end
 
 @kernel function _compute_wet_mask_area_and_depth!(wet, area, depth, grid, kᴺ)
@@ -342,16 +341,16 @@ end
 ##### Conservative scatter of river discharge onto the ocean grid
 #####
 
-# A routed land presents its discharge scattered onto the grid its routing targets.
-EarthSystemModels.surface_state(land::RoutedPrescribedLand) = merge(land.discharge, (; area_fraction = 1))
+# Routed rivers present their discharge scattered onto the grid their routing targets.
+EarthSystemModels.surface_state(rivers::RoutedPrescribedRivers) = rivers.discharge
 
-function route_discharge!(land)
-    time      = Time(land.clock.time)
-    discharge = land.discharge
+function route_discharge!(rivers)
+    time      = Time(rivers.clock.time)
+    discharge = rivers.discharge
     for name in keys(discharge)
         fill!(discharge[name], 0)
-        for component in discharge_components(land.freshwater_flux)[name]
-            scatter_freshwater_flux!(discharge[name], land.freshwater_flux[component], land.river_routing[component], time)
+        for component in discharge_components(rivers.freshwater_flux)[name]
+            scatter_freshwater_flux!(discharge[name], rivers.freshwater_flux[component], rivers.river_routing[component], time)
         end
     end
     return nothing

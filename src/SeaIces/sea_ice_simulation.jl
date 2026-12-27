@@ -144,6 +144,7 @@ function sea_ice_simulation(grid, ocean=nothing;
     bottom_heat_flux = Field{Center, Center, Nothing}(grid)
     top_heat_flux    = Field{Center, Center, Nothing}(grid)
     snowfall         = Field{Center, Center, Nothing}(grid)
+    sublimation      = Field{Center, Center, Nothing}(grid)
 
     velocity_bcs = sea_ice_velocity_boundary_conditions(grid, lateral_boundary_condition)
     boundary_conditions = merge(velocity_bcs, boundary_conditions)
@@ -161,6 +162,7 @@ function sea_ice_simulation(grid, ocean=nothing;
                                 ice_thermodynamics,
                                 snow_thermodynamics,
                                 snowfall,
+                                sublimation,
                                 dynamics,
                                 timestepper,
                                 bottom_heat_flux,

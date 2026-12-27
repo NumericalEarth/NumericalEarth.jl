@@ -45,7 +45,8 @@ and momentum fluxes, its albedo, and in its sea-surface temperature the temperat
 surfaces send up. Output is written when `output_interval` is provided. `time_stepping` controls SpeedyWeather's
 internal timestep (e.g. via its `Δt_at_T32` field); the resulting `Δt` must be an integer divisor of the coupled
 `EarthSystemModel` timestep. `geometry` holds Speedy's vertical coordinates (e.g.
-`SpeedyWeather.Geometry(spectral_grid; vertical_coordinates = SpeedyWeather.SigmaCoordinates(spectral_grid, σ_half))`).
+`SpeedyWeather.Geometry(spectral_grid; vertical_coordinates = SpeedyWeather.SigmaCoordinates(spectral_grid, σ_half))`),
+and `radiation` its shortwave and longwave (e.g. `SpeedyWeather.Radiation(spectral_grid; longwave)`).
 
 `stop_time` should match the `stop_time` later passed to the coupled `Oceananigans.Simulation`. It only synchronizes
 SpeedyWeather's internal clock (used for, e.g., `progress.txt` reporting); the actual run length is controlled
@@ -55,7 +56,8 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
                                                           output_interval=nothing,
                                                           stop_time=nothing,
                                                           time_stepping=SpeedyWeather.Leapfrog(spectral_grid),
-                                                          geometry=SpeedyWeather.Geometry(spectral_grid))
+                                                          geometry=SpeedyWeather.Geometry(spectral_grid),
+                                                          radiation=SpeedyWeather.Radiation(spectral_grid))
 
     land = SpeedyWeather.DryLandModel(spectral_grid; temperature = SpeedyWeather.ConstantLandTemperature(spectral_grid; mask = false))
 
@@ -68,6 +70,7 @@ function NumericalEarth.Atmospheres.atmosphere_simulation(spectral_grid::SpeedyW
     atmosphere_model = SpeedyWeather.PrimitiveWetModel(spectral_grid;
                                                        time_stepping,
                                                        geometry,
+                                                       radiation,
                                                        ocean = SpeedyWeather.PrescribedOcean(spectral_grid),
                                                        sea_ice = nothing,
                                                        land,

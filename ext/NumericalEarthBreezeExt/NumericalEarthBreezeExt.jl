@@ -11,6 +11,7 @@ using NumericalEarth: NumericalEarth
 
 include("breeze_atmosphere_interface.jl")
 include("breeze_atmosphere_simulation.jl")
+include("breeze_column_atmosphere.jl")
 include("breeze_prognostic_state.jl")
 include("breeze_state_exchanger.jl")
 include("breeze_nested_atmosphere.jl")

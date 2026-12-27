@@ -2,8 +2,9 @@
 ##### The land surface of `AtmosphereSurfaceFluxes`, at one point
 #####
 
-default_al_interface_state() = (temperature = BulkTemperature(),
-                                    specific_humidity = BulkHumidity(AtmosphericThermodynamics.Liquid()))
+default_al_interface_state(FT) = (temperature = BulkTemperature(),
+                                  specific_humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid();
+                                                                         efficiency = CriticalSaturation(convert(FT, 0.75))))
 
 # Aerodynamic roughness lengths and the zero-plane displacement are properties of the flux closure, not of the land:
 # uniform 0.1 m momentum and 0.01 m scalar roughness, no displacement. They may be `Field`s of per-cell values.

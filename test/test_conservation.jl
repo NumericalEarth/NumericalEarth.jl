@@ -124,6 +124,9 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     # ice fraction `ℵ`, not the full domain area, so this must scale with `ℵ` rather than assume ℵ≡1.
     snowfall_enthalpy_rate(coupled_model) = -ℒ₀ * ∫dA(Field(coupled_model.components.sea_ice.model.mass_fluxes.intercepted_snowfall))
 
+    # The ice the atmosphere's vapor sublimates leaves with its enthalpy `−ℒ₀`.
+    sublimation_enthalpy_rate(coupled_model) = ℒ₀ * ∫dA(coupled_model.interfaces.atmosphere_sea_ice.state.water_vapor)
+
     # Short phases so the test stays under a few seconds of wall time.
     Δt = 10minutes
     Δτ = 2days      # phase duration
@@ -179,7 +182,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
         ∂tM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
               ∫dA(mass_fluxes.intercepted_snowfall)
-        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(coupled_model.interfaces.atmosphere_ocean.state.water_vapor) # rain and snow reach the ocean in full
+        Ṁ   = (rain_flux + snow_flux) * Aᵗᵒᵗ - ∫dA(coupled_model.interfaces.atmosphere_ocean.state.water_vapor) -
+              ∫dA(coupled_model.interfaces.atmosphere_sea_ice.state.water_vapor) # rain and snow reach the ocean in full
         return (; Jˢ, Sᴺ, Jʷᴬ, Jʷ, ∂tM, Ṁ)
     end
 
@@ -227,7 +231,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         # over the upcoming interval isn't known until that step actually runs.
         fw = freshwater_flux_state(coupled_model, spec.rain_flux, spec.snow_flux)
         Qᵖ = -spec.snow_flux * ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.ice_concentration)
-        history.Q[end]   = net_top_heat_flux(coupled_model) + Qᵖ
+        history.Q[end]   = net_top_heat_flux(coupled_model) + Qᵖ + sublimation_enthalpy_rate(coupled_model)
         history.Qᴴ[end]  = freshwater_enthalpy_rate(coupled_model)
         history.Jˢ[end]  = fw.Jˢ
         history.Sᴺ[end]  = fw.Sᴺ
@@ -238,7 +242,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
         for _ in 1:Nsteps
             time_step!(coupled_model, Δt)
-            Q = net_top_heat_flux(coupled_model) + snowfall_enthalpy_rate(coupled_model)
+            Q = net_top_heat_flux(coupled_model) + snowfall_enthalpy_rate(coupled_model) + sublimation_enthalpy_rate(coupled_model)
             record!(history, coupled_model, phase_id, spec.rain_flux, spec.snow_flux, Q)
         end
     end

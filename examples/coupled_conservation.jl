@@ -192,14 +192,15 @@ function net_top_heat_flux(coupled_model)
 end
 
 # `net_freshwater_flux` returns the atmospheric freshwater input to the coupled system in kg s⁻¹:
-# rain and snow fall in at rates `Jᶜ` and `Jˢⁿ` (kg m⁻² s⁻¹), while evaporation removes water at the rate given by the
-# atmosphere-ocean water-vapor flux `Jᵛ`, which is per unit area of the cell and so weighted by the open-water fraction
-# `(1 - ℵ)`. The snowfall intercepted by the ice cancels between the ice gain and the ocean loss, so it does not appear
-# here.
+# rain and snow fall in at rates `Jᶜ` and `Jˢⁿ` (kg m⁻² s⁻¹), while evaporation and sublimation remove water at the
+# rates given by the atmosphere-ocean and atmosphere-sea ice water-vapor fluxes `Jᵛᵒᶜ` and `Jᵛⁱᶜᵉ`, which are per unit
+# area of the cell and so weighted by the open-water fraction `(1 - ℵ)` and the ice fraction `ℵ`. The snowfall
+# intercepted by the ice cancels between the ice gain and the ocean loss, so it does not appear here.
 
 function net_freshwater_flux(coupled_model, Jᶜ, Jˢⁿ)
-    Jᵛ = coupled_model.interfaces.atmosphere_ocean.state.water_vapor
-    return (Jᶜ + Jˢⁿ) * Aᵗᵒᵗ - ∫dA(Jᵛ)
+    Jᵛᵒᶜ  = coupled_model.interfaces.atmosphere_ocean.state.water_vapor
+    Jᵛⁱᶜᵉ = coupled_model.interfaces.atmosphere_sea_ice.state.water_vapor
+    return (Jᶜ + Jˢⁿ) * Aᵗᵒᵗ - ∫dA(Jᵛᵒᶜ) - ∫dA(Jᵛⁱᶜᵉ)
 end
 
 # `flux_state` reads the internal exchanges the budgets need. `Jʷ` is the ocean freshwater volume flux
@@ -305,6 +306,10 @@ end
 
 snowfall_enthalpy(coupled_model) = - ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.mass_fluxes.intercepted_snowfall)
 
+# The ice the atmosphere's vapor sublimates leaves with its `−ℒ₀` per kilogram, `ℒ₀ ∫Jᵛⁱᶜᵉ dA`.
+
+sublimation_enthalpy(coupled_model) = ℒ₀ * ∫dA(coupled_model.interfaces.atmosphere_sea_ice.state.water_vapor)
+
 # The `budget_callback` reads the current `phase_ctx` — a small mutable box holding the current phase id and the
 # phase's rain and snowfall rates, which set the snowfall enthalpy and the atmospheric freshwater input.
 # `phase_switch_callback` is the one that updates this context at the phase boundary.
@@ -315,7 +320,7 @@ phase_ctx = Ref((; phase_id = 1,
 
 function budget_callback(simulation)
     ctx = phase_ctx[]
-    𝒬   = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model)
+    𝒬   = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model) + sublimation_enthalpy(simulation.model)
     Ṁ   = net_freshwater_flux(simulation.model, ctx.Jᶜ, ctx.Jˢⁿ)
     record!(history, simulation.model, ctx.phase_id, 𝒬, Ṁ)
     return nothing
@@ -339,7 +344,8 @@ function phase_switch_callback(simulation)
     fx = flux_state(simulation.model)
 
     phase_ctx[]     = (; phase_id = 2, Jᶜ = melt_phase.Jᶜ, Jˢⁿ = melt_phase.Jˢⁿ)
-    history.𝒬[end]  = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model)
+    history.𝒬[end]  = net_top_heat_flux(simulation.model) + snowfall_enthalpy(simulation.model) +
+                      sublimation_enthalpy(simulation.model)
     history.Ṁ[end]  = net_freshwater_flux(simulation.model, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
     history.𝒬ᴴ[end] = fx.𝒬ᴴ
     history.Jʷ[end] = fx.Jʷ

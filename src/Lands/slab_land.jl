@@ -159,7 +159,8 @@ Construct a `SlabLand` with the chosen closures. The prognostic
 `saturation` field are allocated on `grid`; the flux
 accumulators the coupler writes are sized from each closure's
 `flux_variables` declaration. `area_fraction` is the share of each cell the land covers, a number or a field.
-Interface temperature and humidity formulations, and canopy-air or skin storage, are configured on the coupled model.
+Interface temperature and humidity formulations, and canopy-air or skin storage, are configured on the coupled model;
+the default surface humidity is `FractionalHumidity(efficiency = CriticalSaturation(0.75))`.
 """
 function SlabLand(grid;
                   energy    = SlabEnergy(eltype(grid)),
@@ -293,13 +294,15 @@ Oceananigans.prognostic_fields(land::SlabLand) =
 
 # The coupler-written flux/forcing fields are staggered state: computed at the
 # end of each coupled step and consumed by the next `time_step!(land, Δt)`, so
-# exact restarts must carry them alongside the prognostic fields.
+# exact restarts must carry them alongside the prognostic fields; so are the
+# closures' diagnostics, such as the runoff the rivers read at the next coupling.
 function Oceananigans.prognostic_state(land::SlabLand)
     return (; clock         = prognostic_state(land.clock),
               temperature   = prognostic_state(land.temperature),
               water_storage = prognostic_state(land.water_storage),
               prognostic    = map(prognostic_state, land.prognostic),
-              fluxes        = map(prognostic_state, land.fluxes))
+              fluxes        = map(prognostic_state, land.fluxes),
+              diagnostics   = map(prognostic_state, land.diagnostics))
 end
 
 function Oceananigans.restore_prognostic_state!(land::SlabLand, state)
@@ -314,6 +317,10 @@ function Oceananigans.restore_prognostic_state!(land::SlabLand, state)
     for name in keys(land.fluxes)
         hasproperty(forcing, name) && restore_prognostic_state!(land.fluxes[name], forcing[name])
     end
+    diagnostics = hasproperty(state, :diagnostics) ? state.diagnostics : (;)
+    for name in keys(land.diagnostics)
+        hasproperty(diagnostics, name) && restore_prognostic_state!(land.diagnostics[name], diagnostics[name])
+    end
     update_state!(land)
     return land
 end
@@ -326,6 +333,7 @@ Oceananigans.restore_prognostic_state!(land::SlabLand, ::Nothing) = land
 
 surface_temperature(land::SlabLand) = surface_temperature(land.energy, land)
 surface_saturation(land::SlabLand)  = saturation(land.hydrology, land)
+runoff(land::SlabLand)              = runoff(land.hydrology, land)
 
 Grids.grid(land::SlabLand) = land.grid
 
@@ -338,17 +346,21 @@ EarthSystemModels.surface_state(land::SlabLand) = (temperature       = surface_t
                                                    temperature_units = DegreesKelvin(),
                                                    area_fraction     = land.area_fraction)
 
-EarthSystemModels.boundaries(::SlabLand) = (; atmosphere_land = (:surface_energy, :surface_vapor, :throughfall))
+EarthSystemModels.boundaries(::SlabLand) = (atmosphere_land = (:surface_energy, :surface_vapor, :throughfall),
+                                              atmosphere      = (:snowfall,),
+                                              ocean           = (:area_fraction,))
 
 """
 $(SIGNATURES)
 
 Fill the flux accumulators the land closures declare from what the land receives: `surface_energy_flux` (positive
-upward, out of the slab), `precipitation` (throughfall and condensation, positive into the slab), `evaporation` (the
-positive part of the upward vapor flux), `vapor_flux` (the vapor drawn from the land water store, positive upward), and
-`liquid_water_precipitation_flux` (the throughfall, the rain that reaches the ground past a canopy water store, positive
-downward). The interface's fluxes, per unit area of the cell, are divided by the land's `area_fraction`; this is exact
-where the ocean does not clip it.
+upward, out of the slab, with the fusion heat of the snow the slab melts), `precipitation` (throughfall, snowfall and
+condensation, positive into the slab), `evaporation` (the positive part of the upward vapor flux), `vapor_flux` (the
+vapor drawn from the land water store, positive upward), and `liquid_water_precipitation_flux` (the throughfall, the rain
+that reaches the ground past a canopy water store, and the snowfall, positive downward). The interface's fluxes, per unit
+area of the cell, are divided by the land area the coupler gives the land, `min(ℵˡᵃ, 1 − ℵᵒᶜ)` with `ℵᵒᶜ` the ocean's
+fraction of the cell: exact wherever `ℵˡᵃ = 1` or the ocean's fraction is uniform over the cell. The atmosphere's
+snowfall is per unit area of any surface.
 """
 function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
     J = (surface_energy_flux             = get(land.fluxes, :surface_energy_flux, nothing),
@@ -356,35 +368,36 @@ function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries)
          evaporation                     = get(land.fluxes, :evaporation, nothing),
          vapor_flux                      = get(land.fluxes, :vapor_flux, nothing),
          liquid_water_precipitation_flux = get(land.fluxes, :liquid_water_precipitation_flux, nothing))
-    launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries, land.area_fraction)
+    ℒᶠ = convert(eltype(land.grid), default_latent_heat_of_fusion)
+    launch!(architecture(land.grid), land.grid, :xy, _assemble_slab_land_fluxes!, J, boundaries, land.area_fraction, ℒᶠ)
     return nothing
 end
 
-@kernel function _assemble_slab_land_fluxes!(J, received, area_fraction)
+@kernel function _assemble_slab_land_fluxes!(J, received, area_fraction, ℒᶠ)
     i, j = @index(Global, NTuple)
 
     atmosphere_land = received.atmosphere_land
 
     @inbounds begin
-        ℵ     = area_fraction[i, j, 1]
+        ℵ     = min(area_fraction[i, j, 1], 1 - received.ocean.area_fraction[i, j, 1])
         ℵ⁻¹   = ifelse(ℵ > 0, 1 / ℵ, zero(ℵ))
         𝒬     = atmosphere_land.surface_energy[i, j, 1] * ℵ⁻¹
         Jᵛ    = atmosphere_land.surface_vapor[i, j, 1] * ℵ⁻¹
         Pᵗʰʳᵘ = atmosphere_land.throughfall[i, j, 1] * ℵ⁻¹
+        Pˢⁿ   = received.atmosphere.snowfall[i, j, 1]
     end
 
-    store!(J.surface_energy_flux,             i, j, 𝒬)
-    store!(J.precipitation,                   i, j, Pᵗʰʳᵘ + max(0, -Jᵛ))
+    store!(J.surface_energy_flux,             i, j, 𝒬 + ℒᶠ * Pˢⁿ)
+    store!(J.precipitation,                   i, j, Pᵗʰʳᵘ + Pˢⁿ + max(0, -Jᵛ))
     store!(J.evaporation,                     i, j, max(0, Jᵛ))
     store!(J.vapor_flux,                      i, j, Jᵛ)
-    store!(J.liquid_water_precipitation_flux, i, j, Pᵗʰʳᵘ)
+    store!(J.liquid_water_precipitation_flux, i, j, Pᵗʰʳᵘ + Pˢⁿ)
 end
 
 function EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphere, land::SlabLand)
     turbulent_fluxes     = default_atmosphere_land_fluxes(eltype(land.grid))
     radiative_properties = surface_radiative_properties(atmosphere, LandSurface())
 
-    return AtmosphereSurfaceFluxes(LandSurface(), turbulent_fluxes, default_al_interface_state(), RelativeVelocity(), radiative_properties)
+    return AtmosphereSurfaceFluxes(LandSurface(), turbulent_fluxes, default_al_interface_state(eltype(land.grid)),
+                                   RelativeVelocity(), radiative_properties)
 end
-
-EarthSystemModels.default_formulation(::Val{:land_ocean}, land::SlabLand, ocean) = NoFluxes()

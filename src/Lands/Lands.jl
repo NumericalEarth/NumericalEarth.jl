@@ -1,11 +1,13 @@
 module Lands
 
 export AbstractLand,
-       PrescribedLand,
-       JRA55PrescribedLand,
-       GloFASPrescribedLand,
-       GEUSPrescribedLand,
+       PrescribedRivers,
+       JRA55PrescribedRivers,
+       GloFASPrescribedRivers,
+       GEUSPrescribedRivers,
        RiverRouting,
+       RiverNetwork,
+       RoutedRivers,
        build_river_routing,
        river_mouth_indices,
        routable_grid,
@@ -42,9 +44,7 @@ export AbstractLand,
     abstract type AbstractLand end
 
 Marker abstract type for *prognostic* NumericalEarth land components
-([`SlabLand`](@ref) and any future multi-layer variants). `PrescribedLand`
-is a prescribed-forcing component and subtypes `AbstractPrescribedComponent`
-instead.
+([`SlabLand`](@ref) and any future multi-layer variants).
 """
 abstract type AbstractLand end
 
@@ -69,12 +69,17 @@ using Base: ForwardOrdering
 
 using ..DataWrangling: DataWrangling, stateindex, building_morphometry
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, DegreesKelvin, store!, AtmosphereSurfaceFluxes,
-                           LandSurface, NoFluxes, surface_radiative_properties
+                           LandSurface, surface_radiative_properties, surface_state, cpu_cells, center, parent_cells,
+                           default_latent_heat_of_fusion
+using ..NumericalEarth: GOCore, Trees
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
                                                  convert_if_number, RelativeVelocity, default_atmosphere_land_fluxes,
                                                  default_al_interface_state
+
+using ConservativeRegridding: Regridder
+using ConservativeRegridding.SparseArrays: sparse, findnz
 
 # Extended by external land models
 """
@@ -127,9 +132,10 @@ include("hydrology/variably_saturated_hydrology.jl")
 
 include("soil_interface_closures.jl")
 
-# Legacy PrescribedLand component (river / iceberg freshwater forcing).
-include("prescribed_land.jl")
+include("prescribed_rivers.jl")
 include("river_routing.jl")
 include("dataset_lands.jl")
+include("river_network.jl")
+include("routed_rivers.jl")
 
 end # module Lands

@@ -146,9 +146,9 @@ function synthetic_prescribed_atmosphere(arch = CPU(); tracers = NamedTuple(), r
                                 downwelling_longwave)
 end
 
-synthetic_prescribed_land(arch = CPU(); kw...) =
-    PrescribedLand((; rivers = synthetic_field_time_series(:river_freshwater_flux, arch; kw...),
-                      icebergs = synthetic_field_time_series(:iceberg_freshwater_flux, arch; kw...)))
+synthetic_prescribed_rivers(arch = CPU(); kw...) =
+    PrescribedRivers((; rivers = synthetic_field_time_series(:river_freshwater_flux, arch; kw...),
+                        icebergs = synthetic_field_time_series(:iceberg_freshwater_flux, arch; kw...)))
 
 synthetic_bottom_height(grid; kw...) =
     regrid_bathymetry(grid, Metadatum(:bottom_height; dataset = SyntheticBathymetry()); cache = false, kw...)

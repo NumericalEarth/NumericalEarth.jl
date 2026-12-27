@@ -192,18 +192,16 @@ Oceananigans.TimeSteppers.update_state!(::ComponentInterface{<:Any, <:NoFluxes})
 
     local_formulation = local_interface_formulation(formulation, i, j, grid, Time(time), Time(time + something(Δt, 0)))
 
-    outputs       = interface_fluxes(local_formulation, point_inputs, previous, point, Δt)
-    flux_outputs  = outputs[keys(fluxes)]
-    state_outputs = outputs[keys(states)]
-    ℵ             = getvalue(area_fraction, i, j, 1, grid)
+    outputs = interface_fluxes(local_formulation, point_inputs, previous, point, Δt)
+    ℵ       = getvalue(area_fraction, i, j, 1, grid)
 
     # A flux per unit area of the piece; `ntuple` writes one store per entry, at a constant position
     ntuple(Val(length(fluxes))) do n
-        @inbounds fluxes[n][i, j, 1] = ℵ * flux_outputs[n]
+        @inbounds fluxes[n][i, j, 1] = ℵ * outputs[keys(fluxes)[n]]
     end
 
     # A state as it is
     ntuple(Val(length(states))) do n
-        @inbounds states[n][i, j, 1] = state_outputs[n]
+        @inbounds states[n][i, j, 1] = outputs[keys(states)[n]]
     end
 end

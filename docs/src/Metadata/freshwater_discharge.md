@@ -1,12 +1,12 @@
 # Freshwater discharge
 
-River runoff and land-ice discharge reach the ocean through prescribed land components. Which ones
+River runoff and land-ice discharge reach the ocean through prescribed rivers. Which ones
 to use depends on the atmospheric forcing:
 
-- **JRA55-do**: use [`JRA55PrescribedLand`](@ref) alone. It already includes Greenland's liquid
+- **JRA55-do**: use [`JRA55PrescribedRivers`](@ref) alone. It already includes Greenland's liquid
   runoff and solid ice discharge.
-- **ERA5**: combine [`ERA5PrescribedAtmosphere`](@ref) with [`GloFASPrescribedLand`](@ref) for
-  rivers and [`GEUSPrescribedLand`](@ref) for Greenland's solid ice discharge. ERA5 itself
+- **ERA5**: combine [`ERA5PrescribedAtmosphere`](@ref) with [`GloFASPrescribedRivers`](@ref) for
+  rivers and [`GEUSPrescribedRivers`](@ref) for Greenland's solid ice discharge. ERA5 itself
   includes no Greenland discharge.
 
 ## Freshwater sources around Greenland and the Arctic
@@ -19,7 +19,7 @@ to use depends on the atmospheric forcing:
 | **Greenland liquid runoff** | ~400–550 km³/yr | ✅ Bamber et al. (2018) | ❌ | ✅ But ~250 km³/yr, too low | ❌ |
 | **Greenland ice discharge** | ~500 km³/yr | ✅ `licalvf` (`:iceberg_freshwater_flux`) | ❌ | ❌ | ✅ Per gate |
 | **Basal melt** | ~20 km³/yr | ❌ | ❌ | ❌ | ❌ |
-| **In NumericalEarth** | | [`JRA55PrescribedLand`](@ref) | [`ERA5PrescribedAtmosphere`](@ref) | [`GloFASPrescribedLand`](@ref) | [`GEUSPrescribedLand`](@ref) |
+| **In NumericalEarth** | | [`JRA55PrescribedRivers`](@ref) | [`ERA5PrescribedAtmosphere`](@ref) | [`GloFASPrescribedRivers`](@ref) | [`GEUSPrescribedRivers`](@ref) |
 
 1 km³/yr of water is about 1 Gt/yr, or 32 m³ s⁻¹. Typical magnitudes are rough literature values.
 

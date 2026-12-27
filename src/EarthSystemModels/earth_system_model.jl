@@ -182,7 +182,7 @@ end
 """
 $(SIGNATURES)
 
-An Earth system model of `components`, a `NamedTuple` whose keys are the roles of `earth_system_partners`, such as
+An Earth system model of `components`, a `NamedTuple` whose keys are among the `earth_system_roles`, such as
 `(; atmosphere, sea_ice, ocean)`; an absent component is left out. The components meet at the interfaces
 `earth_system_partners` declares, each computed by the `default_formulation` of its partners. `interfaces` replaces
 formulations by the interface's name: a formulation replaces the default (`(; atmosphere_ocean = AtmosphereSurfaceFluxes(...))`),
@@ -382,7 +382,7 @@ function EarthSystemModel(components::NamedTuple; interfaces = NamedTuple(), clo
             fields = NamedTuple()
             for field_name in field_names
                 if !haskey(exchanged, origin) || !haskey(exchanged[origin], field_name) # Its interface or component is absent
-                    boundary = ZeroField()
+                    boundary = ZeroField(eltype(grid))
 
                 elseif haskey(grids, origin) && same_horizontal_cells(grids[origin], grids[receiver]) # A value of a component on the receiver's cells
                     boundary = states[origin][field_name]
@@ -391,7 +391,7 @@ function EarthSystemModel(components::NamedTuple; interfaces = NamedTuple(), clo
                     boundary = exchanged[origin][field_name]
 
                 else # Regridded from the exchange grid at every coupling point
-                    boundary = Field(cell_centers, grids[receiver])
+                    boundary = Field(cell_centers, grids[receiver], eltype(grid))
                 end
                 fields = merge(fields, (; field_name => boundary))
             end
@@ -421,14 +421,18 @@ end
 end
 
 """
+The roles of the components of an Earth system model.
+"""
+const earth_system_roles = (:atmosphere, :land, :rivers, :sea_ice, :ocean)
+
+"""
 The interfaces of an Earth system model, by name: the roles of their partners. An interface exists when both its
 partners are present.
 """
 const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere,), lower = (:ocean,)),
                                atmosphere_sea_ice = (upper = (:atmosphere,), lower = (:sea_ice,)),
                                atmosphere_land    = (upper = (:atmosphere,), lower = (:land,)),
-                               sea_ice_ocean      = (upper = (:sea_ice,), lower = (:ocean,)),
-                               land_ocean         = (upper = (:land,), lower = (:ocean,)))
+                               sea_ice_ocean      = (upper = (:sea_ice,), lower = (:ocean,)))
 
 """
 The surfaces that lie on another, with the surface each lies on.
@@ -444,12 +448,8 @@ of `overrides` replaces the default by the interface's name, a `NamedTuple` repl
 given as a `NamedTuple` keeps the entries of the default it does not name.
 """
 function discover_interfaces(components, overrides)
-    roles_of_the_table = ()
-    for roles in earth_system_partners
-        roles_of_the_table = (roles_of_the_table..., roles.upper..., roles.lower...)
-    end
     for name in keys(components)
-        name in roles_of_the_table || throw(ArgumentError("$name is not a role of an Earth system model"))
+        name in earth_system_roles || throw(ArgumentError("$name is not a role of an Earth system model"))
     end
 
     parents = NamedTuple()
@@ -499,6 +499,13 @@ function discover_interfaces(components, overrides)
     coupled = ()
     for roles in partners
         coupled = (coupled..., roles.upper..., roles.lower...)
+    end
+    for (name, component) in pairs(components)
+        for origin in keys(boundaries(component))
+            if haskey(components, origin)
+                coupled = (coupled..., name, origin)
+            end
+        end
     end
     if length(components) > 1
         for name in keys(components)

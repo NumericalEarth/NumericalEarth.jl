@@ -6,7 +6,7 @@ using Oceananigans
 using Oceananigans.Utils: launch!
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans: prognostic_fields, prognostic_state, restore_prognostic_state!
-using NumericalEarth.Lands: update_diagnostics!, ForceRestoreEnergy, DryLand
+using NumericalEarth.Lands: update_diagnostics!, ForceRestoreEnergy, DryLand, runoff
 using NumericalEarth.EarthSystemModels: surface_state, apply_boundaries!
 using NumericalEarth.EarthSystemModels.InterfaceComputations: default_atmosphere_land_fluxes,
                                                               atmosphere_land_stability_functions,
@@ -159,14 +159,21 @@ end
         update_diagnostics!(land.hydrology, land)
         @test isapprox(CUDA.@allowscalar(land.saturation[1, 1, 1]), 0; atol=1e-12)
 
-        # The bucket caps at Mˡᵃ⁺ = 20: excess water is shed and saturation tops
-        # out at 1 when the bucket is full.
+        # The bucket caps at Mˡᵃ⁺ = 20: the water above it runs off, Mⁿ⁺¹ + R Δt = Mⁿ + (P − E) Δt, and
+        # saturation tops out at 1 when the bucket is full.
         fill!(land.water_storage, 18)
         fill!(land.fluxes.precipitation, 7)
         fill!(land.fluxes.evaporation, 0)
         time_step!(land, 1)
         @test isapprox(CUDA.@allowscalar(land.water_storage[1, 1, 1]), 20; atol=1e-12)
+        @test isapprox(CUDA.@allowscalar(runoff(land)[1, 1, 1]), 5; atol=1e-12)
         @test isapprox(CUDA.@allowscalar(land.saturation[1, 1, 1]), 1; atol=1e-12)
+
+        # Below the cap nothing runs off.
+        fill!(land.water_storage, 5)
+        fill!(land.fluxes.precipitation, 1)
+        time_step!(land, 1)
+        @test CUDA.@allowscalar(runoff(land)[1, 1, 1]) == 0
     end
 end
 
@@ -220,10 +227,13 @@ end
         fluxes = land.fluxes
 
         # What the land receives, as constant boundaries.
-        apply(; surface_energy = 0, surface_vapor = 0, throughfall = 0) =
-            apply_boundaries!(land, (; atmosphere_land = (surface_energy = ConstantField(surface_energy),
-                                                          surface_vapor  = ConstantField(surface_vapor),
-                                                          throughfall    = ConstantField(throughfall))))
+        received(; surface_energy = 0, surface_vapor = 0, throughfall = 0, snowfall = 0) =
+            (atmosphere_land = (surface_energy = ConstantField(surface_energy),
+                                surface_vapor  = ConstantField(surface_vapor),
+                                throughfall    = ConstantField(throughfall)),
+             atmosphere      = (; snowfall = ConstantField(snowfall)),
+             ocean           = (; area_fraction = ConstantField(0)))
+        apply(; kw...) = apply_boundaries!(land, received(; kw...))
         value(field) = only(Array(interior(field)))
 
         # Evaporation in model convention is positive upward => vapor flux > 0
@@ -241,9 +251,37 @@ end
         @test value(fluxes.precipitation) ≈ 1.7 atol = 1e-12
         @test value(fluxes.evaporation)   ≈ 0 atol = 1e-12
 
+        # Snowfall reaches the ground with the throughfall.
+        apply(surface_vapor = -0.2, throughfall = 1.5, snowfall = 0.3)
+        @test value(fluxes.precipitation) ≈ 2.0 atol = 1e-12
+
         # `surface_energy_flux` is the received surface energy, positive upward (out of the slab).
         apply(surface_energy = -3)
         @test value(fluxes.surface_energy_flux) ≈ -3 atol = 1e-12
+
+        # The slab melts the snow it receives.
+        apply(snowfall = 0.3)
+        @test value(fluxes.surface_energy_flux) ≈ 334e3 * 0.3 rtol = 1e-12
+
+        # A soil takes the snow with its liquid water.
+        hydrology = VariablySaturatedHydrology(Float64; slab_depth = 1, porosity = 0.4, storage_height = 1000,
+                                               retention_curve = VanGenuchtenRetention(inverse_air_entry_head = 1, pore_size_uniformity = 2),
+                                               hydraulic_conductivity = VanGenuchtenConductivity(matching_point_conductivity = 1e-6,
+                                                                                                 pore_size_uniformity = 2))
+        soil_land = SlabLand(grid; hydrology)
+        apply_boundaries!(soil_land, received(surface_vapor = -0.2, throughfall = 1.5, snowfall = 0.3))
+        @test value(soil_land.fluxes.liquid_water_precipitation_flux) ≈ 1.8 atol = 1e-12
+    end
+end
+
+@testset "A nearly empty bucket changes by what it exchanges" begin
+    for arch in test_architectures
+        model = coupled_land_model(arch; water = 1e-3)
+        land  = model.components.land
+        value(field) = only(Array(interior(field)))
+        M⁰, P, E = value(land.water_storage), value(land.fluxes.precipitation), value(land.fluxes.evaporation)
+        time_step!(model, 60)
+        @test value(land.water_storage) ≈ M⁰ + (P - E) * 60
     end
 end
 
@@ -330,14 +368,17 @@ end
 
         # Checkpoint round-trip. `deepcopy` decouples the snapshot from the live
         # fields the way on-disk serialization does in a real checkpoint.
+        fill!(runoff(land), 1e-5)
         snapshot = deepcopy(prognostic_state(land))
         @test :temperature in keys(snapshot)
         @test :water_storage in keys(snapshot)
 
         set!(land; T = 250.0, M = 50.0)
+        fill!(runoff(land), 0)
         restore_prognostic_state!(land, snapshot)
         @test Array(interior(land.temperature))[1]   == 300
         @test Array(interior(land.water_storage))[1] == 150
+        @test Array(interior(runoff(land)))[1]       == 1e-5
 
         # Restoring from `nothing` is a no-op that returns the land.
         @test restore_prognostic_state!(land, nothing) === land
@@ -705,5 +746,36 @@ end
         @test all(isfinite, Q)
         @test all(Q .> 0)   # 15 °C water under 285 K, 8 m/s air loses heat (positive = upward)
         @test all(isfinite, Array(interior(ocean.model.tracers.T)))
+    end
+end
+
+@testset "A coastal SlabLand takes the rain on the land the ocean leaves it" begin
+    using NumericalEarth.Atmospheres: PrescribedAtmosphere
+
+    for arch in test_architectures
+        # One land cell over two ocean cells, the western one wet
+        underlying = LatitudeLongitudeGrid(arch; size = (2, 1, 2), longitude = (0, 2), latitude = (0, 1), z = (-100, 0))
+        ocean_grid = ImmersedBoundaryGrid(underlying, GridFittedBottom((λ, φ) -> λ < 1 ? -100 : 1))
+        land_grid  = LatitudeLongitudeGrid(arch; size = (1, 1), longitude = (0, 2), latitude = (0, 1), topology = (Bounded, Bounded, Flat))
+
+        ocean = ocean_simulation(ocean_grid; momentum_advection = nothing, tracer_advection = nothing,
+                                 closure = nothing, coriolis = nothing, warn = false)
+        set!(ocean.model; T = 15, S = 35)
+        # A full bucket at 290 K under 285 K air evaporates, so the land's precipitation is the rain and the snow
+        land = SlabLand(land_grid)
+        set!(land; T = 290, M = 150)
+
+        atmosphere = PrescribedAtmosphere(land_grid; surface_layer_height = 10, boundary_layer_height = 512)
+        fill!(parent(atmosphere.temperature), 285.0)
+        fill!(parent(atmosphere.specific_humidity), 0.005)
+        fill!(parent(atmosphere.velocities.u), 8.0)
+        fill!(parent(atmosphere.pressure), 101325.0)
+        fill!(parent(atmosphere.precipitation_flux.rain), 1e-4)
+        fill!(parent(atmosphere.precipitation_flux.snow), 2e-5)
+
+        model = EarthSystemModel((; atmosphere, land, ocean))
+
+        # The rain per unit of the land's own area, not diluted by the ocean's half of the cell, and the snow
+        @test Array(interior(land.fluxes.precipitation))[1] ≈ 1.2e-4 rtol = 1e-4
     end
 end

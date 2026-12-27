@@ -75,9 +75,9 @@ horizontal_viscosity = HorizontalScalarBiharmonicDiffusivity(ν = biharmonic_vis
 # ### Land
 #
 # The river and iceberg runoff of JRA55-do [tsujino2018jra](@citep) is spread over the eight wet cells closest to each river mouth.
-# We build the land before the ocean, so that the ocean can enhance the vertical mixing at the river mouths.
+# We build the rivers before the ocean, so that the ocean can enhance the vertical mixing at the river mouths.
 
-land = JRA55PrescribedLand(grid; spread_radius = nothing, maximum_spread_cells = 8)
+rivers = JRA55PrescribedRivers(grid; spread_radius = nothing, maximum_spread_cells = 8)
 
 # ### Ocean simulation
 #
@@ -121,7 +121,7 @@ tracer_advection   = WENO(order = 7; time_discretization)
 ocean = ocean_simulation(grid; momentum_advection, tracer_advection, free_surface, radiative_forcing,
                          reference_density = 1026,
                          closure = (vertical_mixing, eddy_closure, horizontal_viscosity, background_mixing),
-                         river_routing = land.river_routing,
+                         river_routing = rivers.river_routing,
                          additional_surface_fluxes = (; S = salinity_flux))
 
 # ### Sea Ice simulation
@@ -215,7 +215,7 @@ interfaces = (atmosphere_ocean   = (turbulent_fluxes     = atmosphere_ocean_flux
              sea_ice_ocean      = (heat_flux            = sea_ice_ocean_heat_flux,
                                    drag_reference_depth = 6))
 
-coupled_model = EarthSystemModel((; atmosphere, land, sea_ice, ocean); interfaces)
+coupled_model = EarthSystemModel((; atmosphere, rivers, sea_ice, ocean); interfaces)
 
 simulation = Simulation(coupled_model; Δt=90minutes, stop_time=90days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide

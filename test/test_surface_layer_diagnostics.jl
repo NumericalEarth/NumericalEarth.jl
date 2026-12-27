@@ -105,7 +105,8 @@ end
 
         ℂᵃᵗ = wet.components.atmosphere.thermodynamics_parameters
         qᵛ⁺ = saturation_specific_humidity(ℂᵃᵗ, Tⁱⁿ, pᵃᵗ, Thermodynamics.Liquid())
-        @test column(land_outputs(wet).interface_specific_humidity) ≈ qᵛ⁺
+        # β = 𝒮 / 𝒮ᶜ = 0.5 / 0.75
+        @test column(land_outputs(wet).interface_specific_humidity) ≈ 2/3 * qᵛ⁺
     end
 end
 

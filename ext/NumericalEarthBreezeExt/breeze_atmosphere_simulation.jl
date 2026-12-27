@@ -92,25 +92,7 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
                                                      initialize = true,
                                                      radiation = nothing)
 
-    if radiation isa Breeze.RadiativeTransferModel
-        configured             = radiation.surface_radiation
-        surface_temperature    = Field{Center, Center, Nothing}(grid)
-        surface_emissivity     = Field{Center, Center, Nothing}(grid)
-        direct_surface_albedo  = Field{Center, Center, Nothing}(grid)
-        diffuse_surface_albedo = Field{Center, Center, Nothing}(grid)
-
-        if isnothing(configured.surface_temperature)
-            set!(surface_temperature, potential_temperature)
-        else
-            set!(surface_temperature, configured.surface_temperature)
-        end
-        set!(surface_emissivity,     configured.surface_emissivity)
-        set!(direct_surface_albedo,  configured.direct_surface_albedo)
-        set!(diffuse_surface_albedo, configured.diffuse_surface_albedo)
-
-        surface_radiation = SurfaceRadiation(surface_temperature, surface_emissivity, direct_surface_albedo, diffuse_surface_albedo)
-        radiation         = @set radiation.surface_radiation = surface_radiation
-    end
+    radiation = materialize_surface_radiation(radiation, grid, potential_temperature)
 
     # Create 2D coupling-flux fields populated by the ESM coupler each step.
     ρτˣ = Field{Center, Center, Nothing}(grid)
@@ -161,6 +143,31 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
 
     return model
 end
+
+# A radiative transfer model with its surface temperature, emissivity and direct and diffuse albedos made `Field`s that
+# hold its configured values, the surface a coupled model writes at each coupling point. A surface temperature it does
+# not configure starts at `surface_temperature`.
+function materialize_surface_radiation(radiation::Breeze.RadiativeTransferModel, grid, surface_temperature)
+    configured             = radiation.surface_radiation
+    temperature            = Field{Center, Center, Nothing}(grid)
+    surface_emissivity     = Field{Center, Center, Nothing}(grid)
+    direct_surface_albedo  = Field{Center, Center, Nothing}(grid)
+    diffuse_surface_albedo = Field{Center, Center, Nothing}(grid)
+
+    if isnothing(configured.surface_temperature)
+        set!(temperature, surface_temperature)
+    else
+        set!(temperature, configured.surface_temperature)
+    end
+    set!(surface_emissivity,     configured.surface_emissivity)
+    set!(direct_surface_albedo,  configured.direct_surface_albedo)
+    set!(diffuse_surface_albedo, configured.diffuse_surface_albedo)
+
+    surface_radiation = SurfaceRadiation(temperature, surface_emissivity, direct_surface_albedo, diffuse_surface_albedo)
+    return @set radiation.surface_radiation = surface_radiation
+end
+
+materialize_surface_radiation(radiation, grid, surface_temperature) = radiation
 
 """
 $(TYPEDSIGNATURES)

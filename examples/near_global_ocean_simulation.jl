@@ -90,14 +90,14 @@ set!(ocean.model, MetadataSet(:temperature, :salinity; dataset=ECCO4Monthly(), d
 # are prescribed using JRA55.
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
-land       = JRA55PrescribedLand(grid)
+rivers     = JRA55PrescribedRivers(grid)
 
 # ## The coupled simulation
 
-# Next we assemble the atmosphere, land, and ocean
+# Next we assemble the atmosphere, rivers, and ocean
 # into a coupled model,
 
-coupled_model = EarthSystemModel((; atmosphere, land, ocean))
+coupled_model = EarthSystemModel((; atmosphere, rivers, ocean))
 
 # We then create a coupled simulation.
 

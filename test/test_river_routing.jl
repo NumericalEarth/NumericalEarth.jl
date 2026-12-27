@@ -234,7 +234,7 @@ end
     @test (coast_i, 30) ∉ outlets
 end
 
-@testset "Routed PrescribedLand presents its discharge on the target grid [$arch]" for arch in test_architectures
+@testset "Routed PrescribedRivers present their discharge on the target grid [$arch]" for arch in test_architectures
     Q₀ = 555.0
     Q₁ = 111.0
     ρ = 1000.0
@@ -253,9 +253,9 @@ end
     routing = routing_for(river_snapshot, target_grid, ρ)
     freshwater_flux = (rivers = constant_time_series(river_snapshot),
                        icebergs = constant_time_series(iceberg_snapshot))
-    land = PrescribedLand(freshwater_flux; river_routing = (rivers = routing, icebergs = routing))
+    rivers = PrescribedRivers(freshwater_flux; river_routing = (rivers = routing, icebergs = routing))
 
-    state = surface_state(land)
+    state = surface_state(rivers)
 
     runoff_flux  = Array(interior(state.runoff))[:, :, 1]
     iceberg_flux = Array(interior(state.icebergs))[:, :, 1]
@@ -320,22 +320,22 @@ end
     end
 
     target_grid = half_land_ocean_grid(arch)
-    geus_land = GEUSPrescribedLand(target_grid; dataset = GEUSSolidIceDischarge(version = 0), dir,
-                                   dates = (DateTime(1980, 1, 1), DateTime(1997, 6, 1)))
+    geus_icebergs = GEUSPrescribedRivers(target_grid; dataset = GEUSSolidIceDischarge(version = 0), dir,
+                                         dates = (DateTime(1980, 1, 1), DateTime(1997, 6, 1)))
 
     Q₀, ρ = 555.0, 1000.0
     river_snapshot = synthetic_discharge_field(arch, Q₀)
     rivers = FieldTimeSeries{Center, Center, Nothing}(river_snapshot.grid, [0.0])
     parent(rivers[1]) .= parent(river_snapshot)
-    river_land = PrescribedLand((; rivers); river_routing = (; rivers = routing_for(river_snapshot, target_grid, ρ)))
+    routed_rivers = PrescribedRivers((; rivers); river_routing = (; rivers = routing_for(river_snapshot, target_grid, ρ)))
 
-    land = merge(river_land, geus_land)
+    prescribed_rivers = merge(routed_rivers, geus_icebergs)
     cpu_grid = on_architecture(CPU(), target_grid)
-    state = surface_state(land)
+    state = surface_state(prescribed_rivers)
 
     for date in (DateTime(1980, 3, 1), DateTime(1990, 7, 10))
-        land.clock.time = Dates.value(Millisecond(date - DateTime(1980, 1, 1))) / 1000
-        update_state!(land)
+        prescribed_rivers.clock.time = Dates.value(Millisecond(date - DateTime(1980, 1, 1))) / 1000
+        update_state!(prescribed_rivers)
 
         runoff_flux  = Array(interior(state.runoff))[:, :, 1]
         iceberg_flux = Array(interior(state.icebergs))[:, :, 1]

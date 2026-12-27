@@ -85,12 +85,12 @@ for arch in test_architectures
 
     @testset "$A synthetic prescribed components" begin
         atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
-        land = synthetic_prescribed_land(arch)
+        rivers = synthetic_prescribed_rivers(arch)
 
         @test length(atmosphere.times) == 12
         @test all(Array(interior(atmosphere.pressure[1])) .== 101325)
         @test all(Array(interior(atmosphere.downwelling_longwave[1])) .== 250)
-        @test all(Array(interior(land.freshwater_flux.rivers[1])) .== 1f-5)
+        @test all(Array(interior(rivers.freshwater_flux.rivers[1])) .== 1f-5)
     end
 
     @testset "$A prefetching FieldTimeSeries" begin

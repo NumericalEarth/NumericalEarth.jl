@@ -176,7 +176,7 @@ end
 #####
 
 # An ocean receives the fluxes of the atmosphere and the ice above it, the atmosphere's precipitation and pressure, the
-# ice's stress and the land's discharge, and applies them at once into its boundary-condition storage.
+# ice's stress and the rivers' discharge, and applies them at once into its boundary-condition storage.
 const ocean_boundaries =
     (atmosphere_ocean = (:sensible_heat,
                          :latent_heat,
@@ -186,6 +186,7 @@ const ocean_boundaries =
                          :water_vapor,
                          :x_wind_stress,
                          :y_wind_stress),
+     atmosphere_sea_ice = (:water_vapor,),
      sea_ice_ocean    = (:interface_heat,
                          :freshwater,
                          :salt,
@@ -198,7 +199,7 @@ const ocean_boundaries =
                          :y_ice_stress,
                          :x_ice_stress_coefficient,
                          :y_ice_stress_coefficient),
-     land             = (:runoff,
+     rivers           = (:runoff,
                          :icebergs))
 
 EarthSystemModels.boundaries(::Union{OceananigansModelSimulations, SlabOcean}) = ocean_boundaries
@@ -285,11 +286,12 @@ end
     cᵒᶜ⁻¹ = 1 / constants.heat_capacity
     ℒᶠ    = constants.latent_heat_of_fusion
 
-    atmosphere_ocean = received.atmosphere_ocean
-    sea_ice_ocean    = received.sea_ice_ocean
+    atmosphere_ocean   = received.atmosphere_ocean
+    atmosphere_sea_ice = received.atmosphere_sea_ice
+    sea_ice_ocean      = received.sea_ice_ocean
     atmosphere       = received.atmosphere
     sea_ice          = received.sea_ice
-    land             = received.land
+    rivers           = received.rivers
 
     # The couplings' fluxes arrive per unit area of the cell, and the ocean takes them per unit of its own area.
     ℵ   = getvalue(area_fraction, i, j, 1, grid)
@@ -299,18 +301,18 @@ end
         𝒬    = (atmosphere_ocean.sensible_heat[i, j, 1] + atmosphere_ocean.latent_heat[i, j, 1] +
                 atmosphere_ocean.upwelling_longwave[i, j, 1] + atmosphere_ocean.absorbed_longwave[i, j, 1] +
                 sea_ice_ocean.interface_heat[i, j, 1]) * ℵ⁻¹
-        Jᵛ   = atmosphere_ocean.water_vapor[i, j, 1] * ℵ⁻¹
+        Jᵛ   = (atmosphere_ocean.water_vapor[i, j, 1] + atmosphere_sea_ice.water_vapor[i, j, 1]) * ℵ⁻¹
         ℐₜˢʷ = atmosphere_ocean.transmitted_shortwave[i, j, 1] * ℵ⁻¹
         Jʳⁿ  = atmosphere.rainfall[i, j, 1]
         Jˢⁿ  = atmosphere.snowfall[i, j, 1]
         Pˢⁿ  = sea_ice.intercepted_snowfall[i, j, 1]
-        Jˡⁿ  = land.runoff[i, j, 1]
-        Jⁱᵇ  = land.icebergs[i, j, 1]
+        Jˡⁿ  = rivers.runoff[i, j, 1]
+        Jⁱᵇ  = rivers.icebergs[i, j, 1]
         Tᵒᶜ  = Θ[i, j, kᴺ]
     end
 
-    # Freshwater positive into the ocean: rain, runoff, icebergs and the snow the ice does not intercept, less
-    # evaporation, and the ice and snow mass the ice loses to the ocean.
+    # Freshwater positive into the ocean: rain, runoff, icebergs and the snow the ice does not intercept, less the vapor
+    # the water and the ice send the atmosphere, and the ice and snow mass the ice loses.
     Jʷao = (Jʳⁿ + Jˡⁿ + Jⁱᵇ + Jˢⁿ - Pˢⁿ) * ρᵒᶜ⁻¹ - Jᵛ * ρᵒᶜ⁻¹
     Jʷio = @inbounds sea_ice_ocean.freshwater[i, j, 1] * ℵ⁻¹ / ρᵒᶜ
 

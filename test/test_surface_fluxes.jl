@@ -200,45 +200,45 @@ end
             @test turbulent_fluxes.water_vapor[1, 1, 1]   ≈ Jᵛ
         end
 
-        @info " Testing surface fluxes with land component..."
+        @info " Testing surface fluxes with rivers component..."
 
-        # Test that fluxes work with and without land
-        ocean_no_land = ocean_simulation(grid;
-                                         momentum_advection = nothing,
-                                         tracer_advection = nothing,
-                                         closure = nothing,
-                                         bottom_drag_coefficient = 0)
-
-        set!(ocean_no_land.model, T = 15, S = 30)
-        model_no_land = EarthSystemModel((; atmosphere, ocean = ocean_no_land))
-
-        ocean_with_land = ocean_simulation(grid;
+        # Test that fluxes work with and without rivers
+        ocean_no_rivers = ocean_simulation(grid;
                                            momentum_advection = nothing,
                                            tracer_advection = nothing,
                                            closure = nothing,
                                            bottom_drag_coefficient = 0)
 
-        set!(ocean_with_land.model, T = 15, S = 30)
-        land = synthetic_prescribed_land(arch)
-        model_with_land = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
+        set!(ocean_no_rivers.model, T = 15, S = 30)
+        model_no_rivers = EarthSystemModel((; atmosphere, ocean = ocean_no_rivers))
 
-        # The land's discharge is presented to the ocean
-        @test haskey(model_with_land.exchanger.values.land, :runoff)
+        ocean_with_rivers = ocean_simulation(grid;
+                                             momentum_advection = nothing,
+                                             tracer_advection = nothing,
+                                             closure = nothing,
+                                             bottom_drag_coefficient = 0)
+
+        set!(ocean_with_rivers.model, T = 15, S = 30)
+        rivers = synthetic_prescribed_rivers(arch)
+        model_with_rivers = EarthSystemModel((; atmosphere, rivers, ocean = ocean_with_rivers))
+
+        # The rivers' discharge is presented to the ocean
+        @test haskey(model_with_rivers.exchanger.values.rivers, :runoff)
 
         # The model coerces every component clock to its own time type, so the stored
-        # land is a reclocked copy of `land` sharing all other fields by reference.
-        @test model_with_land.components.land.freshwater_flux === land.freshwater_flux
-        @test typeof(model_with_land.components.land.clock.time) === typeof(model_with_land.clock.time)
+        # rivers are a reclocked copy of `rivers` sharing all other fields by reference.
+        @test model_with_rivers.components.rivers.freshwater_flux === rivers.freshwater_flux
+        @test typeof(model_with_rivers.components.rivers.clock.time) === typeof(model_with_rivers.clock.time)
 
-        @test contains(sprint(show, land), "PrescribedLand")
-        @test contains(sprint(show, land), "freshwater_flux")
+        @test contains(sprint(show, rivers), "PrescribedRivers")
+        @test contains(sprint(show, rivers), "freshwater_flux")
 
         # update_state! exercises the new flux-assembly paths without invoking
         # the ocean RK step, which trips an upstream Oceananigans bug in Azᶠᶜᵃ
         # on this size=1 (Flat, Flat, Bounded) grid; see
         # https://github.com/CliMA/Oceananigans.jl/issues/5547
-        update_state!(model_no_land)
-        update_state!(model_with_land)
+        update_state!(model_no_rivers)
+        update_state!(model_with_rivers)
 
         @info " Testing frazil without sea ice..."
 

@@ -146,16 +146,16 @@ using NumericalEarth.JRA55: download_JRA55_cache
         atmosphere = JRA55PrescribedAtmosphere(arch; time_indices_in_memory=2)
         @test atmosphere isa PrescribedAtmosphere
 
-        # Test JRA55PrescribedLand loads river and iceberg data with correct frequency
+        # Test JRA55PrescribedRivers loads river and iceberg data with correct frequency
         land_grid = LatitudeLongitudeGrid(arch; size=(20, 10, 1), longitude=(0, 360),
                                           latitude=(-60, 60), z=(-100, 0))
         river_dates = NumericalEarth.DataWrangling.all_dates(JRA55.RepeatYearJRA55(), :river_freshwater_flux)
-        land = JRA55PrescribedLand(land_grid; time_indices_in_memory=2, end_date=river_dates[2])
-        @test land isa NumericalEarth.Lands.PrescribedLand
-        @test haskey(land.freshwater_flux, :rivers)
-        @test haskey(land.freshwater_flux, :icebergs)
+        rivers = JRA55PrescribedRivers(land_grid; time_indices_in_memory=2, end_date=river_dates[2])
+        @test rivers isa NumericalEarth.Lands.PrescribedRivers
+        @test haskey(rivers.freshwater_flux, :rivers)
+        @test haskey(rivers.freshwater_flux, :icebergs)
 
-        rivers_times = land.freshwater_flux.rivers.times
+        rivers_times = rivers.freshwater_flux.rivers.times
         pressure_times = atmosphere.pressure.times
         @test rivers_times != pressure_times
         @test length(rivers_times) != length(pressure_times)

@@ -1,5 +1,5 @@
 #####
-##### Prescribed land and soil properties built from the JRA55, GloFAS, and OpenLandMap datasets
+##### Prescribed rivers and soil properties built from the JRA55, GloFAS, and OpenLandMap datasets
 #####
 
 using Downloads: Downloads
@@ -24,7 +24,7 @@ using ..DataWrangling.OpenLandMap: OpenLandMapSoilDB
 """
 $(SIGNATURES)
 
-Return a [`PrescribedLand`](@ref) holding the JRA55-do river runoff and iceberg calving fluxes, routed
+Return a [`PrescribedRivers`](@ref) holding the JRA55-do river runoff and iceberg calving fluxes, routed
 onto the coastline of the target ocean `grid` by [`build_flux_routing`](@ref).
 
 Keyword Arguments
@@ -33,20 +33,20 @@ Keyword Arguments
 - `spread_radius`: radius in degrees over which each mouth's discharge is divided equally. Default: `1.2`.
 - `maximum_spread_cells`: cap on that footprint, nearest first. Default: `nothing` (uncapped).
 
-See also [`GloFASPrescribedLand`](@ref).
+See also [`GloFASPrescribedRivers`](@ref).
 """
-function JRA55PrescribedLand(grid;
-                             dataset = RepeatYearJRA55(),
-                             start_date = first_date(dataset, :river_freshwater_flux),
-                             end_date = last_date(dataset, :river_freshwater_flux),
-                             dir = download_JRA55_cache,
-                             time_indices_in_memory = 10,
-                             time_indexing = Cyclical(),
-                             region = nothing,
-                             maximum_search_radius = 5,
-                             spread_radius = 1.2,
-                             maximum_spread_cells = nothing,
-                             other_kw...)
+function JRA55PrescribedRivers(grid;
+                               dataset = RepeatYearJRA55(),
+                               start_date = first_date(dataset, :river_freshwater_flux),
+                               end_date = last_date(dataset, :river_freshwater_flux),
+                               dir = download_JRA55_cache,
+                               time_indices_in_memory = 10,
+                               time_indexing = Cyclical(),
+                               region = nothing,
+                               maximum_search_radius = 5,
+                               spread_radius = 1.2,
+                               maximum_spread_cells = nothing,
+                               other_kw...)
 
     arch = child_architecture(grid)
     kw = (; time_indexing, time_indices_in_memory)
@@ -62,13 +62,13 @@ function JRA55PrescribedLand(grid;
         map(fts -> build_flux_routing(grid, fts; maximum_search_radius, spread_radius, maximum_spread_cells),
             freshwater_flux) : nothing
 
-    return PrescribedLand(freshwater_flux; river_routing)
+    return PrescribedRivers(freshwater_flux; river_routing)
 end
 
 """
 $(SIGNATURES)
 
-Return a [`PrescribedLand`](@ref) that forces the ocean with GloFAS river discharge routed onto the coastline of `grid` (the target ocean grid).
+Return a [`PrescribedRivers`](@ref) that forces the ocean with GloFAS river discharge routed onto the coastline of `grid` (the target ocean grid).
 GloFAS provides river discharge (m³ s⁻¹) already accumulated downstream to river mouths by the LISFLOOD channel-routing model, driven by ERA5 runoff.
 The mouths are the pits of LISFLOOD's drainage direction map ([`GloFASStaticMaps`](@ref)) within `maximum_coastal_distance` of the ocean, so each
 river is counted once. They are mapped to the active ocean cells of `grid` surrounding each mouth, and the discharge is deposited as a freshwater
@@ -82,22 +82,22 @@ Keyword Arguments
 - `spread_radius`: radius in degrees over which each mouth's discharge is divided equally. Default: `1.2`.
 - `maximum_spread_cells`: cap on that footprint, nearest first. Default: `8`.
 
-See also [`JRA55PrescribedLand`](@ref).
+See also [`JRA55PrescribedRivers`](@ref).
 """
-function GloFASPrescribedLand(grid;
-                              dataset = GloFASReanalysis(),
-                              start_date = first_date(dataset, :river_discharge),
-                              end_date = last_date(dataset, :river_discharge),
-                              dir = download_GloFAS_cache,
-                              time_indices_in_memory = 10,
-                              time_indexing = Cyclical(),
-                              region = nothing,
-                              freshwater_density = 1000,
-                              maximum_coastal_distance = 100kilometers,
-                              maximum_search_radius = 5,
-                              spread_radius = 1.2,
-                              maximum_spread_cells = 8,
-                              other_kw...)
+function GloFASPrescribedRivers(grid;
+                                dataset = GloFASReanalysis(),
+                                start_date = first_date(dataset, :river_discharge),
+                                end_date = last_date(dataset, :river_discharge),
+                                dir = download_GloFAS_cache,
+                                time_indices_in_memory = 10,
+                                time_indexing = Cyclical(),
+                                region = nothing,
+                                freshwater_density = 1000,
+                                maximum_coastal_distance = 100kilometers,
+                                maximum_search_radius = 5,
+                                spread_radius = 1.2,
+                                maximum_spread_cells = 8,
+                                other_kw...)
 
     arch = architecture(grid)
     kw = (; time_indexing, time_indices_in_memory)
@@ -118,7 +118,7 @@ function GloFASPrescribedLand(grid;
 
     freshwater_flux = (; rivers = discharge)
 
-    return PrescribedLand(freshwater_flux; river_routing)
+    return PrescribedRivers(freshwater_flux; river_routing)
 end
 
 #####
@@ -175,7 +175,7 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return a [`PrescribedLand`](@ref) that forces the ocean with the Greenland solid ice discharge of
+Return a [`PrescribedRivers`](@ref) that forces the ocean with the Greenland solid ice discharge of
 [`GEUSSolidIceDischarge`](@ref), as the `icebergs` freshwater component, for the `(start_date, end_date)`
 window `dates`. Each flux gate is a mouth routed onto the coastal ocean cells of `grid` like the
 GloFAS rivers (see [`build_river_routing`](@ref)).
@@ -190,14 +190,14 @@ Keyword Arguments
 - `spread_radius`: radius in degrees over which each gate's discharge is divided equally. Default: `1.2`.
 - `maximum_spread_cells`: cap on that footprint, nearest first. Default: `8`.
 """
-function GEUSPrescribedLand(grid;
-                            dates,
-                            dataset = GEUSSolidIceDischarge(),
-                            dir = download_GEUS_cache,
-                            time_indexing = Clamp(),
-                            maximum_search_radius = 5,
-                            spread_radius = 1.2,
-                            maximum_spread_cells = 8)
+function GEUSPrescribedRivers(grid;
+                              dates,
+                              dataset = GEUSSolidIceDischarge(),
+                              dir = download_GEUS_cache,
+                              time_indexing = Clamp(),
+                              maximum_search_radius = 5,
+                              spread_radius = 1.2,
+                              maximum_spread_cells = 8)
 
     start_date, end_date = dates
     path = Downloads.download(dataset, dir)
@@ -248,5 +248,5 @@ function GEUSPrescribedLand(grid;
     routing = build_river_routing(grid, collect(1:Nλ), ones(Int, Nλ), λ, φ, ones(FT, Nλ);
                                   maximum_search_radius, spread_radius, maximum_spread_cells)
 
-    return PrescribedLand((; icebergs = discharge); river_routing = (; icebergs = routing))
+    return PrescribedRivers((; icebergs = discharge); river_routing = (; icebergs = routing))
 end

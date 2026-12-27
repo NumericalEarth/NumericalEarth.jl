@@ -58,3 +58,11 @@ latent-heat BC reads. May be a `Field`, `ZeroField`, any `AbstractField`,
 or a `Number`.
 """
 function saturation end
+
+"""
+    runoff(hydrology::AbstractHydrology, land) -> AbstractField
+
+Return the water the land sheds over its last step, kg m⁻² s⁻¹ per unit land area, which the rivers carry to the
+ocean.
+"""
+function runoff end

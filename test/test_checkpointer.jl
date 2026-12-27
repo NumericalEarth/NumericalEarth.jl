@@ -17,9 +17,9 @@ function make_coupled_model(grid)
 
     arch = architecture(grid)
     atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
-    land = synthetic_prescribed_land(arch)
+    rivers = synthetic_prescribed_rivers(arch)
 
-    return EarthSystemModel((; atmosphere, land, sea_ice, ocean))
+    return EarthSystemModel((; atmosphere, rivers, sea_ice, ocean))
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
@@ -228,7 +228,7 @@ end
 
         # check that clock stops when intended
         @test model.components.atmosphere isa AbstractPrescribedComponent
-        @test model.components.land isa AbstractPrescribedComponent
+        @test model.components.rivers isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

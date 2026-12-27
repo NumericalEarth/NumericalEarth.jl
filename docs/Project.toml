@@ -35,10 +35,9 @@ Terrarium = "80418d68-07fa-499d-ae2b-c12e531f5cd8"
 WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 
 [sources]
-Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "main"}
-ClimaSeaIce = {url = "https://github.com/CliMA/ClimaSeaIce.jl", rev = "ss/bump-oceananigans"}
+Breeze = {url = "https://github.com/NumericalEarth/Breeze.jl", rev = "ss/spectral-dynamics-0.120"}
 NumericalEarth = {path = ".."}
-Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "ss/fct-flux-limiter-0.120"}
 Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "main"}
 
 [compat]
@@ -53,5 +52,5 @@ Enzyme = "0.13.166"
 Literate = "2.2"
 Oceananigans = "0.120"
 Reactant = "0.2.278"
-SpeedyWeather = "0.23, 0.24"
+SpeedyWeather = "0.23, 0.24, 0.25, 0.26"
 Terrarium = "0.1.10, 0.2"

@@ -68,18 +68,18 @@ using Oceananigans.OrthogonalSphericalShellGrids
         end
 
         #####
-        ##### Ocean with prescribed atmosphere and land
+        ##### Ocean with prescribed atmosphere and rivers
         #####
 
-        @info "Testing an ocean with PrescribedLand on $A..."
-        land = synthetic_prescribed_land(arch)
+        @info "Testing an ocean with PrescribedRivers on $A..."
+        rivers = synthetic_prescribed_rivers(arch)
 
         @test begin
-            ocean_with_land = ocean_simulation(grid; free_surface)
-            coupled_model = EarthSystemModel((; atmosphere, land, ocean = ocean_with_land))
+            ocean_with_rivers = ocean_simulation(grid; free_surface)
+            coupled_model = EarthSystemModel((; atmosphere, rivers, ocean = ocean_with_rivers))
 
-            @test haskey(coupled_model.exchanger.values.land, :runoff)
-            @test coupled_model.components.land.freshwater_flux === land.freshwater_flux
+            @test haskey(coupled_model.exchanger.values.rivers, :runoff)
+            @test coupled_model.components.rivers.freshwater_flux === rivers.freshwater_flux
 
             time_step!(coupled_model, 1)
             true

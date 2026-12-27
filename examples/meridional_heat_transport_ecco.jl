@@ -41,8 +41,8 @@ set!(ocean.model,   ecco_set)   # T, S
 set!(sea_ice.model, ecco_set)   # h, ℵ
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
-land       = JRA55PrescribedLand(grid)
-esm = EarthSystemModel((; atmosphere, land, sea_ice, ocean))
+rivers     = JRA55PrescribedRivers(grid)
+esm = EarthSystemModel((; atmosphere, rivers, sea_ice, ocean))
 
 simulation = Simulation(esm; Δt=20minutes, stop_time=5*365days)
 

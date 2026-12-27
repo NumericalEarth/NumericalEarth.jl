@@ -8,7 +8,7 @@
 # restrict the amount of data requested through the CDS API.
 #
 # The final section turns to **GloFAS** river discharge — ERA5 runoff routed to
-# river mouths by a hydrological model — and shows how `GloFASPrescribedLand`
+# river mouths by a hydrological model — and shows how `GloFASPrescribedRivers`
 # places that freshwater on the ocean coastline.
 #
 # Our focus is on the first four days of the *undisturbed period*
@@ -559,7 +559,7 @@ bottom_height = regrid_bathymetry(ocean_grid; minimum_depth = 5)
 ocean_grid = ImmersedBoundaryGrid(ocean_grid, GridFittedBottom(bottom_height))
 nothing #hide
 
-# `GloFASPrescribedLand` downloads the discharge and locates the river mouths
+# `GloFASPrescribedRivers` downloads the discharge and locates the river mouths
 # from LISFLOOD's local drainage direction map, a static map of GloFAS
 # ([`GloFASStaticMaps`](@ref)) downloaded alongside the discharge. Every
 # catchment ends in exactly one *pit*, a cell that drains nowhere; the mouths
@@ -570,11 +570,11 @@ nothing #hide
 # over the active ocean cells of `ocean_grid` around it, conserving the total
 # volume of freshwater (see [`build_river_routing`](@ref NumericalEarth.Lands.build_river_routing)).
 
-land = @suppress_out GloFASPrescribedLand(ocean_grid; dataset = glofas,
-                                          start_date = discharge_date,
-                                          end_date = discharge_date + Day(2),
-                                          region = amazon_region,
-                                          maximum_search_radius = 8)
+rivers = @suppress_out GloFASPrescribedRivers(ocean_grid; dataset = glofas,
+                                              start_date = discharge_date,
+                                              end_date = discharge_date + Day(2),
+                                              region = amazon_region,
+                                              maximum_search_radius = 8)
 nothing #hide
 
 # The resulting `RiverRouting` records, for each river mouth, the coastal ocean
@@ -582,10 +582,10 @@ nothing #hide
 # sized by their discharge) and their destination ocean cells (on the coastline)
 # on the discharge map to visualize the relocation.
 
-routing = land.river_routing.rivers
+routing = rivers.river_routing.rivers
 
-λn = λnodes(land.grid, Center(), Center(), Center())
-φn = φnodes(land.grid, Center(), Center(), Center())
+λn = λnodes(rivers.grid, Center(), Center(), Center())
+φn = φnodes(rivers.grid, Center(), Center(), Center())
 mouths = unique(zip(Array(routing.contribution_outlet_i), Array(routing.contribution_outlet_j)))
 mouth_λ = [λn[i] for (i, j) in mouths]
 mouth_φ = [φn[j] for (i, j) in mouths]
@@ -613,6 +613,6 @@ fig6
 # regardless of the (coarser) ocean grid resolution. Only the discharge at the
 # mouths reaches the ocean: the channels leading to them, such as the Amazon's
 # main stem through the estuary GloFAS treats as land, are routing on land.
-# Passing `land` to a coupled ocean simulation injects this discharge as a
+# Passing `rivers` to a coupled ocean simulation injects this discharge as a
 # conservative surface freshwater flux, lowering coastal sea-surface salinity
 # near the Amazon plume.

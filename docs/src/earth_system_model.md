@@ -8,11 +8,11 @@ end
 ```
 
 The `EarthSystemModel` is the central abstraction in NumericalEarth. It couples components -- an ocean, sea ice, an
-atmosphere, a land -- into a single object that can be handed to `Simulation` and advanced with `run!`, just like any
+atmosphere, a land, rivers -- into a single object that can be handed to `Simulation` and advanced with `run!`, just like any
 Oceananigans model. Each component takes its own time step; between steps, the model computes the fluxes between the
 components and gives each component what it receives from the others.
 
-The components are a `NamedTuple` keyed by their role: `atmosphere`, `sea_ice`, `land`, `ocean`. An absent component is
+The components are a `NamedTuple` keyed by their role: `atmosphere`, `land`, `rivers`, `sea_ice`, `ocean`. An absent component is
 left out. The simplest model is an ocean column alone:
 
 ```jldoctest esm
@@ -33,10 +33,11 @@ EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
     └── boundaries
         └── ocean
             ├── atmosphere_ocean: nothing reaches
+            ├── atmosphere_sea_ice: nothing reaches
             ├── sea_ice_ocean: nothing reaches
             ├── atmosphere: nothing reaches
             ├── sea_ice: nothing reaches
-            └── land: nothing reaches
+            └── rivers: nothing reaches
 ```
 
 The tree lists what the model holds:
@@ -77,10 +78,11 @@ EarthSystemModel{CPU}(time = 1 hour, iteration = 3)
     └── boundaries
         └── ocean
             ├── atmosphere_ocean: nothing reaches
+            ├── atmosphere_sea_ice: nothing reaches
             ├── sea_ice_ocean: nothing reaches
             ├── atmosphere: nothing reaches
             ├── sea_ice: nothing reaches
-            └── land: nothing reaches
+            └── rivers: nothing reaches
 ```
 
 Three time steps of 20 minutes each, and we've reached 1 hour.
@@ -137,16 +139,17 @@ EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
     └── boundaries
         ├── atmosphere: (;)
         ├── sea_ice
-        │   ├── atmosphere_sea_ice: sensible_heat, latent_heat, upwelling_longwave, absorbed_longwave, transmitted_shortwave, interface_temperature, x_wind_stress, y_wind_stress
+        │   ├── atmosphere_sea_ice: sensible_heat, latent_heat, water_vapor, upwelling_longwave, absorbed_longwave, transmitted_shortwave, interface_temperature, x_wind_stress, y_wind_stress
         │   ├── sea_ice_ocean: bottom_heat
         │   ├── atmosphere: nothing reaches
         │   └── ocean: salinity, surface_layer_x_velocity, surface_layer_y_velocity, sea_surface_height
         └── ocean
             ├── atmosphere_ocean: sensible_heat, latent_heat, upwelling_longwave, absorbed_longwave, transmitted_shortwave, water_vapor, x_wind_stress, y_wind_stress
+            ├── atmosphere_sea_ice: water_vapor
             ├── sea_ice_ocean: interface_heat, freshwater, salt, meltwater_heat
             ├── atmosphere: pressure; nothing reaches rainfall, snowfall
             ├── sea_ice: intercepted_snowfall, x_ice_stress, y_ice_stress, x_ice_stress_coefficient, y_ice_stress_coefficient
-            └── land: nothing reaches
+            └── rivers: nothing reaches
 ```
 
 An interface exists when both its partners are present:
@@ -157,7 +160,6 @@ An interface exists when both its partners are present:
 | `atmosphere_sea_ice` | `atmosphere`  | `sea_ice`     |
 | `atmosphere_land`    | `atmosphere`  | `land`        |
 | `sea_ice_ocean`      | `sea_ice`     | `ocean`       |
-| `land_ocean`         | `land`        | `ocean`       |
 
 The sea ice lies on the ocean, which the `atmosphere_sea_ice` interface names as its `base`. Each interface computes its
 fluxes with the default formulation of its partners: similarity-theory `AtmosphereSurfaceFluxes` between the atmosphere

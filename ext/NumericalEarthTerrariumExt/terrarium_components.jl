@@ -15,7 +15,7 @@ end
 # on the rings of a `ColumnRingGrid`.
 surface_layer(field, grid) = field
 surface_layer(field::Field, grid::Terrarium.ColumnRingGrid) = RingGrids.Field(view(interior(field), :, 1, 1), grid.rings)
-surface_layer(operation, grid::Terrarium.ColumnRingGrid)    = RingGrids.Field(view(operation, :, 1, 1), grid.rings)
+surface_layer(operation, grid::Terrarium.ColumnRingGrid)    = RingGrids.Field(view(operation, :, 1, only(axes(operation, 3))), grid.rings)
 
 # Terrarium's grid-cell evaporation and transpiration, with its sublimation at the top face of the ground where it has
 # snow (m s⁻¹ of liquid water).
@@ -40,6 +40,12 @@ function EarthSystemModels.surface_state(land::TerrariumSimulation)
             albedo            = surface_layer(state.albedo, grid),
             emissivity        = surface_layer(state.emissivity, grid),
             area_fraction     = ConstantField(one(eltype(land.model))))
+end
+
+# The water Terrarium sheds over its step (kg m⁻² s⁻¹): its surface runoff, all of it, its soil bottom being impermeable.
+function NumericalEarth.Lands.runoff(land::TerrariumSimulation)
+    ρʷ = land.model.model.constants.material.density_water
+    return surface_layer(ρʷ * land.model.state.surface_runoff, land.model.grid)
 end
 
 EarthSystemModels.boundaries(::TerrariumSimulation) =
@@ -123,5 +129,3 @@ function EarthSystemModels.default_formulation(::Val{:atmosphere_land}, atmosphe
     return AtmosphereSurfaceFluxes(LandSurface(), turbulent_fluxes, LandSurfaceEnergyBalance(), RelativeVelocity(),
                                    radiative_properties)
 end
-
-EarthSystemModels.default_formulation(::Val{:land_ocean}, land::TerrariumSimulation, ocean) = NoFluxes()

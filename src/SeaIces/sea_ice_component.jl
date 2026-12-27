@@ -101,6 +101,7 @@ ocean_surface(dynamics)  = (:surface_layer_x_velocity, :surface_layer_y_velocity
 EarthSystemModels.boundaries(sea_ice::SeaIceSimulation) =
     (atmosphere_sea_ice = (:sensible_heat,
                            :latent_heat,
+                           :water_vapor,
                            :upwelling_longwave,
                            :absorbed_longwave,
                            :transmitted_shortwave,
@@ -126,6 +127,7 @@ function EarthSystemModels.apply_boundaries!(sea_ice::SeaIceSimulation, boundari
     storage = (top_heat    = model.external_heat_fluxes.top,
                bottom_heat = model.external_heat_fluxes.bottom,
                snowfall    = model.snowfall,
+               sublimation = model.sublimation,
                temperature = top_thermodynamics(model).top_surface_temperature,
                stress      = top_stress(model.dynamics))
 
@@ -175,6 +177,7 @@ set_ocean_salinity!(condition::IceWaterThermalEquilibrium{<:Field}, ocean) = set
                                        atmosphere_sea_ice.transmitted_shortwave[i, j, 1]
         storage.top_heat[i, j, 1]    = ifelse(inactive, zero(grid), 𝒬)
         storage.snowfall[i, j, 1]    = ifelse(inactive, zero(grid), received.atmosphere.snowfall[i, j, 1])
+        storage.sublimation[i, j, 1] = ifelse(inactive, zero(grid), per_ice_area(atmosphere_sea_ice.water_vapor[i, j, 1], ℵ[i, j, 1]))
         storage.bottom_heat[i, j, 1] = ifelse(inactive, zero(grid), received.sea_ice_ocean.bottom_heat[i, j, 1])
     end
 

@@ -65,12 +65,12 @@ WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 
 [sources]
-ClimaSeaIce = {rev = "ss/bump-oceananigans", url = "https://github.com/CliMA/ClimaSeaIce.jl"}
-Oceananigans = {rev = "main", url = "https://github.com/CliMA/Oceananigans.jl"}
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "ss/fct-flux-limiter-0.120"}
 
 [extensions]
 NumericalEarthArchGDALExt = ["ArchGDAL", "GDAL"]
 NumericalEarthBreezeExt = "Breeze"
+NumericalEarthBreezeRingGridsExt = ["Breeze", "RingGrids"]
 NumericalEarthCDSAPIExt = "CDSAPI"
 NumericalEarthCopernicusClimateDataStoreExt = "CopernicusClimateDataStore"
 NumericalEarthCopernicusMarineExt = "CopernicusMarine"
@@ -92,7 +92,7 @@ ArchGDAL = "0.10"
 Breeze = "0.15"
 CDSAPI = "2.2.1"
 CFTime = "0.1, 0.2"
-ClimaSeaIce = "0.7.2"
+ClimaSeaIce = "0.7.7"
 CodecZlib = "0.7"
 CondaPkg = "0.2.33"
 ConservativeRegridding = "0.2"
