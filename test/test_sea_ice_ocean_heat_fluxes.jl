@@ -27,6 +27,8 @@ end
     @testset "IceBathHeatFlux construction" begin
         flux = IceBathHeatFlux()
         @test flux.heat_transfer_coefficient == 0.006
+        @test flux.friction_velocity isa MomentumBasedFrictionVelocity
+        @test flux.friction_velocity.minimum_friction_velocity == 0.005
 
         flux2 = IceBathHeatFlux(heat_transfer_coefficient = 0.01,
                                 friction_velocity = MomentumBasedFrictionVelocity())
@@ -36,12 +38,17 @@ end
 
         flux3 = IceBathHeatFlux(Float32)
         @test flux3.heat_transfer_coefficient isa Float32
+        @test flux3.friction_velocity.minimum_friction_velocity isa Float32
+
+        deprecated = @test_logs (:warn, r"deprecated") IceBathHeatFlux(friction_velocity = 0.01)
+        @test deprecated.friction_velocity == 0.01
     end
 
     @testset "ThreeEquationHeatFlux construction" begin
         flux = ThreeEquationHeatFlux()
         @test flux.heat_transfer_coefficient == 0.0095  # Default from Hieronymus et al. (2021)
         @test flux.salt_transfer_coefficient ≈ 0.0095 / 35  # R = 35
+        @test flux.friction_velocity isa MomentumBasedFrictionVelocity
 
         flux2 = ThreeEquationHeatFlux(heat_transfer_coefficient = 0.01,
                                       salt_transfer_coefficient = 0.001,
@@ -517,7 +524,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(),
                                         ThreeEquationHeatFlux(),
-                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity())]
+                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002))]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
@@ -554,12 +561,12 @@ end
         clock  = Clock{Float64}(time = 0)
         u★     = CenterField(grid)
 
-        function friction_velocity(uᵒ₀, uⁱ₀)
+        function friction_velocity(uᵒ₀, uⁱ₀; u★ₘᵢₙ = 0)
             set!(uᵒ, uᵒ₀)
             set!(uⁱ, uⁱ₀)
             fill_halo_regions!((uᵒ, vᵒ, uⁱ, vⁱ))
             launch!(arch, grid, :xy, _compute_friction_velocity!,
-                    u★, MomentumBasedFrictionVelocity(), grid, τₛ, clock, fields, ρᵒᶜ)
+                    u★, MomentumBasedFrictionVelocity(minimum_friction_velocity = u★ₘᵢₙ), grid, τₛ, clock, fields, ρᵒᶜ)
             return Array(interior(u★))
         end
 
@@ -569,10 +576,17 @@ end
         # Stationary ice under a moving ocean
         @test all(friction_velocity(Δu, 0) .≈ expected)
 
-        # Ice drifting with the ocean: no shear, no friction velocity
+        # Ice drifting with the ocean: no shear, so only the floor remains
         @test all(friction_velocity(Δu, Δu) .== 0)
+        @test all(friction_velocity(Δu, Δu; u★ₘᵢₙ = 0.005) .== 0.005)
+        @test all(friction_velocity(Δu, 0; u★ₘᵢₙ = 0.005) .≈ max(expected, 0.005))
 
         # Only the velocity difference matters
         @test all(friction_velocity(0.3, 0.3 - Δu) .≈ expected)
+
+        # Without sea-ice dynamics there is no stress, so only the floor remains
+        launch!(arch, grid, :xy, _compute_friction_velocity!,
+                u★, MomentumBasedFrictionVelocity(), grid, nothing, clock, fields, ρᵒᶜ)
+        @test all(Array(interior(u★)) .== 0.005)
     end
 end

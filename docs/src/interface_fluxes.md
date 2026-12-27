@@ -923,14 +923,15 @@ using NumericalEarth.EarthSystemModels: IceBathHeatFlux
 flux = IceBathHeatFlux()
 ```
 
-The friction velocity can be specified as a constant value or computed dynamically from the ice-ocean momentum stress:
+The friction velocity is computed from the sea ice-ocean stress, ``u_* = \max(\sqrt{|\boldsymbol{\tau}| / \rho_o}, u_{*, \min})``,
+so that heat and salt exchange are consistent with the momentum exchange. Without sea-ice dynamics, ``u_* = u_{*, \min}``.
+A constant friction velocity is deprecated. The floor ``u_{*, \min}`` (default 0.005 m/s) can be changed:
 
 ```@example interface_fluxes
 using NumericalEarth.EarthSystemModels: MomentumBasedFrictionVelocity
 
-# With momentum-based friction velocity
 flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006,
-                       friction_velocity = MomentumBasedFrictionVelocity())
+                       friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005))
 ```
 
 ### Three-equation formulation (`ThreeEquationHeatFlux`)
@@ -1102,16 +1103,15 @@ when constructing `ComponentInterfaces`. The default is `ThreeEquationHeatFlux()
 To use the bulk formulation instead:
 
 ```@example interface_fluxes
-bulk_flux = IceBathHeatFlux(heat_transfer_coefficient = 0.005,
-                            friction_velocity = 0.01)
+bulk_flux = IceBathHeatFlux(heat_transfer_coefficient = 0.005)
 ```
 
-To customize the three-equation formulation with momentum-based friction velocity:
+To customize the three-equation formulation and the floor of the friction velocity:
 
 ```@example interface_fluxes
 custom_flux = ThreeEquationHeatFlux(heat_transfer_coefficient = 0.01,
                                     salt_transfer_coefficient = 0.0003,
-                                    friction_velocity = MomentumBasedFrictionVelocity())
+                                    friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002))
 ```
 
 These formulations are then passed to `ComponentInterfaces`:

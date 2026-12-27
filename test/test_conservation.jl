@@ -15,7 +15,7 @@ using ClimaSeaIce.SeaIceThermodynamics: latent_heat
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
 using NumericalEarth.Radiations: PrescribedRadiation
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
-using NumericalEarth.EarthSystemModels: OceanSeaIceModel, update_state!
+using NumericalEarth.EarthSystemModels: OceanSeaIceModel, update_state!, ThreeEquationHeatFlux, MomentumBasedFrictionVelocity
 using NumericalEarth.Oceans: ocean_simulation
 using NumericalEarth.SeaIces: sea_ice_simulation
 
@@ -53,7 +53,10 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     atmosphere = PrescribedAtmosphere(atmosphere_grid, [0.0, 1e9])
     radiation  = PrescribedRadiation(atmosphere_grid, [0.0, 1e9])
 
-    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+    # A 0.002 m/s friction velocity keeps the freeze phase near equilibrium (u★ is the floor without dynamics)
+    friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002)
+    sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; friction_velocity)
+    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, sea_ice_ocean_heat_flux)
 
     function set_forcing!(atmosphere, radiation;
                           T_air, q_air, u_air, v_air, p_air,
