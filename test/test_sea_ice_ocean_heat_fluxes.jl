@@ -220,6 +220,13 @@ end
             @test S★ ≈ S★′
             @test Q ≈ Fᵒ * ℵ
             @test ℰ * q ≈ Fᵒ + Fᶜ
+            @test q★ ≈ q * ℵ
+
+            # Open water melts no ice
+            Q⁰, _, _, q⁰ = compute_interface_heat_flux(flux, ocean_state, (; ice_state..., ℵ = 0.0), liquidus,
+                                                       ocean_properties, ℰ, u★)
+            @test Q⁰ == 0
+            @test q⁰ == 0
         end
 
         Q_bare, T★_bare, = compute_interface_heat_flux(bare, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
