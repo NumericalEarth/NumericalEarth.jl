@@ -29,14 +29,14 @@ PythonCall = "6099a3de-0909-46bc-b1f4-468b9a2dfc0d"
 RRTMGP = "a01a1ee8-cea4-48fc-987c-fc7878d79da1"
 Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 SeawaterPolynomials = "d496a93d-167e-4197-9f49-d3af4ff8fe40"
-SpeedyWeather = "9e226e20-d153-4fed-8a5b-493def4f21a9"
 Suppressor = "fd094767-a336-5f1f-9728-57cf17d0bbfb"
 Terrarium = "80418d68-07fa-499d-ae2b-c12e531f5cd8"
 WorldOceanAtlasTools = "04f20302-f1b9-11e8-29d9-7d841cb0a64a"
 
 [sources]
+Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "ncc/simplify-source"}
 NumericalEarth = {path = ".."}
-Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "5009effc28"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
+Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "cb567f82d0"} # TODO: use registered Terrarium 0.2 once a SpeedyWeather release allows it
 
 [compat]
 ArchGDAL = "0.10"
@@ -50,5 +50,4 @@ Enzyme = "0.13.166"
 Literate = "2.2"
 Oceananigans = "0.118.2, 0.119, 0.120"
 Reactant = "0.2.278"
-SpeedyWeather = "0.23, 0.24"
-Terrarium = "0.1.10"
+Terrarium = "0.1.10, 0.2"

@@ -1,7 +1,7 @@
 using NumericalEarth
 using Breeze
 using PythonCall, CondaPkg
-using SpeedyWeather, ConservativeRegridding
+using ConservativeRegridding
 using Terrarium
 using CUDA
 using Documenter
@@ -141,7 +141,6 @@ filter!(ex -> isfile(joinpath(OUTPUT_DIR, ex.basename * ".md")), developer_examp
 # The CDSAPI and CopernicusClimateDataStore extensions are left out: they define the same
 # `Downloads.download` methods, so loading both overwrites one and duplicates its docstrings.
 extension_names = (:NumericalEarthBreezeExt,
-                   :NumericalEarthSpeedyWeatherExt,
                    :NumericalEarthTerrariumExt,
                    :NumericalEarthVerosExt)
 

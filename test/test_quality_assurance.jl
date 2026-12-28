@@ -10,7 +10,7 @@ using NaturalEarth, GeoInterface
 using OceanBioME
 using PythonCall, CondaPkg
 using Reactant
-using SpeedyWeather, ConservativeRegridding
+using ConservativeRegridding
 using Terrarium
 using WorldOceanAtlasTools
 using Zarr
