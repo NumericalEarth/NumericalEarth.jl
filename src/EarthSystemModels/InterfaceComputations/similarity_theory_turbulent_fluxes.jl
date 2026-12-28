@@ -690,7 +690,7 @@ end
     z = cbrt(1 + ζ⁺)
     B = cbrt((1 - b) / b)
 
-    rt3 = sqrt(3)
+    rt3 = sqrt(oftype(b, 3))
     Ψ₁ = - 3 * a * (z - 1) / b
     Ψ₂ = a * B / 2b * (2 * log((z + B) / (1 + B))
                        - log((z^2 - B * z + B^2) / (1 - B + B^2))

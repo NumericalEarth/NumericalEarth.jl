@@ -18,13 +18,16 @@
 #####
 
 using Accessors: @set
+using Breeze.AtmosphereModels: radiation_cache_is_valid
 using NumericalEarth.NestedModels: NestedModel
-using NumericalEarth.EarthSystemModels.InterfaceComputations: initialize_land_interface!, update_surface_temperature!
+using NumericalEarth.EarthSystemModels.InterfaceComputations: initialize_land_interface!, initialize_ocean_interface!,
+                                                              update_surface_temperature!
 
 function Oceananigans.initialize!(model::NumericalEarth.EarthSystemModels.EarthSystemModel{<:Breeze.RadiativeTransferModel})
     Oceananigans.initialize!(model.interfaces.exchanger, model)
     if model.clock.iteration == 0
         initialize_land_interface!(model)
+        initialize_ocean_interface!(model)
         update_surface_temperature!(model)
         update_state!(component_model(model.atmosphere); compute_tendencies=false)
     end
@@ -49,7 +52,11 @@ radiatively decoupled with zero extra allocation.
 struct CoupledRadiation{F, R}
     flux_divergence          :: F
     radiative_transfer_model :: R
+    holds_restored_fluxes    :: Base.RefValue{Bool} # true from a checkpoint restore to the first stage of the next step
 end
+
+CoupledRadiation(flux_divergence, radiative_transfer_model) =
+    CoupledRadiation(flux_divergence, radiative_transfer_model, Ref(false))
 
 CoupledRadiation() = CoupledRadiation(nothing, nothing)
 
@@ -75,11 +82,28 @@ Breeze.AtmosphereModels.radiation_flux_divergence(r::CoupledRadiation) = r.flux_
 # same memory as `r.flux_divergence`, so the atmosphere sees the update on
 # the next tendency.
 Breeze.AtmosphereModels.update_radiation!(::CoupledRadiation{Nothing, Nothing}, model) = nothing
-Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model) =
-    Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)
+function Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model)
+    # An uninterrupted run enters a step with the fluxes that the previous step left. Initializing a
+    # restored model updates its state outside a step (stage 1), when the surface temperature has already
+    # advanced, so updating the fluxes there would change the first tendency. At iteration 0 both solve.
+    if r.holds_restored_fluxes[]
+        model.clock.stage == 1 && model.clock.iteration > 0 && return nothing
+        r.holds_restored_fluxes[] = false
+    end
+    return Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)
+end
 
 # The proxy carries no state of its own: what it aliases is checkpointed with the radiative transfer model.
 Oceananigans.prognostic_state(::CoupledRadiation) = nothing
+
+# The coupled model restores the radiative transfer model before the atmosphere. Without valid saved
+# fluxes, the next `update_state!` solves for them.
+function Oceananigans.restore_prognostic_state!(r::CoupledRadiation, ::Nothing)
+    r.holds_restored_fluxes[] = radiation_cache_is_valid(r.radiative_transfer_model)
+    return r
+end
+
+Oceananigans.restore_prognostic_state!(r::CoupledRadiation{Nothing, Nothing}, ::Nothing) = r
 
 # Time step at the EarthSystemModel level is a no-op for the RTM: the
 # atmosphere's own `update_state!` (which runs each step) drives the radiation
@@ -106,11 +130,11 @@ end
 # Nested atmosphere: materialize the child, then rebuild the (concretely-typed) nest and
 # Simulation around it; all child fields are shared by reference.
 function NumericalEarth.EarthSystemModels.materialize_earth_system_radiation!(
-        atmosphere               :: Simulation{<:NestedModel{<:Any, <:Breeze.AtmosphereModel}},
+        atmosphere               :: Simulation{<:NestedModel{<:Any, <:Simulation{<:Breeze.AtmosphereModel}}},
         radiative_transfer_model :: Breeze.RadiativeTransferModel)
     nest = atmosphere.model
     child = nest.child
-    child = @set child.radiation = CoupledRadiation(radiative_transfer_model)
-    nest = NestedModel(nest.parent, child, nest.exchanger, nest.child_callbacks)
+    child = @set child.model.radiation = CoupledRadiation(radiative_transfer_model)
+    nest = NestedModel(nest.parent, child, nest.exchanger)
     return Simulation(nest; Δt = atmosphere.Δt, verbose = atmosphere.verbose)
 end
