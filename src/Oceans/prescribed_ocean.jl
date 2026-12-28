@@ -16,13 +16,13 @@ mutable struct PrescribedOcean{FT, G, C, T, S, U, E, SF, TI, R, HC} <: AbstractP
     salinity :: S
     velocities :: U
     free_surface :: E
-    surface :: SF
+    surface_fields :: SF
     times :: TI
     density :: R
     heat_capacity :: HC
 
-    function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, surface::SF, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, SF, TI, R, HC}
-        return new{FT, G, C, T, S, U, E, SF, TI, R, HC}(grid, clock, temperature, salinity, u, η, surface, times, ρ, cp)
+    function PrescribedOcean{FT}(grid::G, clock::C, temperature::T, salinity::S, u::U, η::E, surface_fields::SF, times::TI, ρ::R, cp::HC) where {FT, G, C, T, S, U, E, SF, TI, R, HC}
+        return new{FT, G, C, T, S, U, E, SF, TI, R, HC}(grid, clock, temperature, salinity, u, η, surface_fields, times, ρ, cp)
     end
 end
 
@@ -116,7 +116,7 @@ function PrescribedOcean(grid, times=[zero(grid)];
                                 convert(FT, heat_capacity))
 
     fill_prescribed_halo_regions!(ocean)
-    interpolate_prescribed_state!(ocean.surface, ocean)
+    interpolate_prescribed_state!(ocean.surface_fields, ocean)
 
     return ocean
 end
@@ -166,7 +166,7 @@ function Oceananigans.set!(ocean::PrescribedOcean; T=nothing, S=nothing, u=nothi
     !isnothing(v) && set!(ocean.velocities.v, v)
     !isnothing(η) && set!(ocean.free_surface, η)
     fill_prescribed_halo_regions!(ocean)
-    interpolate_prescribed_state!(ocean.surface, ocean)
+    interpolate_prescribed_state!(ocean.surface_fields, ocean)
     return nothing
 end
 
@@ -216,11 +216,11 @@ function EarthSystemModels.adopt_clock(ocean::PrescribedOcean{FT}, clock) where 
                                     ocean.salinity,
                                     ocean.velocities,
                                     ocean.free_surface,
-                                    ocean.surface,
+                                    ocean.surface_fields,
                                     ocean.times,
                                     ocean.density,
                                     ocean.heat_capacity)
-    interpolate_prescribed_state!(new_ocean.surface, new_ocean)
+    interpolate_prescribed_state!(new_ocean.surface_fields, new_ocean)
     return new_ocean
 end
 
@@ -230,9 +230,9 @@ EarthSystemModels.temperature_units(::PrescribedOcean) = DegreesKelvin()
 
 EarthSystemModels.ocean_temperature(ocean::PrescribedOcean) = ocean.temperature
 EarthSystemModels.ocean_salinity(ocean::PrescribedOcean) = ocean.salinity
-EarthSystemModels.ocean_surface_temperature(ocean::PrescribedOcean) = ocean.surface.T
-EarthSystemModels.ocean_surface_salinity(ocean::PrescribedOcean) = ocean.surface.S
-EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.surface.u, ocean.surface.v
+EarthSystemModels.ocean_surface_temperature(ocean::PrescribedOcean) = ocean.surface_fields.T
+EarthSystemModels.ocean_surface_salinity(ocean::PrescribedOcean) = ocean.surface_fields.S
+EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.surface_fields.u, ocean.surface_fields.v
 
 #####
 ##### InterfaceComputations interface
@@ -313,7 +313,7 @@ function Oceananigans.TimeSteppers.update_state!(ocean::PrescribedOcean)
     update_field_time_series!(ocean.velocities.u, time)
     update_field_time_series!(ocean.velocities.v, time)
     isnothing(ocean.free_surface) || update_field_time_series!(ocean.free_surface, time)
-    interpolate_prescribed_state!(ocean.surface, ocean)
+    interpolate_prescribed_state!(ocean.surface_fields, ocean)
     return nothing
 end
 
