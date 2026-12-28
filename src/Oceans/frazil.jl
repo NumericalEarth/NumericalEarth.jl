@@ -90,7 +90,8 @@ function frazil(ocean::Simulation)
     end
 end
 
-EarthSystemModels.ocean_frazil(ocean::Simulation) = frazil(ocean)
+EarthSystemModels.frazil_heat(ocean::Simulation) = EarthSystemModels.frazil_heat(frazil(ocean))
+EarthSystemModels.frazil_heat(frazil::Frazil) = frazil.heat
 
 # The frazil heat is read at the coupling point after the ocean's step, so a restart carries it.
 Oceananigans.prognostic_state(frazil::Frazil) = (; heat = Oceananigans.prognostic_state(frazil.heat))

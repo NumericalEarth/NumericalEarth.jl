@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
+using NumericalEarth.EarthSystemModels: frazil_heat, IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
                                         MomentumBasedFrictionVelocity
 
@@ -13,7 +13,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: ConstantField
+using Oceananigans.Fields: ConstantField, ZeroField
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
@@ -464,7 +464,7 @@ end
 
                 # Get the computed fluxes
                 Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
+                𝒬ᶠʳᶻ = frazil_heat(ocean)
 
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 𝒬ᶠʳᶻ_cpu = Array(interior(𝒬ᶠʳᶻ, :, :, 1))
@@ -516,7 +516,9 @@ end
         # The coupled sea ice reads the ocean's frazil heat, which must freeze at the ice's liquidus
         fresh = ocean_simulation(grid; kw...)
         coupled_model = OceanSeaIceModel(fresh, sea_ice_simulation(grid, fresh))
-        @test coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat === fresh.callbacks[:frazil].func.heat
+        @test frazil_heat(fresh) === fresh.callbacks[:frazil].func.heat
+        @test frazil_heat(unclipped) isa ZeroField
+        @test !hasproperty(coupled_model.interfaces.sea_ice_ocean_interface.fluxes, :frazil_heat)
 
         mismatched = ocean_simulation(grid; frazil=Frazil(liquidus=LinearLiquidus(Float64; salinity_slope=0.06)), kw...)
         @test_throws ArgumentError OceanSeaIceModel(mismatched, sea_ice_simulation(grid, mismatched))
@@ -555,7 +557,7 @@ if isdefined(Oceananigans, :TopPressure)
         z = reshape(Array(znodes(grid, Center())), 1, 1, :)
         Tₘ = melting_temperature.(Ref(liquidus), 35, z)
         T = Array(interior(ocean.model.tracers.T))
-        𝒬ᶠʳᶻ = Array(interior(coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat, :, :, 1))
+        𝒬ᶠʳᶻ = Array(interior(frazil_heat(ocean), :, :, 1))
 
         @test all(T[3:4, :, :] .≈ Tₘ)
         @test all(T[1:2, :, 1:2] .== -2.5)
@@ -572,8 +574,8 @@ if isdefined(Oceananigans, :TopPressure)
         @test all(ℵ[1:2, :] .== 0)
         @test all(h[3:4, :] .> 0)
 
-        for name in (:interface_heat, :frazil_heat, :salt, :freshwater)
-            J = Array(interior(getproperty(fluxes, name), :, :, 1))
+        for flux in (fluxes.interface_heat, frazil_heat(ocean), fluxes.salt, fluxes.freshwater)
+            J = Array(interior(flux, :, :, 1))
             @test all(J[1:2, :] .== 0)
         end
     end

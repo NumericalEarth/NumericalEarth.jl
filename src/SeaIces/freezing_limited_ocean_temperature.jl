@@ -1,17 +1,16 @@
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus
 
-using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface, ocean_frazil,
+using ..EarthSystemModels: EarthSystemModels, EarthSystemModel, NoSeaIceInterface,
                           ocean_temperature, ocean_salinity, _above_freezing_ocean_temperature!
-using ..Oceans: Frazil, add_frazil!
+using ..Oceans: Frazil, add_frazil!, frazil
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations
 
 #####
 ##### A workaround when you don't have a sea ice model
 #####
 
-struct FreezingLimitedOceanTemperature{L, F}
-    liquidus    :: L
-    frazil_heat :: F
+struct FreezingLimitedOceanTemperature{L}
+    liquidus :: L
 end
 
 """
@@ -25,21 +24,17 @@ The melting temperature is a function of salinity and depth and is controlled by
 The clipping is the ocean's [`Frazil`](@ref); an ocean without one gets one with `liquidus`.
 """
 FreezingLimitedOceanTemperature(FT::DataType=Oceananigans.defaults.FloatType; liquidus=LinearLiquidus(FT)) =
-    FreezingLimitedOceanTemperature(liquidus, nothing)
+    FreezingLimitedOceanTemperature(liquidus)
 
 const FreezingLimitedEarthSystemModel = EarthSystemModel{R, A, L, <:FreezingLimitedOceanTemperature, O, <:NoSeaIceInterface} where {R, A, L, O}
 
 function EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean::Simulation)
-    isnothing(ocean_frazil(ocean)) && add_frazil!(ocean, Frazil(sea_ice.liquidus, nothing))
-    frazil = ocean_frazil(ocean)
-    return FreezingLimitedOceanTemperature(frazil.liquidus, frazil.heat)
+    isnothing(frazil(ocean)) && add_frazil!(ocean, Frazil(sea_ice.liquidus, nothing))
+    return FreezingLimitedOceanTemperature(frazil(ocean).liquidus)
 end
 
 # An ocean without a three-dimensional temperature has nothing to clip
-EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean) =
-    FreezingLimitedOceanTemperature(sea_ice.liquidus, ZeroField())
-
-EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ::Nothing) = sea_ice
+EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean) = sea_ice
 
 # Extend interface methods to work with a `FreezingLimitedOceanTemperature`
 EarthSystemModels.sea_ice_concentration(::FreezingLimitedOceanTemperature) = ZeroField()
@@ -92,8 +87,7 @@ Base.summary(::FreezingLimitedOceanTemperature) = "FreezingLimitedOceanTemperatu
 
 function Base.show(io::IO, sea_ice::FreezingLimitedOceanTemperature)
     print(io, summary(sea_ice), "\n")
-    print(io, "├── liquidus: ", summary(sea_ice.liquidus), "\n")
-    print(io, "└── frazil_heat: ", summary(sea_ice.frazil_heat))
+    print(io, "└── liquidus: ", summary(sea_ice.liquidus))
 end
 
 #####
