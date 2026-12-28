@@ -44,7 +44,7 @@ Container for sea ice-ocean interface data including fluxes, formulation, and in
 Fields
 ======
 
-- `fluxes::J`: `SeaIceOceanFluxes` containing interface_heat, frazil_heat, salt, x_momentum, y_momentum
+- `fluxes::J`: `SeaIceOceanFluxes` containing interface_heat, salt, x_momentum, y_momentum
 - `flux_formulation::F`: heat flux formulation (`IceBathHeatFlux` or `ThreeEquationHeatFlux`)
 - `temperature::T`: interface temperature field (ocean surface view or computed field)
 - `salinity::S`: interface salinity field (ocean surface view or computed field)
@@ -124,7 +124,6 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
 
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat :: C
-    frazil_heat    :: C
     salt           :: C
     freshwater     :: C
     freshwater_heat_content :: C
@@ -139,18 +138,17 @@ function SeaIceOceanFluxes(grid)
     C  = Field{Center, Center, Nothing}
     x_velocity_bcs = vector_component_boundary_conditions(grid, (Face(), Center(), nothing))
     y_velocity_bcs = vector_component_boundary_conditions(grid, (Center(), Face(), nothing))
-    return SeaIceOceanFluxes(C(grid), C(grid), C(grid), C(grid), C(grid),
+    return SeaIceOceanFluxes(C(grid), C(grid), C(grid), C(grid),
                              Field{Face, Center, Nothing}(grid; boundary_conditions = x_velocity_bcs),
                              Field{Center, Face, Nothing}(grid; boundary_conditions = y_velocity_bcs),
                              Field{Face, Center, Nothing}(grid),
                              Field{Center, Face, Nothing}(grid))
 end
 
-SeaIceOceanFluxes(::Nothing) = SeaIceOceanFluxes(ntuple(_ -> ZeroField(), 9)...)
+SeaIceOceanFluxes(::Nothing) = SeaIceOceanFluxes(ntuple(_ -> ZeroField(), 8)...)
 
 Adapt.adapt_structure(to, fluxes::SeaIceOceanFluxes) =
     SeaIceOceanFluxes(Adapt.adapt(to, fluxes.interface_heat),
-                      Adapt.adapt(to, fluxes.frazil_heat),
                       Adapt.adapt(to, fluxes.salt),
                       Adapt.adapt(to, fluxes.freshwater),
                       Adapt.adapt(to, fluxes.freshwater_heat_content),
@@ -161,7 +159,6 @@ Adapt.adapt_structure(to, fluxes::SeaIceOceanFluxes) =
 
 Oceananigans.Architectures.on_architecture(arch, fluxes::SeaIceOceanFluxes) =
     SeaIceOceanFluxes(on_architecture(arch, fluxes.interface_heat),
-                      on_architecture(arch, fluxes.frazil_heat),
                       on_architecture(arch, fluxes.salt),
                       on_architecture(arch, fluxes.freshwater),
                       on_architecture(arch, fluxes.freshwater_heat_content),
@@ -185,7 +182,6 @@ struct ZeroFluxes{Z}
     water_vapor_scale       :: Z
     # Sea ice-ocean flux fields
     interface_heat          :: Z
-    frazil_heat             :: Z
     salt                    :: Z
     freshwater              :: Z
     freshwater_heat_content :: Z
@@ -193,7 +189,7 @@ struct ZeroFluxes{Z}
     y_momentum_coefficient  :: Z
 end
 
-ZeroFluxes() = ZeroFluxes(ntuple(_ -> ZeroField(), 15)...)
+ZeroFluxes() = ZeroFluxes(ntuple(_ -> ZeroField(), 14)...)
 
 @inline computed_fluxes(::Nothing) = ZeroFluxes()
 
