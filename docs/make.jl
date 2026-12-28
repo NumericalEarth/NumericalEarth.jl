@@ -4,6 +4,7 @@ using PythonCall, CondaPkg
 using ConservativeRegridding
 using Terrarium
 using CUDA
+using Dates: DateTime # so that the doctests print `DateTime` instead of `Dates.DateTime`
 using Documenter
 using DocumenterCitations
 using Literate
