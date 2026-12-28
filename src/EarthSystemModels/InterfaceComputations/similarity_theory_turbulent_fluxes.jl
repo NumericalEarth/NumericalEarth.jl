@@ -327,12 +327,12 @@ end
 
 validate_flux_formulation(flux_formulation, grid) = nothing
 
-function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
-                                  Tⁱⁿ, qⁱⁿ, Δθ, Δq, Δh,
-                                  approximate_interface_state,
-                                  atmosphere_state,
-                                  interface_formulation,
-                                  atmosphere_properties)
+@inline function iterate_interface_fluxes(flux_formulation::SimilarityTheoryFluxes,
+                                          Tⁱⁿ, qⁱⁿ, Δθ, Δq, Δh,
+                                          approximate_interface_state,
+                                          atmosphere_state,
+                                          interface_formulation,
+                                          atmosphere_properties)
 
     ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
     g  = atmosphere_properties.gravitational_acceleration
