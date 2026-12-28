@@ -172,6 +172,9 @@ Keyword Arguments
 
 - `time_indexing`: The time indexing scheme for the field time series. Default: `Cyclical()`.
 
+- `time_type`: The type of the field time series' time axis, `DateTime` for a model keeping a
+               calendar clock. Default: `Float64`, the seconds since the first sample.
+
 - `inpainting`: inpainting algorithm, see [`inpaint_mask!`](@ref). Default: `NearestNeighborInpainting(Inf)`.
 
 - `cache_inpainted_data`: If `true`, the data is cached to disk after inpainting for later retrieving.
@@ -187,6 +190,7 @@ function DatasetRestoring(metadata::Metadata,
                           mask = 1,
                           time_indices_in_memory = default_time_indices_in_memory(metadata),
                           time_indexing = Cyclical(),
+                          time_type = Float64,
                           inpainting = NearestNeighborInpainting(Inf),
                           cache_inpainted_data = true,
                           prefetch = false,
@@ -197,6 +201,7 @@ function DatasetRestoring(metadata::Metadata,
     fts = FieldTimeSeries(metadata, arch_or_grid;
                           time_indices_in_memory,
                           time_indexing,
+                          time_type,
                           inpainting,
                           cache_inpainted_data,
                           prefetch)

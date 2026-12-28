@@ -264,7 +264,8 @@ break the recursive `Field(ϕ) → native_grid → z_interfaces` chain. The stat
 values are arbitrary placeholders; only their shape matters.
 
 Pass the atmosphere's `clock` so that stepping the atmosphere advances the grid's
-heights; the default (a detached clock at `t = 0`) yields a first-date-static grid.
+heights; the default (a detached clock at `t = 0`) yields a first-date-static grid. A
+calendar clock puts the geopotential on a `DateTime` axis, the only one it can index.
 """
 function per_column_geopotential_discretization(metadata::ERA5PressureMetadata;
                                                  clock = Clock{eltype(metadata)}(time = zero(eltype(metadata))))
@@ -282,7 +283,8 @@ function per_column_geopotential_discretization(metadata::ERA5PressureMetadata;
     # cycle over, so fall back to `Linear()` — the resulting FTS returns a constant
     # geopotential at every clock time, which is correct for a static snapshot.
     time_indexing = Nt > 1 ? Cyclical() : Linear()
-    Φ_fts = FieldTimeSeries(ϕ_meta, CPU(); time_indices_in_memory = Nt, time_indexing)
+    time_type = clock_time_type(clock)
+    Φ_fts = FieldTimeSeries(ϕ_meta, CPU(); time_indices_in_memory = Nt, time_indexing, time_type)
     Φ = TimeSeriesInterpolation(Φ_fts, Φ_fts.grid; clock)
 
     # Surface geopotential is orography × g — static in time — so a single snapshot suffices.
@@ -335,18 +337,12 @@ end
 function era5_native_pressure_fts(metadata, grid;
                                   time_indexing = nothing,
                                   time_indices_in_memory = nothing,
+                                  time_type = eltype(grid),
                                   prefetch = false)
     Downloads.download(metadata)
-    times = convert.(eltype(grid), native_times(metadata))
+    times = native_times(metadata, time_type)
     time_indexing = something(time_indexing, length(times) > 1 ? Cyclical() : Clamp())
-
-    # As in the generic constructor: a window-averaged series repeats over the span its
-    # windows tile, not over the node span Oceananigans would infer.
-    if time_indexing isa Cyclical{Nothing}
-        period = window_span(metadata)
-        isnothing(period) || (time_indexing = Cyclical(convert(eltype(grid), period)))
-    end
-
+    time_indexing = cyclical_time_indexing(metadata, time_indexing, time_type)
     validate_time_coverage(metadata, time_indexing)
 
     Nt = length(times)

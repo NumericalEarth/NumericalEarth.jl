@@ -423,7 +423,7 @@ end
         for _ in 1:4
             time_step!(model, 0.5)
         end
-        return model.child
+        return model.child.model
     end
 
     function blended_terrain(child_arch)
