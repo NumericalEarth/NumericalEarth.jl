@@ -53,7 +53,7 @@ end
     kᴺ = size(grid, 3)
 
     @inbounds begin
-        ℵi = ice_concentration[i, j, 1]
+        ℵˢⁱ  = ice_concentration[i, j, 1]
         𝒬ᵀ   = atmosphere_sea_ice_fluxes.sensible_heat[i, j, 1]   # sensible heat flux
         𝒬ᵛ   = atmosphere_sea_ice_fluxes.latent_heat[i, j, 1]     # latent heat flux
         𝒬ᶠʳᶻ = sea_ice_ocean_fluxes.frazil_heat[i, j, 1]          # frazil heat flux
@@ -64,11 +64,10 @@ end
     ρτˣ = atmosphere_sea_ice_fluxes.x_momentum # zonal momentum flux
     ρτʸ = atmosphere_sea_ice_fluxes.y_momentum # meridional momentum flux
 
-    ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵi
+    ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵˢⁱ
 
-    # Frazil ice does not depend on the ice concentration (it is already per-cell)
-    # While interface heat is pre-multiplied by concentration
-    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ
+    # Frazil heat is per unit cell area, interface heat per unit ice area
+    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ * ℵˢⁱ
 
     # Mask fluxes over land for convenience
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())

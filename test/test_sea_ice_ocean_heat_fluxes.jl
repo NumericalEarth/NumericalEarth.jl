@@ -10,7 +10,8 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces,
                                                               ZeroHeatContentMeltwater,
-                                                              InterfaceTemperatureMeltwater
+                                                              InterfaceTemperatureMeltwater,
+                                                              compute_sea_ice_ocean_fluxes!
 
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
@@ -220,7 +221,7 @@ end
 
             @test T★ ≈ T★′
             @test S★ ≈ S★′
-            @test Q ≈ Fᵒ * ℵ
+            @test Q ≈ Fᵒ
             @test ℰ * q ≈ Fᵒ + Fᶜ
         end
 
@@ -287,6 +288,55 @@ end
                 # ... and releases the salt held in the ice into it
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 @test all(Jˢ_cpu .< 0)
+            end
+        end
+    end
+end
+
+@testset "Interface heat flux and meltwater under partial sea ice cover" begin
+    # The interface heat flux is per unit area of ice, so it does not depend on the ice concentration,
+    # while the bottom meltwater heat content is per unit cell area and scales linearly with it.
+
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing interface fluxes under partial sea ice cover on $A"
+
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+
+        for sea_ice_ocean_heat_flux in (IceBathHeatFlux(), ThreeEquationHeatFlux())
+            @testset "$(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
+                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                                 radiation,
+                                                 sea_ice_ocean_heat_flux,
+                                                 ice_meltwater_enthalpy = InterfaceTemperatureMeltwater())
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                fluxes = coupled_model.interfaces.sea_ice_ocean_interface.fluxes
+
+                𝒬ⁱⁿ = Dict()
+                Jᴴ = Dict()
+
+                for ℵ in (1.0, 0.5)
+                    set!(ocean.model, T=2.0, S=35.0)
+                    set!(sea_ice.model, h=1.0, ℵ=ℵ)
+                    compute_sea_ice_ocean_fluxes!(coupled_model)
+                    𝒬ⁱⁿ[ℵ] = Array(interior(fluxes.interface_heat, :, :, 1))
+                    Jᴴ[ℵ] = Array(interior(fluxes.freshwater_heat_content, :, :, 1))
+                end
+
+                @test all(𝒬ⁱⁿ[1.0] .> 0)
+                @test 𝒬ⁱⁿ[0.5] ≈ 𝒬ⁱⁿ[1.0]
+                @test all(Jᴴ[1.0] .!= 0)
+                @test Jᴴ[0.5] ≈ Jᴴ[1.0] / 2
             end
         end
     end
