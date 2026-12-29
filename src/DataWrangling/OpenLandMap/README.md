@@ -25,8 +25,12 @@ A few things are specific to this dataset:
    dataset must be read through a longitude/latitude `BoundingBox` — constructing
    a `Metadatum` without a bounded `region` errors.
 
-4. **Large windows regrid in tiles.** The window is read and interpolated a tile at a time, so
+4. **Large windows regrid in tiles.** The window is read and regridded a tile at a time, so
    peak memory follows the tile rather than the window. `tile_bytes` sets the budget per tile.
+
+5. **Cells take area means.** On a latitude-longitude grid whose layers are the three depth
+   intervals, each cell takes the area-weighted mean of the 30 m values under it, masked values
+   left out; a cell with none under it is `NaN`. Other grids are interpolated bilinearly.
 
 ## Usage
 
@@ -39,7 +43,7 @@ region = BoundingBox(longitude = (-112.3, -111.9), latitude = (36.0, 36.4))
 # Native 30 m field: horizontal window × three depth intervals
 clay = Field(Metadatum(:clay_fraction; dataset = OpenLandMapSoilDB(), region))
 
-# Interpolate onto your own grid by materializing on it directly
+# Average onto your own grid by materializing on it directly
 grid = LatitudeLongitudeGrid(size = (400, 400, 3),
                              longitude = region.longitude, latitude = region.latitude,
                              z = [-1.0, -0.6, -0.3, 0.0], halo = (3, 3, 3))

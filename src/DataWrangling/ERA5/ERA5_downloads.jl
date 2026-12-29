@@ -294,7 +294,7 @@ Download one or more ERA5 variables at a single datetime.
 """
 function Downloads.download(names::Vector{Symbol}, dataset::ERA5Dataset, datetime;
                             region = nothing,
-                            dir = default_download_directory(dataset),
+                            dir = DataWrangling.default_download_directory(dataset),
                             kw...)
     meta = Metadatum(first(names); dataset, date=datetime, region, dir)
     return Downloads.download(names, meta; kw...)
@@ -302,7 +302,7 @@ end
 
 function Downloads.download(name::Symbol, dataset::ERA5Dataset, datetime;
                             region = nothing,
-                            dir = default_download_directory(dataset),
+                            dir = DataWrangling.default_download_directory(dataset),
                             kw...)
     return Downloads.download([name], dataset, datetime; region, dir, kw...)
 end
@@ -316,7 +316,7 @@ function Downloads.download(names::Vector{Symbol},
                             dataset::ERA5Dataset,
                             datetimes::AbstractVector;
                             region = nothing,
-                            dir = default_download_directory(dataset),
+                            dir = DataWrangling.default_download_directory(dataset),
                             skip_existing = true,
                             cleanup = true,
                             client = default_cds_client(),
@@ -338,7 +338,7 @@ function Downloads.download(name::Symbol,
                             dataset::ERA5Dataset,
                             datetimes::AbstractVector;
                             region = nothing,
-                            dir = default_download_directory(dataset),
+                            dir = DataWrangling.default_download_directory(dataset),
                             kw...)
     return Downloads.download([name], dataset, datetimes; region, dir, kw...)
 end

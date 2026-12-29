@@ -59,7 +59,13 @@ Oceananigans.Utils.prettytime(model::ESM) = prettytime(model.clock.time)
 
 Oceananigans.Simulations.reset_clock!(::Nothing) = nothing
 Oceananigans.TimeSteppers.update_state!(::Nothing) = nothing
-Oceananigans.Simulations.reset_clock!(component::Simulation) = reset_clock!(component.model)
+# A rewound component `Simulation` must re-initialize (write t = 0 output, re-arm schedules)
+# on its next `time_step!`, since the coupled `run!` only re-initializes the outer simulation.
+function Oceananigans.Simulations.reset_clock!(component::Simulation)
+    reset_clock!(component.model)
+    component.initialized = false
+    return nothing
+end
 Oceananigans.Simulations.reset_clock!(component) = reset!(getproperty(component, :clock))
 
 function Oceananigans.Simulations.reset_clock!(model::ESM)
@@ -69,8 +75,13 @@ function Oceananigans.Simulations.reset_clock!(model::ESM)
         reset_clock!(component)
     end
 
-    # Keep prescribed atmospheric forcing synchronized during component resets.
+    # Refill the prescribed forcing windows at the rewound time; stepping does this only
+    # after the first step's fluxes are computed.
     update_state!(model.atmosphere)
+    update_state!(model.radiation)
+
+    # Prognostic interface state is kept, as the state of every component is.
+    model.interfaces.initialized = true
 
     return nothing
 end
@@ -91,6 +102,26 @@ end
 function Oceananigans.TimeSteppers.reconcile_state!(model::ESM)
     initialize!(model)
     update_state!(model)
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the prognostic state of the atmosphere--land interface, e.g.
+`set!(model; atmosphere_land_interface = (; T = 288, q = 0.01))`, and diagnose the fluxes from it.
+Every prognostic variable must be given: `T` and `q` (the canopy-air node) for a
+[`CanopyInterface`](@ref) with a `canopy_air_depth`, `Mᶜⁿᵖʸ` (the canopy water store, per unit
+vegetated area) for a `CanopyInterface` with a `capacity_per_leaf_area`, and `T` for an
+[`EnergyBalanceTemperature`](@ref) with a `heat_capacity`. A [`TiledLandInterface`](@ref)
+takes one entry per tile, `(; vegetated = (; T, q), bare = (; T))`. Each value is anything
+`Oceananigans.set!` accepts. The set state replaces the initial state, the solution of a
+massless interface over an empty canopy water store.
+"""
+function Oceananigans.set!(model::ESM; atmosphere_land_interface)
+    InterfaceComputations.set_interface_state!(model.interfaces.atmosphere_land_interface; atmosphere_land_interface...)
+    model.interfaces.initialized = true
+    reconcile_state!(model)
     return nothing
 end
 
@@ -149,17 +180,33 @@ materialize_earth_system_surface_properties(radiation, interfaces) = radiation
 """
 $(TYPEDSIGNATURES)
 
-Return the coupled model's default clock. A `Simulation` atmosphere's clock type is fixed
-by its grid and cannot be coerced, so the coupled clock adopts it (e.g. a `Float32`
-atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to `Float64`:
-prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
-authoritative model clock rather than the other way around. On `ReactantState` the coupled clock of a
-`Simulation` atmosphere is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
+Return the coupled model's default clock, starting at the time of the first `Simulation` among `atmosphere`
+and `components` (or at zero when there is none), since a `Simulation`'s state is at its clock's time.
+A `Simulation` atmosphere's clock type is fixed by its grid and cannot be coerced, so the coupled clock
+adopts it (e.g. a `Float32` atmosphere gets a `Float32` coupled clock). Otherwise the clock defaults to
+`Float64`: prescribed atmospheres carry a coercible clock, so `adopt_clock` reconciles them to the
+authoritative model clock rather than the other way around. A calendar clock cannot be coerced either
+way, so an atmosphere keeping `DateTime` time gives a coupled clock on its calendar, at its time: a
+calendar has no zero to start from. On `ReactantState` the coupled clock of a `Simulation` atmosphere
+is a device clock in every field, as `Clock(grid)` is, so a compiled step can advance it.
 """
-default_earth_system_clock(atmosphere::Simulation) = zero(component_model(atmosphere).clock)
-default_earth_system_clock(atmosphere) = Clock{Float64}(time = 0)
+function default_earth_system_clock(atmosphere, components...)
+    clock = start_clock(atmosphere)
+    simulations = filter(component -> component isa Simulation, (atmosphere, components...))
+    isempty(simulations) && return clock
+    time = first(simulations).model.clock.time
+    # assign only on a difference, so a device clock's time is not aliased to the simulation's
+    time == clock.time || (clock.time = time)
+    return clock
+end
 
-# A clock at time zero with the time type of `clock`; NumericalEarthReactantExt extends it for device clocks
+# The clock a run starts from: zero in the time type of a `Simulation` atmosphere (NumericalEarthReactantExt
+# extends `zero` for device clocks), `Float64` zero otherwise, and a calendar atmosphere's own time, since
+# a calendar has no zero to start from.
+start_clock(atmosphere::Simulation) = zero(atmosphere.model.clock)
+start_clock(atmosphere) = Clock{Float64}(time = 0)
+start_clock(atmosphere::AbstractPrescribedComponent) =
+    atmosphere.clock.time isa Dates.AbstractTime ? Clock(time = atmosphere.clock.time) : Clock{Float64}(time = 0)
 Base.zero(clock::Clock) = Clock{typeof(clock.time)}(time = 0)
 
 """
@@ -202,7 +249,7 @@ Keyword Arguments
 ==================
 
 - `clock`: Keeps track of time. Defaults to a clock whose time type matches the
-  atmosphere's (`Float64` without an atmosphere).
+  atmosphere's (`Float64` without an atmosphere), starting at the time of the first `Simulation` component.
 - `ocean_reference_density`: Reference density for the ocean. Defaults to value from ocean model.
 - `ocean_heat_capacity`: Heat capacity for the ocean. Defaults to value from ocean model.
 - `sea_ice_reference_density`: Reference density for sea ice. Defaults to value from sea ice model.
@@ -211,7 +258,7 @@ Keyword Arguments
   To customize the sea ice-ocean heat flux formulation, create interfaces manually using `ComponentInterfaces`.
 """
 function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
-                          clock = default_earth_system_clock(atmosphere),
+                          clock = default_earth_system_clock(atmosphere, ocean, sea_ice, land),
                           ocean_reference_density = reference_density(ocean),
                           ocean_heat_capacity = heat_capacity(ocean),
                           sea_ice_reference_density = reference_density(sea_ice),
@@ -256,6 +303,7 @@ function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
     end
 
     sea_ice = materialize_sea_ice!(sea_ice, ocean)
+    validate_frazil_liquidus(ocean, sea_ice)
 
     # Contains information about flux contributions: bulk formula, prescribed fluxes, etc.
     if isnothing(interfaces) && !(isnothing(atmosphere) && isnothing(sea_ice))
@@ -511,9 +559,13 @@ function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
 
     arch = architecture(grid)
     launch!(arch, grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ℵˢⁱ, liquidus)
+    fill_halo_regions!(Tᵒᶜ, ocean.model.clock, Oceananigans.fields(ocean.model))
 
     return nothing
 end
+
+# Extended where the ocean's frazil heat goes to a sea ice that must freeze at the same liquidus
+validate_frazil_liquidus(ocean, sea_ice) = nothing
 
 # nothing sea-ice
 above_freezing_ocean_temperature!(ocean, grid, ::Nothing) = nothing
@@ -532,17 +584,28 @@ function Oceananigans.prognostic_state(esm::EarthSystemModel)
             interfaces = prognostic_state(esm.interfaces))
 end
 
+refresh_atmosphere_fields!(model) = nothing
+
+# Breeze does not checkpoint its tendencies: `initialize!` computes them before the first step. A simulation
+# that has already run must initialize again to step from a restored state.
+request_initialization!(component) = nothing
+
+function request_initialization!(simulation::Simulation)
+    simulation.initialized = false
+    return nothing
+end
+
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
-    # Backwards-compatible: older checkpoints may not have a `radiation` entry
-    if hasproperty(state, :radiation)
-        restore_prognostic_state!(esm.radiation, state.radiation)
-    end
+    # Older checkpoints may not have a `radiation` entry
+    restore_prognostic_state!(esm.radiation, get(state, :radiation, nothing))
     restore_prognostic_state!(esm.interfaces, state.interfaces)
     restore_prognostic_state!(esm.ocean, state.ocean)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)
     restore_prognostic_state!(esm.land, state.land)
     restore_prognostic_state!(esm.sea_ice, state.sea_ice)
+    refresh_atmosphere_fields!(component_model(esm.atmosphere))
+    request_initialization!(esm.atmosphere)
     update_state!(esm)
     return esm
 end

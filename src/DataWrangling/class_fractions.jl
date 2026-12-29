@@ -2,7 +2,8 @@
 ##### Per-class area fractions of a categorical (class-code) map
 #####
 
-using Oceananigans.Grids: constructor_arguments, halo_size, pop_flat_elements
+using Oceananigans.Grids: constructor_arguments, slice
+using Oceananigans.ImmersedBoundaries: underlying_grid
 
 # `source_grid` with its longitudes shifted by the multiple of 360 that lands it on `grid`'s.
 # TODO: drop the relabel once Oceananigans' `regrid!` matches longitudes modulo 360.
@@ -11,19 +12,6 @@ function relabeled_source_grid(source_grid, grid)
     longitude_shift = 360 * round((mean(x_domain(grid)) - mean(x_domain(source_grid))) / 360)
     args, kwargs = constructor_arguments(source_grid)
     kwargs[:longitude] = kwargs[:longitude] .+ longitude_shift
-    return LatitudeLongitudeGrid(args[:architecture], args[:number_type]; kwargs...)
-end
-
-# The columns of `grid` as a grid with a `Flat` vertical axis, the only target `regrid!` takes
-# from a horizontal source.
-# TODO: drop it once Oceananigans' `regrid!` lands a `Flat`-z source on a three-dimensional grid.
-function horizontal_grid(grid)
-    args, kwargs = constructor_arguments(grid)
-    TX, TY, _ = topology(grid)
-    kwargs[:topology] = (TX, TY, Flat)
-    kwargs[:size] = pop_flat_elements(size(grid), kwargs[:topology])
-    kwargs[:halo] = pop_flat_elements(halo_size(grid), kwargs[:topology])
-    delete!(kwargs, :z)
     return LatitudeLongitudeGrid(args[:architecture], args[:number_type]; kwargs...)
 end
 
@@ -36,7 +24,9 @@ The area fraction of each of `codes` on `grid`, regridded conservatively from th
 function class_fractions(grid, classes::Field, codes)
     source_grid = relabeled_source_grid(classes.grid, grid)
     indicator = Field{Center, Center, Nothing}(source_grid)
-    horizontal_fraction = Field{Center, Center, Nothing}(horizontal_grid(grid))
+    # A `Flat`-z grid is the only target `regrid!` takes from a horizontal source.
+    # TODO: drop the slice once Oceananigans' `regrid!` lands a `Flat`-z source on a three-dimensional grid.
+    horizontal_fraction = Field{Center, Center, Nothing}(slice(grid, :, :, 1; z = nothing))
     return map(codes) do code
         interior(indicator) .= interior(classes) .== code
         regrid!(horizontal_fraction, indicator)
@@ -51,30 +41,55 @@ end
 ##### Area means over the valid cells of a field with gaps
 #####
 
+# The horizontal cells `field` spans, as a `Flat`-z grid of their own: the whole grid for a field,
+# its window for a view. Copying the faces keeps those of a Float32 grid exact in every tile.
+function window_columns(field)
+    grid = underlying_grid(field)
+    i = window_indices(field.indices[1], 1:size(grid, 1))
+    j = window_indices(field.indices[2], 1:size(grid, 2))
+    λᶠ = on_architecture(CPU(), grid.λᶠᵃᵃ)
+    φᶠ = on_architecture(CPU(), grid.φᵃᶠᵃ)
+    return LatitudeLongitudeGrid(architecture(grid), eltype(grid);
+                                 size = (length(i), length(j)),
+                                 longitude = Array(λᶠ[first(i):last(i)+1]),
+                                 latitude = Array(φᶠ[first(j):last(j)+1]),
+                                 halo = (1, 1),
+                                 topology = (Bounded, Bounded, Flat),
+                                 precompute_metrics = false)
+end
+
 """
     $(TYPEDSIGNATURES)
 
 Set each cell of `target` to the area-weighted mean of the finite values of `source` under it:
 `source` is regridded conservatively and normalized by the area its finite cells cover rather
-than by the target cell's area. A cell with no finite value under it is `NaN`.
+than by the target cell's area. A cell with no finite value under it is `NaN`. Both fields live
+on latitude-longitude grids, either may be a window of its grid, and the mean is taken layer by
+layer, so they hold equally many vertical layers.
 """
 function valid_area_mean!(target, source)
-    source_grid = relabeled_source_grid(source.grid, target.grid)
-    valid = Field{Center, Center, Nothing}(source_grid)
-    valid_values = Field{Center, Center, Nothing}(source_grid)
+    target_columns = window_columns(target)
+    source_columns = relabeled_source_grid(window_columns(source), target_columns)
 
-    target_columns = horizontal_grid(target.grid)
+    valid = Field{Center, Center, Nothing}(source_columns)
+    valid_values = Field{Center, Center, Nothing}(source_columns)
     valid_area_fraction = Field{Center, Center, Nothing}(target_columns)
     regridded_values = Field{Center, Center, Nothing}(target_columns)
 
-    interior(valid) .= isfinite.(interior(source))
-    interior(valid_values) .= ifelse.(isfinite.(interior(source)), interior(source), zero(eltype(source)))
-    regrid!(valid_area_fraction, valid)
-    regrid!(regridded_values, valid_values)
+    source_layers = interior(source)
+    target_layers = interior(target)
 
-    indices = (target.indices[1], target.indices[2], :)
-    # A cell with no valid area divides zero by zero.
-    interior(target) .= interior(regridded_values, indices...) ./ interior(valid_area_fraction, indices...)
+    for k in axes(source_layers, 3)
+        layer = view(source_layers, :, :, k:k)
+        interior(valid) .= isfinite.(layer)
+        interior(valid_values) .= ifelse.(isfinite.(layer), layer, zero(eltype(source)))
+        regrid!(valid_area_fraction, valid)
+        regrid!(regridded_values, valid_values)
+
+        # A cell with no valid area divides zero by zero.
+        view(target_layers, :, :, k:k) .= interior(regridded_values) ./ interior(valid_area_fraction)
+    end
+
     fill_halo_regions!(target)
     return target
 end

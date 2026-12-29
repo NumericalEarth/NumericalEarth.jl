@@ -15,6 +15,11 @@ function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchang
 
     arch = architecture(exchange_grid)
     atmosphere_architecture = atmosphere.model.spectral_grid.architecture
+    model = atmosphere.model
+    isnothing(model.sea_ice) && model.ocean isa SpeedyWeather.PrescribedOcean &&
+        model.surface_heat_flux isa SpeedyWeather.SurfaceHeatFlux{<:SpeedyWeather.PrescribedOceanHeatFlux} &&
+        model.surface_humidity_flux isa SpeedyWeather.SurfaceHumidityFlux{<:SpeedyWeather.PrescribedOceanHumidityFlux} ||
+        throw(ArgumentError("a coupled SpeedyWeather model needs sea_ice = nothing, a PrescribedOcean and prescribed ocean heat and humidity fluxes"))
     if (arch isa Oceananigans.CPU) != (atmosphere_architecture isa SpeedyWeather.CPU)
         error("The exchange grid is on $arch but the SpeedyWeather atmosphere is on \
               $atmosphere_architecture. The atmosphere and the exchange grid must run on the \
@@ -142,8 +147,8 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmo
     𝒬ᵀ_speedy = atmos.variables.parameterizations.ocean.sensible_heat_flux.data
     Jᵛ_speedy = atmos.variables.parameterizations.ocean.surface_humidity_flux.data
     sst = atmos.variables.prognostic.ocean.sea_surface_temperature.data
-    To  = coupled_model.interfaces.atmosphere_ocean_interface.temperature
-    Ti  = coupled_model.interfaces.atmosphere_sea_ice_interface.temperature
+    To  = coupled_model.interfaces.atmosphere_ocean_interface.state.temperature
+    Ti  = coupled_model.interfaces.atmosphere_sea_ice_interface.state.temperature
 
     # TODO: Figure out how we are going to deal with upwelling radiation
     # TODO: regrid longwave rather than a mixed surface temperature
@@ -169,7 +174,7 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model::Spee
     𝒬ᵀ_speedy = atmos.variables.parameterizations.ocean.sensible_heat_flux.data
     Jᵛ_speedy = atmos.variables.parameterizations.ocean.surface_humidity_flux.data
     sst = atmos.variables.prognostic.ocean.sea_surface_temperature.data
-    To  = coupled_model.interfaces.atmosphere_ocean_interface.temperature
+    To  = coupled_model.interfaces.atmosphere_ocean_interface.state.temperature
 
     # TODO: Figure out how we are going to deal with upwelling radiation
     regrid!(𝒬ᵀ_speedy, to_atmosphere, 𝒬ᵀᵃᵒ)

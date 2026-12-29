@@ -1,8 +1,8 @@
 # # A tiled land column: mosaic of vegetation and bare soil
 #
 # A [`TiledLandInterface`](@ref) treats a land cell as a mosaic of a vegetated fraction
-# `f` and bare-soil fraction `1 − f`, each running its own [`CanopyInterface`](@ref)
-# surface solve and area-weighted into one boundary condition. This example sweeps
+# `f` and bare-soil fraction `1 − f`: a [`CanopyInterface`](@ref) over the vegetation and a
+# soil skin over the bare soil, area-weighted into one boundary condition. This example sweeps
 # `f` under a diurnal forcing with a rain pulse, then decomposes one mosaic into
 # its vegetated and bare tile contributions.
 
@@ -60,8 +60,9 @@ end
 # ## The vegetated tile and the roughness contrast
 #
 # The vegetated tile is a full `CanopyInterface` (transpiring canopy, dry-layer soil
-# evaporation branch); the bare tile is derived from it (LAI = 0). We give the two
-# tiles a strong roughness contrast — rough forest canopy versus smooth bare surface.
+# evaporation branch); the bare tile is a soil skin sharing its soil humidity and ground
+# heat flux. We give the two tiles a strong roughness contrast — rough forest canopy
+# versus smooth bare surface.
 
 critical_saturation = 0.5
 soil_porosity       = 0.4
@@ -154,8 +155,8 @@ function tiled_land_column(; cover_fraction, label)
         t[n]                           = time / day
         𝒬ᵀ[n]                          = scalar(interface.fluxes.sensible_heat)
         𝒬ᵛ[n]                          = scalar(interface.fluxes.latent_heat)
-        Tʳᵃᵈ[n]                        = scalar(interface.temperature.effective)
-        𝒬ᵍʳⁿᵈ[n]                        = scalar(interface.temperature.ground_heat_flux)
+        Tʳᵃᵈ[n]                        = scalar(interface.state.effective)
+        𝒬ᵍʳⁿᵈ[n]                        = scalar(interface.state.ground_heat_flux)
         𝒮[n]                           = scalar(land.saturation)
         vegetated_latent_heat[n]       = cover_fraction       * scalar(interface.vegetated.fluxes.latent_heat)
         bare_latent_heat[n]            = (1 - cover_fraction) * scalar(interface.bare.fluxes.latent_heat)

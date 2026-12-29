@@ -34,9 +34,10 @@ Return a `PrescribedLand` from a `NamedTuple` of `FieldTimeSeries` freshwater fl
 
 Keyword Arguments
 =================
-- `clock`: the component's `Clock`. Default: `nothing`, a `Clock` matching the element type of `freshwater_flux`.
+- `clock`: the component's `Clock`. Default: `nothing`, a `Clock` matching the element type of `freshwater_flux`,
+  or a calendar clock at the first sample when its times are `DateTime`s.
 - `river_routing`: `NamedTuple` of [`RiverRouting`](@ref), one per component, scattering each onto coastal ocean cells conserving volume
-  (see [`GloFASPrescribedLand`](@ref NumericalEarth.DataWrangling.GloFAS.GloFASPrescribedLand), [`JRA55PrescribedLand`](@ref NumericalEarth.DataWrangling.JRA55.JRA55PrescribedLand)). Default: `nothing`, which interpolates the flux pointwise onto the ocean grid.
+  (see [`GloFASPrescribedLand`](@ref), [`JRA55PrescribedLand`](@ref)). Default: `nothing`, which interpolates the flux pointwise onto the ocean grid.
 """
 function PrescribedLand(freshwater_flux; clock=nothing, river_routing=nothing)
     first_flux = first(freshwater_flux)
@@ -44,7 +45,7 @@ function PrescribedLand(freshwater_flux; clock=nothing, river_routing=nothing)
     times = first_flux.times
 
     if isnothing(clock)
-        clock = Clock{eltype(first_flux)}(time=0)
+        clock = default_prescribed_clock(times, Clock{eltype(first_flux)}(time=0))
     end
 
     land = PrescribedLand(grid, clock, freshwater_flux, times, river_routing)

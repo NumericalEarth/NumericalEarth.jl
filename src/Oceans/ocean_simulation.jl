@@ -1,4 +1,3 @@
-using NumericalEarth: TYPEDSIGNATURES
 using Oceananigans.Architectures: architecture
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
 using Oceananigans.BuoyancyFormulations: LinearEquationOfState
@@ -239,11 +238,12 @@ Simulation of HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds
 ├── stop_iteration: Inf
 ├── wall_time_limit: Inf
 ├── minimum_relative_step: 0.0
-├── callbacks: OrderedDict with 4 entries:
+├── callbacks: OrderedDict with 5 entries:
 │   ├── stop_time_exceeded => Callback of stop_time_exceeded on IterationInterval(1)
 │   ├── stop_iteration_exceeded => Callback of stop_iteration_exceeded on IterationInterval(1)
 │   ├── wall_time_limit_exceeded => Callback of wall_time_limit_exceeded on IterationInterval(1)
-│   └── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   ├── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   └── frazil => Callback of Frazil with LinearLiquidus on IterationInterval(1)
 └── output_writers: OrderedDict with no entries
 
 julia> les = ocean_simulation(grid; model = :nonhydrostatic, Δt = 2)
@@ -301,8 +301,9 @@ It then wraps the model into an Oceananigans's `Simulation` with the specified t
 For multi-column grids:
 - Quadratic bottom drag is automatically applied to both `u` and `v`.
 - Immersed-boundary bottom drag conditions are constructed for both velocity components.
-- Barotropic potential forcings for `u` and `v` are also added automatically, and
-  user forcing tuples (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
+- Barotropic potential forcings for `u` and `v`, which carry the atmospheric surface pressure
+  gradient, are added unless `atmospheric_pressure = false`, and user forcing tuples
+  (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
 
 ### Radiative forcing
 By default, `radiative_forcing` is `TwoColorRadiation` scheme.
@@ -341,6 +342,7 @@ override the defaults on a per-field basis.
   quadratic drag, `𝛕 = - μ 𝐮 √(ub² + |𝐮|²)`, representing tides and other motions the grid does not carry.
 - `implicit_bottom_drag`: whether the bottom and immersed quadratic drag are applied as affine fluxes
   with the drag coefficient carried in the vertical solver's diagonal. Default: `true`.
+- `atmospheric_pressure`: whether the ocean is forced by the atmospheric surface pressure gradient. Default: `true`.
 - `forcing`: Named tuple of additional forcing(s) for individual fields.
 - `additional_surface_fluxes`: Named tuple of additional top boundary flux conditions (e.g. `(; S=SurfaceFluxRestoring(...))`) for any field (`u`, `v`, or any tracer).
 - `freshwater_tracer_content`: Named tuple giving, per tracer, the concentration carried into that
@@ -366,6 +368,7 @@ override the defaults on a per-field basis.
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
+- `frazil`: frazil formation at the end of each step, a [`Frazil`](@ref), or `nothing` for none. Default: `Frazil(eltype(grid))`.
 - `warn`: If `true`, warnings are emitted for potentially unintended setups.
 - `verbose`: If `true`, prints additional setup information.
 """
@@ -382,6 +385,7 @@ function hydrostatic_ocean_simulation(grid;
                                       bottom_drag_coefficient = Default(0.003),
                                       bottom_drag_background_velocity = 0,
                                       implicit_bottom_drag = true,
+                                      atmospheric_pressure = true,
                                       forcing = NamedTuple(),
                                       additional_surface_fluxes = NamedTuple(),
                                       freshwater_tracer_content::NamedTuple = NamedTuple(),
@@ -398,6 +402,7 @@ function hydrostatic_ocean_simulation(grid;
                                       river_routing = nothing,
                                       river_mouth_diffusivity = 0.1,
                                       river_mouth_mixing_depth = 10,
+                                      frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
 
@@ -450,14 +455,15 @@ function hydrostatic_ocean_simulation(grid;
         u_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(u_immersed_drag_coefficient, u_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
         v_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(v_immersed_drag_coefficient, v_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
 
-        # Forcing for u, v
-        barotropic_potential = Field{Center, Center, Nothing}(grid)
-        u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
-        v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
+        if atmospheric_pressure
+            barotropic_potential = Field{Center, Center, Nothing}(grid)
+            u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
+            v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
 
-        :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
-        :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
-        forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+            :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
+            :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
+            forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+        end
     end
 
     if !isnothing(radiative_forcing)
@@ -562,6 +568,7 @@ function hydrostatic_ocean_simulation(grid;
                                               boundary_conditions)
 
     ocean = Simulation(ocean_model; Δt, stop_time, verbose)
+    add_frazil!(ocean, frazil)
 
     return ocean
 end

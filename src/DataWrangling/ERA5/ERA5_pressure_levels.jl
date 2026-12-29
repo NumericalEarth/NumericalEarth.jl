@@ -257,14 +257,15 @@ the whole date window of `metadata` (all snapshots in memory) and wrapped in a
 into a `Field` refreshed at each `update_state!(::PrescribedAtmosphere)`; `znode`
 reads that snapshot and divides by `g`. The single-level surface geopotential
 (orography × g, static in time) is downloaded from the matching `ERA5*SingleLevel`
-dataset and exposed through [`surface_elevation`](@ref NumericalEarth.Grids.surface_elevation).
+dataset and exposed through [`surface_elevation`](@ref DataWrangling.surface_elevation).
 
 A static-z copy of the pressure-level dataset backs the Φ `FieldTimeSeries`, to
 break the recursive `Field(ϕ) → native_grid → z_interfaces` chain. The static z
 values are arbitrary placeholders; only their shape matters.
 
 Pass the atmosphere's `clock` so that stepping the atmosphere advances the grid's
-heights; the default (a detached clock at `t = 0`) yields a first-date-static grid.
+heights; the default (a detached clock at `t = 0`) yields a first-date-static grid. A
+calendar clock puts the geopotential on a `DateTime` axis, the only one it can index.
 """
 function per_column_geopotential_discretization(metadata::ERA5PressureMetadata;
                                                  clock = Clock{eltype(metadata)}(time = zero(eltype(metadata))))
@@ -282,7 +283,8 @@ function per_column_geopotential_discretization(metadata::ERA5PressureMetadata;
     # cycle over, so fall back to `Linear()` — the resulting FTS returns a constant
     # geopotential at every clock time, which is correct for a static snapshot.
     time_indexing = Nt > 1 ? Cyclical() : Linear()
-    Φ_fts = FieldTimeSeries(ϕ_meta, CPU(); time_indices_in_memory = Nt, time_indexing)
+    time_type = clock_time_type(clock)
+    Φ_fts = FieldTimeSeries(ϕ_meta, CPU(); time_indices_in_memory = Nt, time_indexing, time_type)
     Φ = TimeSeriesInterpolation(Φ_fts, Φ_fts.grid; clock)
 
     # Surface geopotential is orography × g — static in time — so a single snapshot suffices.
@@ -335,18 +337,12 @@ end
 function era5_native_pressure_fts(metadata, grid;
                                   time_indexing = nothing,
                                   time_indices_in_memory = nothing,
+                                  time_type = eltype(grid),
                                   prefetch = false)
     Downloads.download(metadata)
-    times = convert.(eltype(grid), native_times(metadata))
+    times = native_times(metadata, time_type)
     time_indexing = something(time_indexing, length(times) > 1 ? Cyclical() : Clamp())
-
-    # As in the generic constructor: a window-averaged series repeats over the span its
-    # windows tile, not over the node span Oceananigans would infer.
-    if time_indexing isa Cyclical{Nothing}
-        period = window_span(metadata)
-        isnothing(period) || (time_indexing = Cyclical(convert(eltype(grid), period)))
-    end
-
+    time_indexing = cyclical_time_indexing(metadata, time_indexing, time_type)
     validate_time_coverage(metadata, time_indexing)
 
     Nt = length(times)
@@ -365,7 +361,7 @@ end
     FieldTimeSeries(metadata::ERA5PressureMetadata, grid::PressureLevelGrid; kw...)
 
 Load an ERA5 pressure-level variable **raw** onto an existing native
-[`PressureLevelGrid`](@ref) (e.g. a parent [`ERA5PrescribedAtmosphere`](@ref)'s
+[`PressureLevelGrid`](@ref) (e.g. a parent [`ERA5PrescribedAtmosphere`](@ref NumericalEarth.Atmospheres.ERA5PrescribedAtmosphere)'s
 `grid`), placing each pressure level straight into its `k`-slot — the same
 per-level load the atmosphere applies to its own fields. This lets an extra ERA5
 field share the parent's grid so it composes in `AbstractOperation`s with the
@@ -397,4 +393,14 @@ function pressure_field(metadata::ERA5PressureMetadatum, arch=CPU(); halo=(3,3,3
     set!(field, reversed_levels)
     fill_halo_regions!(field)
     return field
+end
+
+# Pressure on a `PressureLevelGrid` is the level coordinate (Pa), constant in space and time
+function pressure_level_field(grid, dataset, architecture)
+    FT = eltype(grid)
+    pressure = CenterField(grid)
+    pˡᵉᵛᵉˡ = reshape(FT.(dataset.pressure_levels), 1, 1, :)
+    set!(pressure, zeros(FT, size(pressure)) .+ pˡᵉᵛᵉˡ)   # one host-to-device copy, on every architecture
+    fill_halo_regions!(pressure)
+    return pressure
 end

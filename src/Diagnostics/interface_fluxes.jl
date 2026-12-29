@@ -75,10 +75,8 @@ atmosphere_ocean_temperature_flux(esm::EarthSystemModel) =
 
 Return the two-dimensional frazil heat flux (W m⁻²) in a coupled `esm`.
 """
-frazil_heat_flux(esm::EarthSystemModel) =
-    esm.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
-
-frazil_heat_flux(esm::FreezingLimitedEarthSystemModel) = esm.sea_ice.frazil_heat
+frazil_heat_flux(esm::EarthSystemModel) = frazil_heat(esm.ocean)
+frazil_heat_flux(esm::FreezingLimitedEarthSystemModel) = frazil_heat(esm.ocean)
 
 frazil_heat_flux(::NoSeaIceOceanInterfaceModel) = ZeroField()
 
@@ -101,7 +99,8 @@ in a coupled `esm`.
 """
 function sea_ice_ocean_heat_flux(esm::EarthSystemModel)
     sea_ice_ocean_fluxes = esm.interfaces.sea_ice_ocean_interface.fluxes
-    return sea_ice_ocean_fluxes.interface_heat + frazil_heat_flux(esm)
+    ℵ = sea_ice_concentration(esm.sea_ice)
+    return ℵ * sea_ice_ocean_fluxes.interface_heat + frazil_heat_flux(esm)
 end
 
 sea_ice_ocean_heat_flux(::NoSeaIceOceanInterfaceModel) = ZeroField()

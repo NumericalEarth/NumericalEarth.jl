@@ -14,6 +14,24 @@ atmosphere_ocean_radiation_state(coupled_model) = begin
     return isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state
 end
 
+# Before the first flux solve, the interface radiates at the ocean's surface temperature.
+function initialize_ocean_interface!(coupled_model)
+    interface = coupled_model.interfaces.atmosphere_ocean_interface
+    isnothing(interface) && return nothing
+    exchanger = coupled_model.interfaces.exchanger
+    grid = exchanger.grid
+    EarthSystemModels.interpolate_state!(exchanger.ocean, grid, coupled_model.ocean, coupled_model)
+    launch!(architecture(grid), grid, :xy, _initialize_ocean_interface!,
+            interface.state.temperature, exchanger.ocean.state.T, grid)
+    return nothing
+end
+
+@kernel function _initialize_ocean_interface!(Tⁱⁿ, T, grid)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    @inbounds Tⁱⁿ[i, j, 1] = T[i, j, kᴺ]
+end
+
 function compute_atmosphere_ocean_fluxes!(coupled_model)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
@@ -24,8 +42,8 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
     atmosphere_data = atmosphere_ocean_data(coupled_model)
 
     interface_fluxes = coupled_model.interfaces.atmosphere_ocean_interface.fluxes
-    interface_temperature = coupled_model.interfaces.atmosphere_ocean_interface.temperature
-    interface_specific_humidity = coupled_model.interfaces.atmosphere_ocean_interface.specific_humidity
+    interface_temperature = coupled_model.interfaces.atmosphere_ocean_interface.state.temperature
+    interface_specific_humidity = coupled_model.interfaces.atmosphere_ocean_interface.state.specific_humidity
     interface_formulation = coupled_model.interfaces.atmosphere_ocean_interface.formulation
     ocean_properties = coupled_model.interfaces.ocean_properties
     atmosphere_properties = atmosphere_ocean_properties(coupled_model)
@@ -114,7 +132,7 @@ end
     initial_interface_state = AirSeaInterfaceState(u★, u★, u★, local_interior_state.u, local_interior_state.v, Tᵒᶜ, Sᵒᶜ, qⁱⁿ)
 
     # Don't use convergence criteria in an inactive cell
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
     needs_to_converge = stop_criteria isa ConvergenceStopCriteria
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
