@@ -399,7 +399,7 @@ end
     end
 end
 
-@testset "SlabLand coupled checkpoint round-trip" begin
+@testset "SlabLand coupled radiation and checkpoint round-trip" begin
     # The coupler-written forcing fields (`land.fluxes`) are consumed by the next
     # `time_step!(land, Δt)`, so a restored model must carry them to reproduce the uninterrupted run.
     using Oceananigans.TimeSteppers: time_step!
@@ -451,6 +451,36 @@ end
               v(m1.interfaces.atmosphere_land_interface.fluxes.latent_heat)
         @test v(m2.interfaces.atmosphere_land_interface.fluxes.sensible_heat) ≈
               v(m1.interfaces.atmosphere_land_interface.fluxes.sensible_heat)
+
+        @testset "Independent radiative forcing on six land panels" begin
+            panels = ntuple(_ -> coupled_slab_model(arch), 6)
+            for step in 1:2
+                # Publish every panel before reading any of them to expose shared buffers.
+                for (r, model) in enumerate(panels)
+                    set!(model.radiation; downwelling_shortwave = 100r + 10step,
+                                          downwelling_longwave = 300 + 5r + step)
+                    update_state!(model)
+                end
+
+                for (r, model) in enumerate(panels)
+                    fluxes = model.radiation.interface_fluxes.land
+                    σ = model.radiation.stefan_boltzmann_constant
+                    T = v(model.land.temperature)
+                    @test v(fluxes.downwelling_shortwave) ≈ -0.8 * (100r + 10step)
+                    @test v(fluxes.downwelling_longwave) ≈ -0.95 * (300 + 5r + step)
+                    @test v(fluxes.upwelling_longwave) ≈ 0.95 * σ * T^4
+
+                    turbulent = model.interfaces.atmosphere_land_interface.fluxes
+                    J = v(turbulent.sensible_heat) + v(turbulent.latent_heat) +
+                        v(fluxes.upwelling_longwave) + v(fluxes.downwelling_longwave) + v(fluxes.downwelling_shortwave)
+                    @test v(model.land.fluxes.surface_energy_flux) ≈ J
+                    time_step!(model, 300.0)
+                    energy = model.land.energy
+                    C = energy.dry_heat_capacity + energy.liquid_heat_capacity * v(model.land.water_storage)
+                    @test C * (v(model.land.temperature) - T) ≈ -300J
+                end
+            end
+        end
     end
 end
 
