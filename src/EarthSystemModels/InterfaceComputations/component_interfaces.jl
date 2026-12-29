@@ -308,7 +308,8 @@ function atmosphere_ocean_interface(grid,
 
     ao_fluxes = AtmosphereSurfaceFluxes(grid)
 
-    formulation = InterfaceFormulation(ao_flux_formulation,
+    formulation = InterfaceFormulation(WaterSurface(),
+                                       ao_flux_formulation,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
 
@@ -335,7 +336,8 @@ function atmosphere_sea_ice_interface(grid,
 
     fluxes = AtmosphereSurfaceFluxes(grid)
 
-    formulation = InterfaceFormulation(ai_flux_formulation,
+    formulation = InterfaceFormulation(IceSurface(),
+                                       ai_flux_formulation,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
                                        velocity_formulation)
 

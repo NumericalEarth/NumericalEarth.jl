@@ -29,48 +29,32 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Write the turbulent fluxes and characteristic scales carried by the converged interface state `Ψⁱⁿ` into
-`interface_fluxes` at cell `(i, j)`, the interface temperature `Tⁱⁿ` into `interface_temperature`, and the
-converged interface specific humidity into `interface_specific_humidity`. `ℒ` is the latent heat of the
-phase change at this interface — vaporization over water and land, sublimation over ice.
-
-The sign convention is `+` for cooling of the interface and `-` for heating.
+Write the turbulent fluxes and characteristic scales of the converged interface state `Ψⁱⁿ` into `fluxes` at cell
+`(i, j)`, the interface temperature `Tⁱⁿ` into `interface_temperature`, and the converged interface specific humidity
+into `interface_specific_humidity`.
 """
-@inline function store_interface_fluxes!(interface_fluxes, interface_temperature,
-                                         interface_specific_humidity, i, j,
-                                         Ψⁱⁿ, Ψₐ, ℂᵃᵗ, ℒ, Tⁱⁿ, interface_formulation)
+@inline function store_interface_fluxes!(fluxes, interface_temperature, interface_specific_humidity, i, j,
+                                         Ψⁱⁿ, Ψₐ, ℙₐ, Tⁱⁿ, formulation)
     @inbounds interface_temperature[i, j, 1] = Tⁱⁿ
     @inbounds interface_specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
-    return store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψₐ, ℂᵃᵗ, ℒ, interface_formulation)
+    return store_interface_fluxes!(fluxes, i, j, Ψⁱⁿ, Ψₐ, ℙₐ, formulation)
 end
 
-@inline function store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψₐ, ℂᵃᵗ, ℒ, interface_formulation)
-
-    u★ = Ψⁱⁿ.fluxes.u★
-    θ★ = Ψⁱⁿ.fluxes.θ★
-    q★ = Ψⁱⁿ.fluxes.q★
-
-    Δu, Δv = velocity_difference(interface_formulation.velocity_difference, Ψₐ, Ψⁱⁿ)
-    ΔU = sqrt(Δu^2 + Δv^2)
-
-    τˣ = ifelse(ΔU == 0, zero(ΔU), - u★^2 * Δu / ΔU)
-    τʸ = ifelse(ΔU == 0, zero(ΔU), - u★^2 * Δv / ΔU)
-
-    ρᵃᵗ = AtmosphericThermodynamics.air_density(ℂᵃᵗ, Ψₐ.T, Ψₐ.p, Ψₐ.q)
-    cᵖᵐ = AtmosphericThermodynamics.cp_m(ℂᵃᵗ, Ψₐ.q) # moist heat capacity
+@inline function store_interface_fluxes!(fluxes, i, j, Ψⁱⁿ, Ψₐ, ℙₐ, formulation)
+    outputs = interface_fluxes(formulation, Ψⁱⁿ, Ψₐ, ℙₐ)
 
     @inbounds begin
-        interface_fluxes.latent_heat[i, j, 1]   = - ρᵃᵗ * ℒ * u★ * q★
-        interface_fluxes.sensible_heat[i, j, 1] = - ρᵃᵗ * cᵖᵐ * u★ * θ★
-        interface_fluxes.water_vapor[i, j, 1]   = - ρᵃᵗ * u★ * q★
-        interface_fluxes.x_momentum[i, j, 1]    = + ρᵃᵗ * τˣ
-        interface_fluxes.y_momentum[i, j, 1]    = + ρᵃᵗ * τʸ
+        fluxes.latent_heat[i, j, 1]   = outputs.latent_heat
+        fluxes.sensible_heat[i, j, 1] = outputs.sensible_heat
+        fluxes.water_vapor[i, j, 1]   = outputs.water_vapor
+        fluxes.x_momentum[i, j, 1]    = outputs.x_wind_stress
+        fluxes.y_momentum[i, j, 1]    = outputs.y_wind_stress
 
-        interface_fluxes.friction_velocity[i, j, 1] = u★
-        interface_fluxes.temperature_scale[i, j, 1] = θ★
-        interface_fluxes.water_vapor_scale[i, j, 1] = q★
-        interface_fluxes.temperature_transfer_coefficient[i, j, 1] = Ψⁱⁿ.fluxes.Ξθ
-        interface_fluxes.water_vapor_transfer_coefficient[i, j, 1] = Ψⁱⁿ.fluxes.Ξq
+        fluxes.friction_velocity[i, j, 1] = outputs.friction_velocity
+        fluxes.temperature_scale[i, j, 1] = outputs.temperature_scale
+        fluxes.water_vapor_scale[i, j, 1] = outputs.water_vapor_scale
+        fluxes.temperature_transfer_coefficient[i, j, 1] = outputs.temperature_transfer_coefficient
+        fluxes.water_vapor_transfer_coefficient[i, j, 1] = outputs.water_vapor_transfer_coefficient
     end
 
     return nothing
