@@ -19,6 +19,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
 using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: days
+using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 
 # The synthetic ocean: 10°, land over λ ∈ [-60, 20] and φ ∈ [-30, 40], and uniform u = 0.1, v = -0.05 and η = 0.2
 synthetic_dates = (DateTime(2000, 1, 1), DateTime(2000, 3, 1))
@@ -221,6 +222,23 @@ end
 nesting_test_child_grid(arch) = LatitudeLongitudeGrid(arch; size = (20, 20, 6), halo = (7, 7, 7),
                                                       longitude = (-1, 1), latitude = (29, 31), z = (-1000, 0),
                                                       topology = (Bounded, Bounded, Bounded))
+
+@testset "A nested ocean forms frazil in its child on $(arch)" for arch in test_architectures
+    model = nested_ocean_model(nesting_test_parent(arch; u = 0, T = -2.5), nesting_test_child_grid(arch))
+    child = model.child.model
+
+    # The first step initializes the child simulation, which runs the frazil callback once before stepping
+    time_step!(model, 60)
+    set!(child, T = -2.5)
+    time_step!(model, 60)
+
+    frazil = model.child.callbacks[:frazil].func
+    z = reshape(Array(znodes(child.grid, Center())), 1, 1, :)
+    Tₘ = melting_temperature.(Ref(frazil.liquidus), 35, z)
+
+    @test all(Array(interior(child.tracers.T)) .≈ max.(Tₘ, -2.5))
+    @test all(Array(interior(frazil.heat)) .< 0)
+end
 
 @testset "PrescribedOcean: grid vertical size selects surface vs volumetric fields" begin
     surface_grid = LatitudeLongitudeGrid(size = (8, 8, 1), longitude = (-1, 1), latitude = (-1, 1),

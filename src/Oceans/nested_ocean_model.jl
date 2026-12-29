@@ -137,7 +137,8 @@ is left out.
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
 `nothing` leaves it as built. A caller's `boundary_conditions` replace the nested ones side by side, and a caller's
-`forcing` is added to the relaxation. The remaining keyword arguments `kw` go to the ocean model, as in
+`forcing` is added to the relaxation. The child forms `frazil` at the end of each of its steps (default:
+`Frazil(eltype(grid))`, `nothing` for none). The remaining keyword arguments `kw` go to the ocean model, as in
 [`ocean_simulation`](@ref).
 """
 function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
@@ -152,6 +153,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             parent_bottom_height = nothing,
                             parent_includes_inverse_barometer = false,
                             atmospheric_pressure = true,
+                            frazil = Frazil(eltype(grid)),
                             initial_state = default_initial_state(parent),
                             clock = Clock{Float64}(time = parent.clock.time, kernel_time_type = eltype(grid)),
                             boundary_conditions = NamedTuple(),
@@ -192,6 +194,7 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     isnothing(initial_state) || set_from_parent!(child, initial_state, time)
 
     simulation = Simulation(child; Δt = Inf, verbose = false)
+    add_frazil!(simulation, frazil)
     for callback in inverse_barometer_callbacks(child, inverse_barometer_sea_level)
         add_callback!(simulation, callback; name = :inverse_barometer)
     end
