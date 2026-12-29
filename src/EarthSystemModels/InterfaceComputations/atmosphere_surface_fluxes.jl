@@ -11,7 +11,7 @@ struct IceSurface end
 """ Bare or vegetated land. """
 struct LandSurface end
 
-@inline latent_heat(surface, ℂᵃᵗ, Tᵃᵗ)     = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
+@inline latent_heat(surface, ℂᵃᵗ, Tᵃᵗ)      = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
 @inline latent_heat(::IceSurface, ℂᵃᵗ, Tᵃᵗ) = AtmosphericThermodynamics.latent_heat_sublim(ℂᵃᵗ, Tᵃᵗ)
 
 """
