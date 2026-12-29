@@ -72,12 +72,20 @@ function EarthSystemModels.surface_state(sea_ice::SeaIceSimulation)
         snow_thickness = model.snow_thickness
     end
 
+    ice_flux = model.ice_thermodynamics.internal_heat_flux
+    if isnothing(model.snow_thermodynamics)
+        internal_heat_flux = ice_flux
+    else
+        internal_heat_flux = IceSnowConductiveFlux(model.snow_thermodynamics.internal_heat_flux, ice_flux)
+    end
+
     state  = (temperature                 = top_thermodynamics(model).top_surface_temperature,
               internal_temperature        = model.ice_thermodynamics.top_surface_temperature,
               salinity                    = model.tracers.S,
               ice_thickness               = model.ice_thickness,
               ice_consolidation_thickness = model.ice_consolidation_thickness,
               snow_thickness              = snow_thickness,
+              internal_heat_flux          = internal_heat_flux,
               liquidus                    = phases.liquidus,
               reference_latent_heat       = phases.reference_latent_heat,
               reference_density           = phases.density,
@@ -193,21 +201,10 @@ end
 ##### The ice's couplings
 #####
 
-function default_ice_temperature(model)
-    ice_flux = model.ice_thermodynamics.internal_heat_flux
-    snow     = model.snow_thermodynamics
-    if isnothing(snow)
-        internal_flux = ice_flux
-    else
-        internal_flux = IceSnowConductiveFlux(snow.internal_heat_flux, ice_flux)
-    end
-    return SkinTemperature(internal_flux)
-end
-
 function EarthSystemModels.default_formulation(::Val{:atmosphere_sea_ice}, atmosphere, sea_ice::SeaIceSimulation)
     FT                   = eltype(sea_ice.model.grid)
     radiative_properties = surface_radiative_properties(atmosphere, IceSurface())
-    interface_state      = (temperature       = default_ice_temperature(sea_ice.model),
+    interface_state      = (temperature       = SkinTemperature(nothing),
                             specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice()))
 
     return AtmosphereSurfaceFluxes(IceSurface(), atmosphere_sea_ice_similarity_theory(FT), interface_state,

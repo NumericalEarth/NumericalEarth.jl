@@ -398,7 +398,8 @@ F(Tⁱⁿ) - Jᵀ = 0
 ```
 
 where ``Jᵀ`` are the fluxes at the top of the interface (turbulent + radiative), and
-``F`` is the internal diffusive flux dependent on the interface temperature itself.
+``F`` is the internal diffusive flux dependent on the interface temperature itself: `internal_flux`, or, with
+`internal_flux = nothing`, the `internal_heat_flux` the component below presents.
 
 Note that all fluxes positive upwards.
 """
@@ -582,8 +583,7 @@ Adapt.@adapt_structure SoilConductiveFlux
     return Tⁱⁿ⁺
 end
 
-const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux,
-                                                      ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux}}
+const SeaIceSkinTemperature = SkinTemperature{Nothing}
 
 # Thermal resistance of bare ice, and of ice and its snow.
 @inline sea_ice_thermal_resistance(F::ClimaSeaIce.ConductiveFlux, Ψᵢ) = thermal_resistance(F, Ψᵢ.hi)
@@ -591,7 +591,7 @@ const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux
     thermal_resistance(F, Ψᵢ.hi, Ψᵢ.hs)
 
 @inline flux_balance_temperature(st::SeaIceSkinTemperature, Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ) =
-    conductive_flux_balance_temperature(st, sea_ice_thermal_resistance(st.internal_flux, Ψᵢ),
+    conductive_flux_balance_temperature(st, sea_ice_thermal_resistance(ℙᵢ.internal_heat_flux, Ψᵢ),
                                         Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
 
 # Turbulent (sensible + latent, positive up) and radiative (upwelling longwave

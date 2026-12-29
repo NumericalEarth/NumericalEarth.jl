@@ -5,8 +5,7 @@ using ClimaSeaIce.SeaIceThermodynamics: IceSnowConductiveFlux
 using Oceananigans.Fields: ZeroField
 using Oceananigans.Units: hours, days
 using NumericalEarth.EarthSystemModels: surface_state, boundaries
-using NumericalEarth.EarthSystemModels.InterfaceComputations: SkinTemperature, conductive_flux_balance_temperature
-using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperature
+using NumericalEarth.SeaIces: default_snow_thermodynamics
 
 #####
 ##### Unit tests
@@ -55,16 +54,12 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperatu
             @test surface_state(sea_ice_snow).snow_thickness isa Field
         end
 
-        @testset "default_ice_temperature dispatches on snow [$A]" begin
+        @testset "The ice presents the internal heat flux of its ice, or of its ice and snow [$A]" begin
             sea_ice = sea_ice_simulation(grid; dynamics=nothing, snow_thermodynamics=nothing)
-            st = default_ice_temperature(sea_ice.model)
-            @test st isa SkinTemperature
-            @test st.internal_flux isa ConductiveFlux
+            @test surface_state(sea_ice).internal_heat_flux isa ConductiveFlux
 
             sea_ice_snow = sea_ice_simulation(grid; dynamics=nothing)
-            st_snow = default_ice_temperature(sea_ice_snow.model)
-            @test st_snow isa SkinTemperature
-            @test st_snow.internal_flux isa IceSnowConductiveFlux
+            @test surface_state(sea_ice_snow).internal_heat_flux isa IceSnowConductiveFlux
         end
 
         @testset "The ice receives snowfall [$A]" begin
@@ -185,10 +180,10 @@ end
             sea_ice = sea_ice_simulation(grid, ocean;
                                          dynamics = nothing)
 
-            ai_temp = default_ice_temperature(sea_ice.model)
-            @test ai_temp.internal_flux isa IceSnowConductiveFlux
-            @test ai_temp.internal_flux.ice.conductivity == 2.0
-            @test ai_temp.internal_flux.snow.conductivity == 0.31
+            internal_heat_flux = surface_state(sea_ice).internal_heat_flux
+            @test internal_heat_flux isa IceSnowConductiveFlux
+            @test internal_heat_flux.ice.conductivity == 2.0
+            @test internal_heat_flux.snow.conductivity == 0.31
         end
     end
 end

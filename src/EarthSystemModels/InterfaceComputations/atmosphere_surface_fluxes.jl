@@ -108,6 +108,7 @@ interface_inputs(::AtmosphereSurfaceFluxes{<:IceSurface}) =
               :ice_thickness,
               :snow_thickness,
               :ice_consolidation_thickness,
+              :internal_heat_flux,
               :heat_capacity,
               :reference_density),
      base  = (:temperature,

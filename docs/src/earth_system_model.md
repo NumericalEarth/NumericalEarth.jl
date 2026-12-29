@@ -131,7 +131,7 @@ EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
     │   └── ocean: nothing
     ├── values
     │   ├── atmosphere: temperature, specific_humidity, pressure, x_velocity, y_velocity, surface_layer_height, boundary_layer_height, thermodynamics_parameters, gravitational_acceleration, stefan_boltzmann_constant, temperature_units, downwelling_shortwave, downwelling_longwave
-    │   ├── sea_ice: temperature, internal_temperature, salinity, ice_thickness, ice_consolidation_thickness, snow_thickness, liquidus, reference_latent_heat, reference_density, heat_capacity, temperature_units, ice_mass_flux, snow_mass_flux, intercepted_snowfall, x_ice_stress, y_ice_stress, x_ice_stress_coefficient, y_ice_stress_coefficient, ice_momentum_squared, area_fraction
+    │   ├── sea_ice: temperature, internal_temperature, salinity, ice_thickness, ice_consolidation_thickness, snow_thickness, internal_heat_flux, liquidus, reference_latent_heat, reference_density, heat_capacity, temperature_units, ice_mass_flux, snow_mass_flux, intercepted_snowfall, x_ice_stress, y_ice_stress, x_ice_stress_coefficient, y_ice_stress_coefficient, ice_momentum_squared, area_fraction
     │   └── ocean: temperature, conservative_temperature, salinity, x_velocity, y_velocity, sea_surface_height, vertical_diffusivity, reference_density, heat_capacity, latent_heat_of_fusion, temperature_units, frazil_heat, liquidus, area_fraction, surface_layer_x_velocity, surface_layer_y_velocity
     └── boundaries
         ├── atmosphere: (;)
