@@ -156,7 +156,6 @@ end
 
 EarthSystemModels.reference_density(ocean::PrescribedOcean) = ocean.density
 EarthSystemModels.heat_capacity(ocean::PrescribedOcean) = ocean.heat_capacity
-EarthSystemModels.temperature_units(::PrescribedOcean) = DegreesKelvin()
 
 EarthSystemModels.ocean_temperature(ocean::PrescribedOcean) = ocean.sea_surface_temperature
 EarthSystemModels.ocean_salinity(ocean::PrescribedOcean) = ocean.sea_surface_salinity
@@ -168,14 +167,20 @@ EarthSystemModels.ocean_surface_velocities(ocean::PrescribedOcean) = ocean.veloc
 ##### InterfaceComputations interface
 #####
 
+# Its fields are interpolated in time at each coupling point, by its exchanger.
+EarthSystemModels.surface_state(ocean::PrescribedOcean) = (reference_density     = reference_density(ocean),
+                                                           heat_capacity         = heat_capacity(ocean),
+                                                           latent_heat_of_fusion = default_latent_heat_of_fusion,
+                                                           temperature_units     = DegreesKelvin())
+
 function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::PrescribedOcean, exchange_grid)
     grid = ocean.grid
-    T = CenterField(grid)
-    S = CenterField(grid)
-    u = CenterField(grid)
-    v = CenterField(grid)
 
-    state = (; u, v, T, S)
+    state = (x_velocity  = CenterField(grid),
+             y_velocity  = CenterField(grid),
+             temperature = CenterField(grid),
+             salinity    = CenterField(grid))
+
     interpolate_prescribed_state!(state, ocean)
 
     return ComponentExchanger(state, nothing)
@@ -202,7 +207,7 @@ function interpolate_prescribed_state!(state, ocean::PrescribedOcean)
     interpolator(fts) = cpu_interpolating_time_indices(arch, fts.times, fts.time_indexing, t)
 
     launch!(arch, grid, interface_kernel_parameters(grid), _interpolate_prescribed_ocean_state!,
-            state.T, state.S, state.u, state.v,
+            state.temperature, state.salinity, state.x_velocity, state.y_velocity,
             Tᵒ, Sᵒ, uᵒ, vᵒ,
             interpolator(Tᵒ), interpolator(Sᵒ), interpolator(uᵒ), interpolator(vᵒ))
 
@@ -218,9 +223,6 @@ end
         v[i, j, 1] = vᵒ[i, j, 1, τv]
     end
 end
-
-# A prescribed ocean follows its data rather than responding to fluxes, so net flux assembly is not needed.
-EarthSystemModels.update_net_fluxes!(coupled_model, ocean::PrescribedOcean) = nothing
 
 #####
 ##### Time stepping — update FieldTimeSeries backends, tick the clock

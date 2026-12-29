@@ -138,7 +138,7 @@ end
                                              atmosphere_ocean_interface_temperature = skin_temperature)
 
             coupled_model = OceanOnlyModel(diffusive_ocean; atmosphere, interfaces)
-            assessed_diffusivity = compute!(Field(interfaces.exchanger.ocean.state.κ))
+            assessed_diffusivity = compute!(Field(interfaces.exchanger.ocean.state.vertical_diffusivity))
             @test all(Array(interior(assessed_diffusivity)) .≈ 3e-3)
 
             # The skin temperature solve runs with the assessed diffusivity
@@ -148,8 +148,8 @@ end
             # The diffusivity operation is stripped from the kernel arguments
             # unless the temperature formulation needs it
             exchanged_state = interfaces.exchanger.ocean.state
-            @test !haskey(assemble_interior_fields(exchanged_state, BulkTemperature()), :κ)
-            @test haskey(assemble_interior_fields(exchanged_state, skin_temperature), :κ)
+            @test !haskey(assemble_interior_fields(exchanged_state, BulkTemperature()), :vertical_diffusivity)
+            @test haskey(assemble_interior_fields(exchanged_state, skin_temperature), :vertical_diffusivity)
 
             @info " Testing neutral fluxes..."
 

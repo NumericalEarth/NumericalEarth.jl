@@ -76,9 +76,9 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, atmosphere::Presc
     # TODO: find a better design for this that doesn't have redundant
     # arrays for the barotropic potential
     potential = forcing_barotropic_potential(coupled_model.ocean)
-    ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
 
     if !isnothing(potential)
+        ρᵒᶜ = coupled_model.interfaces.ocean_properties.reference_density
         parent(potential) .= parent(atmosphere_data.p) ./ ρᵒᶜ
     end
 end

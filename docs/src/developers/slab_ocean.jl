@@ -13,19 +13,14 @@
 # - Evolving temperature based on net heat fluxes from the atmosphere and sea ice
 # - Having no ocean dynamics (no velocities)
 #
-# To integrate a slab ocean into `EarthSystemModel`, we need to extend several methods from NumericalEarth's `EarthSystemModels.jl` and
-# `InterfaceComputations.jl` modules as well as Oceananigans' TimeSteppers.jl module
+# To integrate a slab ocean into `EarthSystemModel`, we extend the three functions of the component contract of
+# NumericalEarth's `EarthSystemModels.jl` module, the constants the coupler reads, and Oceananigans' `time_step!`:
 #
-# 1. `ComponentExchanger`: Defines how to extract state from the component for flux computations
-# 2. `interpolate_state!`: Interpolates component state onto the exchange grid
-# 3. `update_net_fluxes!`: Computes net fluxes and applies them to the component
-# 4. `reference_density`: of the ocean component
-# 5. `heat_capacity`: of the ocean component
-# 6. `ocean_salinity`: returns the entire salinity field of the ocean component
-# 7. `ocean_temperature`: returns the entire temperature field of the ocean component
-# 8. `ocean_surface_salinity`: returns the salinity at the surface of the ocean component
-# 8. `net_fluxes`: Returns the flux fields that will be updated by the coupling system
-# 6. `time_step!`: Advances the component forward in time
+# 1. `surface_state`: what the slab ocean presents to the interfaces and the other components, by name
+# 2. `boundaries`: what it receives, by origin (an interface or another component)
+# 3. `apply_boundaries!`: how it applies what it receives to its own storage
+# 4. `reference_density` and `heat_capacity`: the constants of the ocean component
+# 5. `time_step!`: advances the component forward in time
 #
 # ## Define the Slab Ocean Type
 #
@@ -49,56 +44,55 @@ end
 Base.summary(slab_ocean::SlabOcean) = "SlabOcean with Depth=$(slab_ocean.grid.Lz)"
 Base.show(io::IO, slab_ocean::SlabOcean) = print(io, Base.summary(slab_ocean))
 
-# ## Extend the InterfaceComputations.jl module
+# ## What the slab ocean presents
 #
-# The `ComponentExchanger` type contains the state variables needed for flux computations.
-# These are the ocean surface state on the `exchange_grid` and the "regridder" to interpolate data from the ocean onto the `exchange_grid`.
-# Here, we assume that the ocean is on the same grid as the exchange grid, so that the regridder is "nothing" and the state variables are the same as the ocean surface state.
-# The flux computation requires also ocean surface salinity and velocities to compute the turbulent fluxes.
-
-using NumericalEarth.EarthSystemModels.InterfaceComputations
-using NumericalEarth.EarthSystemModels: ocean_surface_salinity, ocean_surface_velocities
-
-function InterfaceComputations.ComponentExchanger(slab_ocean::SlabOcean, exchange_grid)
-    T = slab_ocean.temperature
-    S = ocean_surface_salinity(slab_ocean)
-    u, v = ocean_surface_velocities(slab_ocean)
-    return InterfaceComputations.ComponentExchanger((; u, v, T, S), nothing)
-end
-
-# The `net_fluxes` function returns the flux fields that will be updated by the coupling system.
-# For a slab ocean, we need to return the container for the temperature flux stored in the `slab_ocean` as well as
-# dummy salinity flux and dummy stress fields which will be unused since the slab ocean has no dynamics and a constant salinity.
-
-function InterfaceComputations.net_fluxes(slab_ocean::SlabOcean)
-    grid = slab_ocean.grid
-    Jˢ = Field{Center, Center, Nothing}(grid)
-    τˣ = Field{Center, Center, Nothing}(grid)
-    τʸ = Field{Center, Center, Nothing}(grid)
-    return (T=slab_ocean.temperature_flux, S=Jˢ, u=τˣ, v=τʸ)
-end
-
-# ##  Extend the EarthSystemModels.jl module
-#
-# In the EarthSystemModels.jl module, we define the thermodynamic properties of the ocean component as well as all the helper functions
-# needed to retrieve the ocean state and surface state.
+# `surface_state` returns, by name, the fields the interfaces read from the slab ocean and its constants. The slab ocean
+# lies on the exchange grid, so its fields are read in place: its temperature, a constant salinity and no velocity.
+# Its `ComponentExchanger` holds what it presents, with no regridder.
 
 using NumericalEarth.EarthSystemModels
+using NumericalEarth.EarthSystemModels: DegreesKelvin, default_latent_heat_of_fusion
+using NumericalEarth.EarthSystemModels.InterfaceComputations
+using Oceananigans.Fields: ConstantField, ZeroField
 
 EarthSystemModels.reference_density(::SlabOcean) = 1025.0
 EarthSystemModels.heat_capacity(::SlabOcean) = 3990.0
-EarthSystemModels.ocean_surface_salinity(slab_ocean::SlabOcean) = Oceananigans.Fields.ConstantField(35.0)
-EarthSystemModels.ocean_salinity(slab_ocean::SlabOcean) = Oceananigans.Fields.ConstantField(35.0)
-EarthSystemModels.ocean_temperature(slab_ocean::SlabOcean) = slab_ocean.temperature
 
-# The `update_net_fluxes!` function computes net fluxes and applies them to previously defined `net_fluxes` containers.
-# These will be used to update the ocean state in the `time_step!` method. In this case, we can use the
-# `update_net_ocean_fluxes!` function from the Oceans.jl module.
+EarthSystemModels.surface_state(slab_ocean::SlabOcean) = (temperature              = slab_ocean.temperature,
+                                                          conservative_temperature = slab_ocean.temperature,
+                                                          salinity                 = ConstantField(35.0),
+                                                          x_velocity               = ZeroField(),
+                                                          y_velocity               = ZeroField(),
+                                                          reference_density        = EarthSystemModels.reference_density(slab_ocean),
+                                                          heat_capacity            = EarthSystemModels.heat_capacity(slab_ocean),
+                                                          latent_heat_of_fusion    = default_latent_heat_of_fusion,
+                                                          temperature_units        = DegreesKelvin())
+
+InterfaceComputations.ComponentExchanger(slab_ocean::SlabOcean, exchange_grid) =
+    InterfaceComputations.ComponentExchanger(EarthSystemModels.surface_state(slab_ocean), nothing)
+
+# ## What the slab ocean receives
+#
+# `boundaries` names what the slab ocean receives: the ocean's declaration, the fluxes of the atmosphere and the sea ice
+# above it, the atmosphere's precipitation, the sea ice's concentration and the land's runoff. `apply_boundaries!`
+# assembles them into its storage with the ocean's assembly kernel of the Oceans.jl module. `net_fluxes` returns that
+# storage: the temperature flux the slab ocean steps with, and `nothing` for the momentum, salinity and freshwater
+# fluxes, which it does not have.
 
 using NumericalEarth.Oceans
 
-EarthSystemModels.update_net_fluxes!(coupled_model, slab_ocean::SlabOcean) =
-    Oceans.update_net_ocean_fluxes!(coupled_model, slab_ocean, slab_ocean.grid)
+InterfaceComputations.net_fluxes(slab_ocean::SlabOcean) =
+    (T = slab_ocean.temperature_flux, S = nothing, u = nothing, v = nothing, η = nothing, freshwater_heat_content = nothing,
+     u_coefficient = nothing, v_coefficient = nothing)
+
+EarthSystemModels.boundaries(::SlabOcean) = Oceans.ocean_boundaries
+
+EarthSystemModels.apply_boundaries!(slab_ocean::SlabOcean, boundaries::NamedTuple) =
+    Oceans.update_net_ocean_fluxes!(InterfaceComputations.net_fluxes(slab_ocean),
+                                    boundaries,
+                                    slab_ocean.grid,
+                                    slab_ocean.temperature,
+                                    Oceans.ocean_properties(slab_ocean, eltype(slab_ocean.grid)))
 
 # ## Extend the TimeSteppers.jl module
 #

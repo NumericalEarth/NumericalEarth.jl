@@ -129,13 +129,13 @@ end
     end
 end
 
-@testset "Ocean exchanger state covers the halo columns the flux kernels visit" begin
+@testset "Ocean surface temperature covers the halo columns the flux kernels visit" begin
     for arch in test_architectures
         A = typeof(arch)
 
         @testset "on $A" begin
-            # Bounded, so nothing but the conversion kernel itself can put the ocean temperature in
-            # the exchanger's halo columns (interface_kernel_parameters spans 0:N+1).
+            # Bounded, so the halo columns the flux kernels visit (interface_kernel_parameters spans 0:N+1) hold the
+            # potential temperature of the ocean's own halo.
             grid = RectilinearGrid(arch, size = (8, 6, 4), halo = (5, 5, 5),
                                    x = (0, 80e3), y = (0, 60e3), z = (-100, 0),
                                    topology = (Bounded, Bounded, Bounded))
@@ -148,13 +148,12 @@ end
             Oceananigans.TimeSteppers.update_state!(model)
 
             Nx, Ny, _ = size(grid)
-            Hx, Hy, _ = Oceananigans.Grids.halo_size(grid)
-            T = Array(parent(model.interfaces.exchanger.ocean.state.T))
-            T₀ = T[Hx+1, Hy+1, 1]
+            T  = model.interfaces.exchanger.ocean.state.temperature
+            T₀ = @allowscalar T[1, 1, 1]
 
             # Halo columns and rows, corners excluded (the ocean's own tracer corners are not filled)
-            edges = vcat(T[Hx, Hy+1:Hy+Ny, 1], T[Hx+Nx+1, Hy+1:Hy+Ny, 1],
-                         T[Hx+1:Hx+Nx, Hy, 1], T[Hx+1:Hx+Nx, Hy+Ny+1, 1])
+            edges = @allowscalar vcat([T[0, j, 1] for j in 1:Ny], [T[Nx+1, j, 1] for j in 1:Ny],
+                                      [T[i, 0, 1] for i in 1:Nx], [T[i, Ny+1, 1] for i in 1:Nx])
 
             @test all(isapprox.(edges, T₀; rtol = 1e-4))
         end
@@ -172,7 +171,7 @@ end
             model = OceanOnlyModel(ocean)
             Oceananigans.TimeSteppers.update_state!(model)
 
-            T = Array(interior(model.interfaces.exchanger.ocean.state.T))
+            T = Array(interior(compute!(Field(model.interfaces.exchanger.ocean.state.temperature))))
             @test all(T .≈ θᴾ_from_θ(35, 15))
         end
     end

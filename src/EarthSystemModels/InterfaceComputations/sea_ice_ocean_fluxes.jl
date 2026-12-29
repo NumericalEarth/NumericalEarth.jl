@@ -2,8 +2,6 @@ using Oceananigans.Grids: znode, rnode
 using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, top_height
 using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, update_external_stress!
 
-using ..EarthSystemModels: ocean_temperature, ocean_salinity
-
 #####
 ##### The temperature the ice meltwater carries into the ocean
 #####
@@ -64,26 +62,26 @@ function compute_sea_ice_ocean_fluxes!(coupled_model)
     interface = coupled_model.interfaces.sea_ice_ocean_interface
     isnothing(interface) && return nothing
 
-    ocean = coupled_model.ocean
+    exchanger = coupled_model.interfaces.exchanger
     sea_ice = coupled_model.sea_ice
     ocean_properties = coupled_model.interfaces.ocean_properties
 
-    compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properties)
+    compute_sea_ice_ocean_fluxes!(interface, exchanger.ocean.state, exchanger.sea_ice.state, sea_ice, ocean_properties)
 
     return nothing
 end
 
-function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properties)
-    Tᵒᶜ = ocean_temperature(ocean)
-    Sᵒᶜ = ocean_salinity(ocean)
-    Sˢⁱ = sea_ice.model.tracers.S
-    ℵˢⁱ = sea_ice.model.ice_concentration
-    hˢⁱ = sea_ice.model.ice_thickness
-    hc = sea_ice.model.ice_consolidation_thickness
+function compute_sea_ice_ocean_fluxes!(interface, ocean_state, sea_ice_state, sea_ice, ocean_properties)
+    Tᵒᶜ = ocean_state.conservative_temperature
+    Sᵒᶜ = ocean_state.salinity
+    Sˢⁱ = sea_ice_state.salinity
+    ℵˢⁱ = sea_ice_state.area_fraction
+    hˢⁱ = sea_ice_state.ice_thickness
+    hc  = sea_ice_state.ice_consolidation_thickness
+    Tˢⁱ = sea_ice_state.internal_temperature
 
-    phase_transitions = sea_ice.model.phase_transitions
-    liquidus = phase_transitions.liquidus
-    L = phase_transitions.reference_latent_heat
+    liquidus = sea_ice_state.liquidus
+    L = sea_ice_state.reference_latent_heat
 
     grid = sea_ice.model.grid
     clock = sea_ice.model.clock
@@ -98,9 +96,6 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     Tⁱⁿ = interface.temperature
     Sⁱⁿ = interface.salinity
 
-    # Mass the ice/snow exchanged with the ocean during the previous sea-ice step
-    mass_fluxes = sea_ice.model.mass_fluxes.thermodynamics
-
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
         τₛ = dynamics.external_momentum_stresses.bottom
@@ -113,8 +108,8 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
 
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
-            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
-            liquidus, ocean_properties, L, mass_fluxes.ice, mass_fluxes.snow,
+            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
+            liquidus, ocean_properties, L, sea_ice_state.ice_mass_flux, sea_ice_state.snow_mass_flux,
             interface.meltwater_enthalpy)
 
     return nothing
@@ -162,6 +157,7 @@ end
                                                 ice_consolidation_thickness,
                                                 ice_concentration,
                                                 ice_salinity,
+                                                ice_internal_temperature,
                                                 ocean_temperature,
                                                 ocean_salinity,
                                                 sea_ice_u_velocity,
@@ -184,7 +180,7 @@ end
                ice_thickness               = ice_thickness[i, j, 1],
                ice_consolidation_thickness = ice_consolidation_thickness[i, j, 1],
                area_fraction               = ice_concentration[i, j, 1],
-               internal_temperature        = extract_internal_temperature(flux_formulation, i, j),
+               internal_temperature        = ice_internal_temperature[i, j, 1],
                liquidus                    = liquidus,
                reference_latent_heat       = latent_heat,
                ice_mass_flux               = ice_ocean_mass_flux[i, j, 1],

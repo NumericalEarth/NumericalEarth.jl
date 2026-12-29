@@ -15,9 +15,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: default_atmosphere
                                                               iterate_interface_fluxes,
                                                               land_surface_fluxes,
                                                               RelativeVelocity,
-                                                              celsius_to_kelvin,
-                                                              land_temperature,
-                                                              land_saturation
+                                                              celsius_to_kelvin
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
 using Thermodynamics
 
@@ -82,10 +80,10 @@ using Thermodynamics
         NumericalEarth.Lands.time_step!(land.energy, land, 1)
         @test only(Array(interior(land.temperature))) > 10
 
-        # The land publishes the state the interface requests.
-        ex = NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land, land.grid; state_accessors = (T = land_temperature, 𝒮 = land_saturation))
-        @test keys(ex.state) == (:T, :𝒮)
-        @test ex.state.T === land.temperature
+        # The land presents its temperature and saturation.
+        ex = NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land, land.grid; state_accessors = NamedTuple())
+        @test keys(ex.state) == (:temperature, :saturation)
+        @test ex.state.temperature === land.temperature
     end
 end
 
@@ -232,7 +230,7 @@ end
         model = coupled_land_model(arch; grid)
         interface = model.interfaces.atmosphere_land_interface
         interface_fluxes = interface.fluxes
-        land_fluxes = land_surface_fluxes(interface, model.land.temperature)
+        land_fluxes = merge((; throughfall = Jʳⁿ), land_surface_fluxes(interface, model.land.temperature))
 
         # Evaporation in model convention is positive upward => water-vapor flux > 0
         fill!(parent(interface_fluxes.sensible_heat), 0)
@@ -245,7 +243,7 @@ end
 
         launch!(arch, grid, :xy,
                 NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, land_fluxes, Jʳⁿ)
+                P, E, nothing, Es, nothing, land_fluxes)
 
         @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 0; atol=1e-12)
         @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0.5; atol=1e-12)
@@ -257,7 +255,7 @@ end
 
         launch!(arch, grid, :xy,
                 NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, land_fluxes, Jʳⁿ)
+                P, E, nothing, Es, nothing, land_fluxes)
 
         @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 0.5; atol=1e-12)
         @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0; atol=1e-12)
@@ -271,7 +269,7 @@ end
 
         launch!(arch, grid, :xy,
                 NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, land_fluxes, Jʳⁿ)
+                P, E, nothing, Es, nothing, land_fluxes)
 
         @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 1.7; atol=1e-12)
         @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0; atol=1e-12)
@@ -286,7 +284,7 @@ end
 
         launch!(arch, grid, :xy,
                 NumericalEarth.Lands._assemble_slab_land_fluxes!,
-                P, E, nothing, Es, nothing, land_fluxes, Jʳⁿ)
+                P, E, nothing, Es, nothing, land_fluxes)
 
         @test isapprox(only(Array(interior(Es))), -3; atol=1e-12)
     end

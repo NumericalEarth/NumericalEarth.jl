@@ -466,9 +466,10 @@ InteriorDiffusivity(FT::DataType = Oceananigans.defaults.FloatType; minimum_diff
 # A skin temperature whose internal flux uses the interior model's diffusivity
 const IDST = SkinTemperature{<:DiffusiveFlux{<:InteriorDiffusivity}}
 
-# We try to keep the parameter space clean. If we do not need the diffusivity we remove it.
-assemble_interior_fields(state, temperature_formulation) = Base.structdiff(state, NamedTuple{(:κ,)})
-assemble_interior_fields(state, temperature_formulation::IDST) = state
+# We try to keep the parameter space clean: the ocean's values the flux kernel reads, its diffusivity only when needed.
+assemble_interior_fields(state, temperature_formulation) = state[(:x_velocity, :y_velocity, :temperature, :salinity)]
+assemble_interior_fields(state, temperature_formulation::IDST) =
+    state[(:x_velocity, :y_velocity, :temperature, :salinity, :vertical_diffusivity)]
 
 # The flux balance is solved by computing
 #
@@ -605,8 +606,8 @@ Adapt.@adapt_structure SoilConductiveFlux
     return Tⁱⁿ⁺
 end
 
-const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux,
-                                                      ClimaSeaIce.SeaIceThermodynamics.IceSnowConductiveFlux}}
+# The skin of a sea ice, whose internal heat flux the ice presents.
+const SeaIceSkinTemperature = SkinTemperature{Nothing}
 
 # Thermal resistance of bare ice, and of ice and its snow.
 @inline sea_ice_thermal_resistance(F::ClimaSeaIce.ConductiveFlux, Ψᵢ) = thermal_resistance(F, Ψᵢ.hi)
@@ -614,7 +615,7 @@ const SeaIceSkinTemperature = SkinTemperature{<:Union{ClimaSeaIce.ConductiveFlux
     thermal_resistance(F, Ψᵢ.hi, Ψᵢ.hs)
 
 @inline flux_balance_temperature(st::SeaIceSkinTemperature, Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ) =
-    conductive_flux_balance_temperature(st, sea_ice_thermal_resistance(st.internal_flux, Ψᵢ),
+    conductive_flux_balance_temperature(st, sea_ice_thermal_resistance(ℙᵢ.internal_heat_flux, Ψᵢ),
                                         Ψⁱⁿ, interface_formulation, 𝒬ᵀ, 𝒬ᵛ, ℐꜛˡʷ, Qd, Ψᵢ, ℙᵢ, Ψₐ, ℙₐ)
 
 # Turbulent (sensible + latent, positive up) and radiative (upwelling longwave

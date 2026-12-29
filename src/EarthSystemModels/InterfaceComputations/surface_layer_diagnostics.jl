@@ -226,7 +226,7 @@ function surface_layer_diagnostics(model, interface = model.interfaces.atmospher
     # relative to the same interface velocity.
     surface_velocities = if over_ocean && interface.formulation.velocity_difference isa RelativeVelocity
         ocean_state = interfaces.exchanger.ocean.state
-        (u = ocean_state.u, v = ocean_state.v)
+        (u = ocean_state.x_velocity, v = ocean_state.y_velocity)
     else
         (u = ZeroField(), v = ZeroField())
     end

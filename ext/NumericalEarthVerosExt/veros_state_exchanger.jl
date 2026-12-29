@@ -1,10 +1,23 @@
+using NumericalEarth.EarthSystemModels: DegreesCelsius, default_latent_heat_of_fusion, ocean_surface_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 
+NumericalEarth.EarthSystemModels.surface_state(ocean::VerosOceanSimulation) =
+    (reference_density     = NumericalEarth.EarthSystemModels.reference_density(ocean),
+     heat_capacity         = NumericalEarth.EarthSystemModels.heat_capacity(ocean),
+     latent_heat_of_fusion = default_latent_heat_of_fusion,
+     temperature_units     = DegreesCelsius())
+
+NumericalEarth.EarthSystemModels.boundaries(::VerosOceanSimulation) = NumericalEarth.Oceans.ocean_boundaries
+
+# Veros' `temp` is the temperature the interfaces read.
 function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::VerosOceanSimulation, grid)
-    state = (; u = Field{Face, Center, Nothing}(grid),
-               v = Field{Center, Face, Nothing}(grid),
-               T = Field{Center, Center, Nothing}(grid),
-               S = Field{Center, Center, Nothing}(grid))
+    T = Field{Center, Center, Nothing}(grid)
+
+    state = (x_velocity               = Field{Face, Center, Nothing}(grid),
+             y_velocity               = Field{Center, Face, Nothing}(grid),
+             temperature              = T,
+             conservative_temperature = T,
+             salinity                 = Field{Center, Center, Nothing}(grid))
 
     return ComponentExchanger(state, nothing)
 end
@@ -24,10 +37,10 @@ NumericalEarth.EarthSystemModels.exchange_grid(atmosphere, ocean::VerosOceanSimu
 end
 
 function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange_grid, ocean::VerosOceanSimulation, coupled_model)
-    u = exchanger.state.u
-    v = exchanger.state.v
-    T = exchanger.state.T
-    S = exchanger.state.S
+    u = exchanger.state.x_velocity
+    v = exchanger.state.y_velocity
+    T = exchanger.state.temperature
+    S = exchanger.state.salinity
 
     set!(u, ocean.setup.state.variables.u)
     set!(v, ocean.setup.state.variables.v)
@@ -44,8 +57,12 @@ NumericalEarth.Oceans.get_radiative_forcing(ocean::VerosOceanSimulation) = nothi
 function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, ocean::VerosOceanSimulation)
 
     # Update the flux containers
-    NumericalEarth.Oceans.update_net_ocean_fluxes!(coupled_model, ocean, coupled_model.interfaces.exchanger.grid)
     net_ocean_fluxes = coupled_model.interfaces.net_fluxes.ocean
+    NumericalEarth.Oceans.update_net_ocean_fluxes!(net_ocean_fluxes,
+                                                   coupled_model.interfaces.boundaries.ocean,
+                                                   coupled_model.interfaces.exchanger.grid,
+                                                   ocean_surface_temperature(ocean),
+                                                   coupled_model.interfaces.ocean_properties)
 
     # Pass the flux values to the python ocean
     nx = pyconvert(Int, ocean.setup.state.settings.nx) + 4

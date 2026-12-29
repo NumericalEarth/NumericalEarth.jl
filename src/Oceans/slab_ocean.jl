@@ -93,7 +93,6 @@ Grids.grid(ocean::SlabOcean) = ocean.grid
 EarthSystemModels.reference_density(ocean::SlabOcean) = ocean.density
 EarthSystemModels.heat_capacity(ocean::SlabOcean) = ocean.heat_capacity
 EarthSystemModels.exchange_grid(atmosphere, ocean::SlabOcean, sea_ice, land=nothing) = ocean.grid
-EarthSystemModels.temperature_units(::SlabOcean) = DegreesKelvin()
 EarthSystemModels.ocean_temperature(ocean::SlabOcean) = ocean.temperature
 EarthSystemModels.ocean_salinity(ocean::SlabOcean{FT}) where FT = ConstantField(convert(FT, 35))
 EarthSystemModels.ocean_surface_temperature(ocean::SlabOcean) = ocean.temperature
@@ -104,29 +103,35 @@ EarthSystemModels.ocean_surface_velocities(::SlabOcean{FT}) where FT = ZeroField
 ##### InterfaceComputations interface
 #####
 
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::SlabOcean, exchange_grid)
-    T = ocean.temperature
-    S = ocean_surface_salinity(ocean)
+function EarthSystemModels.surface_state(ocean::SlabOcean)
     u, v = ocean_surface_velocities(ocean)
-    return ComponentExchanger((; u, v, T, S), nothing)
+    return (temperature              = ocean.temperature,
+            conservative_temperature = ocean.temperature,
+            salinity                 = ocean_surface_salinity(ocean),
+            x_velocity               = u,
+            y_velocity               = v,
+            reference_density        = reference_density(ocean),
+            heat_capacity            = heat_capacity(ocean),
+            latent_heat_of_fusion    = default_latent_heat_of_fusion,
+            temperature_units        = DegreesKelvin())
 end
 
-function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::SlabOcean)
-    grid = ocean.grid
-    Jˢ = CenterField(grid)
-    τx = CenterField(grid)
-    τy = CenterField(grid)
-    Jʷ = CenterField(grid)
-    Jᴴ = CenterField(grid)
-    return (T=ocean.temperature_flux, S=Jˢ, u=τx, v=τy, η=Jʷ, freshwater_heat_content=Jᴴ, u_coefficient=nothing, v_coefficient=nothing)
-end
+EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::SlabOcean, exchange_grid) =
+    ComponentExchanger(surface_state(ocean), nothing)
 
-# No interpolation needed: the slab ocean IS on the exchange grid
-EarthSystemModels.interpolate_state!(exchanger, grid, ::SlabOcean, coupled_model) = nothing
+# A slab ocean keeps only its temperature flux.
+EarthSystemModels.InterfaceComputations.net_fluxes(ocean::SlabOcean) =
+    (T = ocean.temperature_flux, S = nothing, u = nothing, v = nothing, η = nothing, freshwater_heat_content = nothing,
+     u_coefficient = nothing, v_coefficient = nothing)
 
-# Assemble net ocean fluxes from interface computations
-EarthSystemModels.update_net_fluxes!(coupled_model, ocean::SlabOcean) =
-    update_net_ocean_fluxes!(coupled_model, ocean, ocean.grid)
+EarthSystemModels.boundaries(::SlabOcean) = ocean_boundaries
+
+EarthSystemModels.apply_boundaries!(ocean::SlabOcean, boundaries::NamedTuple) =
+    update_net_ocean_fluxes!(net_fluxes(ocean),
+                             boundaries,
+                             ocean.grid,
+                             ocean_surface_temperature(ocean),
+                             ocean_properties(ocean, eltype(ocean.grid)))
 
 # `FT` is not inferable from the fields, so rebuild explicitly to preserve it.
 function EarthSystemModels.adopt_clock(ocean::SlabOcean{FT}, clock) where FT

@@ -7,7 +7,7 @@ using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver, SemiImplicitStress, SeaIc
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind
 
-using ..EarthSystemModels: ocean_surface_salinity, surface_layer_velocities, reference_density
+using ..EarthSystemModels: ocean_surface_salinity, surface_layer_velocities, reference_density, DegreesCelsius
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, SkinTemperature
 
 default_rotation_rate = Oceananigans.defaults.planet_rotation_rate
@@ -243,15 +243,59 @@ function validate_liquidus(frazil::Frazil, liquidus)
     return nothing
 end
 
-function InterfaceComputations.net_fluxes(sea_ice::Simulation{<:SeaIceModel})
-    net_momentum_fluxes = if isnothing(sea_ice.model.dynamics)
-        u = Field{Face, Center, Nothing}(sea_ice.model.grid)
-        v = Field{Center, Face, Nothing}(sea_ice.model.grid)
-        (; u, v)
+# The top of the ice: its snow's, or its own without snow.
+function top_thermodynamics(model)
+    if isnothing(model.snow_thermodynamics)
+        return model.ice_thermodynamics
     else
-        u = sea_ice.model.dynamics.external_momentum_stresses.top.u
-        v = sea_ice.model.dynamics.external_momentum_stresses.top.v
-        (; u, v)
+        return model.snow_thermodynamics
+    end
+end
+
+# The ice's state at its surface and its constants. Its `temperature` is the top surface temperature of its snow, or of
+# its ice without snow; its `internal_temperature` the top surface temperature of its ice.
+function EarthSystemModels.surface_state(sea_ice::Simulation{<:SeaIceModel})
+    model  = sea_ice.model
+    phases = model.phase_transitions
+
+    if isnothing(model.snow_thickness)
+        snow_thickness = ZeroField(eltype(model.grid))
+    else
+        snow_thickness = model.snow_thickness
+    end
+
+    ice_flux = model.ice_thermodynamics.internal_heat_flux
+    if isnothing(model.snow_thermodynamics)
+        internal_heat_flux = ice_flux
+    else
+        internal_heat_flux = IceSnowConductiveFlux(model.snow_thermodynamics.internal_heat_flux, ice_flux)
+    end
+
+    return (temperature                 = top_thermodynamics(model).top_surface_temperature,
+            internal_temperature        = model.ice_thermodynamics.top_surface_temperature,
+            salinity                    = model.tracers.S,
+            ice_thickness               = model.ice_thickness,
+            ice_consolidation_thickness = model.ice_consolidation_thickness,
+            snow_thickness              = snow_thickness,
+            area_fraction               = model.ice_concentration,
+            intercepted_snowfall        = model.mass_fluxes.intercepted_snowfall,
+            ice_mass_flux               = model.mass_fluxes.thermodynamics.ice,
+            snow_mass_flux              = model.mass_fluxes.thermodynamics.snow,
+            internal_heat_flux          = internal_heat_flux,
+            liquidus                    = phases.liquidus,
+            reference_latent_heat       = phases.reference_latent_heat,
+            reference_density           = phases.density,
+            heat_capacity               = phases.heat_capacity,
+            temperature_units           = DegreesCelsius())
+end
+
+# An ice without dynamics has no top stress.
+function InterfaceComputations.net_fluxes(sea_ice::Simulation{<:SeaIceModel})
+    if isnothing(sea_ice.model.dynamics)
+        net_momentum_fluxes = (u = nothing, v = nothing)
+    else
+        top_stress          = sea_ice.model.dynamics.external_momentum_stresses.top
+        net_momentum_fluxes = (u = top_stress.u, v = top_stress.v)
     end
 
     net_top_sea_ice_fluxes = merge((; heat=sea_ice.model.external_heat_fluxes.top, snowfall=sea_ice.model.snowfall), net_momentum_fluxes)
@@ -260,16 +304,8 @@ function InterfaceComputations.net_fluxes(sea_ice::Simulation{<:SeaIceModel})
     return (; bottom = net_bottom_sea_ice_fluxes, top = net_top_sea_ice_fluxes)
 end
 
-function InterfaceComputations.default_ai_temperature(sea_ice::Simulation{<:SeaIceModel})
-    ice_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
-    snow_thermo = sea_ice.model.snow_thermodynamics
-    internal_flux = if isnothing(snow_thermo)
-        ice_flux
-    else
-        IceSnowConductiveFlux(snow_thermo.internal_heat_flux, ice_flux)
-    end
-    return SkinTemperature(internal_flux)
-end
+# The ice's conductive balance reads the internal heat flux the ice presents.
+InterfaceComputations.default_ai_temperature(::Simulation{<:SeaIceModel}) = SkinTemperature(nothing)
 
 # Constructor that accepts the sea-ice model
 function InterfaceComputations.ThreeEquationHeatFlux(sea_ice::Simulation{<:SeaIceModel}, FT::DataType = Oceananigans.defaults.FloatType;
@@ -278,10 +314,8 @@ function InterfaceComputations.ThreeEquationHeatFlux(sea_ice::Simulation{<:SeaIc
                                                      friction_velocity = convert(FT, 0.002))
 
     conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
-    ice_temperature = sea_ice.model.ice_thermodynamics.top_surface_temperature
 
     return ThreeEquationHeatFlux(conductive_flux,
-                                 ice_temperature,
                                  convert(FT, heat_transfer_coefficient),
                                  convert(FT, salt_transfer_coefficient),
                                  friction_velocity)

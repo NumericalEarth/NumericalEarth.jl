@@ -245,19 +245,11 @@ Keyword Arguments
 
 - `clock`: Keeps track of time. Defaults to a clock whose time type matches the
   atmosphere's (`Float64` without an atmosphere), starting at the time of the first `Simulation` component.
-- `ocean_reference_density`: Reference density for the ocean. Defaults to value from ocean model.
-- `ocean_heat_capacity`: Heat capacity for the ocean. Defaults to value from ocean model.
-- `sea_ice_reference_density`: Reference density for sea ice. Defaults to value from sea ice model.
-- `sea_ice_heat_capacity`: Heat capacity for sea ice. Defaults to value from sea ice model.
 - `interfaces`: Component interfaces for coupling. Defaults to `nothing` and will be constructed automatically.
   To customize the sea ice-ocean heat flux formulation, create interfaces manually using `ComponentInterfaces`.
 """
 function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
                           clock = default_earth_system_clock(atmosphere, ocean, sea_ice, land),
-                          ocean_reference_density = reference_density(ocean),
-                          ocean_heat_capacity = heat_capacity(ocean),
-                          sea_ice_reference_density = reference_density(sea_ice),
-                          sea_ice_heat_capacity = heat_capacity(sea_ice),
                           interfaces = nothing,
                           interface_kw...) # e.g. `atmosphere_land_interface_state`
 
@@ -305,10 +297,6 @@ function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
         interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
                                          radiation,
                                          land,
-                                         ocean_reference_density,
-                                         ocean_heat_capacity,
-                                         sea_ice_reference_density,
-                                         sea_ice_heat_capacity,
                                          interface_kw...)
     end
 

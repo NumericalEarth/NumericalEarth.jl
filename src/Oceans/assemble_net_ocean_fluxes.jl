@@ -1,7 +1,5 @@
-using Oceananigans.Fields: ZeroField
-
-using ..EarthSystemModels: NoAtmosInterfaceModel, NoOceanInterfaceModel, NoInterfaceModel, sea_ice_concentration, intercepted_snowfall
-using ..EarthSystemModels.InterfaceComputations: computed_fluxes
+using ..EarthSystemModels: NoOceanInterfaceModel, NoInterfaceModel, ocean_surface_temperature
+using ..EarthSystemModels.InterfaceComputations: maybe_write!, net_fluxes
 
 @inline τᶜᶜᶜ(i, j, k, grid, ρᵒᶜ⁻¹, ℵˢⁱ, ρτᶜᶜᶜ) = @inbounds ρᵒᶜ⁻¹ * (1 - ℵˢⁱ[i, j, k]) * ρτᶜᶜᶜ[i, j, k]
 
@@ -10,68 +8,68 @@ using ..EarthSystemModels.InterfaceComputations: computed_fluxes
 ##### Radiative contributions are added later by `apply_air_sea_radiative_fluxes!`.
 #####
 
-# Fallback for an ocean-only model (it has no interfaces!)
-EarthSystemModels.update_net_fluxes!(coupled_model::Union{NoOceanInterfaceModel, NoInterfaceModel}, ocean::OceananigansModelSimulations) = nothing
+# What an ocean receives: the fluxes of the atmosphere and the sea ice above it, the atmosphere's precipitation, the sea
+# ice's concentration and the snowfall it intercepts, and the land's runoff and icebergs.
+const ocean_boundaries = (atmosphere_ocean_interface = (:sensible_heat,
+                                                        :latent_heat,
+                                                        :water_vapor,
+                                                        :x_momentum,
+                                                        :y_momentum),
+                          sea_ice_ocean_interface    = (:interface_heat,
+                                                        :salt,
+                                                        :freshwater,
+                                                        :freshwater_heat_content,
+                                                        :x_momentum,
+                                                        :y_momentum,
+                                                        :x_momentum_coefficient,
+                                                        :y_momentum_coefficient),
+                          atmosphere                 = (:Jʳⁿ,
+                                                        :Jˢⁿ),
+                          sea_ice                    = (:area_fraction,
+                                                        :intercepted_snowfall),
+                          land                       = (:runoff_freshwater_flux,
+                                                        :iceberg_freshwater_flux))
 
-function EarthSystemModels.update_net_fluxes!(coupled_model, ocean::OceananigansModelSimulations)
-    update_net_ocean_fluxes!(coupled_model, ocean, ocean.model.grid)
-    update_net_ocean_biogeochemical_fluxes!(coupled_model, ocean.model.biogeochemistry, ocean, ocean.model.grid)
+EarthSystemModels.boundaries(::OceananigansModelSimulations) = ocean_boundaries
+
+function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations, boundaries::NamedTuple)
+    grid = ocean.model.grid
+    update_net_ocean_fluxes!(net_fluxes(ocean),
+                             boundaries,
+                             grid,
+                             ocean_surface_temperature(ocean),
+                             ocean_properties(ocean, eltype(grid)))
     return nothing
 end
 
+# The ocean's biogeochemical tracers exchange gases with the atmosphere after the ocean's fluxes are assembled; an
+# ocean-only model has no interfaces.
+EarthSystemModels.update_net_fluxes!(coupled_model::Union{NoOceanInterfaceModel, NoInterfaceModel}, ocean::OceananigansModelSimulations) = nothing
+
+EarthSystemModels.update_net_fluxes!(coupled_model, ocean::OceananigansModelSimulations) =
+    update_net_ocean_biogeochemical_fluxes!(coupled_model, ocean.model.biogeochemistry, ocean, ocean.model.grid)
+
 update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry, ocean, grid) = nothing
 
-rainfall_flux(coupled_model::NoAtmosInterfaceModel) = ZeroField(eltype(coupled_model))
-rainfall_flux(coupled_model) = coupled_model.interfaces.exchanger.atmosphere.state.Jʳⁿ.data
+# The constants an ocean's assembly reads, in the float type `FT` of its grid.
+ocean_properties(ocean, FT) = (reference_density     = convert(FT, reference_density(ocean)),
+                               heat_capacity         = convert(FT, heat_capacity(ocean)),
+                               latent_heat_of_fusion = convert(FT, default_latent_heat_of_fusion))
 
-snowfall_flux(coupled_model::NoAtmosInterfaceModel) = ZeroField(eltype(coupled_model))
-snowfall_flux(coupled_model) = coupled_model.interfaces.exchanger.atmosphere.state.Jˢⁿ.data
-
-atmos_ocean_flux(coupled_model) = computed_fluxes(coupled_model.interfaces.atmosphere_ocean_interface)
-
-# Lands without runoff (e.g. `SlabLand`, whose exchanger state is `(; T, saturation)`) send no freshwater.
-land_freshwater_flux(::Nothing, name) = ZeroField()
-
-@inline function land_freshwater_flux(land_exchanger, name)
-    state = land_exchanger.state
-    return hasproperty(state, name) ? getproperty(state, name).data : ZeroField()
-end
-
-function update_net_ocean_fluxes!(coupled_model, ocean_model, grid)
-    sea_ice = coupled_model.sea_ice
-    arch = architecture(grid)
-    clock = coupled_model.clock
-
-    net_ocean_fluxes = coupled_model.interfaces.net_fluxes.ocean
-    sea_ice_ocean_fluxes = computed_fluxes(coupled_model.interfaces.sea_ice_ocean_interface)
-
-    atmos_ocean_fluxes = atmos_ocean_flux(coupled_model)
-    rainfall = rainfall_flux(coupled_model)
-    snowfall = snowfall_flux(coupled_model)
-
-    land_exchanger = coupled_model.interfaces.exchanger.land
-    runoff_freshwater_flux  = land_freshwater_flux(land_exchanger, :runoff_freshwater_flux)
-    iceberg_freshwater_flux = land_freshwater_flux(land_exchanger, :iceberg_freshwater_flux)
-
-    ice_concentration = sea_ice_concentration(sea_ice)
-    intercepted_snowfall_flux = intercepted_snowfall(sea_ice)
-    ocean_surface_temperature = EarthSystemModels.ocean_surface_temperature(ocean_model)
-    ocean_properties = coupled_model.interfaces.ocean_properties
-
-    launch!(arch, grid, :xy,
+function update_net_ocean_fluxes!(net_ocean_fluxes, received, grid, ocean_surface_temperature, ocean_properties)
+    launch!(architecture(grid), grid, :xy,
             _assemble_net_ocean_fluxes!,
             net_ocean_fluxes,
             grid,
-            clock,
-            atmos_ocean_fluxes,
-            sea_ice_ocean_fluxes,
+            received.atmosphere_ocean_interface,
+            received.sea_ice_ocean_interface,
             ocean_surface_temperature,
-            ice_concentration,
-            rainfall,
-            snowfall,
-            intercepted_snowfall_flux,
-            runoff_freshwater_flux,
-            iceberg_freshwater_flux,
+            received.sea_ice.area_fraction,
+            received.atmosphere.Jʳⁿ,
+            received.atmosphere.Jˢⁿ,
+            received.sea_ice.intercepted_snowfall,
+            received.land.runoff_freshwater_flux,
+            received.land.iceberg_freshwater_flux,
             ocean_properties)
 
     if grid isa MutableGridOfSomeKind
@@ -81,15 +79,8 @@ function update_net_ocean_fluxes!(coupled_model, ocean_model, grid)
     return nothing
 end
 
-Base.@propagate_inbounds get_land_freshwater_flux(i, j, flux) = flux[i, j, 1]
-
-# A surface momentum boundary condition without an implicit part supplies no coefficient field.
-@inline set_implicit_coefficient!(::Nothing, i, j, value) = nothing
-@inline set_implicit_coefficient!(λ, i, j, value) = @inbounds λ[i, j, 1] = value
-
 @kernel function _assemble_net_ocean_fluxes!(net_ocean_fluxes,
                                              grid,
-                                             clock,
                                              atmos_ocean_fluxes,
                                              sea_ice_ocean_fluxes,
                                              ocean_surface_temperature,
@@ -117,8 +108,8 @@ Base.@propagate_inbounds get_land_freshwater_flux(i, j, flux) = flux[i, j, 1]
         Jʳⁿ = rainfall_flux[i, j, 1]
         Jˢⁿ = snowfall_flux[i, j, 1]
         Pˢⁿ = intercepted_snowfall_flux[i, j, 1]
-        Jˡⁿ = get_land_freshwater_flux(i, j, runoff_freshwater_flux)
-        Jⁱᵇ = get_land_freshwater_flux(i, j, iceberg_freshwater_flux)
+        Jˡⁿ = runoff_freshwater_flux[i, j, 1]
+        Jⁱᵇ = iceberg_freshwater_flux[i, j, 1]
         𝒬ᵀ = atmos_ocean_fluxes.sensible_heat[i, j, 1]
         𝒬ᵛ = atmos_ocean_fluxes.latent_heat[i, j, 1]
         Jᵛ = atmos_ocean_fluxes.water_vapor[i, j, 1]
@@ -167,29 +158,30 @@ Base.@propagate_inbounds get_land_freshwater_flux(i, j, flux) = flux[i, j, 1]
         # A branch rather than one `ifelse` per store: with CUDA.jl's external NVPTX back-end
         # (NVPTX_LLVM_Backend_jll 23.1.1 and 23.1.2), the eight `ifelse`-guarded stores
         # segfault the PTX instruction selector (`NVPTXDAGToDAGISel::tryLDG`).
+        # A slab ocean stores no momentum or salinity, and a stress without an implicit part no coefficient
         if inactive
-            τˣ[i, j, 1] = zero(grid)
-            τʸ[i, j, 1] = zero(grid)
-            set_implicit_coefficient!(λˣ, i, j, zero(grid))
-            set_implicit_coefficient!(λʸ, i, j, zero(grid))
-            Jᵀ[i, j, 1] = zero(grid)
-            Jˢ[i, j, 1] = zero(grid)
-            Jʷ[i, j, 1] = zero(grid)
-            Jᴴ[i, j, 1] = zero(grid)
+            maybe_write!(τˣ, i, j, zero(grid))
+            maybe_write!(τʸ, i, j, zero(grid))
+            maybe_write!(λˣ, i, j, zero(grid))
+            maybe_write!(λʸ, i, j, zero(grid))
+            maybe_write!(Jᵀ, i, j, zero(grid))
+            maybe_write!(Jˢ, i, j, zero(grid))
+            maybe_write!(Jʷ, i, j, zero(grid))
+            maybe_write!(Jᴴ, i, j, zero(grid))
         else
-            τˣ[i, j, 1] = τˣᵃᵒ + τˣⁱᵒ
-            τʸ[i, j, 1] = τʸᵃᵒ + τʸⁱᵒ
-            set_implicit_coefficient!(λˣ, i, j, λˣⁱᵒ)
-            set_implicit_coefficient!(λʸ, i, j, λʸⁱᵒ)
+            maybe_write!(τˣ, i, j, τˣᵃᵒ + τˣⁱᵒ)
+            maybe_write!(τʸ, i, j, τʸᵃᵒ + τʸⁱᵒ)
+            maybe_write!(λˣ, i, j, λˣⁱᵒ)
+            maybe_write!(λʸ, i, j, λʸⁱᵒ)
 
             # Tracer fluxes — radiative contributions added later by apply_air_sea_radiative_fluxes!.
             # The atmosphere-ocean virtual salt flux (Sᴺ Jʷ) and the surface-value heat exchange
             # (Tᴺ Jʷ) are applied live in the salinity/temperature top BCs, so Jˢ holds only the
             # sea-ice contribution and Jᴴ the freshwater enthalpy (rain − evaporation at SST).
-            Jᵀ[i, j, 1] = Jᵀao + Jᵀio
-            Jˢ[i, j, 1] = Jˢio
-            Jʷ[i, j, 1] = Jʷao + Jʷio
-            Jᴴ[i, j, 1] = Tᵒᶜ * Jʷao + Jᴴio
+            maybe_write!(Jᵀ, i, j, Jᵀao + Jᵀio)
+            maybe_write!(Jˢ, i, j, Jˢio)
+            maybe_write!(Jʷ, i, j, Jʷao + Jʷio)
+            maybe_write!(Jᴴ, i, j, Tᵒᶜ * Jʷao + Jᴴio)
         end
     end
 end

@@ -116,9 +116,8 @@ References
 - [shi2021sensitivity](@citet): Shi, X., Notz, D., Liu, J., Yang, H., & Lohmann, G. (2021). Sensitivity of Northern
   Hemisphere climate to ice-ocean interface heat flux parameterizations. *Geosci. Model Dev.*, 14, 4891-4908.
 """
-struct ThreeEquationHeatFlux{F, T, FT, U}
+struct ThreeEquationHeatFlux{F, FT, U}
     conductive_flux :: F
-    internal_temperature :: T
     heat_transfer_coefficient :: FT
     salt_transfer_coefficient :: FT
     friction_velocity :: U
@@ -126,7 +125,6 @@ end
 
 Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) =
     ThreeEquationHeatFlux(Adapt.adapt(to, f.conductive_flux),
-                          Adapt.adapt(to, f.internal_temperature),
                           f.heat_transfer_coefficient,
                           f.salt_transfer_coefficient,
                           Adapt.adapt(to, f.friction_velocity))
@@ -150,7 +148,6 @@ function ThreeEquationHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                                salt_transfer_coefficient = heat_transfer_coefficient / 35,
                                friction_velocity = convert(FT, 0.002))
     return ThreeEquationHeatFlux(nothing,
-                                 nothing,
                                  convert(FT, heat_transfer_coefficient),
                                  convert(FT, salt_transfer_coefficient),
                                  friction_velocity)
@@ -195,13 +192,8 @@ Returns `(Q, Tb, Sb, q)` where:
     return Qᵢₒ, Tₘ, Sᵒᶜ, q
 end
 
-const NoInternalFluxTEF{FT} = ThreeEquationHeatFlux{<:Nothing, <:Nothing, FT} where FT
-const ConductiveFluxTEF{FT} = ThreeEquationHeatFlux{<:ConductiveFlux, <:AbstractField, FT} where FT
-
-# Helper for internal temperature extraction (used in kernel)
-@inline extract_internal_temperature(::NoInternalFluxTEF{FT}, i, j) where FT = zero(FT)
-@inline extract_internal_temperature(::IceBathHeatFlux{FT},   i, j) where FT = zero(FT)
-@inline extract_internal_temperature(flux::ConductiveFluxTEF, i, j) = @inbounds flux.internal_temperature[i, j, 1]
+const NoInternalFluxTEF{FT} = ThreeEquationHeatFlux{<:Nothing, FT} where FT
+const ConductiveFluxTEF{FT} = ThreeEquationHeatFlux{<:ConductiveFlux, FT} where FT
 
 # For IceBathHeatFlux, T★ and S★ are views into ocean surface fields so we skip writing.
 # For ThreeEquationHeatFlux, T★ and S★ are dedicated interface fields.

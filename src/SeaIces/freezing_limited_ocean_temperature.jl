@@ -41,9 +41,6 @@ EarthSystemModels.sea_ice_concentration(::FreezingLimitedOceanTemperature) = Zer
 EarthSystemModels.sea_ice_thickness(::FreezingLimitedOceanTemperature) = ZeroField()
 EarthSystemModels.intercepted_snowfall(::FreezingLimitedOceanTemperature) = ZeroField()
 
-# does not matter
-EarthSystemModels.reference_density(::FreezingLimitedOceanTemperature) = 0
-EarthSystemModels.heat_capacity(::FreezingLimitedOceanTemperature) = 0
 Oceananigans.TimeSteppers.time_step!(::FreezingLimitedOceanTemperature, Δt) = nothing
 Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothing
 

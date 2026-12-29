@@ -37,8 +37,6 @@ end
 ##### Functions extended by sea-ice and ocean models
 #####
 
-reference_density(::Nothing) = 0
-heat_capacity(::Nothing) = 0
 ocean_temperature(ocean) = ZeroField()
 ocean_salinity(ocean) = ZeroField()
 ocean_surface_temperature(ocean) = ZeroField()
@@ -53,7 +51,6 @@ Ocean velocities averaged over the top `reference_depth` meters, the reference v
 `reference_depth = nothing` returns `ocean_surface_velocities`.
 """
 surface_layer_velocities(ocean, reference_depth) = ocean_surface_velocities(ocean)
-temperature_units(ocean) = DegreesCelsius()
 
 #####
 ##### Functions extended by sea-ice models
@@ -100,6 +97,35 @@ default unwraps a `Simulation`; the identity fallback covers bare models.
 """
 @inline component_model(sim::Simulation) = sim.model
 @inline component_model(component) = component
+
+#####
+##### The component contract of the coupler
+#####
+
+"""
+$(SIGNATURES)
+
+What `component` presents for the interfaces and the other components, by name: fields on the exchange grid (views and
+lazy operations of its storage) and constants (numbers, units, parameter objects).
+"""
+surface_state(component) = NamedTuple()
+
+"""
+$(SIGNATURES)
+
+What `component` receives, by origin, an interface of the model's `ComponentInterfaces` or a component, with the names of
+the fields it reads from it: `(; atmosphere_ocean_interface = (:sensible_heat, ...), atmosphere = (:Jʳⁿ, ...))`. An
+interface's fluxes are per unit area of the interface.
+"""
+boundaries(component) = NamedTuple()
+
+"""
+$(SIGNATURES)
+
+Apply what `component` received, `boundaries` by origin as it declares them (a `ZeroField` where an origin is absent or
+gives no field of that name), to its storage. A component none of whose interfaces is present receives `nothing`.
+"""
+apply_boundaries!(component, boundaries) = nothing
 
 function interpolate_state! end
 function update_net_fluxes! end

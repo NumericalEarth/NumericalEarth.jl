@@ -22,7 +22,7 @@ function initialize_ocean_interface!(coupled_model)
     grid = exchanger.grid
     EarthSystemModels.interpolate_state!(exchanger.ocean, grid, coupled_model.ocean, coupled_model)
     launch!(architecture(grid), grid, :xy, _initialize_ocean_interface!,
-            interface.state.temperature, exchanger.ocean.state.T, grid)
+            interface.state.temperature, exchanger.ocean.state.temperature, grid)
     return nothing
 end
 
@@ -79,17 +79,17 @@ end
 
 @inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, temperature_formulation)
     @inbounds begin
-        x_velocity  = ℑxᶜᵃᵃ(i, j, kᴺ, grid, interior_state.u)
-        y_velocity  = ℑyᵃᶜᵃ(i, j, kᴺ, grid, interior_state.v)
-        temperature = interior_state.T[i, j, kᴺ]
-        salinity    = interior_state.S[i, j, kᴺ]
+        x_velocity  = ℑxᶜᵃᵃ(i, j, kᴺ, grid, interior_state.x_velocity)
+        y_velocity  = ℑyᵃᶜᵃ(i, j, kᴺ, grid, interior_state.y_velocity)
+        temperature = interior_state.temperature[i, j, kᴺ]
+        salinity    = interior_state.salinity[i, j, kᴺ]
     end
     return (; x_velocity, y_velocity, temperature, salinity)
 end
 
 @inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, ::IDST)
     Ψᵢ = assemble_interior_state(i, j, kᴺ, grid, interior_state, nothing)
-    vertical_diffusivity = @inbounds interior_state.κ[i, j, 1]
+    vertical_diffusivity = @inbounds interior_state.vertical_diffusivity[i, j, 1]
     return merge(Ψᵢ, (; vertical_diffusivity))
 end
 

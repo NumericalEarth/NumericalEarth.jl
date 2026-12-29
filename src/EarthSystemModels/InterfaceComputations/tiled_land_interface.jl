@@ -140,7 +140,7 @@ function blend_tiles!(coupled_model, interface)
     launch!(arch, grid, :xy, _blend_tiled_land_fluxes!,
             interface.fluxes, interface.state,
             interface.vegetated.fluxes, interface.vegetated.state,
-            interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), exchanger.land.state.T,
+            interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), exchanger.land.state.temperature,
             liquid_precipitation(exchanger.atmosphere.state), cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
             kernel_radiation_properties(coupled_model.radiation, exchanger.radiation), radiation_state)
 

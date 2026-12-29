@@ -38,11 +38,11 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_energy_flux(
 NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_shortwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_shortwave_up)
 NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_longwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_longwave_up)
 
-# Land exchanger: expose skin temperature `T` (K) and surface saturation `𝒮`, the land state
+# Land exchanger: expose the land temperature (K) and surface saturation, the land state
 # the default atmosphere-land interface formulations read. No regridder (exchange grid == land grid).
 function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land::TerrariumSimulation, exchange_grid; kw...)
-    state = (T = Field{Center, Center, Nothing}(exchange_grid),
-             𝒮 = Field{Center, Center, Nothing}(exchange_grid))
+    state = (temperature = Field{Center, Center, Nothing}(exchange_grid),
+             saturation  = Field{Center, Center, Nothing}(exchange_grid))
     return ComponentExchanger(state, nothing)
 end
 
@@ -67,8 +67,8 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
     Nz = size(exchange_grid, 3)
     launch!(arch, exchange_grid, :xy,
             _terrarium_surface_to_exchange!,
-            exchanger.state.T,
-            exchanger.state.𝒮,
+            exchanger.state.temperature,
+            exchanger.state.saturation,
             state.temperature,
             state.saturation_water_ice,
             Nz)

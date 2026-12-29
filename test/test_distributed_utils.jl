@@ -144,7 +144,7 @@ end
 
         T, S = ocean.model.tracers.T, ocean.model.tracers.S
 
-        Tᵉˣ = model.interfaces.exchanger.ocean.state.T
+        Tᵉˣ = model.interfaces.exchanger.ocean.state.temperature
         Nx, Ny, Nz = size(grid)
         @test all(Tᵉˣ[i, j, 1] == θᴾ_from_θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
     end

@@ -82,7 +82,7 @@ function initialize_land_interface!(coupled_model, interface)
     # A prognostic temperature that was set, restored or stepped is kept.
     keep_temperature = coupled_model.interfaces.initialized && haskey(prognostic_fields(interface), :T)
     launch!(arch, grid, interface_kernel_parameters(grid), _initialize_land_interface!, interface.state,
-            exchanger.land.state.T, grid, clock, state_formulation, vegetation, time_interpolator, keep_temperature)
+            exchanger.land.state.temperature, grid, clock, state_formulation, vegetation, time_interpolator, keep_temperature)
     return nothing
 end
 
@@ -282,8 +282,12 @@ function atmosphere_land_solve_inputs(coupled_model, formulation)
                              surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
-    land_state = merge(exchanger.land.state,
-                       (; Pˡ = liquid_precipitation(exchanger.atmosphere.state),
+    # The land's temperature and saturation are the solve's `T` and `𝒮`
+    land       = exchanger.land.state
+    land_state = merge(Base.structdiff(land, NamedTuple{(:temperature, :saturation)}),
+                       (; T  = land.temperature,
+                          𝒮  = land.saturation,
+                          Pˡ = liquid_precipitation(exchanger.atmosphere.state),
                           thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
@@ -331,33 +335,16 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The land state that the atmosphere--land interface described by `formulation` reads at
-each cell, as a `NamedTuple` of accessor functions such as `(T = land_temperature, 𝒮 = land_saturation)`.
-The land component publishes `accessor(land)` for each entry, on the exchange grid, through
-its `ComponentExchanger`; the flux kernel reads them pointwise as the land state `Ψˡᵃ`, under
-the same names. The bulk land temperature `T` is always included: it is the initial guess for
-the interface temperature.
+The land state, beyond the temperature and saturation the land presents, that the atmosphere--land interface
+described by `formulation` reads at each cell, as a `NamedTuple` of accessor functions such as
+`(; effective_vapor_diffusivity = SoilVaporDiffusivity(vapor_exchange))`. The land component publishes
+`accessor(land)` for each entry, on the exchange grid, through its `ComponentExchanger`; the flux kernel reads them
+pointwise as the land state `Ψˡᵃ`, under the same names.
 """
 land_state_accessors(formulation::InterfaceFormulation) = land_state_accessors(specific_humidity_formulation(formulation.state))
 
-land_state_accessors(specific_humidity_formulation) = (T = land_temperature, 𝒮 = land_saturation)
-land_state_accessors(::SkinHumidity) = (T = land_temperature,)
-land_state_accessors(::FractionalHumidity{<:Number}) = (T = land_temperature,)
+land_state_accessors(specific_humidity_formulation) = NamedTuple()
 land_state_accessors(q::FractionalHumidity) = land_state_accessors(q.efficiency)
-
-"""
-    land_temperature(land)
-
-Return the bulk land temperature on the land grid.
-"""
-function land_temperature end
-
-"""
-    land_saturation(land)
-
-Return the surface soil saturation `𝒮` on the land grid.
-"""
-function land_saturation end
 
 # Vegetation state, per humidity formulation. Only the canopy formulations
 # (defined in their own files) pull a leaf area index; everything else is empty.

@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations, saturation_specific_humidity, land_temperature
+using NumericalEarth.EarthSystemModels.InterfaceComputations: InterfaceComputations, saturation_specific_humidity
 using Thermodynamics: Thermodynamics
 using Oceananigans.TimeSteppers: update_state!
 
@@ -16,7 +16,7 @@ BigLeafHumidity(gₛ) = BigLeafHumidity(gₛ, Thermodynamics.Liquid())
 const leaf_area = Ref(1.0)
 leaf_area_index(::SlabLand) = leaf_area[]
 
-InterfaceComputations.land_state_accessors(::BigLeafHumidity) = (T = land_temperature, λˡᵉᵃᶠ = leaf_area_index)
+InterfaceComputations.land_state_accessors(::BigLeafHumidity) = (; λˡᵉᵃᶠ = leaf_area_index)
 
 # Vapor-flux balance gᶜⁿᵖʸ (qᵛ⁺(Tⁱⁿ) - qˢ) = J with J = -u★ q★ from the previous iterate.
 @inline function InterfaceComputations.compute_interface_humidity(q::BigLeafHumidity, Tⁱⁿ, Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, ℙᵃᵗ)
@@ -32,7 +32,7 @@ end
 function momentum_roughness_length end
 
 struct RoughnessHumidity end
-InterfaceComputations.land_state_accessors(::RoughnessHumidity) = (T = land_temperature, ℓᵐ = momentum_roughness_length)
+InterfaceComputations.land_state_accessors(::RoughnessHumidity) = (; ℓᵐ = momentum_roughness_length)
 
 humidity_state(specific_humidity) = (temperature = BulkTemperature(), specific_humidity)
 
@@ -55,11 +55,11 @@ end
 
         atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
         model = AtmosphereLandModel(atmosphere, SlabLand(grid))
-        @test keys(model.interfaces.exchanger.land.state) == (:T, :𝒮)
+        @test keys(model.interfaces.exchanger.land.state) == (:temperature, :saturation)
 
         model = AtmosphereLandModel(atmosphere, SlabLand(grid);
                                     atmosphere_land_interface_state = humidity_state(BigLeafHumidity(0.005)))
-        @test keys(model.interfaces.exchanger.land.state) == (:T, :λˡᵉᵃᶠ)
+        @test keys(model.interfaces.exchanger.land.state) == (:temperature, :saturation, :λˡᵉᵃᶠ)
 
         # A land that cannot provide a requested quantity fails at construction.
         @test_throws MethodError AtmosphereLandModel(atmosphere, SlabLand(grid);

@@ -41,9 +41,14 @@ using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θᴾ_from_θ
 using ..EarthSystemModels: EarthSystemModels,
                            ocean_surface_velocities,
                            ocean_surface_salinity,
+                           DegreesCelsius,
                            DegreesKelvin,
                            default_stop_time,
-                           heat_capacity
+                           default_latent_heat_of_fusion,
+                           frazil_heat,
+                           heat_capacity,
+                           reference_density,
+                           surface_state
 
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, 
                                                  ComponentExchanger, 
@@ -110,50 +115,44 @@ function EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimu
     return view(ocean.model.velocities.u, :, :, kᴺ), view(ocean.model.velocities.v, :, :, kᴺ)
 end
 
-@kernel function _ocean_state_to_potential_temperature!(Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
-    i, j = @index(Global, NTuple)
-    @inbounds Tᵉˣ[i, j, 1] = θᴾ_from_θ(max(0, Sᵒᶜ[i, j, kᴺ]), Tᵒᶜ[i, j, kᴺ])
-end
+# The potential temperature of the top level, from its conservative temperature and salinity
+@inline surface_potential_temperature(i, j, k, grid, Θ, S) =
+    @inbounds θᴾ_from_θ(max(0, S[i, j, size(grid, 3)]), Θ[i, j, size(grid, 3)])
 
-function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::OceananigansModelSimulations, coupled_model)
-    Tᵉˣ = exchanger.state.T
-    Tᵒᶜ = ocean.model.tracers.T
-    Sᵒᶜ = ocean.model.tracers.S
-    kᴺ = size(ocean.model.grid, 3)
-    arch = architecture(ocean.model.grid)
-    launch!(arch, grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
-    return nothing
-end
-
-function EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid)
-    ocean_grid = ocean.model.grid
-
-    if ocean_grid == grid
-        u = ocean.model.velocities.u
-        v = ocean.model.velocities.v
-        S = ocean.model.tracers.S
-    else
-        u = Field{Center, Center, Nothing}(grid)
-        v = Field{Center, Center, Nothing}(grid)
-        S = Field{Center, Center, Nothing}(grid)
-    end
-
-    T = Field{Center, Center, Nothing}(grid)
-
-    # Near-surface vertical tracer diffusivity, evaluated lazily inside the
-    # interface flux kernel by formulations that consume it (`InteriorDiffusivity`).
+# The ocean's fields, read at its top level, and lazily its surface potential temperature and the near-surface vertical
+# tracer diffusivity (evaluated only by formulations that consume it, `InteriorDiffusivity`).
+function EarthSystemModels.surface_state(ocean::OceananigansModelSimulations)
     model = ocean.model
+    grid  = model.grid
+    Θ     = model.tracers.T
+    S     = model.tracers.S
+
     temperature_index = findfirst(name -> name === :T, collect(keys(model.tracers)))
+
+    θ = KernelFunctionOperation{Center, Center, Nothing}(surface_potential_temperature, grid, Θ, S)
     κ = KernelFunctionOperation{Center, Center, Nothing}(Σκzᴺ,
-                                                         ocean_grid,
+                                                         grid,
                                                          model.closure,
                                                          model.closure_fields,
                                                          Val(temperature_index),
                                                          model.clock,
                                                          Oceananigans.fields(model))
 
-    return ComponentExchanger((; u, v, T, S, κ), nothing)
+    return (temperature              = θ,
+            conservative_temperature = Θ,
+            salinity                 = S,
+            x_velocity               = model.velocities.u,
+            y_velocity               = model.velocities.v,
+            vertical_diffusivity     = κ,
+            frazil_heat              = frazil_heat(ocean),
+            reference_density        = reference_density(ocean),
+            heat_capacity            = heat_capacity(ocean),
+            latent_heat_of_fusion    = default_latent_heat_of_fusion,
+            temperature_units        = DegreesCelsius())
 end
+
+EarthSystemModels.InterfaceComputations.ComponentExchanger(ocean::OceananigansModelSimulations, grid) =
+    ComponentExchanger(surface_state(ocean), nothing)
 
 #####
 ##### Near-surface vertical diffusivity assessment

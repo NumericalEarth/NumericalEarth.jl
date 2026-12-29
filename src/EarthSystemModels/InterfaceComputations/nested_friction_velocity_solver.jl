@@ -210,7 +210,7 @@ end
 
 @inline function skin_energy_balance(st::SeaIceSkinTemperature, T, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ, ℙᵢ)
     FT = eltype(Ψⁱⁿ)
-    R  = sea_ice_thermal_resistance(st.internal_flux, Ψᵢ)
+    R  = sea_ice_thermal_resistance(ℙᵢ.internal_heat_flux, Ψᵢ)
     Λ  = convert(FT, ifelse(R > 0, 1 / R, zero(R)))
     Tᵇ = sea_ice_base_temperature(Ψᵢ, ℙᵢ, FT)
     return conductive_skin_energy_imbalance(T, Λ, Tᵇ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙⁱⁿ, ℙₐ)

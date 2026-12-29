@@ -4,12 +4,10 @@ using ClimaSeaIce: SeaIceModel, ConductiveFlux
 using ClimaSeaIce.SeaIceThermodynamics: IceSnowConductiveFlux
 using Oceananigans.Fields: ZeroField
 using Oceananigans.Units: hours, days
+using NumericalEarth.EarthSystemModels: surface_state
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
-    default_ai_temperature,
     net_fluxes,
-    ComponentExchanger,
     ComponentInterfaces,
-    SkinTemperature,
     conductive_flux_balance_temperature
 using NumericalEarth.SeaIces: default_snow_thermodynamics
 
@@ -48,30 +46,22 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics
             @test pt.density == 900
         end
 
-        @testset "ComponentExchanger includes hs [$A]" begin
-            # Without snow: hs should be ZeroField
+        @testset "The ice presents its snow thickness [$A]" begin
+            # Without snow: a ZeroField
             sea_ice = sea_ice_simulation(grid; dynamics=nothing, snow_thermodynamics=nothing)
-            exchanger = ComponentExchanger(sea_ice, grid)
-            @test haskey(exchanger.state, :hs)
-            @test haskey(exchanger.state, :hi)
-            @test exchanger.state.hs isa ZeroField
+            @test surface_state(sea_ice).snow_thickness isa ZeroField
 
-            # With snow: hs should be a Field
+            # With snow: a Field
             sea_ice_snow = sea_ice_simulation(grid; dynamics=nothing)
-            exchanger_snow = ComponentExchanger(sea_ice_snow, grid)
-            @test exchanger_snow.state.hs isa Field
+            @test surface_state(sea_ice_snow).snow_thickness isa Field
         end
 
-        @testset "default_ai_temperature dispatches on snow [$A]" begin
+        @testset "The ice presents the internal heat flux of its ice, or of its ice and snow [$A]" begin
             sea_ice = sea_ice_simulation(grid; dynamics=nothing, snow_thermodynamics=nothing)
-            st = default_ai_temperature(sea_ice)
-            @test st isa SkinTemperature
-            @test st.internal_flux isa ConductiveFlux
+            @test surface_state(sea_ice).internal_heat_flux isa ConductiveFlux
 
             sea_ice_snow = sea_ice_simulation(grid; dynamics=nothing)
-            st_snow = default_ai_temperature(sea_ice_snow)
-            @test st_snow isa SkinTemperature
-            @test st_snow.internal_flux isa IceSnowConductiveFlux
+            @test surface_state(sea_ice_snow).internal_heat_flux isa IceSnowConductiveFlux
         end
 
         @testset "net_fluxes includes snowfall [$A]" begin
@@ -198,10 +188,10 @@ end
             sea_ice = sea_ice_simulation(grid, ocean;
                                          dynamics = nothing)
 
-            ai_temp = default_ai_temperature(sea_ice)
-            @test ai_temp.internal_flux isa IceSnowConductiveFlux
-            @test ai_temp.internal_flux.ice.conductivity == 2.0
-            @test ai_temp.internal_flux.snow.conductivity == 0.31
+            internal_heat_flux = surface_state(sea_ice).internal_heat_flux
+            @test internal_heat_flux isa IceSnowConductiveFlux
+            @test internal_heat_flux.ice.conductivity == 2.0
+            @test internal_heat_flux.snow.conductivity == 0.31
         end
     end
 end

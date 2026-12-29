@@ -112,8 +112,8 @@ u = []
 v = []
 
 function save_variables(sim)
-    push!(u, deepcopy(sim.model.interfaces.exchanger.ocean.state.u))
-    push!(v, deepcopy(sim.model.interfaces.exchanger.ocean.state.v))
+    push!(u, deepcopy(sim.model.interfaces.exchanger.ocean.state.x_velocity))
+    push!(v, deepcopy(sim.model.interfaces.exchanger.ocean.state.y_velocity))
 end
 
 add_callback!(simulation, progress, TimeInterval(10days))

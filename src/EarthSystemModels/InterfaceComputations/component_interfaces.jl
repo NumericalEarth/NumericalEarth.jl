@@ -10,9 +10,7 @@ using Oceananigans.Utils: launch!, KernelParameters
 using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ
 using Oceananigans.Units: Time
 
-using ..EarthSystemModels: reference_density,
-                           heat_capacity,
-                           thermodynamics_parameters,
+using ..EarthSystemModels: thermodynamics_parameters,
                            ocean_surface_temperature,
                            ocean_surface_salinity
 
@@ -198,7 +196,7 @@ ZeroFluxes() = ZeroFluxes(ntuple(_ -> ZeroField(), 14)...)
 
 @inline computed_fluxes(::Nothing) = ZeroFluxes()
 
-mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, P, SP}
+mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, B, P, SP}
     atmosphere_ocean_interface :: AO
     atmosphere_sea_ice_interface :: ASI
     sea_ice_ocean_interface :: SIO
@@ -207,13 +205,14 @@ mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, P, SP}
     ocean_properties :: OP
     sea_ice_properties :: SIP
     exchanger :: EX
+    boundaries :: B # what each surface receives, by origin
     net_fluxes :: C
     properties :: P
     surface_partition :: SP
     initialized :: Bool # whether prognostic interface state was set, restored or kept through a clock reset
 end
 
-using ..EarthSystemModels: DegreesCelsius, temperature_units, exchange_grid,
+using ..EarthSystemModels: exchange_grid, surface_state, boundaries,
                            celsius_to_kelvin, convert_to_kelvin, convert_from_kelvin
 
 Base.summary(crf::ComponentInterfaces) = "ComponentInterfaces"
@@ -343,16 +342,7 @@ function atmosphere_sea_ice_interface(grid,
 
     validate_interface_solver(ai_flux_formulation, formulation.state)
 
-    snow_thermo = sea_ice.model.snow_thermodynamics
-    interface_temperature = if isnothing(snow_thermo)
-        sea_ice.model.ice_thermodynamics.top_surface_temperature
-    else
-        snow_thermo.top_surface_temperature
-    end
-
-    interface_specific_humidity = Field{Center, Center, Nothing}(grid)
-
-    return AtmosphereInterface(fluxes, TemperatureHumidityState(interface_temperature, interface_specific_humidity), formulation)
+    return AtmosphereInterface(fluxes, TemperatureHumidityState(grid), formulation)
 end
 
 #####
@@ -439,7 +429,6 @@ Keyword Arguments
 
 - `radiation`: radiation component. Default: `nothing`.
 - `freshwater_density`: reference density of freshwater. Default: `default_freshwater_density`.
-- `latent_heat_of_fusion`: latent heat [J kg⁻¹] the ocean supplies to melt snowfall and icebergs. Default: `default_latent_heat_of_fusion`.
 - `atmosphere_ocean_fluxes`: flux formulation for atmosphere-ocean interface. Default: `SimilarityTheoryFluxes()`.
 - `atmosphere_sea_ice_fluxes`: flux formulation for atmosphere-sea ice interface. Default: `SimilarityTheoryFluxes()`.
 - `atmosphere_ocean_interface_temperature`: temperature formulation for atmosphere-ocean interface.
@@ -455,12 +444,6 @@ Keyword Arguments
    a `Field`, function, or number), forming the [`SurfacePartition`](@ref) that weights the
    atmosphere's net surface fluxes. Required when the model has both land and ocean interfaces;
    unused otherwise.
-- `ocean_reference_density`: reference density for the ocean. Default: `reference_density(ocean)`.
-- `ocean_heat_capacity`: heat capacity for the ocean. Default: `heat_capacity(ocean)`.
-- `ocean_temperature_units`: temperature units for the ocean. Default: `DegreesCelsius()`.
-- `sea_ice_temperature_units`: temperature units for sea ice. Default: `DegreesCelsius()`.
-- `sea_ice_reference_density`: reference density for sea ice. Default: `reference_density(sea_ice)`.
-- `sea_ice_heat_capacity`: heat capacity for sea ice. Default: `heat_capacity(sea_ice)`.
 - `gravitational_acceleration`: gravitational acceleration. Default: `default_gravitational_acceleration`.
 """
 function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
@@ -468,7 +451,6 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                              land = nothing,
                              exchange_grid = exchange_grid(atmosphere, ocean, sea_ice, land),
                              freshwater_density = default_freshwater_density,
-                             latent_heat_of_fusion = default_latent_heat_of_fusion,
                              atmosphere_ocean_fluxes = SimilarityTheoryFluxes(eltype(exchange_grid)),
                              atmosphere_sea_ice_fluxes = atmosphere_sea_ice_similarity_theory(eltype(exchange_grid)),
                              atmosphere_land_fluxes = default_atmosphere_land_fluxes(land, eltype(exchange_grid)),
@@ -487,42 +469,37 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                                                                    state               = atmosphere_land_interface_state,
                                                                                    velocity_difference = atmosphere_land_velocity_difference),
                              ocean_fraction = nothing,
-                             ocean_reference_density = reference_density(ocean),
-                             ocean_heat_capacity = heat_capacity(ocean),
-                             ocean_temperature_units = temperature_units(ocean),
-                             sea_ice_temperature_units = DegreesCelsius(),
-                             sea_ice_reference_density = reference_density(sea_ice),
-                             sea_ice_heat_capacity = heat_capacity(sea_ice),
                              gravitational_acceleration = default_gravitational_acceleration,
                              exchanger_correction = nothing,
                              biogeochemistry_interface_kwargs = NamedTuple())
 
     FT = eltype(exchange_grid)
 
-    ocean_reference_density    = convert(FT, ocean_reference_density)
-    ocean_heat_capacity        = convert(FT, ocean_heat_capacity)
-    sea_ice_reference_density  = convert(FT, sea_ice_reference_density)
-    sea_ice_heat_capacity      = convert(FT, sea_ice_heat_capacity)
     freshwater_density         = convert(FT, freshwater_density)
-    latent_heat_of_fusion      = convert(FT, latent_heat_of_fusion)
     gravitational_acceleration = convert(FT, gravitational_acceleration)
 
-    # Component properties
+    # Component properties: the constants the ocean and the sea ice present
     atmosphere_properties = thermodynamics_parameters(atmosphere)
 
-    ocean_properties = (reference_density     = ocean_reference_density,
-                        heat_capacity         = ocean_heat_capacity,
-                        freshwater_density    = freshwater_density,
-                        latent_heat_of_fusion = latent_heat_of_fusion,
-                        temperature_units     = ocean_temperature_units)
+    if isnothing(ocean)
+        ocean_properties = nothing
+    else
+        ocean_state      = surface_state(ocean)
+        ocean_properties = (reference_density     = convert(FT, ocean_state.reference_density),
+                            heat_capacity         = convert(FT, ocean_state.heat_capacity),
+                            freshwater_density    = freshwater_density,
+                            latent_heat_of_fusion = convert(FT, ocean_state.latent_heat_of_fusion),
+                            temperature_units     = ocean_state.temperature_units)
+    end
 
-    # Only build sea_ice_properties if sea_ice is an actual Simulation with a model
     if sea_ice isa Simulation
-        sea_ice_properties = (reference_density  = sea_ice_reference_density,
-                              heat_capacity      = sea_ice_heat_capacity,
+        sea_ice_state      = surface_state(sea_ice)
+        sea_ice_properties = (reference_density  = convert(FT, sea_ice_state.reference_density),
+                              heat_capacity      = convert(FT, sea_ice_state.heat_capacity),
                               freshwater_density = freshwater_density,
-                              liquidus           = sea_ice.model.phase_transitions.liquidus,
-                              temperature_units  = sea_ice_temperature_units)
+                              liquidus           = sea_ice_state.liquidus,
+                              temperature_units  = sea_ice_state.temperature_units,
+                              internal_heat_flux = sea_ice_state.internal_heat_flux)
     else
         sea_ice_properties = nothing
     end
@@ -577,6 +554,51 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
     properties = merge((; gravitational_acceleration, surface_layer_height = zᵃᵗ),
                           biogeochemical_interface(exchanger, ocean; biogeochemistry_interface_kwargs...))
 
+    # The origins a surface receives from: the interfaces, then the components, through their exchangers
+    if isnothing(atmosphere_land_interface)
+        land_interface_fields = nothing
+    else
+        rain = liquid_precipitation(exchanger.atmosphere.state)
+        land_interface_fields = merge((; throughfall = rain),
+                                      land_surface_fluxes(atmosphere_land_interface, exchanger.land.state.temperature))
+    end
+
+    interface_origins = (atmosphere_ocean_interface   = ao_interface,
+                         atmosphere_sea_ice_interface = ai_interface,
+                         sea_ice_ocean_interface      = io_interface,
+                         atmosphere_land_interface    = land_interface_fields)
+
+    component_origins = (radiation  = exchanger.radiation,
+                         atmosphere = exchanger.atmosphere,
+                         land       = exchanger.land,
+                         sea_ice    = exchanger.sea_ice,
+                         ocean      = exchanger.ocean)
+
+    origins  = merge(interface_origins, component_origins)
+    received = NamedTuple()
+
+    for (name, component) in pairs((; land, sea_ice, ocean))
+        component_boundaries = NamedTuple()
+        receives = false
+        for (origin, field_names) in pairs(boundaries(component))
+            if haskey(interface_origins, origin) && !isnothing(interface_origins[origin])
+                receives = true
+            end
+            fields = NamedTuple()
+            for field_name in field_names
+                fields = merge(fields, (; field_name => received_field(origins[origin], field_name, FT)))
+            end
+            component_boundaries = merge(component_boundaries, (; origin => fields))
+        end
+
+        # A surface none of whose interfaces is present keeps its own surface fluxes
+        if receives
+            received = merge(received, (; name => component_boundaries))
+        else
+            received = merge(received, (; name => nothing))
+        end
+    end
+
     return ComponentInterfaces(ao_interface,
                                ai_interface,
                                io_interface,
@@ -585,10 +607,26 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                ocean_properties,
                                sea_ice_properties,
                                exchanger,
+                               received,
                                total_fluxes,
                                properties,
                                surface_partition,
                                false)
+end
+
+# The field named `name` an origin gives the components that receive from it; zero where the origin is absent or gives
+# no field of that name.
+received_field(::Nothing, name, FT) = ZeroField(FT)
+received_field(fields::NamedTuple, name, FT) = get(fields, name, ZeroField(FT))
+received_field(exchanger::ComponentExchanger, name, FT) = get(exchanger.state, name, ZeroField(FT))
+received_field(interface::SeaIceOceanInterface, name, FT) = getproperty(interface.fluxes, name)
+
+function received_field(interface::AtmosphereInterface, name, FT)
+    if hasproperty(interface.fluxes, name)
+        return getproperty(interface.fluxes, name)
+    else
+        return getproperty(interface.state, name)
+    end
 end
 
 default_al_interface_state(land) = (temperature = BulkTemperature(),

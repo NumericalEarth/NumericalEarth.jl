@@ -245,7 +245,7 @@ end
             model = AtmosphereOceanModel(atmosphere, ocean)
             @test model.ocean isa PrescribedOcean
 
-            T = model.interfaces.exchanger.ocean.state.T
+            T = model.interfaces.exchanger.ocean.state.temperature
             Hx = sst_grid.Hx
             @test all(Array(parent(T))[Hx:Hx+grid.Nx+1, :, :] .≈ θ₀ + 1)
 
@@ -253,7 +253,7 @@ end
                 time_step!(model, 1)
             end
 
-            T = model.interfaces.exchanger.ocean.state.T
+            T = model.interfaces.exchanger.ocean.state.temperature
             @test all(Array(parent(T))[Hx:Hx+grid.Nx+1, :, :] .≈ θ₀ + 1)
 
             # The face-centered bottom stress averages the halo column into the first interior
@@ -396,7 +396,7 @@ end
             for (t, Tₑ) in ((0, 280), (25, 282.5), (50, 285), (100, 290))
                 model.ocean.clock.time = t
                 update_state!(model)
-                @test all(≈(Tₑ), Array(interior(exchanger.state.T)))
+                @test all(≈(Tₑ), Array(interior(exchanger.state.temperature)))
             end
 
             ## A single-time series is the degenerate case of the same path: bracketing
@@ -406,7 +406,7 @@ end
             for t in (0, 50, 1000)
                 constant.ocean.clock.time = t
                 update_state!(constant)
-                @test all(≈(280), Array(interior(constant_exchanger.state.T)))
+                @test all(≈(280), Array(interior(constant_exchanger.state.temperature)))
             end
         end
     end

@@ -21,9 +21,10 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
     arch = architecture(grid)
     clock = coupled_model.clock
 
-    interior_state = merge(exchanger.sea_ice.state,
-                           (; Tᵒᶜ = exchanger.ocean.state.T,
-                              Sᵒᶜ = exchanger.ocean.state.S))
+    sea_ice_state  = exchanger.sea_ice.state
+    interior_state = merge(sea_ice_state[(:temperature, :area_fraction, :ice_thickness, :snow_thickness, :ice_consolidation_thickness)],
+                           (; Tᵒᶜ = exchanger.ocean.state.temperature,
+                              Sᵒᶜ = exchanger.ocean.state.salinity))
 
     atmosphere_data = atmosphere_sea_ice_data(coupled_model)
 
@@ -89,13 +90,13 @@ end
 
     @inbounds begin
         # Where the solver must converge, a dry cell is ice free
-        ℵˢⁱ = ifelse(needs_to_converge & not_water, zero(FT), interior_state.ℵ[i, j, 1])
+        ℵˢⁱ = ifelse(needs_to_converge & not_water, zero(FT), interior_state.area_fraction[i, j, 1])
 
-        ice = merge((temperature                 = interface_temperature[i, j, 1],
+        ice = merge((temperature                 = interior_state.temperature[i, j, 1],
                      area_fraction               = ℵˢⁱ,
-                     ice_thickness               = interior_state.hi[i, j, 1],
-                     snow_thickness              = interior_state.hs[i, j, 1],
-                     ice_consolidation_thickness = interior_state.hc[i, j, 1]),
+                     ice_thickness               = interior_state.ice_thickness[i, j, 1],
+                     snow_thickness              = interior_state.snow_thickness[i, j, 1],
+                     ice_consolidation_thickness = interior_state.ice_consolidation_thickness[i, j, 1]),
                     sea_ice_properties)
 
         # Ocean properties below sea ice

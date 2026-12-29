@@ -321,10 +321,17 @@ surface_saturation(land::SlabLand) = saturation(land.hydrology, land)
 ##### EarthSystemModel interface — generic SlabLand coupling.
 #####
 
-"""
-    update_net_fluxes!(coupled_model, land::SlabLand)
+# The land presents its temperature and the saturation of its surface.
+EarthSystemModels.surface_state(land::SlabLand) = (temperature = surface_temperature(land),
+                                                   saturation  = surface_saturation(land))
 
-Consume atmosphere-land turbulent fluxes and populate the
+# The land receives the surface energy and vapor fluxes of the atmosphere–land interface and the rain that reaches it.
+EarthSystemModels.boundaries(::SlabLand) = (; atmosphere_land_interface = (:energy, :vapor, :throughfall))
+
+"""
+$(SIGNATURES)
+
+Consume the atmosphere-land fluxes the land receives and populate the
 `precipitation`, `evaporation`, `vapor_flux`, `surface_energy_flux`,
 and `liquid_water_precipitation_flux` accumulators declared by the land closures.
 
@@ -342,10 +349,7 @@ and `liquid_water_precipitation_flux` accumulators declared by the land closures
 Radiative contributions are added on top in
 `apply_air_land_radiative_fluxes!`.
 """
-function EarthSystemModels.update_net_fluxes!(coupled_model, land::SlabLand)
-    atmosphere_land_interface = coupled_model.interfaces.atmosphere_land_interface
-    isnothing(atmosphere_land_interface) && return nothing
-
+function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries::NamedTuple)
     fluxes = land.fluxes
     grid = land.grid
     arch = architecture(grid)
@@ -359,20 +363,17 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, land::SlabLand)
     (isnothing(P) && isnothing(E) &&
      isnothing(Jv) && isnothing(Es) && isnothing(Pl)) && return nothing
 
-    interface_fluxes = land_surface_fluxes(atmosphere_land_interface, land.temperature)
-    Pˡ = liquid_precipitation(coupled_model.interfaces.exchanger.atmosphere.state)
-    throughfall = get(interface_fluxes, :throughfall, Pˡ)
-
-    launch!(arch, grid, :xy, _assemble_slab_land_fluxes!, P, E, Jv, Es, Pl, interface_fluxes, throughfall)
+    interface_fluxes = boundaries.atmosphere_land_interface
+    launch!(arch, grid, :xy, _assemble_slab_land_fluxes!, P, E, Jv, Es, Pl, interface_fluxes)
     return nothing
 end
 
-@kernel function _assemble_slab_land_fluxes!(P, E, Jv, Es, Pl, interface_fluxes, throughfall)
+@kernel function _assemble_slab_land_fluxes!(P, E, Jv, Es, Pl, interface_fluxes)
     i, j = @index(Global, NTuple)
     @inbounds begin
         𝒬 = interface_fluxes.energy[i, j, 1]
         Jᵛ = interface_fluxes.vapor[i, j, 1]
-        Pᵗʰʳᵘ = throughfall[i, j, 1]
+        Pᵗʰʳᵘ = interface_fluxes.throughfall[i, j, 1]
     end
     maybe_write!(Es, i, j, 𝒬)
     maybe_write!(P,  i, j, Pᵗʰʳᵘ + max(0, -Jᵛ))
@@ -381,21 +382,16 @@ end
     maybe_write!(Pl, i, j, Pᵗʰʳᵘ)
 end
 
-EarthSystemModels.interpolate_state!(exchanger, grid, ::SlabLand, coupled_model) = nothing
-
-EarthSystemModels.InterfaceComputations.land_temperature(land::SlabLand) = surface_temperature(land)
-EarthSystemModels.InterfaceComputations.land_saturation(land::SlabLand) = surface_saturation(land)
-
 """
     ComponentExchanger(land::SlabLand, grid; state_accessors)
 
-Publish the land state returned by `state_accessors` (declared by the atmosphere--land
-interface) as a `NamedTuple` of the slab's own fields. Aerodynamic roughness lengths
-belong to the atmosphere-land flux closure (`atmosphere_land_fluxes`), not the land state.
+Publish what the land presents and the land state returned by `state_accessors` (declared by the atmosphere--land
+interface) as a `NamedTuple` of the slab's own fields. Aerodynamic roughness lengths belong to the atmosphere-land flux
+closure (`atmosphere_land_fluxes`), not the land state.
 """
 function EarthSystemModels.InterfaceComputations.ComponentExchanger(land::SlabLand, grid; state_accessors)
     # TODO: regrid onto `grid` when it differs from `land.grid`; currently it is assumed that the two coincide
-    state = map(accessor -> accessor(land), state_accessors)
+    state = merge(EarthSystemModels.surface_state(land), map(accessor -> accessor(land), state_accessors))
     return ComponentExchanger(state, nothing)
 end
 

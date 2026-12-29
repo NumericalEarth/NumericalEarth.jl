@@ -53,6 +53,7 @@ function step_interface!(coupled_model, Δt)
     interfaces = coupled_model.interfaces
     if has_prognostic_state(interfaces.atmosphere_land_interface)
         step_atmosphere_land_interface!(coupled_model, interfaces.atmosphere_land_interface, Δt)
+        apply_boundaries!(coupled_model.land, interfaces.boundaries.land)
         update_net_fluxes!(coupled_model, coupled_model.land)
         update_net_fluxes!(coupled_model, coupled_model.atmosphere)
         apply_air_land_radiative_fluxes!(coupled_model)
@@ -102,11 +103,16 @@ function Oceananigans.TimeSteppers.update_state!(coupled_model::EarthSystemModel
     # (no-op unless the model has both land and ocean interfaces)
     update_surface_temperature!(coupled_model)
 
-    # Phase 3: assemble net component fluxes (turbulent only)
+    # Phase 3: assemble net component fluxes (turbulent only): the surfaces apply what they receive
+    received = coupled_model.interfaces.boundaries
+
     update_net_fluxes!(coupled_model, radiation)
     update_net_fluxes!(coupled_model, atmosphere)
+    apply_boundaries!(land, received.land)
     update_net_fluxes!(coupled_model, land)
+    apply_boundaries!(sea_ice, received.sea_ice)
     update_net_fluxes!(coupled_model, sea_ice)
+    apply_boundaries!(ocean, received.ocean)
     update_net_fluxes!(coupled_model, ocean)
 
     # Phase 4: add radiative contributions on top

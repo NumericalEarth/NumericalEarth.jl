@@ -81,8 +81,7 @@ end
 
 # The land publishes the stress endpoints, so the interface never sees the retention curve.
 land_state_accessors(stress::PlantAvailableWaterStress) =
-    (T = land_temperature, 𝒮 = land_saturation,
-     field_capacity_saturation = SaturationAtSuction(stress.field_capacity_head),
+    (field_capacity_saturation = SaturationAtSuction(stress.field_capacity_head),
      wilting_point_saturation  = SaturationAtSuction(stress.wilting_point_head))
 
 @inline function evaporation_efficiency(::PlantAvailableWaterStress, Ψˡᵃ)

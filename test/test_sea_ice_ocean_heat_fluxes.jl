@@ -211,7 +211,7 @@ end
         ice_state = (; S = 5.0, h = hˢⁱ, hc = 0.1, ℵ, T = Tˢⁱ)
 
         bare = ThreeEquationHeatFlux()
-        conducting = ThreeEquationHeatFlux(ConductiveFlux(conductivity=k), ConstantField(Tˢⁱ), αₕ, αₛ, u★)
+        conducting = ThreeEquationHeatFlux(ConductiveFlux(conductivity=k), αₕ, αₛ, u★)
 
         for (flux, kᵢ) in ((bare, 0.0), (conducting, k))
             Q, T★, S★, q★ = compute_interface_heat_flux(flux, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
