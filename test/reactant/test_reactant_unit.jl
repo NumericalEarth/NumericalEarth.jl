@@ -1,11 +1,14 @@
 using Test
 using Reactant
-using Oceananigans: Oceananigans, CPU, interior, set!
+using Reactant: Enzyme
+using Oceananigans: Oceananigans, Center, CPU, Field, interior, set!
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: Bounded, Flat, LatitudeLongitudeGrid, Periodic, RectilinearGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, HydrostaticFreeSurfaceModel
 using Oceananigans.TimeSteppers: time_step!
+using Oceananigans.Utils: launch!
 using NumericalEarth
+using NumericalEarth.EarthSystemModels.InterfaceComputations: SnowCoveredLandState, _step_snowpack!, _change_snow_cover!
 using Breeze: CompressibleDynamics, SplitExplicitTimeDiscretization
 
 include("setup.jl")
@@ -29,6 +32,41 @@ include("setup.jl")
         Reactant.@jit NumericalEarth.EarthSystemModels.update_net_fluxes!(model, land)
         @test only(Array(interior(land.fluxes.surface_energy_flux))) ≈ expected_flux
     end
+end
+
+# One step of the snow layer with prescribed fluxes of its tiles, over columns whose snow is absent, vanishes, partly
+# covers the cell and comes to cover it.
+function snow_step(state, snow, snow_free, land_temperature, snowpack, Mˢⁿ)
+    fˢⁿ = min.(sqrt.(Mˢⁿ ./ 10), 1)
+    interior(state.snow_water_storage)[:, :, 1] .= Mˢⁿ
+    interior(state.snow_cover_fraction)[:, :, 1] .= fˢⁿ
+    interior(state.snow_vapor_flux)[:, :, 1] .= 1e-6 .* fˢⁿ
+    interior(state.snow_energy_flux)[:, :, 1] .= 20 .* fˢⁿ
+    interior(state.snow_surface_conductance)[:, :, 1] .= 15 .* fˢⁿ
+    grid = land_temperature.grid
+    launch!(ReactantState(), grid, :xy, _step_snowpack!, state, snowpack, land_temperature, 30.0, 240.0)
+    launch!(ReactantState(), grid, :xy, _change_snow_cover!, snow, snow_free, state.snow_cover_fraction, state.snow_water_storage, snowpack)
+    return sum(interior(state.snow_temperature)) + sum(interior(state.soil_energy_flux)) + sum(interior(snow)) + sum(interior(snow_free))
+end
+
+function snow_step_gradient(args...)
+    ∂args = map(Enzyme.make_zero, args)
+    Enzyme.autodiff(Enzyme.Reverse, snow_step, Enzyme.Active, map(Enzyme.Duplicated, args, ∂args)...)
+    return last(∂args)
+end
+
+@testset "The reverse of the snow layer is finite where snow is absent, vanishes or comes to cover the cell" begin
+    grid = RectilinearGrid(ReactantState(), Float64; size = (4, 1), halo = (1, 1), x = (0, 4), y = (0, 1), topology = (Periodic, Periodic, Flat))
+    state = SnowCoveredLandState(grid)
+    snow, snow_free, land_temperature = (Field{Center, Center, Nothing}(grid) for _ in 1:3)
+    set!(snow, 262)
+    set!(snow_free, 275)
+    set!(land_temperature, 272)
+    set!(state.snow_temperature, 265)
+    set!(state.snowfall, reshape([0, 0, 0, 1e-3], 4, 1, 1))
+    Mˢⁿ = Reactant.to_rarray(reshape([0, 1e-12, 2.5, 9.99], 4, 1))
+    ∂Mˢⁿ = Reactant.@jit raise = true raise_first = true snow_step_gradient(state, snow, snow_free, land_temperature, Snowpack(Float64), Mˢⁿ)
+    @test all(isfinite, Array(∂Mˢⁿ))
 end
 
 # A compiled step of a NestedModel advances a prescribed parent with the child: the parent takes the

@@ -159,8 +159,9 @@ end
         interface_state.ground_sensible_heat[i, j, 1]   = solution.𝒬ᵀᵍʳⁿᵈ
         interface_state.canopy_evaporation[i, j, 1]     = solution.Jʷᵉᵗ
         interface_state.wet_canopy_latent_heat[i, j, 1] = solution.ℒ * solution.Jʷᵉᵗ
-        interface_state.land_vapor_flux[i, j, 1]        = (solution.𝒬ᵛˡᵉᵃᶠ + solution.𝒬ᵛᵍʳⁿᵈ) / solution.ℒ - solution.Jʷᵉᵗ
+        interface_state.land_vapor_flux[i, j, 1]        = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ + solution.𝒬ᵛᵍʳⁿᵈ / solution.ℒᵍʳⁿᵈ - solution.Jʷᵉᵗ
         interface_state.transpiration[i, j, 1]          = solution.𝒬ᵛˡᵉᵃᶠ / solution.ℒ - solution.Jʷᵉᵗ
+        interface_state.ground_vapor_flux[i, j, 1]      = solution.𝒬ᵛᵍʳⁿᵈ / solution.ℒᵍʳⁿᵈ
     end
 
     # The exported scales are evaluated at the node the fluxes above were partitioned at.
@@ -230,9 +231,10 @@ compute_atmosphere_land_fluxes!(coupled_model) =
 
 compute_atmosphere_land_fluxes!(coupled_model, ::Nothing) = nothing
 
-function compute_atmosphere_land_fluxes!(coupled_model, interface, formulation = interface.formulation)
+function compute_atmosphere_land_fluxes!(coupled_model, interface, formulation = interface.formulation;
+                                         surface = land_surface_inputs(coupled_model))
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, formulation)
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, formulation, surface)
 
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _compute_atmosphere_land_interface_state!,
             interface.fluxes, interface.state, solve_inputs)
@@ -247,9 +249,9 @@ Advance prognostic interface state over `Δt`, and store the step-mean atmospher
 The step starts from the similarity scales and transfer coefficients that
 `compute_atmosphere_land_fluxes!` diagnosed for the current state, rather than solving for them again.
 """
-function step_atmosphere_land_interface!(coupled_model, interface, Δt)
+function step_atmosphere_land_interface!(coupled_model, interface, Δt; surface = land_surface_inputs(coupled_model))
     grid = coupled_model.interfaces.exchanger.grid
-    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation)
+    solve_inputs = atmosphere_land_solve_inputs(coupled_model, interface.formulation, surface)
     launch!(architecture(grid), grid, interface_kernel_parameters(grid), _step_atmosphere_land_interface!,
             interface.fluxes, interface.state, solve_inputs, Δt)
     return nothing
@@ -260,8 +262,8 @@ $(TYPEDSIGNATURES)
 
 Set prognostic interface state to the solution of a massless interface from the bulk land state.
 """
-initialize_atmosphere_land_state!(coupled_model, interface) =
-    compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation))
+initialize_atmosphere_land_state!(coupled_model, interface; surface = land_surface_inputs(coupled_model)) =
+    compute_atmosphere_land_fluxes!(coupled_model, interface, massless(interface.formulation); surface)
 
 # A stepped interface keeps its state.
 function initialize_atmosphere_land_state!(clock, coupled_model, interface)
@@ -269,7 +271,15 @@ function initialize_atmosphere_land_state!(clock, coupled_model, interface)
     return nothing
 end
 
-function atmosphere_land_solve_inputs(coupled_model, formulation)
+# The land state, the rain and the surface optics that an interface solve reads.
+function land_surface_inputs(coupled_model)
+    exchanger = coupled_model.interfaces.exchanger
+    return (land_state = exchanger.land.state,
+            liquid_precipitation = liquid_precipitation(exchanger.atmosphere.state),
+            radiation_properties = kernel_radiation_properties(coupled_model.radiation, exchanger.radiation))
+end
+
+function atmosphere_land_solve_inputs(coupled_model, formulation, surface)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     arch = architecture(grid)
@@ -282,9 +292,8 @@ function atmosphere_land_solve_inputs(coupled_model, formulation)
                              surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
                              gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
 
-    land_state = merge(exchanger.land.state,
-                       (; Pˡ = liquid_precipitation(exchanger.atmosphere.state),
-                          thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
+    land_state = merge(surface.land_state,
+                       (; thermal_exchange_depth = thermal_exchange_depth(temperature_formulation(formulation.state))))
 
     # Prescribed leaf area index off the canopy formulation (or `nothing`),
     # reduced to a kernel-friendly value plus its host-side time interpolator.
@@ -293,14 +302,17 @@ function atmosphere_land_solve_inputs(coupled_model, formulation)
 
     radiation_exchanger = exchanger.radiation
 
-    return (; grid, clock, formulation, land_state, vegetation, time_interpolator,
-              atmosphere_state, atmosphere_properties,
-              radiation_properties = kernel_radiation_properties(coupled_model.radiation, radiation_exchanger),
+    return (; grid, clock, formulation, land_state, surface.liquid_precipitation, vegetation, time_interpolator,
+              atmosphere_state, atmosphere_properties, surface.radiation_properties,
               radiation_state = isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state)
 end
 
-# The rain `Jʳⁿ` of the atmosphere, or none for an atmosphere without precipitation.
-liquid_precipitation(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
+# The rain and the snowfall of the atmosphere, or none for an atmosphere without precipitation.
+rainfall(atmosphere_state) = hasproperty(atmosphere_state, :Jʳⁿ) ? atmosphere_state.Jʳⁿ : ZeroField()
+snowfall(atmosphere_state) = hasproperty(atmosphere_state, :Jˢⁿ) ? atmosphere_state.Jˢⁿ : ZeroField()
+
+# A land without a snow layer takes the snowfall as liquid water.
+liquid_precipitation(atmosphere_state) = SumOfArrays{2}(rainfall(atmosphere_state), snowfall(atmosphere_state))
 
 # The canopy water store, read in place.
 @inline canopy_water_store(interface_state, i, j) = (;)
@@ -391,10 +403,12 @@ end
 
     Ψᵃᵗ = local_atmosphere_state(i, j, inputs.atmosphere_state, ℙₐ)
 
-    # The land state at this cell, with the canopy's prescribed vegetation (leaf area index) and water store.
+    # The land state at this cell, with its liquid precipitation and the canopy's prescribed vegetation (leaf area
+    # index) and water store.
     vegetation_state = interface_vegetation_state(i, j, grid, specific_humidity_formulation(interface_formulation.state),
                                                   inputs.vegetation, inputs.time_interpolator)
-    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), vegetation_state, canopy_water_store(interface_state, i, j))
+    Pˡ = @inbounds inputs.liquid_precipitation[i, j, 1]
+    Ψˡᵃ = merge(state2dindex(inputs.land_state, i, j, grid, time), (; Pˡ), vegetation_state, canopy_water_store(interface_state, i, j))
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
@@ -439,8 +453,8 @@ end
 
 @inline function store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    ℒˡ = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Ψᵃᵗ.T)
-    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℂᵃᵗ, ℒˡ, formulation)
+    ℒ = interface_latent_heat(ℂᵃᵗ, Ψᵃᵗ.T, interface_phase(specific_humidity_formulation(formulation.state)))
+    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℂᵃᵗ, ℒ, formulation)
     return nothing
 end
 
@@ -472,11 +486,12 @@ function land_surface_fluxes(state, interface, Tˡᵃ)
     fluxes = interface.fluxes
     Λᵍʳⁿᵈ = ground_conductance(interface)
     energy = LandSurfaceEnergyFlux(Tⁱⁿ.grid, Tⁱⁿ, fluxes, Tˡᵃ, Λᵍʳⁿᵈ)
-    return (; energy, vapor=fluxes.water_vapor)
+    return (; energy, vapor=fluxes.water_vapor, ground_vapor=fluxes.water_vapor)
 end
 
 land_surface_fluxes(canopy::CanopyState, interface, Tˡᵃ) =
-    (; energy=-canopy.ground_heat_flux, vapor=canopy.land_vapor_flux, throughfall=canopy.throughfall)
+    (; energy=-canopy.ground_heat_flux, vapor=canopy.land_vapor_flux, ground_vapor=canopy.ground_vapor_flux,
+       throughfall=canopy.throughfall)
 
 @inline surface_energy_loss(i, j, grid, Tⁱⁿ, fluxes, Tˡᵃ, ::Nothing) =
     @inbounds fluxes.sensible_heat[i, j, 1] + fluxes.latent_heat[i, j, 1]
@@ -496,6 +511,17 @@ radiative_surface(state, direct_albedo, diffuse_albedo, emissivity) =
 radiative_surface(canopy::CanopyState, direct_albedo, diffuse_albedo, emissivity) =
     (; temperature=canopy.effective, direct_albedo=canopy.effective_albedo,
        diffuse_albedo=canopy.effective_albedo, emissivity=1)
+
+# Temperature, albedo and emissivity a surface radiates with; the radiation state supplies the optics it leaves unset.
+@inline radiating_surface(surface, i, j, Ψᵣ) =
+    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j),
+     radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j))
+
+@inline radiative_surface_value(::Nothing, value, i, j) = value
+@inline radiative_surface_value(field, value, i, j) = stateindex(field, i, j, 1)
+
+# Whether the interface's own energy balance absorbs the radiation.
+absorbs_radiation(interface) = !isnothing(ground_conductance(interface))
 
 #####
 ##### Which interfaces are prognostic

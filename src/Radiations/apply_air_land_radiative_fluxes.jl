@@ -1,8 +1,8 @@
 using Oceananigans.Grids: inactive_node
 
 using ..EarthSystemModels: EarthSystemModel
-using ..EarthSystemModels.InterfaceComputations: kernel_radiation_properties, ground_conductance, radiative_surface,
-                                                maybe_write!, maybe_accumulate!
+using ..EarthSystemModels.InterfaceComputations: kernel_radiation_properties, absorbs_radiation, radiative_surface,
+                                                radiating_surface, maybe_write!, maybe_accumulate!
 
 """
     apply_air_land_radiative_fluxes!(coupled_model)
@@ -45,7 +45,7 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
 
     # A skin that closes its own energy balance absorbs the radiation and drives the slab by
     # conduction, so nothing is added to the slab's flux.
-    land_energy_flux = isnothing(ground_conductance(atmosphere_land_interface)) ? land_surface_energy_flux(land) : nothing
+    land_energy_flux = absorbs_radiation(atmosphere_land_interface) ? nothing : land_surface_energy_flux(land)
 
     # `nothing` for components that diagnose their own upwelling radiation.
     land_shortwave_upwelling_flux = land_surface_shortwave_up(land)
@@ -65,13 +65,6 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
 
     return nothing
 end
-
-@inline radiating_surface(surface, i, j, Ψᵣ) =
-    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j),
-     radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j))
-
-@inline radiative_surface_value(::Nothing, value, i, j) = value
-@inline radiative_surface_value(field, value, i, j) = stateindex(field, i, j, 1)
 
 @kernel function _apply_air_land_radiative_fluxes!(land_energy_flux,
                                                   interface_radiation_flux,

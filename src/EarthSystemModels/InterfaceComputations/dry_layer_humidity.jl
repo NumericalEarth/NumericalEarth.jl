@@ -96,6 +96,8 @@ StorageBasedDryLayerDepth(FT::Type = Oceananigans.defaults.FloatType;
            max(one(FT) - s, zero(FT))^convert(FT, d.dry_layer_exponent)
 end
 
+@inline dry_layer_depth(δᵛ::Number, 𝒮) = oftype(𝒮, δᵛ)
+
 Base.summary(d::StorageBasedDryLayerDepth) =
     string("StorageBasedDryLayerDepth(δᵛ_max=", prettysummary(d.maximum_dry_layer_depth),
            ", 𝒮ᶜ=", prettysummary(d.dry_layer_onset_saturation),

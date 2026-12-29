@@ -541,6 +541,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     qᵃᵗ = Ψₐ.q
     Tᵃᵗ = Ψₐ.T
     ℒ   = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
+    ℒᵍʳⁿᵈ = interface_latent_heat(ℂᵃᵗ, Tᵃᵗ, interface_phase(c.soil_humidity))
     ρᵃᵗ = AtmosphericThermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
     cᵖᵐ = AtmosphericThermodynamics.cp_m(ℂᵃᵗ, qᵃᵗ)
     θᵃᵗ = surface_atmosphere_temperature(Ψₐ, ℙₐ)
@@ -632,13 +633,13 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
         # Leaf and ground energy residuals and their Jacobian, including each balance's
         # dependence on the other surface temperature through the node and the longwave exchange.
         Rˡᵉᵃᶠ = leaf_absorbed_shortwave + leaf_net_longwave - gˡᵉᵃᶠᵀ * (Tˡᵉᵃᶠ - Tᵃᶜᵃⁿ) - ℒ * gˡᵉᵃᶠᵛ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ)
-        Rᵍʳⁿᵈ = ground_absorbed_shortwave + ground_net_longwave - gᵍʳⁿᵈᵀ * (Tᵍʳⁿᵈ - Tᵃᶜᵃⁿ) - ℒ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ) - Λᵍʳⁿᵈ * (Tᵍʳⁿᵈ - Tˡᵃ)
+        Rᵍʳⁿᵈ = ground_absorbed_shortwave + ground_net_longwave - gᵍʳⁿᵈᵀ * (Tᵍʳⁿᵈ - Tᵃᶜᵃⁿ) - ℒᵍʳⁿᵈ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ) - Λᵍʳⁿᵈ * (Tᵍʳⁿᵈ - Tˡᵃ)
         ∂Rˡᵉᵃᶠ∂Tˡᵉᵃᶠ = 4 * ϵˡᵉᵃᶠ * σ * Tˡᵉᵃᶠ^3 * (ϵˡᵉᵃᶠ * (1 - ϵᵍʳⁿᵈ) - 2) - gˡᵉᵃᶠᵀ * (1 - ∂Tᵃᶜᵃⁿ∂Tˡᵉᵃᶠ) - ℒ * gˡᵉᵃᶠᵛ * (1 - ∂qᵃᶜᵃⁿ∂qˡᵉᵃᶠ) * dqˡᵉᵃᶠ -
                        ℒ * ∂gˡᵉᵃᶠᵛ∂Tˡᵉᵃᶠ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ - gˡᵉᵃᶠᵛ * ∂qᵃᶜᵃⁿ∂gˡᵉᵃᶠᵛ)
         ∂Rˡᵉᵃᶠ∂Tᵍʳⁿᵈ = 4 * ϵˡᵉᵃᶠ * ϵᵍʳⁿᵈ * σ * Tᵍʳⁿᵈ^3 + gˡᵉᵃᶠᵀ * ∂Tᵃᶜᵃⁿ∂Tᵍʳⁿᵈ + ℒ * gˡᵉᵃᶠᵛ * ∂qᵃᶜᵃⁿ∂qᵍʳⁿᵈ * dqᵍʳⁿᵈ
-        ∂Rᵍʳⁿᵈ∂Tˡᵉᵃᶠ = 4 * ϵᵍʳⁿᵈ * ϵˡᵉᵃᶠ * σ * Tˡᵉᵃᶠ^3 + gᵍʳⁿᵈᵀ * ∂Tᵃᶜᵃⁿ∂Tˡᵉᵃᶠ + ℒ * gᵍʳⁿᵈᵛ * ∂qᵃᶜᵃⁿ∂qˡᵉᵃᶠ * dqˡᵉᵃᶠ +
-                    ℒ * gᵍʳⁿᵈᵛ * ∂qᵃᶜᵃⁿ∂gˡᵉᵃᶠᵛ * ∂gˡᵉᵃᶠᵛ∂Tˡᵉᵃᶠ
-        ∂Rᵍʳⁿᵈ∂Tᵍʳⁿᵈ = -4 * ϵᵍʳⁿᵈ * σ * Tᵍʳⁿᵈ^3 - gᵍʳⁿᵈᵀ * (1 - ∂Tᵃᶜᵃⁿ∂Tᵍʳⁿᵈ) - ℒ * gᵍʳⁿᵈᵛ * (1 - ∂qᵃᶜᵃⁿ∂qᵍʳⁿᵈ) * dqᵍʳⁿᵈ - Λᵍʳⁿᵈ
+        ∂Rᵍʳⁿᵈ∂Tˡᵉᵃᶠ = 4 * ϵᵍʳⁿᵈ * ϵˡᵉᵃᶠ * σ * Tˡᵉᵃᶠ^3 + gᵍʳⁿᵈᵀ * ∂Tᵃᶜᵃⁿ∂Tˡᵉᵃᶠ + ℒᵍʳⁿᵈ * gᵍʳⁿᵈᵛ * ∂qᵃᶜᵃⁿ∂qˡᵉᵃᶠ * dqˡᵉᵃᶠ +
+                    ℒᵍʳⁿᵈ * gᵍʳⁿᵈᵛ * ∂qᵃᶜᵃⁿ∂gˡᵉᵃᶠᵛ * ∂gˡᵉᵃᶠᵛ∂Tˡᵉᵃᶠ
+        ∂Rᵍʳⁿᵈ∂Tᵍʳⁿᵈ = -4 * ϵᵍʳⁿᵈ * σ * Tᵍʳⁿᵈ^3 - gᵍʳⁿᵈᵀ * (1 - ∂Tᵃᶜᵃⁿ∂Tᵍʳⁿᵈ) - ℒᵍʳⁿᵈ * gᵍʳⁿᵈᵛ * (1 - ∂qᵃᶜᵃⁿ∂qᵍʳⁿᵈ) * dqᵍʳⁿᵈ - Λᵍʳⁿᵈ
         # A canopy-free cell (λˡᵉᵃᶠ = 0) has no leaf balance: Rˡᵉᵃᶠ = ∂Rˡᵉᵃᶠ/∂Tˡᵉᵃᶠ = 0.
         ∂Rˡᵉᵃᶠ∂Tˡᵉᵃᶠ = ifelse(∂Rˡᵉᵃᶠ∂Tˡᵉᵃᶠ < 0, ∂Rˡᵉᵃᶠ∂Tˡᵉᵃᶠ, -one(FT))
         determinant = ∂Rˡᵉᵃᶠ∂Tˡᵉᵃᶠ * ∂Rᵍʳⁿᵈ∂Tᵍʳⁿᵈ - ∂Rˡᵉᵃᶠ∂Tᵍʳⁿᵈ * ∂Rᵍʳⁿᵈ∂Tˡᵉᵃᶠ
@@ -664,7 +665,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
     𝒬ᵀˡᵉᵃᶠ = gˡᵉᵃᶠᵀ * (Tˡᵉᵃᶠ - Tᵃᶜᵃⁿ)
     𝒬ᵀᵍʳⁿᵈ = gᵍʳⁿᵈᵀ * (Tᵍʳⁿᵈ - Tᵃᶜᵃⁿ)
     𝒬ᵛˡᵉᵃᶠ = ℒ * gˡᵉᵃᶠᵛ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ)
-    𝒬ᵛᵍʳⁿᵈ = ℒ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ)
+    𝒬ᵛᵍʳⁿᵈ = ℒᵍʳⁿᵈ * gᵍʳⁿᵈᵛ * (qᵍʳⁿᵈ - qᵃᶜᵃⁿ)
     𝒬ᵍʳⁿᵈ  = Λᵍʳⁿᵈ * (Tᵍʳⁿᵈ - Tˡᵃ)
     Jʷᵉᵗ  = gʷᵉᵗ * (qˡᵉᵃᶠ - qᵃᶜᵃⁿ)
     Mᶜⁿᵖʸⁿ⁺¹, Pᵗʰʳᵘ = canopy_store_update(Mᶜⁿᵖʸ, Pˡ, Jʷᵉᵗ, Mᶜⁿᵖʸ⁺, 1 - transmittance, Δt)
@@ -675,7 +676,7 @@ The leaf-conductance derivative is evaluated by a one-sided difference.
               effective_albedo = convert(FT, effective_albedo),
               𝒬ᵀˡᵉᵃᶠ = convert(FT, 𝒬ᵀˡᵉᵃᶠ), 𝒬ᵀᵍʳⁿᵈ = convert(FT, 𝒬ᵀᵍʳⁿᵈ),
               𝒬ᵛˡᵉᵃᶠ = convert(FT, 𝒬ᵛˡᵉᵃᶠ), 𝒬ᵛᵍʳⁿᵈ = convert(FT, 𝒬ᵛᵍʳⁿᵈ),
-              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), ℒ = convert(FT, ℒ),
+              𝒬ᵍʳⁿᵈ = convert(FT, 𝒬ᵍʳⁿᵈ), Jʷᵉᵗ = convert(FT, Jʷᵉᵗ), ℒ = convert(FT, ℒ), ℒᵍʳⁿᵈ = convert(FT, ℒᵍʳⁿᵈ),
               Mᶜⁿᵖʸⁿ⁺¹ = convert(FT, Mᶜⁿᵖʸⁿ⁺¹), Pᵗʰʳᵘ = convert(FT, Pᵗʰʳᵘ),
               Σgᵀ = convert(FT, Σgᵀ), Σgᵛ = convert(FT, Σgᵛ),
               equilibrium_temperature = convert(FT, equilibrium_temperature), equilibrium_humidity = convert(FT, equilibrium_humidity),
@@ -718,6 +719,7 @@ struct CanopyState{F}
     wet_canopy_latent_heat :: F   # wet-canopy latent heat ℒ·Jʷᵉᵗ (W m⁻², up)
     land_vapor_flux        :: F   # soil evaporation + transpiration, drawn from the land water store
     transpiration          :: F   # leaf transpiration 𝒬ᵛˡᵉᵃᶠ/ℒ − Jʷᵉᵗ, drawn from the soil
+    ground_vapor_flux      :: F   # ground evaporation 𝒬ᵛᵍʳⁿᵈ/ℒ
     canopy_water_storage   :: F   # canopy water store Mᶜⁿᵖʸ (kg m⁻²)
     throughfall            :: F   # liquid water reaching the ground Pᵗʰʳᵘ (kg m⁻² s⁻¹, down)
 end
