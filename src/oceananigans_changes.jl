@@ -94,6 +94,18 @@ end
 
 Grids.surface_kernel_parameters(grid::UnstructuredSurfaceGrid) = KernelParameters(1:grid.Nx, 1:1)
 
+# TODO: on Oceananigans main (#6865); remove when the pin moves to a release that has it. The surface and the first
+# halo cell across each edge that is not `Flat`.
+function horizontally_extended_surface_kernel_parameters(grid)
+    Nx, Ny, _ = size(grid)
+    Tx, Ty, _ = topology(grid)
+    ii = ifelse(Tx == Flat, 1:Nx, 0:Nx+1)
+    jj = ifelse(Ty == Flat, 1:Ny, 0:Ny+1)
+    return KernelParameters(ii, jj)
+end
+
+horizontally_extended_surface_kernel_parameters(grid::UnstructuredSurfaceGrid) = Grids.surface_kernel_parameters(grid)
+
 Oceananigans.BoundaryConditions.FieldBoundaryConditions(::UnstructuredSurfaceGrid, location::Tuple, indices = (:, :, :); kwargs...) = nothing
 
 Base.summary(grid::UnstructuredSurfaceGrid)      = string(grid.Nx, "-cell UnstructuredSurfaceGrid{", eltype(grid), "}")

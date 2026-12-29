@@ -40,20 +40,24 @@ holds a copy of after the halo filling (`0` for a cell the filling leaves alone 
 `interior`, the parent index of each interior cell, numbered in the same order, and `interior_size`.
 """
 function parent_cells(grid)
-    numbers = Field{Center, Center, Nothing}(on_architecture(CPU(), grid), Float64)
-    interior(numbers) .= reshape(1:length(interior(numbers)), size(interior(numbers)))
-    numbers_before_filling = copy(vec(parent(numbers)))
-    fill_halo_regions!(numbers)
-    numbers_after_filling = vec(parent(numbers))
+    square_roots = Field{Center, Center, Nothing}(on_architecture(CPU(), grid), Float64)
+    N = length(interior(square_roots))
+    # A halo the filling computes, as at a pole, combines interior values: integers can combine into a cell number,
+    # square roots of different integers do not combine into the square root of one
+    interior(square_roots) .= sqrt.(reshape(1:N, size(interior(square_roots))))
+    square_roots_before_filling = copy(vec(parent(square_roots)))
+    fill_halo_regions!(square_roots)
+    square_roots_after_filling = vec(parent(square_roots))
 
-    interior_cells = findall(>(0), numbers_before_filling)
-    filled_from    = zeros(Int, length(numbers_after_filling))
-    for (cell, number) in enumerate(numbers_after_filling)
-        if isinteger(number) && 1 ≤ number ≤ length(interior_cells)
-            filled_from[cell] = Int(number)
+    interior_cells = findall(>(0), square_roots_before_filling)
+    filled_from    = zeros(Int, length(square_roots_after_filling))
+    for (cell, square_root) in enumerate(square_roots_after_filling)
+        number = round(Int, square_root^2)
+        if 1 ≤ number ≤ N && sqrt(number) == square_root
+            filled_from[cell] = number
         end
     end
-    return (; filled_from, interior = interior_cells, interior_size = size(interior(numbers))[1:2])
+    return (; filled_from, interior = interior_cells, interior_size = size(interior(square_roots))[1:2])
 end
 
 #####

@@ -81,7 +81,8 @@ using Oceananigans.TimeSteppers: Clock, maybe_prepare_first_time_step!, reset!, 
 using Oceananigans.Grids: AbstractGrid, Flat, Periodic, halo_size, surface_kernel_parameters, topology, total_size, x_domain, y_domain, ξnode, ηnode
 using Oceananigans.Utils: foreach_element, foreach_name, getvalue, launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
 
-using ..NumericalEarth: UnstructuredSurfaceGrid, intrinsic_frame_is_extrinsic, same_horizontal_cells, GeometryOps, GI, GOCore, Trees
+using ..NumericalEarth: UnstructuredSurfaceGrid, horizontally_extended_surface_kernel_parameters, intrinsic_frame_is_extrinsic,
+                        same_horizontal_cells, GeometryOps, GI, GOCore, Trees
 
 # Reactant does not support `stop_time`; it must stay `nothing` there.
 default_stop_time(grid, clock) = default_stop_time(architecture(grid), clock)
