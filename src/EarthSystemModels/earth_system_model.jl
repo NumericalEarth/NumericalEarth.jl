@@ -298,6 +298,7 @@ function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
     end
 
     sea_ice = materialize_sea_ice!(sea_ice, ocean)
+    validate_frazil_liquidus(ocean, sea_ice)
 
     # Contains information about flux contributions: bulk formula, prescribed fluxes, etc.
     if isnothing(interfaces) && !(isnothing(atmosphere) && isnothing(sea_ice))
@@ -557,6 +558,9 @@ function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
 
     return nothing
 end
+
+# Extended where the ocean's frazil heat goes to a sea ice that must freeze at the same liquidus
+validate_frazil_liquidus(ocean, sea_ice) = nothing
 
 # nothing sea-ice
 above_freezing_ocean_temperature!(ocean, grid, ::Nothing) = nothing

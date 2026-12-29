@@ -1,6 +1,6 @@
 using Oceananigans.Fields: ZeroField
 
-using ..EarthSystemModels: sea_ice_concentration, NoAtmosInterfaceModel
+using ..EarthSystemModels: sea_ice_concentration, frazil_heat, NoAtmosInterfaceModel
 using ..EarthSystemModels.InterfaceComputations: computed_fluxes
 
 EarthSystemModels.update_net_fluxes!(coupled_model, ::FreezingLimitedOceanTemperature) = nothing
@@ -32,6 +32,7 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, sea_ice::Simulation
             clock,
             atmosphere_sea_ice_fluxes,
             sea_ice_ocean_fluxes,
+            frazil_heat(ocean),
             snowfall,
             ice_concentration,
             sea_ice_properties)
@@ -45,6 +46,7 @@ end
                                                clock,
                                                atmosphere_sea_ice_fluxes,
                                                sea_ice_ocean_fluxes,
+                                               frazil_heat_flux,
                                                snowfall_flux,
                                                ice_concentration,
                                                sea_ice_properties)
@@ -56,7 +58,7 @@ end
         ℵˢⁱ  = ice_concentration[i, j, 1]
         𝒬ᵀ   = atmosphere_sea_ice_fluxes.sensible_heat[i, j, 1]   # sensible heat flux
         𝒬ᵛ   = atmosphere_sea_ice_fluxes.latent_heat[i, j, 1]     # latent heat flux
-        𝒬ᶠʳᶻ = sea_ice_ocean_fluxes.frazil_heat[i, j, 1]          # frazil heat flux
+        𝒬ᶠʳᶻ = frazil_heat_flux[i, j, 1]                         # the ocean's frazil heat flux
         𝒬ⁱⁿ  = sea_ice_ocean_fluxes.interface_heat[i, j, 1]       # interfacial heat flux
         Jˢⁿ  = snowfall_flux[i, j, 1]
     end
