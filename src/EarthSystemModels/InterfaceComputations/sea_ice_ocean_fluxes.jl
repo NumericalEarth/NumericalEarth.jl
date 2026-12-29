@@ -240,6 +240,6 @@ end
     end
 end
 
-# Reference (r) height of the immersed top, or of the domain top in columns without one
+# TODO: move to Oceananigans
 @inline immersed_top_height(i, j, grid) = rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face())
 @inline immersed_top_height(i, j, ibg::ImmersedTopIBG) = top_height(i, j, ibg)
