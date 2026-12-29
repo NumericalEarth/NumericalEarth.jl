@@ -3,7 +3,7 @@
 #####
 
 using ClimaSeaIce: SeaIceModel
-using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus
+using ClimaSeaIce.SeaIceThermodynamics: ConductiveFlux, IceSnowConductiveFlux, LinearLiquidus
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.TimeSteppers: update_state!
 
@@ -15,5 +15,6 @@ function Oceananigans.Fields.set!(model::SeaIceModel{<:AbstractGrid}; kwargs...)
     return nothing
 end
 
-# Upstream: a liquidus is the same at every cell.
+# Upstream: a liquidus and an internal heat flux are the same at every cell.
 @inline Oceananigans.Utils.getvalue(liquidus::LinearLiquidus, i, j, k, grid, args...) = liquidus
+@inline Oceananigans.Utils.getvalue(flux::Union{ConductiveFlux, IceSnowConductiveFlux}, i, j, k, grid, args...) = flux
