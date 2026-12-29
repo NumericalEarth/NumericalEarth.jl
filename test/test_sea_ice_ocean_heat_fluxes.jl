@@ -603,6 +603,7 @@ if isdefined(Oceananigans, :TopPressure)
 
         set!(ocean.model, T=-2.5, S=35)
         set!(sea_ice.model, h=1, ℵ=0.5)
+        ocean.model.clock.last_Δt = 600
         ocean.callbacks[:frazil](ocean)
 
         liquidus = sea_ice.model.phase_transitions.liquidus
