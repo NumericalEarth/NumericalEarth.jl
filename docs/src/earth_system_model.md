@@ -161,7 +161,8 @@ An interface exists when both its partners are present:
 The sea ice lies on the ocean, which the `atmosphere_sea_ice` interface names as its `base`. Each interface computes its
 fluxes with the default formulation of its partners: similarity-theory `AtmosphereSurfaceFluxes` between the atmosphere
 and the ocean or the sea ice, and `SeaIceOceanFluxes` with a three-equation heat flux between the sea ice and the ocean.
-The prescribed atmosphere receives nothing.
+The sea ice keeps its surface temperature as its own state: the `atmosphere_sea_ice` interface starts its surface balance
+from it, and the ice receives the solved temperature as its top boundary. The prescribed atmosphere receives nothing.
 
 ## Customizing the interfaces
 
