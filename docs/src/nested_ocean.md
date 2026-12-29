@@ -87,8 +87,7 @@ A parent's boundary transport only fits the water column it was computed over. W
 seafloor is known (by default, the dataset's own bathymetry, or the seafloor its missing temperature
 values mark), the child's bottom is blended toward it within `bathymetry_blend_width` cells of each open
 side (default: 1/3°), no shallower than `minimum_depth`. The Flather exterior transport is then the
-parent's depth-mean velocity times the child's wet depth, and the boundary-normal velocity is corrected
-to integrate to it.
+parent's depth-mean velocity times the child's wet depth.
 
 ## Inverse barometer
 

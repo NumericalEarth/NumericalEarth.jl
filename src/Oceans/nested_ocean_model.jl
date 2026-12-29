@@ -126,10 +126,9 @@ scheme may also be a `NamedTuple` keyed by side. Over the outermost `relaxation_
 On a curvilinear `grid`, the parent's eastward and northward velocities are rotated onto the grid's own axes.
 
 When the parent's seafloor `parent_bottom_height` (a bottom height `Field`) is known, the Flather exterior transport is
-the parent's depth-mean velocity over its own column times the child's wet depth, the boundary-normal velocity is
-corrected to integrate to it, and the child's bottom is blended toward the parent's within `bathymetry_blend_width`
-cells of each open side (default: 1/3°), but no shallower than `minimum_depth`. Unless
-`parent_includes_inverse_barometer = true`, the parent's sea level is taken to lack the inverse-barometer response to the
+the parent's depth-mean velocity over its own column times the child's wet depth, and the child's bottom is blended
+toward the parent's within `bathymetry_blend_width` cells of each open side (default: 1/3°), but no shallower than
+`minimum_depth`. Unless `parent_includes_inverse_barometer = true`, the parent's sea level is taken to lack the inverse-barometer response to the
 atmospheric pressure, as in an ocean reanalysis, and the Flather exterior sea level adds the child's own response to the
 pressure it is forced with. With `atmospheric_pressure = false` the child feels no atmospheric pressure and that response
 is left out.
