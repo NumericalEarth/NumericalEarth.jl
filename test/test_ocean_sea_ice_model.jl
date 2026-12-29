@@ -41,7 +41,7 @@ using ClimaSeaIce.Rheologies
         # Set the ocean temperature and salinity; the coupled model starts the ocean above freezing
         set!(ocean.model, initial_state)
         atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
-        coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+        coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
         # Test that ocean temperatures are above freezing
         T = on_architecture(CPU(), ocean.model.tracers.T)
@@ -64,7 +64,7 @@ using ClimaSeaIce.Rheologies
             set!(ocean_with_rivers.model, initial_state)
             sea_ice_with_rivers = sea_ice_simulation(grid, ocean_with_rivers; advection=WENO(order=7))
 
-            coupled_model = EarthSystemModel((; atmosphere, rivers, sea_ice = sea_ice_with_rivers, ocean = ocean_with_rivers))
+            coupled_model = EarthSystemModel(; atmosphere, rivers, sea_ice = sea_ice_with_rivers, ocean = ocean_with_rivers)
             @test haskey(coupled_model.exchanger.values.rivers, :runoff)
             time_step!(coupled_model, 1)
             true
@@ -80,7 +80,7 @@ end
 
         sea_ice = sea_ice_simulation(grid, ocean)
         set!(sea_ice.model, h = 1, ℵ = 1)
-        coupled_model = EarthSystemModel((; sea_ice, ocean))
+        coupled_model = EarthSystemModel(; sea_ice, ocean)
 
         # The ocean is at rest: the ice drags it once the ice moves.
         set!(sea_ice.model.velocities.u, 0.1)

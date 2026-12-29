@@ -292,7 +292,7 @@ interfaces = (atmosphere_land  = (; radiative_properties = SurfaceRadiationPrope
 
 Δt = 10
 atmosphere = Simulation(nest; Δt, verbose = false)   ## the coupled model manages Δt and the stop time
-model = EarthSystemModel((; atmosphere, land, ocean); interfaces)
+model = EarthSystemModel(; atmosphere, land, ocean, interfaces)
 
 simulation = Simulation(model; Δt, stop_time=duration)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
@@ -342,7 +342,7 @@ simulation.output_writers[:land] = JLD2Writer(model, land_fields; schedule,
                                               overwrite_files = true)
 
 function progress(sim)
-    child = sim.model.components.atmosphere.model.child
+    child = sim.model.atmosphere.model.child
     u, v, w = child.velocities
     ρ  = child.dynamics.total_density
     qᵛ = specific_humidity(child)

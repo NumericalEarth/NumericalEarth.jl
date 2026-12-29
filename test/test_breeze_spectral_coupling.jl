@@ -41,7 +41,7 @@ end
     ocean      = ocean_simulation(ocean_grid; momentum_advection = nothing, tracer_advection = nothing, closure = nothing)
     set!(ocean.model, T = 20, S = 35)
 
-    earth_model = EarthSystemModel((; atmosphere, ocean))
+    earth_model = EarthSystemModel(; atmosphere, ocean)
     time_step!(earth_model, 600)
 
     fluxes   = atmosphere.closure_fields.surface_fluxes

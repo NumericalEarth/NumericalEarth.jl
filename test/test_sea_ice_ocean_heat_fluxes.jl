@@ -258,7 +258,7 @@ end
 
             @testset "$(nameof(typeof(meltwater_enthalpy))) with $(nameof(typeof(heat_flux)))" begin
                 interfaces = (; sea_ice_ocean = (; heat_flux, meltwater_enthalpy))
-                model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces)
+                model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces)
                 set!(ocean.model, T = 2.0, S = 35.0)
                 set!(sea_ice.model, h = 1.0, ℵ = (λ, φ) -> λ < 5 ? 0.5 : 0)
                 time_step!(model, 60)
@@ -303,7 +303,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Salt flux with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean);                                                 interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
+                coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Test melting conditions: warm ocean above freezing
                 # Freezing point at S=35 is about -1.9°C
@@ -354,7 +354,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Flux magnitude with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean);                                                 interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
+                coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Set up melting conditions
                 set!(ocean.model, T=2.0, S=35.0)  # Warm ocean
@@ -487,7 +487,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Frazil with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
-                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean);                                                 interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
+                coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
 
                 # Set up conditions where frazil might form:
                 # Cold ocean near freezing with ice present
@@ -533,7 +533,7 @@ end
 
         # Test with ThreeEquationHeatFlux (default)
         @test begin
-            coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+            coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
             flux_form = coupled_model.interfaces.sea_ice_ocean.formulation.heat_flux
             flux_form isa ThreeEquationHeatFlux
         end
@@ -541,7 +541,7 @@ end
         # Test with IceBathHeatFlux as a partial override
         @test begin
             flux = IceBathHeatFlux()
-            coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean);                                             interfaces = (; sea_ice_ocean = (; heat_flux = flux)))
+            coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; sea_ice_ocean = (; heat_flux = flux)))
             flux_form = coupled_model.interfaces.sea_ice_ocean.formulation.heat_flux
             flux_form isa IceBathHeatFlux
         end
@@ -551,8 +551,7 @@ end
                                         ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity())]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
-                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean);
-                                                 interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
+                coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; sea_ice_ocean = (; heat_flux = sea_ice_ocean_heat_flux)))
                 @test begin
                     time_step!(coupled_model, 60)
                     true

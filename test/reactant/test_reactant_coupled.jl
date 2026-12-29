@@ -34,7 +34,7 @@ include("setup.jl")
     atmosphere  = PrescribedAtmosphere(atmos_grid, atmos_times)
     set!(atmosphere.temperature, 290)
 
-    coupled_model = EarthSystemModel((; atmosphere, ocean))
+    coupled_model = EarthSystemModel(; atmosphere, ocean)
 
     # The coupling point at construction interpolates the air temperature to the exchange grid, the ocean's.
     @test all(Array(interior(coupled_model.exchanger.values.atmosphere.temperature)) .≈ 290)
@@ -68,19 +68,19 @@ end
                                            temperature_roughness_length = 0.01,
                                            water_vapor_roughness_length = 0.01,
                                            solver                       = IC.DefaultInterfaceSolver(IC.FixedIterations(8)))
-        return EarthSystemModel((; atmosphere = atmos, land); interfaces = (; atmosphere_land = (; turbulent_fluxes = fluxes, interface_kw...)),
+        return EarthSystemModel(; atmosphere = atmos, land, interfaces = (; atmosphere_land = (; turbulent_fluxes = fluxes, interface_kw...)),
                                 clock = Clock(grid))
     end
 
     Δt = 10minutes
     N  = 16
     skin_temperature = 320
-    land_temperature_mean(model) = mean(interior(model.components.land.temperature, :, :, 1))
+    land_temperature_mean(model) = mean(interior(model.land.temperature, :, :, 1))
 
     # Eager CPU reference: `set!` the skin temperature after construction, then step. The first
     # eager `time_step!` reconciles the flux state from the seeded temperature.
     cpu_model = build_atmosphere_land_model(CPU())
-    set!(cpu_model.components.land.temperature, skin_temperature)
+    set!(cpu_model.land.temperature, skin_temperature)
     for _ in 1:N
         time_step!(cpu_model, Δt)
     end
@@ -89,7 +89,7 @@ end
     # Compiled Reactant run: `first_time_step!` refreshes the flux state and advances one step,
     # then the remaining steps run in a `@trace` loop.
     function run_reactant(model, Δt, n)
-        set!(model.components.land.temperature, skin_temperature)
+        set!(model.land.temperature, skin_temperature)
         first_time_step!(model, Δt)
         @trace track_numbers=false for _ in 1:(n - 1)
             time_step!(model, Δt)

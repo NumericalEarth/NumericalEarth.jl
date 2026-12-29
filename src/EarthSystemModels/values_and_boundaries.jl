@@ -186,8 +186,8 @@ function compute_boundaries!(model, ::Val{name}) where name
 
     for (origin, dst) in pairs(boundaries)
 
-        if haskey(model.interfaces, origin)
-            src = model.interfaces[origin].state
+        if haskey(interfaces(model), origin)
+            src = interfaces(model)[origin].state
         elseif !haskey(model.exchanger.values, origin) # An absent interface or component: nothing reaches its fields
             continue
         elseif regridders[origin] === regridder # A component on the receiver's grid: its values are read in place

@@ -147,7 +147,7 @@ end
         α = properties.albedo
         ϵ = properties.emissivity
         net_radiation = (1 - α) * scalar(radiation.downwelling_shortwave) + ϵ * (scalar(radiation.downwelling_longwave) - σ * T^4)
-        ground_heat_flux = conductivity / thickness * (T - scalar(model.components.land.temperature))
+        ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
         turbulent_heat_flux = scalar(outputs.sensible_heat) + scalar(outputs.latent_heat)
         @test net_radiation - ground_heat_flux - turbulent_heat_flux ≈ 0 atol=1e-2
     end

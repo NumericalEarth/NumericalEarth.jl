@@ -277,7 +277,7 @@ end
 @testset "A nearly empty bucket changes by what it exchanges" begin
     for arch in test_architectures
         model = coupled_land_model(arch; water = 1e-3)
-        land  = model.components.land
+        land  = model.land
         value(field) = only(Array(interior(field)))
         M⁰, P, E = value(land.water_storage), value(land.fluxes.precipitation), value(land.fluxes.evaporation)
         time_step!(model, 60)
@@ -326,8 +326,8 @@ end
         # `surface_energy_flux` is positive upward, so the emitted longwave radiative
         # cooling term *raises* it (more energy leaving the slab) when land properties
         # are available.
-        surface_energy_without_properties = only(Array(interior(model_no_land.components.land.fluxes.surface_energy_flux)))
-        surface_energy_with_properties = only(Array(interior(model_with_land.components.land.fluxes.surface_energy_flux)))
+        surface_energy_without_properties = only(Array(interior(model_no_land.land.fluxes.surface_energy_flux)))
+        surface_energy_with_properties = only(Array(interior(model_with_land.land.fluxes.surface_energy_flux)))
         @test surface_energy_with_properties > surface_energy_without_properties
     end
 end
@@ -429,8 +429,8 @@ end
             time_step!(m2, 300.0)
         end
         v(f) = Array(interior(f))[1, 1, 1]
-        @test v(m2.components.land.temperature) ≈ v(m1.components.land.temperature)
-        @test v(m2.components.land.water_storage) ≈ v(m1.components.land.water_storage)
+        @test v(m2.land.temperature) ≈ v(m1.land.temperature)
+        @test v(m2.land.water_storage) ≈ v(m1.land.water_storage)
         @test v(land_outputs(m2).latent_heat) ≈ v(land_outputs(m1).latent_heat)
         @test v(land_outputs(m2).sensible_heat) ≈ v(land_outputs(m1).sensible_heat)
     end
@@ -739,7 +739,7 @@ end
         fill!(parent(atmosphere.velocities.u), 8.0)
         fill!(parent(atmosphere.pressure), 101325.0)
 
-        model = EarthSystemModel((; atmosphere, land, ocean))
+        model = EarthSystemModel(; atmosphere, land, ocean)
         time_step!(model, 60)
 
         Q = Array(interior(Field(net_ocean_heat_flux(model))))[1:2, :, 1]
@@ -773,7 +773,7 @@ end
         fill!(parent(atmosphere.precipitation_flux.rain), 1e-4)
         fill!(parent(atmosphere.precipitation_flux.snow), 2e-5)
 
-        model = EarthSystemModel((; atmosphere, land, ocean))
+        model = EarthSystemModel(; atmosphere, land, ocean)
 
         # The rain per unit of the land's own area, not diluted by the ocean's half of the cell, and the snow
         @test Array(interior(land.fluxes.precipitation))[1] ≈ 1.2e-4 rtol = 1e-4

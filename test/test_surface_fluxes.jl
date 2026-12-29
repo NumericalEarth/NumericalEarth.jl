@@ -98,7 +98,7 @@ end
                 fill!(parent(ocean.model.tracers.T), Tᵒᶜ)
 
                 # Compute the turbulent fluxes (neglecting radiation)
-                coupled_model    = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; interface_state)))
+                coupled_model    = EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean = (; interface_state)))
                 turbulent_fluxes = coupled_model.interfaces.atmosphere_ocean.state
 
                 # Make sure all fluxes are (almost) zero!
@@ -129,7 +129,7 @@ end
 
             skin_temperature = SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 0.5))
             skin_state = (temperature = skin_temperature, specific_humidity = NumericalEarth.Oceans.default_ocean_specific_humidity(Float32))
-            coupled_model = EarthSystemModel((; atmosphere, ocean = diffusive_ocean);
+            coupled_model = EarthSystemModel(; atmosphere, ocean = diffusive_ocean,
                                              interfaces = (; atmosphere_ocean = (; interface_state = skin_state)))
             assessed_diffusivity = compute!(Field(coupled_model.exchanger.values.ocean.vertical_diffusivity))
             @test all(Array(interior(assessed_diffusivity)) .≈ 3e-3)
@@ -161,7 +161,7 @@ end
             # mid-latitude ocean conditions
             set!(ocean.model, u = 0, v = 0, T = 15, S = 30)
 
-            coupled_model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes = similarity_theory)))
+            coupled_model = EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean = (; turbulent_fluxes = similarity_theory)))
 
             # Now manually compute the fluxes:
             Sᵒᶜ = ocean.model.tracers.S[1, 1, 1]
@@ -210,7 +210,7 @@ end
                                            bottom_drag_coefficient = 0)
 
         set!(ocean_no_rivers.model, T = 15, S = 30)
-        model_no_rivers = EarthSystemModel((; atmosphere, ocean = ocean_no_rivers))
+        model_no_rivers = EarthSystemModel(; atmosphere, ocean = ocean_no_rivers)
 
         ocean_with_rivers = ocean_simulation(grid;
                                              momentum_advection = nothing,
@@ -220,15 +220,15 @@ end
 
         set!(ocean_with_rivers.model, T = 15, S = 30)
         rivers = synthetic_prescribed_rivers(arch)
-        model_with_rivers = EarthSystemModel((; atmosphere, rivers, ocean = ocean_with_rivers))
+        model_with_rivers = EarthSystemModel(; atmosphere, rivers, ocean = ocean_with_rivers)
 
         # The rivers' discharge is presented to the ocean
         @test haskey(model_with_rivers.exchanger.values.rivers, :runoff)
 
         # The model coerces every component clock to its own time type, so the stored
         # rivers are a reclocked copy of `rivers` sharing all other fields by reference.
-        @test model_with_rivers.components.rivers.freshwater_flux === rivers.freshwater_flux
-        @test typeof(model_with_rivers.components.rivers.clock.time) === typeof(model_with_rivers.clock.time)
+        @test model_with_rivers.rivers.freshwater_flux === rivers.freshwater_flux
+        @test typeof(model_with_rivers.rivers.clock.time) === typeof(model_with_rivers.clock.time)
 
         @test contains(sprint(show, rivers), "PrescribedRivers")
         @test contains(sprint(show, rivers), "freshwater_flux")
@@ -267,7 +267,7 @@ end
             # Always cooling!
             fill!(atmosphere.temperature, 273.15 - 20)
 
-            coupled_model = EarthSystemModel((; atmosphere, ocean))
+            coupled_model = EarthSystemModel(; atmosphere, ocean)
             time_step!(coupled_model, 60)
 
             # Test that the ocean's step has snapped the temperature up to the freezing point where it lies above -2 ᵒC
@@ -312,12 +312,12 @@ end
         set!(sea_ice.model, ℵ = 1)
 
         # Test that we populate the sea-ice ocean stress, which the ice presents per water area
-        earth = EarthSystemModel((; atmosphere, sea_ice, ocean))
+        earth = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
-        τˣ = surface_state(earth.components.sea_ice).x_ice_stress
-        τʸ = surface_state(earth.components.sea_ice).y_ice_stress
-        λˣ = surface_state(earth.components.sea_ice).x_ice_stress_coefficient
-        λʸ = surface_state(earth.components.sea_ice).y_ice_stress_coefficient
+        τˣ = surface_state(earth.sea_ice).x_ice_stress
+        τʸ = surface_state(earth.sea_ice).y_ice_stress
+        λˣ = surface_state(earth.sea_ice).x_ice_stress_coefficient
+        λʸ = surface_state(earth.sea_ice).y_ice_stress_coefficient
 
         # The drag is split as Fₑ + λ uᵒ with λ = ρₑ Cᴰ |Δu|; the ice is at rest, so Fₑ vanishes and
         # λ uᵒ carries the whole stress.

@@ -42,17 +42,17 @@ set_canopy_water!(model, Mᶜⁿᵖʸ) = land_interface(model).formulation isa T
 # The fluxes of a step of length Δt: the interface is stepped, the land receives its outputs, they are read, and the
 # interface is put back and diagnosed again.
 function step_fluxes(model, Δt)
-    state = deepcopy(prognostic_state(model.interfaces))
+    state = deepcopy(prognostic_state(NumericalEarth.EarthSystemModels.interfaces(model)))
     time_step!(land_interface(model), Δt)
     compute_boundaries!(model, Val(:land))
     apply_boundaries!(model, Val(:land))
-    land = model.components.land
+    land = model.land
     fluxes = (atmosphere_vapor = vapor_flux(model),
               latent_heat      = scalar(land_outputs(model).latent_heat),
               land_vapor       = scalar(land.fluxes.vapor_flux),
               throughfall      = scalar(land.fluxes.liquid_water_precipitation_flux),
               Jʷᵉᵗ             = canopy_evaporation(model))
-    restore_prognostic_state!(model.interfaces, state)
+    restore_prognostic_state!(NumericalEarth.EarthSystemModels.interfaces(model), state)
     update_state!(model)
     return fluxes
 end
@@ -60,7 +60,7 @@ end
 # Over each step from the cover `covers[n]` to `covers[n+1]`, the land and canopy water change by the rain
 # less the vapor drawn from them, and the store stays within [0, capacity].
 function test_cover_change_budget(model, covers, rain, Δt; capacity = Inf)
-    land = model.components.land
+    land = model.land
     for n in 1:length(covers)-1
         before = scalar(land.water_storage) + covers[n] * canopy_storage(model)
         fluxes = step_fluxes(model, Δt)
@@ -74,7 +74,7 @@ end
 @testset "Tiled canopy water store conserves water" begin
     for arch in test_architectures
         model = canopy_water_model(arch, Float64; cover_fraction = 0.4)
-        land = model.components.land
+        land = model.land
         before = scalar(land.water_storage) + 0.4 * canopy_storage(model)
         fluxes = step_fluxes(model, 60.0)
         time_step!(model, 60.0)
@@ -140,7 +140,7 @@ end
             @test scalar(wet[name]) == scalar(dry[name])
         end
         @test canopy_evaporation(with) == 0
-        @test scalar(with.components.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
+        @test scalar(with.land.fluxes.vapor_flux) ≈ vapor_flux(with) rtol = 1e-6
     end
 end
 
@@ -152,14 +152,14 @@ end
         @test canopy_storage(model) ≈ 0.1 * 3 rtol=1e-6
         Jʷᵉᵗ = canopy_evaporation(model)
         @test Jʷᵉᵗ > 0
-        @test scalar(model.components.land.fluxes.vapor_flux) ≈ vapor_flux(model) - Jʷᵉᵗ rtol = 1e-5
+        @test scalar(model.land.fluxes.vapor_flux) ≈ vapor_flux(model) - Jʷᵉᵗ rtol = 1e-5
     end
 end
 
 @testset "Canopy water mass conservation" begin
     for arch in test_architectures
         model = canopy_water_model(arch, Float64)
-        land = model.components.land
+        land = model.land
         set_canopy_water!(model, 0.5 * 0.1 * 3)
         update_state!(model)
         rain = 1e-3
@@ -213,7 +213,7 @@ end
     # and the vapor that the atmosphere receives are those of the water that the land loses.
     for arch in test_architectures
         model = canopy_water_model(arch, Float64; rain = 0.0)
-        land = model.components.land
+        land = model.land
         set_canopy_water!(model, 0.02)
         update_state!(model)
         time_step!(model, 60.0)

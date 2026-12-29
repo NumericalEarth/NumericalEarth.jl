@@ -48,7 +48,7 @@ end
 function rtm_canopy_model(arch; hour = 12, canopy_air_depth = nothing)
     atmosphere, land, canopy = rtm_canopy_components(arch; hour, canopy_air_depth)
     interfaces = (; atmosphere_land = (; interface_state = canopy, radiative_properties = surface_optics))
-    return EarthSystemModel((; atmosphere, land); interfaces)
+    return EarthSystemModel(; atmosphere, land, interfaces)
 end
 
 @testset "Breeze RadiativeTransferModel driving a CanopyInterface" begin
@@ -59,9 +59,9 @@ end
             model = rtm_canopy_model(arch; canopy_air_depth)
             time_step!(model, Δt)
             canopy = model.interfaces.atmosphere_land.state
-            rtm    = model.components.atmosphere.model.radiation
+            rtm    = model.atmosphere.model.radiation
 
-            @test surface_level(model.components.land.fluxes.surface_energy_flux) ≈ -surface_level(canopy.ground_heat_flux)
+            @test surface_level(model.land.fluxes.surface_energy_flux) ≈ -surface_level(canopy.ground_heat_flux)
             # The effective albedo blends the leaf (0.15) and ground (0.2) albedos
             @test all(0.15 .< surface_level(rtm.surface_radiation.direct_surface_albedo) .< 0.2)
             @test all(surface_level(canopy.canopy_temperature) .> surface_level(canopy.ground_temperature))
@@ -77,11 +77,11 @@ end
             f = 0.6
             atmosphere, land, canopy = rtm_canopy_components(arch)
             tiled = TiledLandInterface(Float64; vegetated = canopy, cover_fraction = f, radiative_properties = surface_optics)
-            model = EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled))
+            model = EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = tiled))
 
             # The vegetated tile alone, coupled to the same atmosphere and land.
             atmosphere, land, _ = rtm_canopy_components(arch)
-            vegetated = EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled.vegetated))
+            vegetated = EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = tiled.vegetated))
 
             mosaic = model.interfaces.atmosphere_land.state
             αᵛ = surface_level(vegetated.interfaces.atmosphere_land.state.effective_albedo)
@@ -125,7 +125,7 @@ end
 
             interfaces = (atmosphere_land  = (; interface_state = canopy, radiative_properties = surface_optics),
                          atmosphere_ocean = (; radiative_properties = surface_optics))
-            model = EarthSystemModel((; atmosphere, land, ocean); interfaces)
+            model = EarthSystemModel(; atmosphere, land, ocean, interfaces)
 
             ## The second step falls between the solves of `IterationInterval(3)`. Its radiation sees the surface of the
             ## coupling point that precedes it, after the first step.
@@ -138,7 +138,7 @@ end
             ℵᵒᶜ = ocean_fraction.(xnodes(grid, Center()))
 
             ## Breeze's fluxes are positive upward, so the downwelling fluxes are negative.
-            rtm  = model.components.atmosphere.model.radiation
+            rtm  = model.atmosphere.model.radiation
             ℐꜜˡʷ = -surface_level(rtm.downwelling_longwave_flux)
             ℐꜜˢʷ = -surface_level(rtm.downwelling_shortwave_flux)
             ℐꜛˡʷ = surface_level(rtm.upwelling_longwave_flux)

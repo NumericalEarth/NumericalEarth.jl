@@ -22,7 +22,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
             air_temperature = 290.0, air_specific_humidity = 0.01, wind = 5.0,
             interface_state = (temperature = BulkTemperature(),
                                                specific_humidity = CanopyConductanceHumidity(leaf_area_index = 3)))
-        land = model.components.land
+        land = model.land
         set!(land; M = 200)
         reconcile_state!(model)
         vapor = scalar(land.fluxes.vapor_flux)

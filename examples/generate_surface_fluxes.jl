@@ -75,7 +75,7 @@ set!(ocean.model, ecco_set)
 # Finally, we construct a coupled model, which will compute fluxes during construction.
 # We omit `sea_ice` so the model is ocean-only.
 
-coupled_model = EarthSystemModel((; atmosphere, ocean))
+coupled_model = EarthSystemModel(; atmosphere, ocean)
 
 # Now that the surface fluxes are computed, we can extract and visualize them.
 # The turbulent fluxes are stored in `coupled_model.interfaces.atmosphere_ocean.state`.

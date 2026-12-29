@@ -19,7 +19,7 @@ using NumericalEarth.EarthSystemModels: compute_total_water!
     atmosphere = PrescribedAtmosphere(atmosphere_grid, [0, 1days]; downwelling_shortwave, downwelling_longwave)
     parent(atmosphere.precipitation_flux.rain) .= 1e-4
 
-    coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+    coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
     simulation = Simulation(coupled_model; Δt = 10minutes, stop_iteration = 12)
 
     normalization = TotalWaterNormalization(coupled_model)

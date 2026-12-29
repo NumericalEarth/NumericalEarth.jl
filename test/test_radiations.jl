@@ -71,7 +71,7 @@ end
 
         set!(atmosphere; ℐꜜˢʷ = 250, ℐꜜˡʷ = 350)
         set!(ocean.model, T = 20, S = 35)
-        model = EarthSystemModel((; atmosphere, ocean))
+        model = EarthSystemModel(; atmosphere, ocean)
         time_step!(model, 60)
 
         # The ocean absorbs the downwelling radiation by its albedo and emissivity, positive upward.

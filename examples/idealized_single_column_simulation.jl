@@ -44,7 +44,7 @@ set!(ocean.model, T=Tᵢ, S=S₀)
 # Override the default ocean albedo (0.05) but keep the default emissivity (0.97).
 atmosphere_ocean = (; turbulent_fluxes = SimilarityTheoryFluxes(stability_functions=nothing),
                       radiative_properties = SurfaceRadiationProperties(albedo=0.1))
-model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean))
+model = EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean))
 
 𝒬ᵛ  = model.interfaces.atmosphere_ocean.state.latent_heat
 𝒬ᵀ  = model.interfaces.atmosphere_ocean.state.sensible_heat

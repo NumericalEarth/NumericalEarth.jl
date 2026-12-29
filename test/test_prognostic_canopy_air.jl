@@ -90,7 +90,7 @@ end
         set!(depth, reshape([1.0, 100.0], 2, 1, 1))
         models = [canopy_model(arch; grid, canopy_air_depth) for canopy_air_depth in (depth, 1.0, 100.0)]
         for model in models
-            fill!(parent(model.components.atmosphere.temperature), 305)
+            fill!(parent(model.atmosphere.temperature), 305)
             time_step!(model, 30.0)
         end
         for name in (:canopy_air_temperature, :canopy_air_specific_humidity)

@@ -58,24 +58,24 @@ using NumericalEarth.Oceans: PrescribedOcean, SlabOcean
         # so a mismatched component cannot survive construction and time stepping proceeds.
         set!(ocean.model, T=20, S=35)
         atmos = PrescribedAtmosphere(grid; clock = Clock{Float32}(time=0))
-        model = EarthSystemModel((; atmosphere = atmos, ocean))
+        model = EarthSystemModel(; atmosphere = atmos, ocean)
 
         @test typeof(model.clock.time) === Float64
-        @test typeof(model.components.atmosphere.clock.time) === Float64
-        @test typeof(model.components.ocean.model.clock.time) === Float64
+        @test typeof(model.atmosphere.clock.time) === Float64
+        @test typeof(model.ocean.model.clock.time) === Float64
 
         time_step!(model, 60)
         @test model.clock.iteration == 1
-        @test typeof(model.components.atmosphere.clock.time) === Float64
+        @test typeof(model.atmosphere.clock.time) === Float64
 
         # A prescribed component follows the model clock, which starts at the time of its `Simulation`.
-        fresh_model = EarthSystemModel((; atmosphere = model.components.atmosphere, ocean = ocean_simulation(grid, closure=nothing)))
+        fresh_model = EarthSystemModel(; atmosphere = model.atmosphere, ocean = ocean_simulation(grid, closure=nothing))
         @test fresh_model.clock.time == 0
-        @test fresh_model.components.atmosphere.clock.time == 0
-        @test model.components.atmosphere.clock.time == 60
+        @test fresh_model.atmosphere.clock.time == 0
+        @test model.atmosphere.clock.time == 60
 
-        spun_up_model = EarthSystemModel((; atmosphere = PrescribedAtmosphere(grid), ocean))
+        spun_up_model = EarthSystemModel(; atmosphere = PrescribedAtmosphere(grid), ocean)
         @test spun_up_model.clock.time == 60
-        @test spun_up_model.components.atmosphere.clock.time == 60
+        @test spun_up_model.atmosphere.clock.time == 60
     end
 end

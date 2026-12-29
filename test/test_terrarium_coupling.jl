@@ -27,7 +27,7 @@ using Oceananigans.Fields: interior
     fill!(parent(atmosphere.precipitation_flux.rain), 2e-4) # kg m⁻² s⁻¹
     fill!(parent(atmosphere.precipitation_flux.snow), 1e-4)
 
-    model = EarthSystemModel((; atmosphere, land))
+    model = EarthSystemModel(; atmosphere, land)
     update_state!(model)
 
     # The land presents its top soil temperature and saturation for the atmosphere-land fluxes.
@@ -79,7 +79,7 @@ end
 
     # Radiation is exchanged; Terrarium's albedo and emissivity, not these, radiate.
     interfaces = (; atmosphere_land = (; radiative_properties = SurfaceRadiationProperties(0.3, 0.9)))
-    model = EarthSystemModel((; atmosphere, land); interfaces)
+    model = EarthSystemModel(; atmosphere, land, interfaces)
 
     # At a coupling point the atmosphere receives the fluxes of the land's last step.
     time_step!(model, 60.0)
@@ -121,15 +121,15 @@ end
         fill!(parent(atmosphere.specific_humidity), 0.005)
         fill!(parent(atmosphere.pressure), 101325)
 
-        EarthSystemModel((; atmosphere, land))
+        EarthSystemModel(; atmosphere, land)
     end
 
     foreach(_ -> time_step!(m1, 60.0), 1:3)
     Oceananigans.restore_prognostic_state!(m2, deepcopy(Oceananigans.prognostic_state(m1)))
     foreach(_ -> (time_step!(m1, 60.0); time_step!(m2, 60.0)), 1:3)
 
-    state1, state2 = m1.components.land.model.state, m2.components.land.model.state
+    state1, state2 = m1.land.model.state, m2.land.model.state
     @test Array(interior(state2.internal_energy)) == Array(interior(state1.internal_energy))
     @test Array(interior(state2.ground_heat_flux)) == Array(interior(state1.ground_heat_flux))
-    @test m2.components.land.model.clock.time == m1.components.land.model.clock.time
+    @test m2.land.model.clock.time == m1.land.model.clock.time
 end

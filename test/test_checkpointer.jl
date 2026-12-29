@@ -19,14 +19,14 @@ function make_coupled_model(grid)
     atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
     rivers = synthetic_prescribed_rivers(arch)
 
-    return EarthSystemModel((; atmosphere, rivers, sea_ice, ocean))
+    return EarthSystemModel(; atmosphere, rivers, sea_ice, ocean)
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
     Δt = simulation.Δt
     @test simulation.model.clock.iteration == expected_iteration
     @test simulation.model.clock.time == expected_iteration * Δt
-    for component in simulation.model.components
+    for component in NumericalEarth.EarthSystemModels.components(simulation.model)
         if component isa AbstractPrescribedComponent
             @test component.clock.iteration == expected_iteration
             @test component.clock.time == expected_iteration * Δt
@@ -62,13 +62,13 @@ end
         run!(simulation)
 
         # Store reference states at iteration 6
-        ref_T  = Array(interior(model.components.ocean.model.tracers.T))
-        ref_S  = Array(interior(model.components.ocean.model.tracers.S))
-        ref_u  = Array(interior(model.components.ocean.model.velocities.u))
-        ref_v  = Array(interior(model.components.ocean.model.velocities.v))
-        ref_h  = Array(interior(model.components.sea_ice.model.ice_thickness))
-        ref_ui = Array(interior(model.components.sea_ice.model.velocities.u))
-        ref_vi = Array(interior(model.components.sea_ice.model.velocities.v))
+        ref_T  = Array(interior(model.ocean.model.tracers.T))
+        ref_S  = Array(interior(model.ocean.model.tracers.S))
+        ref_u  = Array(interior(model.ocean.model.velocities.u))
+        ref_v  = Array(interior(model.ocean.model.velocities.v))
+        ref_h  = Array(interior(model.sea_ice.model.ice_thickness))
+        ref_ui = Array(interior(model.sea_ice.model.velocities.u))
+        ref_vi = Array(interior(model.sea_ice.model.velocities.v))
         ref_time = model.clock.time
         ref_iteration = model.clock.iteration
 
@@ -104,13 +104,13 @@ end
         run!(simulation)
 
         # Compare final states
-        T  = Array(interior(model.components.ocean.model.tracers.T))
-        S  = Array(interior(model.components.ocean.model.tracers.S))
-        u  = Array(interior(model.components.ocean.model.velocities.u))
-        v  = Array(interior(model.components.ocean.model.velocities.v))
-        h  = Array(interior(model.components.sea_ice.model.ice_thickness))
-        ui = Array(interior(model.components.sea_ice.model.velocities.u))
-        vi = Array(interior(model.components.sea_ice.model.velocities.v))
+        T  = Array(interior(model.ocean.model.tracers.T))
+        S  = Array(interior(model.ocean.model.tracers.S))
+        u  = Array(interior(model.ocean.model.velocities.u))
+        v  = Array(interior(model.ocean.model.velocities.v))
+        h  = Array(interior(model.sea_ice.model.ice_thickness))
+        ui = Array(interior(model.sea_ice.model.velocities.u))
+        vi = Array(interior(model.sea_ice.model.velocities.v))
 
         # Checkpoint restore produces results within numerical precision of the iterative solvers.
         # The split-explicit (ocean) and EVP (sea ice) solvers accumulate floating point
@@ -177,7 +177,7 @@ end
                                               downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]),
                                               downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]))
 
-            return EarthSystemModel((; atmosphere, ocean))
+            return EarthSystemModel(; atmosphere, ocean)
         end
 
         # The windows of u, v, T and p start at time index 3 in the uninterrupted run and at
@@ -188,8 +188,8 @@ end
         simulation = Simulation(model, Δt=60, stop_iteration=6, verbose=false)
         run!(simulation)
 
-        ref_T = Array(interior(model.components.ocean.model.tracers.T))
-        ref_S = Array(interior(model.components.ocean.model.tracers.S))
+        ref_T = Array(interior(model.ocean.model.tracers.T))
+        ref_S = Array(interior(model.ocean.model.tracers.S))
 
         prefix = "windowed_atmosphere_checkpointer_test_$(typeof(arch))"
 
@@ -204,8 +204,8 @@ end
         set!(simulation; checkpoint=:latest)
         run!(simulation)
 
-        @test Array(interior(model.components.ocean.model.tracers.T)) ≈ ref_T rtol=1e-13
-        @test Array(interior(model.components.ocean.model.tracers.S)) ≈ ref_S rtol=1e-13
+        @test Array(interior(model.ocean.model.tracers.T)) ≈ ref_T rtol=1e-13
+        @test Array(interior(model.ocean.model.tracers.S)) ≈ ref_S rtol=1e-13
 
         rm.(glob("$(prefix)_iteration*.jld2"), force=true)
     end
@@ -227,8 +227,8 @@ end
         simulation = Simulation(model; Δt=60, stop_iteration=3, verbose=false)
 
         # check that clock stops when intended
-        @test model.components.atmosphere isa AbstractPrescribedComponent
-        @test model.components.rivers isa AbstractPrescribedComponent
+        @test model.atmosphere isa AbstractPrescribedComponent
+        @test model.rivers isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

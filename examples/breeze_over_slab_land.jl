@@ -15,7 +15,7 @@
 #   * The atmosphere holds the RRTMGP `RadiativeTransferModel`, which it
 #     solves in its own `update_state!` (honoring the model's `schedule`)
 #     and whose downwelling surface fluxes it presents to the land.
-#   * `EarthSystemModel((; atmosphere, land); interfaces)` computes the
+#   * `EarthSystemModel(; atmosphere, land, interfaces)` computes the
 #     turbulent surface fluxes (sensible, latent, momentum) through
 #     Monin–Obukhov similarity theory — using land stability functions
 #     (`atmosphere_land_stability_functions`, the Businger–Dyer /
@@ -268,7 +268,7 @@ canopy_humidity = CanopyConductanceHumidity(moisture_stress = CriticalSaturation
 canopy = CanopyInterface(; soil_humidity, canopy_humidity)
 radiative_properties = SurfaceRadiationProperties(land_albedo, land_emissivity)
 
-model = EarthSystemModel((; atmosphere = atmos, land = slab_land);
+model = EarthSystemModel(; atmosphere = atmos, land = slab_land,
                          interfaces = (; atmosphere_land = (; interface_state = canopy, radiative_properties)),
                          clock = Clock(grid))
 
@@ -288,13 +288,13 @@ wall_clock = Ref(time_ns())
 function progress(sim)
     elapsed = 1e-9 * (time_ns() - wall_clock[])
 
-    atmos_model = sim.model.components.atmosphere.model
+    atmos_model = sim.model.atmosphere.model
     Tᵃᵗ = atmos_model.temperature
     _, _, w = atmos_model.velocities
     wmax            = maximum(abs, w)
     Tᵃᵗ_min, Tᵃᵗ_max = extrema(Tᵃᵗ)
 
-    Tˡᵃ = sim.model.components.land.temperature
+    Tˡᵃ = sim.model.land.temperature
     Tˡᵃ_min, Tˡᵃ_max = extrema(Tˡᵃ)
 
     OLR = mean(view(atmos_model.radiation.upwelling_longwave_flux, :, 1, Nz+1))

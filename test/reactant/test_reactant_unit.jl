@@ -25,14 +25,14 @@ include("setup.jl")
         stability_functions = NumericalEarth.EarthSystemModels.InterfaceComputations.atmosphere_land_stability_functions()
         turbulent_fluxes    = SimilarityTheoryFluxes(; stability_functions, solver = DefaultInterfaceSolver(FixedIterations(8)))
         interface_state     = (; temperature, specific_humidity = BulkHumidity())
-        return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = (; turbulent_fluxes, interface_state)))
+        return EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = (; turbulent_fluxes, interface_state)))
     end
 
     for temperature in (BulkTemperature(), SoilSkinTemperature(1.5, 0.05))
         cpu_model      = atmosphere_over_land(CPU(), temperature)
         reactant_model = atmosphere_over_land(ReactantState(), temperature)
-        cpu_flux       = only(Array(interior(cpu_model.components.land.fluxes.surface_energy_flux)))
-        reactant_flux  = only(Array(interior(reactant_model.components.land.fluxes.surface_energy_flux)))
+        cpu_flux       = only(Array(interior(cpu_model.land.fluxes.surface_energy_flux)))
+        reactant_flux  = only(Array(interior(reactant_model.land.fluxes.surface_energy_flux)))
         @test reactant_flux ≈ cpu_flux
     end
 end

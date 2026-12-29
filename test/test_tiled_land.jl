@@ -27,7 +27,7 @@ function tile_outputs(model, tile; wind = 3.0)
     _, atmosphere, land, _ = coupled_land_components(architecture(model); wind)
     update_state!(land)
     formulation = getproperty(land_interface(model).formulation, tile)
-    return land_outputs(EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = formulation)))
+    return land_outputs(EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = formulation)))
 end
 
 @testset "Tiled surface-layer diagnostics" begin
@@ -80,7 +80,7 @@ end
     for arch in test_architectures
         f, Λ = 0.6, 1.5 / 0.05
         model = tiled_canopy_model(arch; cover_fraction = f)
-        land  = model.components.land
+        land  = model.land
         T = tiled = land_outputs(model)
         veg, bare = tile_outputs(model, :vegetated), tile_outputs(model, :bare)
         @test all(isfinite, scalar.((tiled.sensible_heat, tiled.latent_heat, T.ground_heat_flux, T.effective_temperature)))
@@ -124,8 +124,8 @@ end
         end
         @test scalar(t1.ground_heat_flux) == scalar(veg1.ground_heat_flux)
         @test scalar(t0.ground_temperature) == scalar(bare0.interface_temperature)
-        @test scalar(m0.components.land.fluxes.surface_energy_flux) ≈
-              -Λ * (scalar(bare0.interface_temperature) - scalar(m0.components.land.temperature)) atol = 1e-10
+        @test scalar(m0.land.fluxes.surface_energy_flux) ≈
+              -Λ * (scalar(bare0.interface_temperature) - scalar(m0.land.temperature)) atol = 1e-10
 
         s = land_outputs(coupled_land_model(arch; interface_state = tiled_canopy(Float64)))
         @test scalar(t1.sensible_heat) == scalar(s.sensible_heat)
@@ -173,7 +173,7 @@ end
         ℂ = AtmosphereThermodynamicsParameters(Float64)
         ρᵃᵗ = AtmosphericThermodynamics.air_density(ℂ, air_temperature, pressure, air_specific_humidity)
         qᵛ⁺ = saturation_specific_humidity(ℂ, scalar(bare.bare_interface_temperature), pressure, canopy.soil_humidity.phase)
-        rˢᵒⁱ = exp(resistance.intercept - resistance.slope * scalar(model.components.land.saturation))
+        rˢᵒⁱ = exp(resistance.intercept - resistance.slope * scalar(model.land.saturation))
         @test scalar(bare.water_vapor) ≈ ρᵃᵗ / rˢᵒⁱ * (qᵛ⁺ - scalar(bare.bare_interface_specific_humidity)) rtol = 1e-2
 
         unresisted = bare_tile_model(bare = (temperature = EnergyBalanceTemperature(canopy.ground_heat_flux),

@@ -136,7 +136,7 @@ function coefficient_based_fluxes(arch, flux_formulation)
     atmosphere = synthetic_prescribed_atmosphere(arch)
 
     set!(ocean.model, T=15, S=35)
-    coupled_model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes = flux_formulation)))
+    coupled_model = EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean = (; turbulent_fluxes = flux_formulation)))
 
     return coupled_model.interfaces.atmosphere_ocean.state
 end

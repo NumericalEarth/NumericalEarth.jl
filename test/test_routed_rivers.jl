@@ -79,7 +79,7 @@ end
     fill!(parent(atmosphere.precipitation_flux.rain), 1e-3)
 
     rivers = RoutedRivers(land, ocean; network = RiverNetwork(synthetic_drainage_direction(arch); resolution = 2))
-    model  = EarthSystemModel((; atmosphere, land, rivers, ocean))
+    model  = EarthSystemModel(; atmosphere, land, rivers, ocean)
     time_step!(model, 60)
 
     # The bucket is full, so the rain runs off, and the ocean receives it at its next step

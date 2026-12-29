@@ -4,7 +4,7 @@
 
 # The outputs of the sea ice–ocean interface, per unit ocean area.
 sea_ice_ocean_output(esm::EarthSystemModel, name) =
-    haskey(esm.interfaces, :sea_ice_ocean) ? esm.interfaces.sea_ice_ocean.state[name] : ZeroField()
+    isnothing(esm.interfaces.sea_ice_ocean) ? ZeroField() : esm.interfaces.sea_ice_ocean.state[name]
 
 ###########################
 ### Temperature fluxes
@@ -26,7 +26,7 @@ end
 Return the net temperature flux (K m s⁻¹) at the ocean's surface in a coupled `esm`.
 """
 function net_ocean_temperature_flux(esm::EarthSystemModel)
-    Jᵀ = flux_field(esm.components.ocean.model.tracers.T.boundary_conditions.top.condition)
+    Jᵀ = flux_field(esm.ocean.model.tracers.T.boundary_conditions.top.condition)
     return Jᵀ + frazil_temperature_flux(esm)
 end
 
@@ -59,7 +59,7 @@ atmosphere_ocean_temperature_flux(esm::EarthSystemModel) =
 
 Return the two-dimensional frazil heat flux (W m⁻²) in a coupled `esm`.
 """
-frazil_heat_flux(esm::EarthSystemModel) = frazil_heat_flux(frazil(esm.components.ocean))
+frazil_heat_flux(esm::EarthSystemModel) = frazil_heat_flux(frazil(esm.ocean))
 frazil_heat_flux(::Nothing)             = ZeroField()
 frazil_heat_flux(frazil)                = frazil.heat
 
@@ -102,7 +102,7 @@ end
 Return the net salinity flux (g/kg m s⁻¹) at the ocean's surface in a coupled `esm`.
 """
 net_ocean_salinity_flux(esm::EarthSystemModel) =
-    flux_field(esm.components.ocean.model.tracers.S.boundary_conditions.top.condition)
+    flux_field(esm.ocean.model.tracers.S.boundary_conditions.top.condition)
 
 """
     sea_ice_ocean_salinity_flux(esm::EarthSystemModel)

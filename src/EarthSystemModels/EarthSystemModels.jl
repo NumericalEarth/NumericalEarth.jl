@@ -30,7 +30,6 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AtmosphereSurfaceFluxes,
     SeaIceOceanFluxes,
-    NoFluxes,
     WaterSurface,
     IceSurface,
     LandSurface,

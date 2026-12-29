@@ -32,7 +32,7 @@ tau(ocean) = pyconvert(Int, pyint(ocean.setup.state.variables.tau)) + 1
     set!(atmosphere.specific_humidity, 0.01)
     set!(atmosphere.pressure, 101325)
 
-    model = EarthSystemModel((; atmosphere, ocean))
+    model = EarthSystemModel(; atmosphere, ocean)
     time_step!(model, 60.0)
 
     τˣ  = current(ocean, "surface_taux")
@@ -67,7 +67,7 @@ tau(ocean) = pyconvert(Int, pyint(ocean.setup.state.variables.tau)) + 1
 
     # Where the ice grows under a cold, dry atmosphere, the salt it rejects goes into Veros
     sea_ice = sea_ice_simulation(ocean.grid, ocean; dynamics = nothing)
-    coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
+    coupled = EarthSystemModel(; atmosphere, sea_ice, ocean)
     set!(atmosphere.temperature, 250)
     set!(atmosphere.specific_humidity, 0)
     for _ in 1:3

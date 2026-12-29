@@ -31,9 +31,9 @@ for arch in test_architectures
             atmosphere = PrescribedAtmosphere(grid, [0.0])
             esm = if config.with_sea_ice
                 sea_ice = sea_ice_simulation(grid, ocean)
-                EarthSystemModel((; atmosphere, sea_ice, ocean))
+                EarthSystemModel(; atmosphere, sea_ice, ocean)
             else
-                EarthSystemModel((; atmosphere, ocean))
+                EarthSystemModel(; atmosphere, ocean)
             end
 
             T_flux = Diagnostics.flux_field(ocean.model.tracers.T.boundary_conditions.top.condition)

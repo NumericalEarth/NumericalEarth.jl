@@ -103,7 +103,7 @@ end
                                        hydrology = BucketHydrology(Float64; maximum_water_storage = 10),
                                        water_storage = 5)
 
-        ℂᵃᵗ = wet.components.atmosphere.thermodynamics_parameters
+        ℂᵃᵗ = wet.atmosphere.thermodynamics_parameters
         qᵛ⁺ = saturation_specific_humidity(ℂᵃᵗ, Tⁱⁿ, pᵃᵗ, Thermodynamics.Liquid())
         # β = 𝒮 / 𝒮ᶜ = 0.5 / 0.75
         @test column(land_outputs(wet).interface_specific_humidity) ≈ 2/3 * qᵛ⁺
@@ -311,7 +311,7 @@ end
             fill!(parent(atmosphere.velocities.v), 0)
             fill!(parent(atmosphere.pressure),     101325)
 
-            return EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes = fluxes)))
+            return EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean = (; turbulent_fluxes = fluxes)))
         end
 
         # The air-sea defaults resolve the roughness lengths from `u★`.

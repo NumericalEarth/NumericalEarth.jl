@@ -13,7 +13,7 @@ ocean = NumericalEarth.Oceans.ocean_simulation(oceananigans_grid; momentum_advec
 Oceananigans.set!(ocean.model, T=Metadatum(:temperature; dataset=SyntheticOcean()), S=Metadatum(:salinity; dataset=SyntheticOcean()))
 
 atmos = NumericalEarth.atmosphere_simulation(spectral_grid)
-earth_model = EarthSystemModel((; atmosphere = atmos, ocean))
+earth_model = EarthSystemModel(; atmosphere = atmos, ocean)
 
 Qca = atmos.variables.prognostic.ocean.sensible_heat_flux.data
 Mva = atmos.variables.prognostic.ocean.surface_humidity_flux.data
@@ -39,7 +39,7 @@ end
     Oceananigans.set!(sea_ice.model, h=1, ℵ=1)
 
     atmos = NumericalEarth.atmosphere_simulation(spectral_grid)
-    EarthSystemModel((; atmosphere = atmos, sea_ice, ocean))
+    EarthSystemModel(; atmosphere = atmos, sea_ice, ocean)
 
     # Speedy radiates what the ice sends up (its emission at most at the melting point, and the longwave it reflects),
     # not the 20 ᵒC ocean under it
@@ -56,16 +56,16 @@ end
                                                        atmospheric_pressure=false)
         Oceananigans.set!(ocean.model, T=20, S=35)
         atmosphere = NumericalEarth.atmosphere_simulation(SpeedyWeather.SpectralGrid(truncation=21, nlayers=3))
-        EarthSystemModel((; atmosphere, ocean))
+        EarthSystemModel(; atmosphere, ocean)
     end
 
-    Δt = Float64(m1.components.atmosphere.model.time_stepping.Δt)
+    Δt = Float64(m1.atmosphere.model.time_stepping.Δt)
     foreach(_ -> time_step!(m1, Δt), 1:3)
     Oceananigans.restore_prognostic_state!(m2, deepcopy(Oceananigans.prognostic_state(m1)))
     foreach(_ -> (time_step!(m1, Δt); time_step!(m2, Δt)), 1:3)
 
-    atmosphere1, atmosphere2 = m1.components.atmosphere.variables, m2.components.atmosphere.variables
+    atmosphere1, atmosphere2 = m1.atmosphere.variables, m2.atmosphere.variables
     @test atmosphere2.prognostic.temperature == atmosphere1.prognostic.temperature
     @test atmosphere2.prognostic.humidity == atmosphere1.prognostic.humidity
-    @test Array(interior(m2.components.ocean.model.tracers.T)) == Array(interior(m1.components.ocean.model.tracers.T))
+    @test Array(interior(m2.ocean.model.tracers.T)) == Array(interior(m1.ocean.model.tracers.T))
 end

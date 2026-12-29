@@ -97,7 +97,7 @@ rivers     = JRA55PrescribedRivers(grid)
 # Next we assemble the atmosphere, rivers, and ocean
 # into a coupled model,
 
-coupled_model = EarthSystemModel((; atmosphere, rivers, ocean))
+coupled_model = EarthSystemModel(; atmosphere, rivers, ocean)
 
 # We then create a coupled simulation.
 
@@ -108,7 +108,7 @@ simulation = Simulation(coupled_model; Δt=25minutes, stop_time=60days)
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.components.ocean
+    ocean = sim.model.ocean
     u, v, w = ocean.model.velocities
     T = ocean.model.tracers.T
 

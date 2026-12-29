@@ -59,7 +59,7 @@ sea_ice = sea_ice_simulation(grid, ocean)
 
 atmosphere = PrescribedAtmosphere(grid, [0.0])
 
-esm = EarthSystemModel((; atmosphere, sea_ice, ocean))
+esm = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
 mht = meridional_heat_transport(esm)
 
@@ -72,7 +72,7 @@ Integral of BinaryOperation at (Center, Face, Center) over dims (1, 3)
 """
 function meridional_heat_transport(esm::EarthSystemModel; reference_temperature=0)
 
-    ocean = esm.components.ocean
+    ocean = esm.ocean
     grid = Oceananigans.Grids.grid(ocean)
 
     validation_grid = grid isa ImmersedBoundaryGrid ? grid.underlying_grid : grid

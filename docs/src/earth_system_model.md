@@ -12,18 +12,17 @@ atmosphere, a land, rivers -- into a single object that can be handed to `Simula
 Oceananigans model. Each component takes its own time step; between steps, the model computes the fluxes between the
 components and gives each component what it receives from the others.
 
-The components are a `NamedTuple` keyed by their role: `atmosphere`, `land`, `rivers`, `sea_ice`, `ocean`. An absent component is
-left out. The simplest model is an ocean column alone:
+The components are given by their role, `atmosphere`, `land`, `rivers`, `sea_ice` and `ocean`, and the model keeps each as
+a top-level entry (`model.ocean`); an absent component is `nothing`. The simplest model is an ocean column alone:
 
 ```jldoctest esm
 grid = RectilinearGrid(size=10, z=(-100, 0), topology=(Flat, Flat, Bounded))
 ocean = ocean_simulation(grid, timestepper = :QuasiAdamsBashforth2)
-model = EarthSystemModel((; ocean))
+model = EarthSystemModel(; ocean)
 
 # output
 EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── components
-│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
 ├── interfaces: (;)
 └── exchanger
     ├── regridders
@@ -42,7 +41,7 @@ EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
 
 The tree lists what the model holds:
 
-- `components`: the components, by role.
+- the components, by role.
 - `interfaces`: an interface for each pair of present components that exchange fluxes, with the grid it is computed on,
   its formulation, its partners, the cells where it is active and its state, a field for each output. An ocean alone
   has none.
@@ -67,8 +66,7 @@ model
 
 # output
 EarthSystemModel{CPU}(time = 1 hour, iteration = 3)
-├── components
-│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 1 hour, iteration = 3)
+├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 1 hour, iteration = 3)
 ├── interfaces: (;)
 └── exchanger
     ├── regridders
@@ -100,14 +98,13 @@ sits over both, on the same column:
 ocean = ocean_simulation(grid, timestepper = :QuasiAdamsBashforth2)
 sea_ice = sea_ice_simulation(grid, ocean)
 atmosphere = PrescribedAtmosphere(grid)
-model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+model = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
 # output
 EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── components
-│   ├── atmosphere: 1×1×10×1 PrescribedAtmosphere{Float64}
-│   ├── sea_ice: SeaIceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
-│   └── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+├── atmosphere: 1×1×10×1 PrescribedAtmosphere{Float64}
+├── sea_ice: SeaIceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
+├── ocean: HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
 ├── interfaces
 │   ├── atmosphere_ocean
 │   │   ├── grid: 1×1×10 RectilinearGrid{Float64, Flat, Flat, Bounded} on CPU with 0×0×3 halo
@@ -181,7 +178,7 @@ turbulent_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 2e-3, 2
 heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficient = 0.0057)
 interfaces = (atmosphere_ocean = (; turbulent_fluxes), sea_ice_ocean = (; heat_flux))
 
-model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces)
+model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces)
 model.interfaces.sea_ice_ocean.formulation.heat_flux
 
 # output

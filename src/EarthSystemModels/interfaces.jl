@@ -3,6 +3,16 @@
 #####
 
 """
+The interfaces of an Earth system model, `nothing` where a partner is absent.
+"""
+struct ComponentInterfaces{AO, AS, AL, SO}
+    atmosphere_ocean   :: AO
+    atmosphere_sea_ice :: AS
+    atmosphere_land    :: AL
+    sea_ice_ocean      :: SO
+end
+
+"""
 $(SIGNATURES)
 
 The interface between the components of `partners`, e.g. `(upper = (:atmosphere,), lower = (:ocean,))`, computed by
@@ -167,18 +177,6 @@ function compute_interface_state!(interface, formulation, time, Δt)
 
     return nothing
 end
-
-"""
-    NoFluxes()
-
-The formulation of an interface that computes nothing: its partners deliver their states only.
-"""
-struct NoFluxes end
-
-InterfaceComputations.interface_inputs(::NoFluxes)  = NamedTuple()
-InterfaceComputations.interface_outputs(::NoFluxes) = ()
-
-Oceananigans.TimeSteppers.update_state!(::ComponentInterface{<:Any, <:NoFluxes}) = nothing
 
 @kernel function _compute_fluxes!(fluxes, states, formulation, inputs, area_fraction, grid, time, Δt)
     i, j  = @index(Global, NTuple)

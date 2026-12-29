@@ -37,7 +37,7 @@ function build_test_model(arch; closure = nothing)
     ocean = SlabOcean(grid, depth=50, density=1025, heat_capacity=4000)
     set!(ocean, T=θ₀)
 
-    return EarthSystemModel((; atmosphere, ocean))
+    return EarthSystemModel(; atmosphere, ocean)
 end
 
 # Breeze over a slab land with a warm surface and a nonzero near-surface wind, so the similarity theory produces a
@@ -52,7 +52,7 @@ function build_land_test_model(arch; land_grid = breeze_grid(arch))
     land = SlabLand(land_grid)
     set!(land; T=θ₀ + 5)
 
-    return EarthSystemModel((; atmosphere, land))
+    return EarthSystemModel(; atmosphere, land)
 end
 
 # Breeze over a SlabLand and a PrescribedOcean on its grid; the land covers what the ocean leaves.
@@ -80,7 +80,7 @@ function build_partition_test_model(arch; ocean_fraction, ocean_times=nothing, s
         end
     end
 
-    return EarthSystemModel((; atmosphere, land, ocean))
+    return EarthSystemModel(; atmosphere, land, ocean)
 end
 
 # A nested Breeze child (inert prescribed parent) inside a Simulation over a SlabLand.
@@ -105,7 +105,7 @@ function build_nested_land_test_model(arch;
     land = SlabLand(grid)
     set!(land; T=θ₀ + 5)
 
-    return EarthSystemModel((; atmosphere, land))
+    return EarthSystemModel(; atmosphere, land)
 end
 
 @testset "Breeze over an ocean" begin
@@ -135,15 +135,15 @@ end
         @testset "Construction on $A" begin
             model = build_test_model(arch)
 
-            @test model.components.ocean isa SlabOcean
-            @test model.components.atmosphere isa Simulation
-            @test model.components.atmosphere.model isa Breeze.AtmosphereModel
+            @test model.ocean isa SlabOcean
+            @test model.atmosphere isa Simulation
+            @test model.atmosphere.model isa Breeze.AtmosphereModel
             @test model.architecture isa typeof(arch)
         end
 
         @testset "Diffusion time scale forwards to the atmosphere on $A" begin
             model = build_test_model(arch; closure = SmagorinskyLilly())
-            atmosphere = model.components.atmosphere.model
+            atmosphere = model.atmosphere.model
             @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) ==
                   Oceananigans.Diagnostics.cell_diffusion_timescale(atmosphere)
 
@@ -156,9 +156,9 @@ end
 
         @testset "Time stepping on $A" begin
             model = build_test_model(arch)
-            SST_before = Array(interior(model.components.ocean.temperature))
+            SST_before = Array(interior(model.ocean.temperature))
             run!(Simulation(model, Δt=1, stop_iteration=10))
-            SST_after = Array(interior(model.components.ocean.temperature))
+            SST_after = Array(interior(model.ocean.temperature))
             @test model.clock.iteration == 10
             @test !any(isnan, SST_after)
             @test SST_after != SST_before
@@ -182,13 +182,13 @@ end
 
             ocean = PrescribedOcean(grid)
             set!(ocean, T=θ₀ + 1)
-            model = EarthSystemModel((; atmosphere, ocean))
+            model = EarthSystemModel(; atmosphere, ocean)
 
             for _ in 1:3
                 time_step!(model, 1)
             end
 
-            ρu_bottom = model.components.atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition
+            ρu_bottom = model.atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition
             @test all(isfinite, Array(interior(ρu_bottom)))
         end
     end
@@ -202,7 +202,7 @@ end
             model = build_land_test_model(arch)
             update_state!(model)
 
-            atmos = model.components.atmosphere.model
+            atmos = model.atmosphere.model
             fluxes = model.interfaces.atmosphere_land.state
 
             ρu_bc = atmos.momentum.ρu.boundary_conditions.bottom.condition
@@ -216,7 +216,7 @@ end
 
         @testset "Cloud condensate is excluded from the interface specific humidity on $A" begin
             model = build_land_test_model(arch)
-            atmosphere = model.components.atmosphere.model
+            atmosphere = model.atmosphere.model
 
             # At 280 K, qᵗ = 0.02 produces cloud liquid under the default warm-phase saturation adjustment. The
             # surface solver must receive vapor only.
@@ -241,10 +241,10 @@ end
                 time_step!(on_the_atmosphere_grid, 1)
             end
 
-            @test surface_level(on_its_own_grid.components.land.temperature) ==
-                  surface_level(on_the_atmosphere_grid.components.land.temperature)
-            @test interior(on_its_own_grid.components.atmosphere.model.temperature) ==
-                  interior(on_the_atmosphere_grid.components.atmosphere.model.temperature)
+            @test surface_level(on_its_own_grid.land.temperature) ==
+                  surface_level(on_the_atmosphere_grid.land.temperature)
+            @test interior(on_its_own_grid.atmosphere.model.temperature) ==
+                  interior(on_the_atmosphere_grid.atmosphere.model.temperature)
         end
     end
 end
@@ -265,7 +265,7 @@ end
 
             al = model.interfaces.atmosphere_land.state
             ao = model.interfaces.atmosphere_ocean.state
-            breeze = model.components.atmosphere.model
+            breeze = model.atmosphere.model
 
             Jᴱ  = Breeze.AtmosphereModels.thermodynamic_density(breeze.formulation).boundary_conditions.bottom.condition.condition
             Jᵛ  = breeze.moisture_density.boundary_conditions.bottom.condition
@@ -295,10 +295,10 @@ end
                 time_step!(on_the_atmosphere_grid, 1)
             end
 
-            @test surface_level(on_its_own_grid.components.land.temperature) ==
-                  surface_level(on_the_atmosphere_grid.components.land.temperature)
-            @test interior(on_its_own_grid.components.atmosphere.model.temperature) ==
-                  interior(on_the_atmosphere_grid.components.atmosphere.model.temperature)
+            @test surface_level(on_its_own_grid.land.temperature) ==
+                  surface_level(on_the_atmosphere_grid.land.temperature)
+            @test interior(on_its_own_grid.atmosphere.model.temperature) ==
+                  interior(on_the_atmosphere_grid.atmosphere.model.temperature)
         end
 
         @testset "A prescribed ocean follows its time series on $A" begin
@@ -306,7 +306,7 @@ end
             model = build_partition_test_model(arch; ocean_fraction=1,
                                                ocean_times = [0, 100],
                                                sea_surface_temperatures = (280, 290))
-            ocean = model.components.ocean
+            ocean = model.ocean
 
             for (t, Tₑ) in ((0, 280), (25, 282.5), (50, 285), (100, 290))
                 ocean.clock.time = t
@@ -320,7 +320,7 @@ end
             ## snapshot holds for every clock value.
             constant = build_partition_test_model(arch; ocean_fraction=1)
             for t in (0, 50, 1000)
-                constant.components.ocean.clock.time = t
+                constant.ocean.clock.time = t
                 update_state!(constant)
                 T = Field(constant.exchanger.values.ocean.temperature)
                 compute!(T)
@@ -338,12 +338,12 @@ end
             model = build_nested_land_test_model(arch)
 
             @test model isa EarthSystemModel
-            @test model.components.atmosphere isa Simulation
-            @test model.components.atmosphere.model isa NestedModel
+            @test model.atmosphere isa Simulation
+            @test model.atmosphere.model isa NestedModel
 
             update_state!(model)
 
-            child = model.components.atmosphere.model.child
+            child = model.atmosphere.model.child
             ρu_bc = child.momentum.ρu.boundary_conditions.bottom.condition
 
             # The land surface stress reaches the nested child's bottom BC, interpolated onto the face-located ρu.
@@ -356,10 +356,10 @@ end
             model = build_nested_land_test_model(arch)
             time_step!(model, 1)
 
-            nest = model.components.atmosphere.model
+            nest = model.atmosphere.model
             @test nest.child.clock.time ≈ 1
             @test nest.parent.clock.time ≈ nest.child.clock.time
-            @test model.components.land.clock.time ≈ nest.child.clock.time
+            @test model.land.clock.time ≈ nest.child.clock.time
         end
 
         @testset "Child rain reaches the land bucket on $A" begin
@@ -367,8 +367,8 @@ end
             model = build_nested_land_test_model(arch;
                 microphysics = DCMIP2016KesslerMicrophysics(),
                 thermodynamic_constants = ThermodynamicConstants(saturation_vapor_pressure = TetensFormula(liquid_temperature_offset = 36)))
-            child = model.components.atmosphere.model.child
-            land  = model.components.land
+            child = model.atmosphere.model.child
+            land  = model.land
             set!(child.microphysical_fields.ρqʳ, 1e-3)
             time_step!(model, 1)
 
@@ -421,7 +421,7 @@ end
             land = SlabLand(grid)
             set!(land; T = θ₀ + 5)
 
-            model = EarthSystemModel((; atmosphere, land))
+            model = EarthSystemModel(; atmosphere, land)
 
             # The reference height is ½·Δz(1) in every column.
             slh = Field(surface_state(atmosphere).surface_layer_height)
@@ -459,7 +459,7 @@ end
             land = SlabLand(grid)
             set!(land; T = θ₀ + 5)
 
-            model = EarthSystemModel((; atmosphere, land))
+            model = EarthSystemModel(; atmosphere, land)
 
             # Terrain makes the first-cell height vary per column, each column equal to ½·Δz(i, 1).
             slh = Field(surface_state(atmosphere).surface_layer_height)
@@ -487,7 +487,7 @@ end
             set!(atmosphere.model; θ = 290, u = (x, y, z) -> 8 + 2cos(2π * y / L), v = (x, y, z) -> 3sin(2π * x / L))
             ocean = PrescribedOcean(grid)
             set!(ocean, T = (x, y, z) -> 292 + cos(2π * x / L) + sin(2π * y / L))
-            model = EarthSystemModel((; atmosphere, ocean))
+            model = EarthSystemModel(; atmosphere, ocean)
 
             # The coupled model's first coupling point wrote the atmosphere's bottom stresses.
             fluxes = model.interfaces.atmosphere_ocean.state

@@ -32,7 +32,7 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
         outputs = land_outputs(model)
         Tⁱⁿ⁻, worst = scalar(outputs.interface_temperature), 0.0
         for _ in 1:48
-            Tˡᵃ = scalar(model.components.land.temperature)
+            Tˡᵃ = scalar(model.land.temperature)
             time_step!(stepped, Δt)
             time_step!(land_interface(model), Δt)
             compute_boundaries!(model, Val(:land))
@@ -40,7 +40,7 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
             Tⁱⁿ   = scalar(outputs.interface_temperature)
             𝒬ᵍʳⁿᵈ = Λ * (Tⁱⁿ - Tˡᵃ)
             𝒬ᵛ   = scalar(outputs.latent_heat)
-            @test scalar(model.components.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-9
+            @test scalar(model.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-9
             @test abs(𝒬ᵛ) < 2000
             net_radiation = (1 - 0.2) * 50 + 0.95 * (350 - σ * Tⁱⁿ^4)
             residual = net_radiation - 𝒬ᵍʳⁿᵈ - scalar(outputs.sensible_heat) - 𝒬ᵛ - C * (Tⁱⁿ - Tⁱⁿ⁻) / Δt
@@ -48,12 +48,12 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
             Tⁱⁿ⁻ = Tⁱⁿ
 
             # The remainder of `time_step!`, which then matches the coupled model exactly.
-            time_step!(model.components.atmosphere, Δt)
-            time_step!(model.components.land, Δt)
+            time_step!(model.atmosphere, Δt)
+            time_step!(model.land, Δt)
             tick!(model.clock, Δt)
             update_state!(model)
             @test scalar(outputs.interface_temperature) == scalar(skin_temperature(stepped))
-            @test scalar(model.components.land.temperature) == scalar(stepped.components.land.temperature)
+            @test scalar(model.land.temperature) == scalar(stepped.land.temperature)
         end
         @test worst < 15
     end

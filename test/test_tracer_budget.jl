@@ -10,7 +10,7 @@ using NumericalEarth.Oceans: get_radiative_forcing, net_flux, extract_freshwater
 
 # Heat and freshwater have different noise floors, so they get separate tolerances.
 function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, freshwater_rtol)
-    ocean = coupled_model.components.ocean
+    ocean = coupled_model.ocean
     grid  = ocean.model.grid
 
     ocean_properties = coupled_model.exchanger.values.ocean
@@ -49,7 +49,7 @@ function test_tracer_budget(coupled_model, Sᵒᶜ, Δt, nsteps; heat_rtol, fres
     set!(VS⁻, S * volume)
     ∫S⁻ = sum(VS⁻)
 
-    sea_ice = get(coupled_model.components, :sea_ice, nothing)
+    sea_ice = coupled_model.sea_ice
     sea_ice_fields = isnothing(sea_ice) ? NamedTuple() : Oceananigans.prognostic_fields(sea_ice.model)
     nan_checker = NaNChecker(fields = merge(Oceananigans.prognostic_fields(ocean.model), sea_ice_fields))
 
@@ -131,7 +131,7 @@ end
                 @testset "Surface-only fluxes" begin
                     ocean = ocean_simulation(deepcopy(grid); free_surface, radiative_forcing=nothing)
                     set!(ocean.model, T=Tᵢ, S=Sᵢ)
-                    coupled_model = EarthSystemModel((; atmosphere, ocean))
+                    coupled_model = EarthSystemModel(; atmosphere, ocean)
                     test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4; heat_rtol=1e-11, freshwater_rtol=√eps(eltype(grid)))
                 end
 
@@ -139,7 +139,7 @@ end
                 @testset "Surface fluxes + Penetrating shortwave radiation" begin
                     ocean = ocean_simulation(deepcopy(grid); free_surface)
                     set!(ocean.model, T=Tᵢ, S=Sᵢ)
-                    coupled_model = EarthSystemModel((; atmosphere, ocean))
+                    coupled_model = EarthSystemModel(; atmosphere, ocean)
                     test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4; heat_rtol=1e-11, freshwater_rtol=√eps(eltype(grid)))
                 end
             end
@@ -151,7 +151,7 @@ end
                 sea_ice = sea_ice_simulation(new_grid, ocean; dynamics=nothing)
                 set!(ocean.model, T=Tᵢ, S=Sᵢ)
                 set!(sea_ice.model, h=hᵢ, ℵ=ℵᵢ)
-                coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+                coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
                 tolerance = 2√eps(eltype(new_grid))
                 test_tracer_budget(coupled_model, Sᵒᶜ, Δt, 4;
                                    heat_rtol=tolerance,

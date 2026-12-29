@@ -32,7 +32,7 @@ function bare_soil_skin(arch, FT, solver; ℓ, ℓˢ = ℓ / 10, wet_soil_resist
     α = properties.albedo
     ϵ = properties.emissivity
     net_radiation = (1 - α) * scalar(radiation.downwelling_shortwave) + ϵ * (scalar(radiation.downwelling_longwave) - σ * T^4)
-    ground_heat_flux = conductivity / thickness * (T - scalar(model.components.land.temperature))
+    ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
     turbulent_heat_flux = scalar(outputs.sensible_heat) + scalar(outputs.latent_heat)
     fluxes = (scalar(outputs.bare_friction_velocity), scalar(outputs.sensible_heat), scalar(outputs.latent_heat))
     return T, net_radiation - ground_heat_flux - turbulent_heat_flux, fluxes
@@ -115,7 +115,7 @@ function sea_ice_skin(arch, FT; solver = NestedFrictionVelocitySolver(FT), ℓ, 
                                               momentum_roughness_length = ℓ, temperature_roughness_length = ℓ / 10,
                                               water_vapor_roughness_length = ℓ / 10,
                                               solver)
-    model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces = (; atmosphere_sea_ice = (; turbulent_fluxes)))
+    model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces = (; atmosphere_sea_ice = (; turbulent_fluxes)))
     skin = model.interfaces.atmosphere_sea_ice
     T = scalar(skin.state.interface_temperature)
 
@@ -134,7 +134,7 @@ function ocean_fluxes(arch, FT, solver; column...)
     grid, atmosphere, ocean = ocean_column_components(arch, FT; column...)
     set!(ocean.model, T = 20, S = 35)
     turbulent_fluxes = SimilarityTheoryFluxes(FT; solver)
-    model = EarthSystemModel((; atmosphere, ocean); interfaces = (; atmosphere_ocean = (; turbulent_fluxes)))
+    model = EarthSystemModel(; atmosphere, ocean, interfaces = (; atmosphere_ocean = (; turbulent_fluxes)))
     outputs = model.interfaces.atmosphere_ocean.state
     return scalar(outputs.friction_velocity), scalar(outputs.sensible_heat), scalar(outputs.latent_heat)
 end
@@ -388,7 +388,7 @@ end
         _, atmosphere, ocean = ocean_column_components(arch, Float64; wind = 1, air_temperature = 290,
                                                        air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
         interfaces = (; atmosphere_ocean = (; turbulent_fluxes = coefficient_fluxes))
-        @test_throws "requires SimilarityTheoryFluxes" EarthSystemModel((; atmosphere, ocean); interfaces)
+        @test_throws "requires SimilarityTheoryFluxes" EarthSystemModel(; atmosphere, ocean, interfaces)
     end
 
     # The default solver of a land skin needs bounded stability functions and a closed-form gustiness, which the

@@ -108,7 +108,7 @@ const coupled_land_component_keys = (:grid, :air_temperature, :air_specific_humi
 # atmosphere–land interface's formulation (`interface_state`, `turbulent_fluxes`, `altitude_correction`, ...).
 function coupled_atmosphere_land(atmosphere, land; radiative_properties = nothing, clock = Clock{Float64}(time = 0), fields...)
     interfaces = (; atmosphere_land = (; radiative_properties, fields...))
-    return EarthSystemModel((; atmosphere, land); interfaces, clock)
+    return EarthSystemModel(; atmosphere, land, interfaces, clock)
 end
 
 # Component keywords go to `coupled_land_components`, the others to `coupled_atmosphere_land`.
@@ -124,7 +124,7 @@ function tiled_land_model(arch, FT = Float64; vegetated, cover_fraction, interfa
     _, atmosphere, land, radiative_properties = coupled_land_components(arch, FT; kw...)
     update_state!(land)
     tiled = TiledLandInterface(FT; vegetated, cover_fraction, radiative_properties, interface_kw...)
-    return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = tiled))
+    return EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = tiled))
 end
 
 # The atmosphere–land interface of a model and its outputs.

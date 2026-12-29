@@ -215,7 +215,7 @@ interfaces = (atmosphere_ocean   = (turbulent_fluxes     = atmosphere_ocean_flux
              sea_ice_ocean      = (heat_flux            = sea_ice_ocean_heat_flux,
                                    drag_reference_depth = 6))
 
-coupled_model = EarthSystemModel((; atmosphere, rivers, sea_ice, ocean); interfaces)
+coupled_model = EarthSystemModel(; atmosphere, rivers, sea_ice, ocean, interfaces)
 
 simulation = Simulation(coupled_model; Δt=90minutes, stop_time=90days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
@@ -237,7 +237,7 @@ add_callback!(simulation, TotalWaterNormalization(coupled_model), IterationInter
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.components.ocean
+    ocean = sim.model.ocean
     u, v, w = ocean.model.velocities
     T = ocean.model.tracers.T
     e = ocean.model.tracers.e

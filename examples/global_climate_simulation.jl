@@ -139,7 +139,7 @@ nothing #hide
 # Speedy presents its own downwelling radiation and gives the ocean, the sea ice and the land
 # their albedo and emissivity.
 
-earth_model = EarthSystemModel((; atmosphere, land, sea_ice, ocean))
+earth_model = EarthSystemModel(; atmosphere, land, sea_ice, ocean)
 
 # ## Building and running the simulation
 #
@@ -188,7 +188,7 @@ earth.output_writers[:land] = JLD2Writer(earth.model, (; T=land.model.state.temp
 Jˢⁱᵒ  = earth.model.exchanger.boundaries.ocean.sea_ice_ocean.salt
 fluxes = (; 𝒬ᵀᵃᵒ, 𝒬ᵛᵃᵒ, τˣᵃᵒ, τʸᵃᵒ, 𝒬ᵀᵃⁱ, 𝒬ᵛᵃⁱ, τˣᵃⁱ, τʸᵃⁱ, 𝒬ⁱᵒ, Jˢⁱᵒ)
 
-ocean.output_writers[:fluxes] = JLD2Writer(earth.model.components.ocean.model, fluxes;
+ocean.output_writers[:fluxes] = JLD2Writer(earth.model.ocean.model, fluxes;
                                            overwrite_files=true,
                                            schedule=TimeInterval(output_interval),
                                            filename="intercomponent_fluxes.jld2")
@@ -199,8 +199,8 @@ wall_time = Ref(time_ns())
 model_time = Ref(0.0)
 
 function progress(sim)
-    atmos = sim.model.components.atmosphere
-    ocean = sim.model.components.ocean
+    atmos = sim.model.atmosphere
+    ocean = sim.model.ocean
 
     ua, va     = atmos.variables.dynamics.u_mean_grid, atmos.variables.dynamics.v_mean_grid
     uo, vo, wo = ocean.model.velocities

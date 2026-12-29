@@ -60,7 +60,7 @@ function build_coupled_test_model(arch; M₀, T₀, land_optics = nothing)
     interface_state = (temperature = BulkTemperature(), specific_humidity)
     interfaces = (; atmosphere_land = (; interface_state, radiative_properties = land_optics))
 
-    return EarthSystemModel((; atmosphere, land); interfaces)
+    return EarthSystemModel(; atmosphere, land, interfaces)
 end
 
 @testset "Breeze + DryLayerHumidity wiring" begin
@@ -71,11 +71,11 @@ end
             model = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0)
 
             @test model isa EarthSystemModel
-            @test model.components.atmosphere isa Simulation
-            @test model.components.atmosphere.model isa Breeze.AtmosphereModel
-            @test model.components.land isa SlabLand
-            @test model.components.land.hydrology isa VariablySaturatedHydrology
-            @test model.components.land.energy isa WaterCoupledEnergy
+            @test model.atmosphere isa Simulation
+            @test model.atmosphere.model isa Breeze.AtmosphereModel
+            @test model.land isa SlabLand
+            @test model.land.hydrology isa VariablySaturatedHydrology
+            @test model.land.energy isa WaterCoupledEnergy
 
             simulation = Simulation(model; Δt = 0.2, stop_iteration = 10)
             run!(simulation)
@@ -84,7 +84,7 @@ end
             @test model.clock.time > 0
 
             # End-to-end: turbulent fluxes are nonzero, no NaNs anywhere.
-            land = model.components.land
+            land = model.land
             T₁ = Array(interior(land.temperature))
             M₁ = Array(interior(land.water_storage))
             Jv = Array(interior(land.fluxes.vapor_flux))
@@ -99,7 +99,7 @@ end
 
         @testset "Drydown reduces M on $A" begin
             model = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0)
-            land  = model.components.land
+            land  = model.land
 
             M₀ = Array(interior(land.water_storage))
             simulation = Simulation(model; Δt = 0.2, stop_iteration = 100)
@@ -117,7 +117,7 @@ end
             land_optics = SurfaceRadiationProperties(0.2, 0.95)
             model_with_radiation = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0, land_optics)
             update_state!(model_with_radiation)
-            surface_energy_with_radiation = Array(interior(model_with_radiation.components.land.fluxes.surface_energy_flux))[:, :, 1]
+            surface_energy_with_radiation = Array(interior(model_with_radiation.land.fluxes.surface_energy_flux))[:, :, 1]
 
             # Net upward radiative flux of the land.
             outputs = model_with_radiation.interfaces.atmosphere_land.state
@@ -127,7 +127,7 @@ end
 
             model_without_radiation = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0)
             update_state!(model_without_radiation)
-            surface_energy_without_radiation = Array(interior(model_without_radiation.components.land.fluxes.surface_energy_flux))[:, :, 1]
+            surface_energy_without_radiation = Array(interior(model_without_radiation.land.fluxes.surface_energy_flux))[:, :, 1]
 
             @test maximum(abs, ΣQʳᵃᵈ) > 0   # radiation contributes a nonzero flux
             # ... which actually changed the surface energy flux (not dropped):

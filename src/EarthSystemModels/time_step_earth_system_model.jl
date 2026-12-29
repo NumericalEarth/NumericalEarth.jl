@@ -21,7 +21,7 @@ function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; call
     maybe_prepare_first_time_step!(model, Δt, callbacks)
 
     stepped = ()
-    for (name, interface) in pairs(model.interfaces)
+    for (name, interface) in pairs(interfaces(model))
         if !isempty(prognostic_fields(interface.formulation, interface.state))
             time_step!(interface, Δt)
             stepped = (stepped..., name)
@@ -44,7 +44,7 @@ function Oceananigans.TimeSteppers.time_step!(model::EarthSystemModel, Δt; call
         apply_boundaries!(model, Val(name))
     end
 
-    foreach_element(values(model.components)) do component
+    foreach_element(values(components(model))) do component
         time_step!(component, Δt)
     end
 
@@ -63,20 +63,20 @@ their state, the exchanger regrids the boundaries to the components, and every c
 `callbacks` at `UpdateStateCallsite` run.
 """
 function Oceananigans.TimeSteppers.update_state!(model::EarthSystemModel, callbacks = [])
-    foreach_name(model.components) do _, name
+    foreach_name(components(model)) do _, name
         compute_values!(model, name)
     end
 
-    foreach_element(values(model.interfaces)) do interface
+    foreach_element(values(interfaces(model))) do interface
         update_state!(interface)
     end
 
     # Every boundary is computed before any component applies its own: applying changes what a component presents.
-    foreach_name(model.components) do _, name
+    foreach_name(components(model)) do _, name
         compute_boundaries!(model, name)
     end
 
-    foreach_name(model.components) do _, name
+    foreach_name(components(model)) do _, name
         apply_boundaries!(model, name)
     end
 
@@ -98,8 +98,8 @@ function compute_values!(model::EarthSystemModel, ::Val{name}) where name
     return nothing
 end
 
-apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name = apply_boundaries!(model.components[name], model.exchanger.boundaries[name])
+apply_boundaries!(model::EarthSystemModel, ::Val{name}) where name = apply_boundaries!(getproperty(model, name), model.exchanger.boundaries[name])
 
 # The time step of a coupled model follows its atmosphere's.
-Oceananigans.Advection.cell_advection_timescale(model::EarthSystemModel)  = Oceananigans.Advection.cell_advection_timescale(model.components.atmosphere)
-Oceananigans.Diagnostics.cell_diffusion_timescale(model::EarthSystemModel) = Oceananigans.Diagnostics.cell_diffusion_timescale(model.components.atmosphere)
+Oceananigans.Advection.cell_advection_timescale(model::EarthSystemModel)  = Oceananigans.Advection.cell_advection_timescale(model.atmosphere)
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::EarthSystemModel) = Oceananigans.Diagnostics.cell_diffusion_timescale(model.atmosphere)

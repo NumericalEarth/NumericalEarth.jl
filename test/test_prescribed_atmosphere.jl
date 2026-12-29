@@ -59,7 +59,7 @@ end
 
     exchange_grid = TripolarGrid(CPU(); size = (32, 16, 1), z = (-1, 0), halo = (7, 7, 3))
     ocean = ocean_simulation(exchange_grid; momentum_advection = nothing, tracer_advection = nothing, closure = nothing)
-    model = EarthSystemModel((; atmosphere, ocean))
+    model = EarthSystemModel(; atmosphere, ocean)
     wind  = model.exchanger.values.atmosphere
 
     Nx, Ny = size(exchange_grid, 1), size(exchange_grid, 2)
@@ -95,7 +95,7 @@ end
 
         atmosphere = PrescribedAtmosphere(atmosphere_grid, [0, 3600.0]; tracers)
         ocean = ocean_simulation(grid, closure = nothing)
-        model = EarthSystemModel((; atmosphere, ocean))
+        model = EarthSystemModel(; atmosphere, ocean)
         time_step!(model, 60)
 
         state  = model.exchanger.values.atmosphere
@@ -120,7 +120,7 @@ end
         precipitation_flux = NumericalEarth.Atmospheres.PrescribedPrecipitationFlux(; rain)
         atmosphere = PrescribedAtmosphere(grid, [0, 3600.0]; precipitation_flux)
         ocean = ocean_simulation(grid, closure = nothing)
-        model = EarthSystemModel((; atmosphere, ocean))
+        model = EarthSystemModel(; atmosphere, ocean)
         time_step!(model, 60)
 
         Jʳ = Array(interior(compute!(Field(model.exchanger.values.atmosphere.rainfall))))

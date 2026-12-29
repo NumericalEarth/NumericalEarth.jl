@@ -45,7 +45,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
     fill!(parent(land.water_storage), 45)
 
     land_optics = SurfaceRadiationProperties(rtm_albedo, rtm_emissivity)
-    return EarthSystemModel((; atmosphere, land); interfaces = (; atmosphere_land = (; radiative_properties = land_optics)))
+    return EarthSystemModel(; atmosphere, land, interfaces = (; atmosphere_land = (; radiative_properties = land_optics)))
 end
 
 surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
@@ -57,8 +57,8 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
         @testset "Initial radiation and first land step via $advance on $A" for advance in (:time_step!, :run!)
             # The radiative transfer model's surface is the land's 298 K, not the configured 310 K.
             model = build_rtm_land_model(arch; surface_temperature = 310)
-            rtm   = model.components.atmosphere.model.radiation
-            land  = model.components.land
+            rtm   = model.atmosphere.model.radiation
+            land  = model.land
             initial_temperature = surface_level(land.temperature)
             initial_energy_flux = surface_level(land.fluxes.surface_energy_flux)
 
@@ -85,7 +85,7 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
 
         @testset "Interface radiation state and bulk surface energy budget on $A" begin
             model   = build_rtm_land_model(arch)
-            rtm     = model.components.atmosphere.model.radiation
+            rtm     = model.atmosphere.model.radiation
             outputs = model.interfaces.atmosphere_land.state
 
             # The fluxes of a coupling point are computed from the radiation the atmosphere presents at it.
@@ -103,14 +103,14 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
             𝒬 = surface_level(outputs.sensible_heat) .+ surface_level(outputs.latent_heat)
 
             # Positive upward: turbulent plus net upward radiative.
-            Jᴱs = surface_level(model.components.land.fluxes.surface_energy_flux)
+            Jᴱs = surface_level(model.land.fluxes.surface_energy_flux)
             @test Jᴱs ≈ 𝒬 .+ ℐꜛˡʷ .+ ℐꜜˡʷ .+ (1 - rtm_albedo) .* ℐꜜˢʷ
         end
 
         @testset "Two-stream surface shortwave from configured direct and diffuse albedos on $A" begin
             model   = build_rtm_land_model(arch; optics = ClearSkyOptics(),
                                            albedos = (direct_surface_albedo = 0.2, diffuse_surface_albedo = 0.6))
-            rtm     = model.components.atmosphere.model.radiation
+            rtm     = model.atmosphere.model.radiation
             outputs = model.interfaces.atmosphere_land.state
 
             time_step!(model, 1.0)
@@ -126,7 +126,7 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
             # surface shortwave.
             @test surface_level(rtm.surface_radiation.direct_surface_albedo) ≈ fill(rtm_albedo, rtm_Nx, 1)
             @test surface_level(rtm.surface_radiation.diffuse_surface_albedo) ≈ fill(rtm_albedo, rtm_Nx, 1)
-            Jᴱs = surface_level(model.components.land.fluxes.surface_energy_flux)
+            Jᴱs = surface_level(model.land.fluxes.surface_energy_flux)
             @test Jᴱs ≈ 𝒬 .+ rtm_emissivity .* σ .* Tⁱⁿ .^ 4 .+ rtm_emissivity .* ℐꜜˡʷ .+ ℐꜜˢʷ .+ ℐꜛˢʷ
         end
 
@@ -150,11 +150,11 @@ surface_level(field) = Array(interior(on_architecture(CPU(), field)))[:, :, 1]
                 set!(simulation; checkpoint = joinpath(dir, "checkpoint_iteration2.jld2"))
 
                 @test restored.clock.iteration == 2
-                restored_fields = Oceananigans.prognostic_fields(restored.components.atmosphere.model)
-                for (name, field) in pairs(Oceananigans.prognostic_fields(model.components.atmosphere.model))
+                restored_fields = Oceananigans.prognostic_fields(restored.atmosphere.model)
+                for (name, field) in pairs(Oceananigans.prognostic_fields(model.atmosphere.model))
                     @test Array(interior(restored_fields[name])) == Array(interior(field))
                 end
-                @test Array(interior(restored.components.land.temperature)) == Array(interior(model.components.land.temperature))
+                @test Array(interior(restored.land.temperature)) == Array(interior(model.land.temperature))
             end
         end
     end

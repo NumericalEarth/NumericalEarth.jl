@@ -114,7 +114,7 @@ downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid
 downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, times)
 atmosphere = PrescribedAtmosphere(atmosphere_grid, times; downwelling_shortwave, downwelling_longwave)
 
-coupled_model = EarthSystemModel((; atmosphere, sea_ice, ocean))
+coupled_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
 # ## Helpers
 #
@@ -137,10 +137,10 @@ end
 # Physical constants are read directly from the coupled model so the budget diagnostics stay
 # consistent with the constants the model itself is using. `Az` is the horizontal cell area.
 
-ρi  = coupled_model.components.sea_ice.model.sea_ice_density[1, 1, 1]
-ρs  = coupled_model.components.sea_ice.model.snow_density[1, 1, 1]
-Sˢⁱ = coupled_model.components.sea_ice.model.tracers.S[1, 1, 1]
-ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.components.sea_ice.model.phase_transitions, 0.0)
+ρi  = coupled_model.sea_ice.model.sea_ice_density[1, 1, 1]
+ρs  = coupled_model.sea_ice.model.snow_density[1, 1, 1]
+Sˢⁱ = coupled_model.sea_ice.model.tracers.S[1, 1, 1]
+ℒ₀  = ClimaSeaIce.SeaIceThermodynamics.latent_heat(coupled_model.sea_ice.model.phase_transitions, 0.0)
 ρᵒᶜ = coupled_model.exchanger.values.ocean.reference_density
 cᵒᶜ = coupled_model.exchanger.values.ocean.heat_capacity
 
@@ -166,9 +166,9 @@ cell_volume = KernelFunctionOperation{Center, Center, Center}(volume, grid, Cent
 # `∫S dV` are directly comparable. Snow is fresh, so it stores no salt.
 
 function coupled_state(coupled_model)
-    h  = Array(interior(coupled_model.components.sea_ice.model.ice_thickness))
-    ℵ  = Array(interior(coupled_model.components.sea_ice.model.ice_concentration))
-    hs = Array(interior(coupled_model.components.sea_ice.model.snow_thickness))
+    h  = Array(interior(coupled_model.sea_ice.model.ice_thickness))
+    ℵ  = Array(interior(coupled_model.sea_ice.model.ice_concentration))
+    hs = Array(interior(coupled_model.sea_ice.model.snow_thickness))
 
     Eᵢₛ = -sum(@. ℵ * (ρi * ℒ₀ * h + ρs * ℒ₀ * hs)) * Az
     Mᵢₛ =  sum(@. (ρi * h + ρs * hs) * ℵ) * Az
@@ -186,7 +186,7 @@ end
 # and interface contributions internally so it never picks up a spurious ocean / ice exchange term.
 
 function net_top_heat_flux(coupled_model)
-    ΣQt  = ∫dA(coupled_model.components.sea_ice.model.external_heat_fluxes.top)
+    ΣQt  = ∫dA(coupled_model.sea_ice.model.external_heat_fluxes.top)
     ΣQao = ∫dA(Field(atmosphere_ocean_heat_flux(coupled_model)))
     return -(ΣQt + ΣQao)
 end
@@ -209,12 +209,12 @@ end
 # `∂ₜM` the rate at which sea-ice thermodynamics change the ice+snow mass.
 
 function flux_state(coupled_model)
-    T   = coupled_model.components.ocean.model.tracers.T
-    S   = coupled_model.components.ocean.model.tracers.S
+    T   = coupled_model.ocean.model.tracers.T
+    S   = coupled_model.ocean.model.tracers.S
     Jʷ  = ∫dA(extract_freshwater_flux(S.boundary_conditions.top.condition))
     Jˢ  = ∫dA(net_flux(S.boundary_conditions.top.condition))
     𝒬ᴴ  = ρᵒᶜ * cᵒᶜ * ∫dA(freshwater_exchange(T.boundary_conditions.top.condition).content_flux)
-    mass_fluxes = coupled_model.components.sea_ice.model.mass_fluxes
+    mass_fluxes = coupled_model.sea_ice.model.mass_fluxes
     ∂ₜM = ∫dA(mass_fluxes.thermodynamics.ice) + ∫dA(mass_fluxes.thermodynamics.snow) +
           ∫dA(mass_fluxes.intercepted_snowfall)
     return (; Jʷ, Jˢ, 𝒬ᴴ, ∂ₜM)
@@ -304,7 +304,7 @@ end
 # brings `𝒬ᵖ = − ℒ₀ ∫Pˢⁿ dA`. The snow that falls into open water is melted by the ocean, and its fusion heat is
 # already part of the ocean's heat flux, so it is not counted again here.
 
-snowfall_enthalpy(coupled_model) = - ℒ₀ * ∫dA(coupled_model.components.sea_ice.model.mass_fluxes.intercepted_snowfall)
+snowfall_enthalpy(coupled_model) = - ℒ₀ * ∫dA(coupled_model.sea_ice.model.mass_fluxes.intercepted_snowfall)
 
 # The ice the atmosphere's vapor sublimates leaves with its `−ℒ₀` per kilogram, `ℒ₀ ∫Jᵛⁱᶜᵉ dA`.
 

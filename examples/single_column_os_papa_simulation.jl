@@ -101,7 +101,7 @@ lines!(axq, t_days, qa)
 current_figure()
 
 # We continue constructing a simulation.
-coupled_model = EarthSystemModel((; atmosphere, ocean))
+coupled_model = EarthSystemModel(; atmosphere, ocean)
 simulation = Simulation(coupled_model, Δt=ocean.Δt, stop_time=30days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 
@@ -115,12 +115,12 @@ function progress(sim)
     msg *= string(", wall time: ", prettytime(elapsed))
     wall_clock[] = time_ns()
 
-    u, v, w = sim.model.components.ocean.model.velocities
+    u, v, w = sim.model.ocean.model.velocities
     msg *= @sprintf(", max|u|: (%.2e, %.2e)", maximum(abs, u), maximum(abs, v))
 
-    T = sim.model.components.ocean.model.tracers.T
-    S = sim.model.components.ocean.model.tracers.S
-    e = sim.model.components.ocean.model.tracers.e
+    T = sim.model.ocean.model.tracers.T
+    S = sim.model.ocean.model.tracers.S
+    e = sim.model.ocean.model.tracers.e
     ρ = sim.model.exchanger.values.ocean.reference_density
     c = sim.model.exchanger.values.ocean.heat_capacity
 

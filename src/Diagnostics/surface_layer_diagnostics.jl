@@ -51,10 +51,10 @@ function surface_layer_diagnostics(model::EarthSystemModel, name::Symbol = :atmo
                                    specific_humidity_height = 2,
                                    include_subgrid_velocities = false)
 
-    haskey(model.interfaces, name) ||
-        throw(ArgumentError("the model makes no interface named $name, only $(keys(model.interfaces))"))
+    haskey(interfaces(model), name) ||
+        throw(ArgumentError("the model makes no interface named $name, only $(keys(interfaces(model)))"))
 
-    interface           = model.interfaces[name]
+    interface           = interfaces(model)[name]
     formulation, stored = profiled(interface.formulation, interface.state, tile)
     heights             = (velocity_height, temperature_height, specific_humidity_height)
     for z in heights

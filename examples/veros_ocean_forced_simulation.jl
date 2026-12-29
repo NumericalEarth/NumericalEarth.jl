@@ -79,7 +79,7 @@ atmosphere = JRA55PrescribedAtmosphere()
 
 # The coupled ocean--atmosphere model. We do not couple an ice model for simplicity.
 
-coupled_model = EarthSystemModel((; atmosphere, ocean))
+coupled_model = EarthSystemModel(; atmosphere, ocean)
 simulation = Simulation(coupled_model; Δt = 30minutes, stop_time = 60days)
 
 # We set up a progress callback that will print the current time, iteration, and maximum velocities
@@ -89,7 +89,7 @@ simulation = Simulation(coupled_model; Δt = 30minutes, stop_time = 60days)
 wall_time = Ref(time_ns())
 
 function progress(sim)
-    ocean = sim.model.components.ocean
+    ocean = sim.model.ocean
     umax = maximum(PyArray(ocean.setup.state.variables.u))
     vmax = maximum(PyArray(ocean.setup.state.variables.v))
     wmax = maximum(PyArray(ocean.setup.state.variables.w))
@@ -111,8 +111,8 @@ u = []
 v = []
 
 function save_variables(sim)
-    push!(u, deepcopy(sim.model.components.ocean.surface.u))
-    push!(v, deepcopy(sim.model.components.ocean.surface.v))
+    push!(u, deepcopy(sim.model.ocean.surface.u))
+    push!(v, deepcopy(sim.model.ocean.surface.v))
 end
 
 add_callback!(simulation, progress, TimeInterval(10days))

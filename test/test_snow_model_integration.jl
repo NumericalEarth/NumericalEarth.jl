@@ -100,7 +100,7 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics, default_ice_temperatu
 
                 atmosphere = PrescribedAtmosphere(ocean_grid, [0.0])
                 parent(atmosphere.velocities.u) .= 2.0
-                return EarthSystemModel((; atmosphere, sea_ice, ocean))
+                return EarthSystemModel(; atmosphere, sea_ice, ocean)
             end
 
             bare  = build_coupled(with_snow = false)
@@ -146,7 +146,7 @@ end
             atmosphere = PrescribedAtmosphere(grid, [0.0])
 
             @test begin
-                coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
+                coupled = EarthSystemModel(; atmosphere, sea_ice, ocean)
                 time_step!(coupled, 1)
                 true
             end
@@ -166,7 +166,7 @@ end
             snow       = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0])
             atmosphere = PrescribedAtmosphere(grid, [0.0]; precipitation_flux = NumericalEarth.Atmospheres.PrescribedPrecipitationFlux(; snow))
 
-            coupled = EarthSystemModel((; atmosphere, sea_ice, ocean))
+            coupled = EarthSystemModel(; atmosphere, sea_ice, ocean)
 
             # The atmosphere presents its snowfall, and the ice receives it
             @test haskey(coupled.exchanger.values.atmosphere, :snowfall)

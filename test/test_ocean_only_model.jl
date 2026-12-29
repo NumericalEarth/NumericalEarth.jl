@@ -18,7 +18,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
         pushdata(sim) = push!(data, iteration(sim))
         add_callback!(ocean, pushdata)
         atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
-        coupled_model = EarthSystemModel((; atmosphere, ocean))
+        coupled_model = EarthSystemModel(; atmosphere, ocean)
         Δt = 60
         for n = 1:3
             time_step!(coupled_model, Δt)
@@ -52,7 +52,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
 
         # Fluxes are computed when the model is constructed, so we just test that this works.
         @test begin
-            coupled_model = EarthSystemModel((; atmosphere, ocean))
+            coupled_model = EarthSystemModel(; atmosphere, ocean)
             time_step!(coupled_model, 1)
             true
         end
@@ -62,7 +62,7 @@ using Oceananigans.OrthogonalSphericalShellGrids
         @test isnothing(NumericalEarth.Oceans.forcing_barotropic_potential(ocean_without_pressure))
 
         @test begin
-            coupled_model = EarthSystemModel((; atmosphere, ocean = ocean_without_pressure))
+            coupled_model = EarthSystemModel(; atmosphere, ocean = ocean_without_pressure)
             time_step!(coupled_model, 1)
             true
         end
@@ -76,10 +76,10 @@ using Oceananigans.OrthogonalSphericalShellGrids
 
         @test begin
             ocean_with_rivers = ocean_simulation(grid; free_surface)
-            coupled_model = EarthSystemModel((; atmosphere, rivers, ocean = ocean_with_rivers))
+            coupled_model = EarthSystemModel(; atmosphere, rivers, ocean = ocean_with_rivers)
 
             @test haskey(coupled_model.exchanger.values.rivers, :runoff)
-            @test coupled_model.components.rivers.freshwater_flux === rivers.freshwater_flux
+            @test coupled_model.rivers.freshwater_flux === rivers.freshwater_flux
 
             time_step!(coupled_model, 1)
             true
@@ -144,7 +144,7 @@ end
     for arch in test_architectures
         grid = RectilinearGrid(arch; size=(4, 4, 2), x=(0, 1), y=(0, 1), z=(-1, 0))
         ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing, closure=nothing)
-        coupled_model = EarthSystemModel((; ocean))
+        coupled_model = EarthSystemModel(; ocean)
         @test NumericalEarth.Oceans.frazil(ocean) isa Frazil
 
         time_step!(coupled_model, 60)

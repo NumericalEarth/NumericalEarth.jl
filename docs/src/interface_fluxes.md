@@ -46,7 +46,7 @@ soil_humidity = DryLayerHumidity(
 canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
 interfaces = (; atmosphere_land = (; interface_state = canopy))
-land_model = EarthSystemModel((; atmosphere, land); interfaces)
+land_model = EarthSystemModel(; atmosphere, land, interfaces)
 ```
 
 Each coupled time step first advances the interface state with `time_step!(model.interfaces.atmosphere_land, Δt)`,
@@ -405,21 +405,21 @@ and a "coefficient model" with a constant drag coefficient ``C_D = 2 × 10^{-3}`
 ```@example interface_fluxes
 neutral_similarity_fluxes = SimilarityTheoryFluxes(stability_functions=nothing)
 interfaces = (; atmosphere_ocean = (; turbulent_fluxes = neutral_similarity_fluxes))
-default_model = EarthSystemModel((; atmosphere, ocean); interfaces)
+default_model = EarthSystemModel(; atmosphere, ocean, interfaces)
 
 momentum_roughness_length = MomentumRoughnessLength(wave_formulation=0.04)
 neutral_similarity_fluxes = SimilarityTheoryFluxes(stability_functions=nothing; momentum_roughness_length)
 interfaces = (; atmosphere_ocean = (; turbulent_fluxes = neutral_similarity_fluxes))
-increased_roughness_model = EarthSystemModel((; atmosphere, ocean); interfaces)
+increased_roughness_model = EarthSystemModel(; atmosphere, ocean, interfaces)
 
 coefficient_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 2e-3, 2e-3))
 interfaces = (; atmosphere_ocean = (; turbulent_fluxes = coefficient_fluxes))
-coefficient_model = EarthSystemModel((; atmosphere, ocean); interfaces)
+coefficient_model = EarthSystemModel(; atmosphere, ocean, interfaces)
 
 ly_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
                                    solver = FixedPointSolver(FixedIterations(5)))
 interfaces = (; atmosphere_ocean = (; turbulent_fluxes = ly_fluxes))
-ly_model = EarthSystemModel((; atmosphere, ocean); interfaces)
+ly_model = EarthSystemModel(; atmosphere, ocean, interfaces)
 ```
 
 Note that `EarthSystemModel` computes fluxes upon instantiation, so after constructing
@@ -774,7 +774,7 @@ Tᵃᵗ = reshape(Tᵃᵗ, 1, Ny)
 interior(atmosphere.temperature) .= Tᵃᵗ
 
 # Build a model with the default (Edson) stability functions to show non-neutral effects
-stability_model = EarthSystemModel((; atmosphere, ocean))
+stability_model = EarthSystemModel(; atmosphere, ocean)
 
 u★ = stability_model.interfaces.atmosphere_ocean.state.friction_velocity
 θ★ = stability_model.interfaces.atmosphere_ocean.state.temperature_scale
@@ -1113,7 +1113,7 @@ These formulations are then passed to `EarthSystemModel` through `interfaces`:
 ```@example interface_fluxes
 sea_ice = sea_ice_simulation(ocean_grid, ocean)
 interfaces = (; sea_ice_ocean = (; heat_flux = custom_flux))
-sea_ice_model = EarthSystemModel((; atmosphere, sea_ice, ocean); interfaces)
+sea_ice_model = EarthSystemModel(; atmosphere, sea_ice, ocean, interfaces)
 ```
 
 ### References for sea ice-ocean fluxes

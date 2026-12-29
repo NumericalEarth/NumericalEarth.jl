@@ -67,7 +67,7 @@ ground_vapor_state(𝒮) = (air_temperature = 305, air_specific_humidity = 0.006
         @test 285 < Tᵃᶜᵃⁿ < 320
         @test Tᵍʳⁿᵈ < Tˡᵉᵃᶠ
         @test min(Tᵍʳⁿᵈ, Tˡᵉᵃᶠ, 300) - 1 ≤ Tᵃᶜᵃⁿ ≤ max(Tᵍʳⁿᵈ, Tˡᵉᵃᶠ, 300) + 1   # 300 K is the air temperature
-        @test scalar(model.components.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-6
+        @test scalar(model.land.fluxes.surface_energy_flux) ≈ -𝒬ᵍʳⁿᵈ atol = 1e-6
         @test scalar(Ts.canopy_sensible_heat) + scalar(Ts.ground_sensible_heat) ≈ 𝒬ᵀ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ + 𝒬ᵛᵍʳⁿᵈ ≈ 𝒬ᵛ rtol = 1e-10
         @test 𝒬ᵛˡᵉᵃᶠ > 𝒬ᵛᵍʳⁿᵈ
