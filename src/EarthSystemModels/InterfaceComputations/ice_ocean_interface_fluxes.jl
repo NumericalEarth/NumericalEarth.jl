@@ -8,8 +8,7 @@
     default_ice_ocean_interface_fluxes(flux_formulation, ocean_state, ice_state, liquidus, z, properties, ℰ, u★)
 
 @inline function default_ice_ocean_interface_fluxes(flux_formulation, ocean_state, ice_state, liquidus, z, properties, ℰ, u★)
-    𝒬, Tᵦ, Sᵦ, _ = ice_ocean_interface_heat_flux(flux_formulation, ocean_state, ice_state,
-                                                 liquidus, z, properties, ℰ, u★)
+    𝒬, Tᵦ, Sᵦ, _ = ice_ocean_interface_heat_flux(flux_formulation, ocean_state, ice_state, liquidus, z, properties, ℰ, u★)
     return 𝒬, 𝒬 / ℰ, Tᵦ, Sᵦ
 end
 
