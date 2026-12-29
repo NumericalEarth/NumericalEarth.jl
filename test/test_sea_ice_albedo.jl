@@ -22,15 +22,20 @@ albedo(α, hi, hs, Ts) = surface_albedo(α, nothing, Ts + 273.15, (; lower = (ic
     # Ts = -20: fT = clamp((-20 - 0 + 1) / 1, 0, 1) = 0, so αi = 0.54; no thin-ice effect (fh = 1) and no snow (fs = 0)
     @test albedo(α, 2.0, 0.0, -20.0) ≈ 0.54
 
-    # fs = clamp(0.1 / 0.02, 0, 1) = 1: the full snow albedo
-    @test albedo(α, 2.0, 0.1, -20.0) ≈ 0.83
-
     # At the melting point fT = 1, so αi = 0.54 - 0.075
     @test albedo(α, 2.0, 0.0, 0.0) ≈ 0.54 - 0.075
 
     # Without ice, fh = 0: the ocean albedo
     @test albedo(α, 0.0, 0.0, -10.0) ≈ 0.06
 
-    # Half the minimum snow depth: fs = 0.5
-    @test albedo(α, 2.0, 0.01, -20.0) ≈ 0.5 * 0.83 + 0.5 * 0.54
+    # 2 cm of snow covers half the ice: fs = 0.02 / (0.02 + 0.02)
+    @test albedo(α, 2.0, 0.02, -20.0) ≈ (0.83 + 0.54) / 2
+
+    # 10 cm of bare ice: fh = atan(4 × 0.1) / atan(4 × 0.5), cold and then melting
+    thin_ice_albedo = 0.06 + (0.54 - 0.06) * atan(0.4) / atan(2)
+    @test albedo(α, 0.1, 0.0, -20.0) ≈ thin_ice_albedo
+    @test albedo(α, 0.1, 0.0, 0.0) ≈ thin_ice_albedo - 0.075
+
+    # 2 cm of bare melting ice is no darker than the ocean
+    @test albedo(α, 0.02, 0.0, 0.0) ≈ 0.06
 end

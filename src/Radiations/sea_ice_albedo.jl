@@ -1,23 +1,14 @@
 """
     SeaIceAlbedo{FT}
 
-Sea ice albedo parameterization following the CCSM3 scheme (Briegleb et al. 2004).
+Broadband sea ice albedo of the CCSM3 scheme of [Briegleb et al. (2004)](@cite briegleb2004scientific), a function of the
+ice thickness `hi`, the snow thickness `hs` and the surface temperature, in the steps of CICE's `compute_albedos`:
 
-Computes broadband albedo as a function of ice thickness, snow depth, and surface
-temperature. The scheme blends between bare ice and snow-covered albedos, with
-a temperature-dependent reduction near the melting point to implicitly represent
-melt pond formation.
-
-Algorithm:
-1. Base cold albedos: bare ice (0.53) and snow-covered (0.82)
-2. Temperature reduction within 1C of melting: Δα_ice = 0.075, Δα_snow = 0.10
-3. Thin-ice transition to ocean albedo below h_amin = 0.5 m
-4. Snow cover interpolation: full snow albedo at h_snow > h_smin = 0.02 m
-
-References:
-- Briegleb, B.P., C.M. Bitz, E.C. Hunke, W.H. Lipscomb, and M.M. Schramm (2004):
-  Scientific description of the sea ice component in CCSM3. NCAR Tech Note.
-- Briegleb, B.P. and B. Light (2007): NCAR/TN-472+STR.
+1. Cold base albedos: bare ice 0.54 and snow 0.83.
+2. Thin ice tends to the ocean albedo 0.06 as `atan(4 hi) / atan(4 × 0.5 m)` below `minimum_ice_thickness = 0.5 m`.
+3. Within 1 °C of melting, the albedo of bare ice is reduced by up to 0.075, and no further than the ocean albedo; that of
+   snow by up to 0.12. The reduction stands for melt ponds.
+4. The snow covers the fraction `hs / (hs + 0.02 m)` of the ice, with `minimum_snow_depth = 0.02 m`.
 """
 struct SeaIceAlbedo{FT}
     # Cold base albedos (broadband, approx 0.52 * vis + 0.48 * nir)
@@ -25,13 +16,13 @@ struct SeaIceAlbedo{FT}
     snow_albedo :: FT   # 0.52*0.96 + 0.48*0.68 = 0.825 ≈ 0.83
     # Melt reduction
     ice_melt_reduction :: FT    # 0.075
-    snow_melt_reduction :: FT   # 0.10
+    snow_melt_reduction :: FT   # 0.12
     melting_temperature :: FT   # 0 C
     temperature_range :: FT     # 1 C
     # Thickness scales
     ocean_albedo :: FT          # 0.06
-    minimum_ice_thickness :: FT # 0.5 m
-    minimum_snow_depth :: FT    # 0.02 m
+    minimum_ice_thickness :: FT # 0.5 m, above which the bare-ice albedo is constant
+    minimum_snow_depth :: FT    # 0.02 m, the snow thickness that covers half the ice
 end
 
 """
@@ -44,12 +35,13 @@ Broadband albedos are approximate averages of the visible and near-IR bands
 weighted by solar spectrum (52% visible, 48% near-IR):
 - ice_albedo ≈ 0.52 x 0.73 + 0.48 x 0.33 ≈ 0.54
 - snow_albedo ≈ 0.52 x 0.96 + 0.48 x 0.68 ≈ 0.83
+- snow_melt_reduction ≈ 0.52 x 0.10 + 0.48 x 0.15 ≈ 0.12
 """
 function SeaIceAlbedo(FT = Float64;
                       ice_albedo = 0.54,
                       snow_albedo = 0.83,
                       ice_melt_reduction = 0.075,
-                      snow_melt_reduction = 0.10,
+                      snow_melt_reduction = 0.12,
                       melting_temperature = 0.0,
                       temperature_range = 1.0,
                       ocean_albedo = 0.06,
@@ -85,15 +77,11 @@ Base.show(io::IO, α::SeaIceAlbedo{FT}) where FT =
     ΔT = α.temperature_range
     fT = clamp((Ts - Tm + ΔT) / ΔT, zero(Ts), one(Ts))
 
-    αi = α.ice_albedo  - α.ice_melt_reduction  * fT
+    αo = α.ocean_albedo
+    fh = min(atan(4 * hi) / atan(4 * α.minimum_ice_thickness), one(hi))
+    αi = max(αo + (α.ice_albedo - αo) * fh - α.ice_melt_reduction * fT, αo)
     αs = α.snow_albedo - α.snow_melt_reduction * fT
 
-    # Thin ice → transition to ocean albedo
-    αo = α.ocean_albedo
-    fh = clamp(hi / α.minimum_ice_thickness, zero(hi), one(hi))
-    αi = αo + (αi - αo) * fh
-
-    # Snow cover blending
-    fs = clamp(hs / α.minimum_snow_depth, zero(hs), one(hs))
+    fs = hs / (hs + α.minimum_snow_depth)
     return fs * αs + (1 - fs) * αi
 end
