@@ -4,8 +4,8 @@ using DocStringExtensions: TYPEDEF, TYPEDSIGNATURES
 $(TYPEDEF)
 
 The TEOS-10 freezing point of seawater: the Conservative Temperature at which seawater of
-Absolute Salinity ``Sᴬ`` (g/kg) freezes at sea pressure ``p`` (dbar), from the polynomial fit
-`gsw_CT_freezing_poly` of the Gibbs SeaWater toolbox (McDougall et al., 2014), which is
+Absolute Salinity ``Sᴬ`` (g/kg) freezes at sea pressure ``p`` (dbar), given by `SeawaterPolynomials.TEOS10.θᶠʳ`,
+the polynomial fit `gsw_CT_freezing_poly` of the Gibbs SeaWater toolbox (McDougall et al., 2014), which is
 accurate to 6 × 10⁻⁴ K. The sea pressure at depth ``z ≤ 0`` is ``p = - ρ₀ g z``.
 
 It is the default liquidus of [`IceShelfOceanInterface`](@ref). The `saturation_fraction` of
@@ -18,19 +18,7 @@ struct TEOS10Liquidus{FT}
     gravitational_acceleration :: FT
     saturation_fraction :: FT
     iterations :: Int
-    polynomial_coefficients :: NTuple{23, FT}
-    air_coefficients :: NTuple{4, FT}
 end
-
-const TEOS10_freezing_polynomial_coefficients =
-    ( 0.017947064327968736, -6.076099099929818,    4.883198653547851,   -11.88081601230542,
-     13.34658511480257,     -8.722761043208607,    2.082038908808201,    -7.389420998107497,
-     -2.110913185058476,     0.2295491578006229,  -0.9891538123307282,   -0.08987150128406496,
-      0.3831132432071728,    1.054318231187074,    1.065556599652796,    -0.7997496801694032,
-      0.3850133554097069,   -2.078616693017569,    0.8756340772729538,   -2.079022768390933,
-      1.596435439942262,     0.1338002171109174,   1.242891021876471)
-
-const TEOS10_freezing_air_coefficients = (2.4, 0.014289763856964, 0.057000649899720, 35.16504)
 
 """
 $(TYPEDSIGNATURES)
@@ -54,60 +42,21 @@ function TEOS10Liquidus(FT::DataType = Oceananigans.defaults.FloatType;
                         saturation_fraction = 1,
                         iterations = 3)
 
-    polynomial_coefficients = map(c -> convert(FT, c), TEOS10_freezing_polynomial_coefficients)
-    air_coefficients = map(c -> convert(FT, c), TEOS10_freezing_air_coefficients)
-
     return TEOS10Liquidus(convert(FT, reference_density),
                           convert(FT, gravitational_acceleration),
                           convert(FT, saturation_fraction),
-                          iterations,
-                          polynomial_coefficients,
-                          air_coefficients)
+                          iterations)
 end
 
-# Sea pressure in units of 10⁴ dbar
-@inline reduced_pressure(liquidus::TEOS10Liquidus, z) =
-    - liquidus.reference_density * liquidus.gravitational_acceleration * z / 100_000_000
+# dbar
+@inline sea_pressure(liquidus::TEOS10Liquidus, z) =
+    - liquidus.reference_density * liquidus.gravitational_acceleration * z / 10_000
 
-@inline function SeaIceThermodynamics.melting_temperature(liquidus::TEOS10Liquidus, Sᴬ, z)
-    c₀, c₁, c₂, c₃, c₄, c₅, c₆, c₇, c₈, c₉, c₁₀, c₁₁, c₁₂, c₁₃, c₁₄, c₁₅,
-        c₁₆, c₁₇, c₁₈, c₁₉, c₂₀, c₂₁, c₂₂ = liquidus.polynomial_coefficients
+@inline SeaIceThermodynamics.melting_temperature(liquidus::TEOS10Liquidus, Sᴬ, z) =
+    θᶠʳ(Sᴬ, sea_pressure(liquidus, z), liquidus.saturation_fraction)
 
-    a₀, a, b, Sₛₒ = liquidus.air_coefficients
-
-    Sᵣ = Sᴬ / 100
-    x  = sqrt(Sᵣ)
-    pᵣ = reduced_pressure(liquidus, z)
-
-    Θᶠ = c₀ + Sᵣ * (c₁ + x * (c₂ + x * (c₃ + x * (c₄ + x * (c₅ + c₆ * x))))) +
-         pᵣ * (c₇ + pᵣ * (c₈ + c₉ * pᵣ)) +
-         Sᵣ * pᵣ * (c₁₀ + pᵣ * (c₁₂ + pᵣ * (c₁₅ + c₂₁ * Sᵣ)) + Sᵣ * (c₁₃ + c₁₇ * pᵣ + c₁₉ * Sᵣ) +
-                    x * (c₁₁ + pᵣ * (c₁₄ + c₁₈ * pᵣ) + Sᵣ * (c₁₆ + c₂₀ * pᵣ + c₂₂ * Sᵣ)))
-
-    air_correction = liquidus.saturation_fraction * (a₀ - a * Sᴬ) * (1 + b * (1 - Sᴬ / Sₛₒ)) / 1000
-
-    return Θᶠ - air_correction
-end
-
-# ∂Θᶠ/∂Sᴬ in K kg/g
-@inline function melting_temperature_salinity_derivative(liquidus::TEOS10Liquidus, Sᴬ, z)
-    c₀, c₁, c₂, c₃, c₄, c₅, c₆, c₇, c₈, c₉, c₁₀, c₁₁, c₁₂, c₁₃, c₁₄, c₁₅,
-        c₁₆, c₁₇, c₁₈, c₁₉, c₂₀, c₂₁, c₂₂ = liquidus.polynomial_coefficients
-
-    a₀, a, b, Sₛₒ = liquidus.air_coefficients
-
-    x  = sqrt(Sᴬ / 100)
-    pᵣ = reduced_pressure(liquidus, z)
-
-    ∂Θᶠ∂Sᵣ = c₁ + x * (3c₂/2 + x * (2c₃ + x * (5c₄/2 + x * (3c₅ + 7c₆/2 * x)))) +
-             pᵣ * (c₁₀ + x * (3c₁₁/2 + x * (2c₁₃ + x * (5c₁₆/2 + x * (3c₁₉ + 7c₂₂/2 * x)))) +
-             pᵣ * (c₁₂ + x * (3c₁₄/2 + x * (2c₁₇ + 5c₂₀/2 * x)) +
-             pᵣ * (c₁₅ + x * (3c₁₈/2 + 2c₂₁ * x))))
-
-    ∂air∂Sᴬ = liquidus.saturation_fraction * (- a * (1 + b * (1 - Sᴬ / Sₛₒ)) - b * (a₀ - a * Sᴬ) / Sₛₒ) / 1000
-
-    return ∂Θᶠ∂Sᵣ / 100 - ∂air∂Sᴬ
-end
+@inline melting_temperature_salinity_derivative(liquidus::TEOS10Liquidus, Sᴬ, z) =
+    ∂Sᴬ_θᶠʳ(Sᴬ, sea_pressure(liquidus, z), liquidus.saturation_fraction)
 
 # Tangent to the liquidus at (Sᴬ, z), so the linearization is exact at Sᴬ.
 @inline function linearize(liquidus::TEOS10Liquidus, Sᴬ, z)
