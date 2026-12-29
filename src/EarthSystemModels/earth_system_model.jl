@@ -421,12 +421,22 @@ function EarthSystemModel(; atmosphere = nothing, land = nothing, rivers = nothi
         received = merge(received, (; receiver => receiver_boundaries))
     end
 
-    present   = ComponentInterfaces(get(model_interfaces, :atmosphere_ocean, nothing), get(model_interfaces, :atmosphere_sea_ice, nothing),
-                                    get(model_interfaces, :atmosphere_land, nothing), get(model_interfaces, :sea_ice_ocean, nothing))
+    present = ComponentInterfaces(get(model_interfaces, :atmosphere_ocean,   nothing), 
+                                  get(model_interfaces, :atmosphere_sea_ice, nothing),
+                                  get(model_interfaces, :atmosphere_land,    nothing), 
+                                  get(model_interfaces, :sea_ice_ocean,      nothing))
+    
     exchanger = (; regridders = component_regridders, values, boundaries = received)
-    model     = EarthSystemModel(architecture(grid), clock, get(components, :atmosphere, nothing), get(components, :land, nothing),
-                                 get(components, :rivers, nothing), get(components, :sea_ice, nothing), get(components, :ocean, nothing),
-                                 present, exchanger)
+
+    model = EarthSystemModel(architecture(grid), 
+                             clock, 
+                             get(components, :atmosphere, nothing), 
+                             get(components, :land, nothing),
+                             get(components, :rivers, nothing), 
+                             get(components, :sea_ice, nothing), 
+                             get(components, :ocean, nothing),
+                             present, 
+                             exchanger)
 
     reconcile_state!(model)
 
@@ -452,7 +462,7 @@ partners are present.
 const earth_system_partners = (atmosphere_ocean   = (upper = (:atmosphere,), lower = (:ocean,)),
                                atmosphere_sea_ice = (upper = (:atmosphere,), lower = (:sea_ice,)),
                                atmosphere_land    = (upper = (:atmosphere,), lower = (:land,)),
-                               sea_ice_ocean      = (upper = (:sea_ice,), lower = (:ocean,)))
+                               sea_ice_ocean      = (upper = (:sea_ice,),    lower = (:ocean,)))
 
 """
 The surfaces that lie on another, with the surface each lies on.
