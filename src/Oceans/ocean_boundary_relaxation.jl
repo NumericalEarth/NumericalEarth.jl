@@ -32,8 +32,8 @@ Adapt.adapt_structure(to, r::BandRelaxation{Dim}) where Dim =
     for k in 1:size(grid, 3)
         w = ifelse(peripheral_node(i, j, k, grid, loc...), zero(grid), Δz(i, j, k, grid, loc...))
         H += w
-        ψ̄ += w * @inbounds ψ[i, j, k]
-        ψ̄ᵖ += w * band_value(r.band, iᵇ, jᵇ, k, time)
+        ψ̄  += w * @inbounds ψ[i, j, k]
+        ψ̄ᵖ += w * @inbounds(r.band[iᵇ, jᵇ, k, time])
     end
     H = max(H, eps(H))
     return ψ̄ / H, ψ̄ᵖ / H
@@ -41,7 +41,7 @@ end
 
 @inline function band_anomaly(i, j, k, grid, loc, ψ, r, time, ::Val{false})
     iᵇ, jᵇ = nearest_band_indices(r, i, j)
-    ψᵖ = band_value(r.band, iᵇ, jᵇ, k, time)
+    ψᵖ = @inbounds(r.band[iᵇ, jᵇ, k, time])
     return ψᵖ - @inbounds ψ[i, j, k]
 end
 
@@ -49,7 +49,7 @@ end
 @inline function band_anomaly(i, j, k, grid, loc, ψ, r, time, ::Val{true})
     iᵇ, jᵇ = nearest_band_indices(r, i, j)
     ψ̄, ψ̄ᵖ = column_means(i, j, grid, loc, ψ, r, time)
-    ψᵖ = band_value(r.band, iᵇ, jᵇ, k, time)
+    ψᵖ = @inbounds(r.band[iᵇ, jᵇ, k, time])
     return (ψᵖ - ψ̄ᵖ) - (@inbounds(ψ[i, j, k]) - ψ̄)
 end
 

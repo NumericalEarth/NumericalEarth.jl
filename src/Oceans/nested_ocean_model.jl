@@ -263,7 +263,7 @@ end
 # The parent interpolated onto the whole child grid, so the interior starts consistent with the boundaries
 function set_from_parent!(child, parent, time)
     grid = child.grid
-    sources = child_frame_sources(grid, parent_ocean_sources(parent))
+    sources = parent_ocean_sources(parent)
 
     u₀ = XFaceField(grid)
     v₀ = YFaceField(grid)

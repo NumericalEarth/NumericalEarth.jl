@@ -24,10 +24,10 @@ using GPUArraysCore: @allowscalar
 
 using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
 using Oceananigans.BoundaryConditions: LeftBoundary, RightBoundary
+using Oceananigans.Coriolis: north_angle
 using Oceananigans.Fields: Field, interior
 using Oceananigans.Grids: node, ξnode, ηnode, ξnodes, ηnodes, topology, Face, Center,
                           OrthogonalSphericalShellGrid, Sides, Connected
-using Oceananigans.Operators: intrinsic_vector
 using Oceananigans.OutputReaders: FlavorOfFTS
 
 const InterpolatedSource = Union{FlavorOfFTS, Oceananigans.Fields.AbstractField}
@@ -37,9 +37,9 @@ const InterpolatedSource = Union{FlavorOfFTS, Oceananigans.Fields.AbstractField}
 
 A horizontal vector source whose components are geographic — eastward and northward — wrapped so that
 `Interpolated` returns the `Component` (`:u` or `:v`) of the same vector in the queried grid's own frame.
-Both components are interpolated at the query node, each at its own location, and rotated there with
-`Oceananigans.Operators.intrinsic_vector`, which is the identity on a `LatitudeLongitudeGrid` or a
-`RectilinearGrid` and a rotation on any `OrthogonalSphericalShellGrid`.
+Both components are interpolated at the query node, each at its own location, and rotated there by the
+queried grid's `rotation_angle` at the queried location, which vanishes on a `LatitudeLongitudeGrid` or a
+`RectilinearGrid`.
 
 Use it where a parent supplies east/north velocities and the child stores grid-aligned momentum:
 
@@ -219,7 +219,9 @@ validate_source_bracket(source, grid, dim, SideType,
 @inline function _query_source(source::VectorComponent{C}, source_grid, X, loc, t, i, j, k, grid) where C
     uₑ = _query_source(source.eastward,  source_grid, X, source.eastward_loc,  t, i, j, k, grid)
     vₑ = _query_source(source.northward, source_grid, X, source.northward_loc, t, i, j, k, grid)
-    uᵢ, vᵢ = intrinsic_vector(i, j, k, grid, uₑ, vₑ)
+    θ = north_angle(i, j, grid, loc[1], loc[2])
+    uᵢ = uₑ * cos(θ) - vₑ * sin(θ)
+    vᵢ = uₑ * sin(θ) + vₑ * cos(θ)
     return ifelse(C === :u, uᵢ, vᵢ)
 end
 

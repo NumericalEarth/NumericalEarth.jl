@@ -63,9 +63,6 @@ exchange_state!(exchangers::NamedTuple, time) = foreach(exchanger -> exchange_st
 exchange_state!(exchangers::NamedTuple, start_time, end_time) =
     foreach(exchanger -> exchange_state!(exchanger, start_time, end_time), exchangers)
 
-# After a checkpoint restore the exchanger re-brackets at the restored `time`.
-restart_exchange!(exchanger, time) = exchange_state!(exchanger, time)
-
 # Fill an exchanger's derived state before the first step; a strip parent carries one exchanger per side.
 initialize_exchanger!(exchanger) = nothing
 initialize_exchanger!(exchangers::NamedTuple) = foreach(initialize_exchanger!, exchangers)
@@ -202,7 +199,7 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
     nm.child.Δt = get(state, :child_Δt, nm.child.Δt)
     restore_parent!(nm.parent, nm.clock)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.parent))
-    restart_exchange!(nm.exchanger, nm.clock.time)
+    exchange_state!(nm.exchanger, nm.clock.time)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.child))
     EarthSystemModels.request_initialization!(nm.parent)
     EarthSystemModels.request_initialization!(nm.child)

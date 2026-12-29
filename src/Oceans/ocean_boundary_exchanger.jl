@@ -3,13 +3,13 @@
 #####
 
 using ..EarthSystemModels: BoundaryPrescribedComponent
-using ..NestedModels: NestedModels, NestedModel
+using ..NestedModels: NestedModels, NestedModel, VectorComponent, roll_window!
 
-parent_ocean_sources(ocean::PrescribedOcean) = (u = ocean.velocities.u,
-                                               v = ocean.velocities.v,
-                                               η = ocean.free_surface,
-                                               T = ocean.temperature,
-                                               S = ocean.salinity)
+parent_ocean_sources(ocean::PrescribedOcean) = (u = VectorComponent{:u}(ocean.velocities.u, ocean.velocities.v),
+                                                v = VectorComponent{:v}(ocean.velocities.u, ocean.velocities.v),
+                                                η = ocean.free_surface,
+                                                T = ocean.temperature,
+                                                S = ocean.salinity)
 
 # A strip parent supplies each side from its own strip; any other parent supplies every side.
 parent_ocean_sources(parent, sides) = NamedTuple{sides}(ntuple(Returns(parent_ocean_sources(parent)), length(sides)))
@@ -22,12 +22,11 @@ function parent_ocean_sources(parent::BoundaryPrescribedComponent, sides)
 end
 
 # The parent's sources and bands on each open side, and its depth-mean normal velocity where its seafloor is known
-struct OceanBoundaryExchanger{S, B, D, F, T}
+struct OceanBoundaryExchanger{S, B, D, F}
     sources     :: S
     bands       :: B
     depth_means :: D
     floors      :: F
-    times       :: T
 end
 
 normal_velocity_name(side) = boundary_dimension(side) == 1 ? :u : :v
@@ -52,74 +51,52 @@ end
 
 depth_mean_location(side) = (boundary_location(normal_velocity_name(side))[1:2]..., nothing)
 
-depth_mean_band(grid, side, ::Nothing, times) = nothing
-depth_mean_band(grid, side, floor, times) = BoundaryBand(grid, depth_mean_location(side), side, 1, times)
+depth_mean_band(grid, side, ::Nothing, time) = nothing
+depth_mean_band(grid, side, floor, time) = boundary_band(grid, depth_mean_location(side), side, 1, time)
 
 sample_depth_mean!(::Nothing, source, floor, side, time) = nothing
 sample_depth_mean!(band, source, floor, side, time) =
-    sample_parent_depth_mean!(band.current, depth_mean_location(side), source, floor, time)
+    sample_parent_depth_mean!(band[2], depth_mean_location(side), source, floor, time)
 
-# Sample the parent at `time` into the current state of every band
+# Sample the parent at `time` into the current level of every band
 function sample_bands!(exchanger, time)
     for side in keys(exchanger.bands)
         sources = exchanger.sources[side]
         for (name, band) in pairs(exchanger.bands[side])
-            sample_parent!(band.current, boundary_location(name), sources[name], time)
+            sample_parent!(band[2], boundary_location(name), sources[name], time)
         end
         sample_depth_mean!(exchanger.depth_means[side], sources[normal_velocity_name(side)], exchanger.floors[side], side, time)
     end
     return nothing
 end
 
-roll_band!(::Nothing) = nothing
-roll_band!(band) = (Base.parent(band.previous) .= Base.parent(band.current); nothing)
-
-function roll_bands!(exchanger)
-    foreach(side_bands -> foreach(roll_band!, side_bands), exchanger.bands)
-    foreach(roll_band!, exchanger.depth_means)
-    return nothing
-end
+# Every band, the depth means included
+exchanger_bands(exchanger) = (Iterators.flatten(exchanger.bands)..., filter(!isnothing, Tuple(exchanger.depth_means))...)
 
 function OceanBoundaryExchanger(parent, grid::AbstractGrid, sides::Tuple; width, time, parent_bottom_height = nothing)
-    sources = map(side_sources -> child_frame_sources(grid, side_sources), parent_ocean_sources(parent, sides))
-    times = ParentTimes(time, time)
+    sources = parent_ocean_sources(parent, sides)
 
     function side_bands(side)
         names = keys(sources[side])
-        band(name) = BoundaryBand(grid, boundary_location(name), side, name === :η ? 1 : width, times)
+        band(name) = boundary_band(grid, boundary_location(name), side, name === :η ? 1 : width, time)
         return NamedTuple{names}(map(band, names))
     end
 
     bands = NamedTuple{sides}(map(side_bands, sides))
     floors = boundary_floors(grid, sides, parent_bottom_height)
-    depth_means = NamedTuple{sides}(map(side -> depth_mean_band(grid, side, floors[side], times), sides))
+    depth_means = NamedTuple{sides}(map(side -> depth_mean_band(grid, side, floors[side], time), sides))
 
-    exchanger = OceanBoundaryExchanger(sources, bands, depth_means, floors, times)
+    exchanger = OceanBoundaryExchanger(sources, bands, depth_means, floors)
     sample_bands!(exchanger, time)
-    roll_bands!(exchanger)
 
     return exchanger
 end
 
-# Sample the parent at `time` into the bands, keeping their state as the earlier time level; idempotent at the current time
+# Bring the bands to `time`; at a time they already hold, the prescribed parent is unchanged
 function NestedModels.exchange_state!(exchanger::OceanBoundaryExchanger, time)
-    times = exchanger.times
-    time > times.current || return nothing
-
-    roll_bands!(exchanger)
+    bands = exchanger_bands(exchanger)
+    time == last(first(bands).times) && return nothing
+    foreach(band -> roll_window!(band, time), bands)
     sample_bands!(exchanger, time)
-
-    times.previous = times.current
-    times.current = time
-
-    return nothing
-end
-
-# Both band levels hold the parent at the restored `time`, as at construction
-function NestedModels.restart_exchange!(exchanger::OceanBoundaryExchanger, time)
-    sample_bands!(exchanger, time)
-    roll_bands!(exchanger)
-    exchanger.times.previous = time
-    exchanger.times.current = time
     return nothing
 end

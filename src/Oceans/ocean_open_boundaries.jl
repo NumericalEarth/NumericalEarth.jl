@@ -3,7 +3,6 @@
 #####
 
 using Oceananigans.BoundaryConditions: BoundaryConditions, GravityWaveRadiationBoundaryCondition, NormalFlowBoundaryCondition,
-                                       SurfaceWaveRadiationBoundaryCondition,
                                        ValueBoundaryCondition
 using Oceananigans.Operators: Δzᶠᶜᶜ, Δzᶜᶠᶜ
 
@@ -22,47 +21,11 @@ Adapt.adapt_structure(to, b::BoundaryTimeSeries{Dim}) where Dim =
 Oceananigans.Architectures.on_architecture(to, b::BoundaryTimeSeries{Dim}) where Dim =
     BoundaryTimeSeries{Dim}(on_architecture(to, b.series), b.index, b.along)
 
-# Flather's exterior transport: `ū H` with the parent's depth mean `ū`, or `Σₖ uₖ Δzₖ` over the child's wet column
-struct BarotropicBoundaryTransport{Dim, U, M}
-    velocity   :: U
-    depth_mean :: M
-    face       :: Int
-    cell       :: Int
-    along      :: NTuple{2, Int}
-end
-
-BarotropicBoundaryTransport{Dim}(velocity::U, depth_mean::M, face, cell, along) where {Dim, U, M} =
-    BarotropicBoundaryTransport{Dim, U, M}(velocity, depth_mean, face, cell, along)
-
-Adapt.adapt_structure(to, U::BarotropicBoundaryTransport{Dim}) where Dim =
-    BarotropicBoundaryTransport{Dim}(adapt(to, U.velocity), adapt(to, U.depth_mean), U.face, U.cell, U.along)
-
-Oceananigans.Architectures.on_architecture(to, U::BarotropicBoundaryTransport{Dim}) where Dim =
-    BarotropicBoundaryTransport{Dim}(on_architecture(to, U.velocity), on_architecture(to, U.depth_mean), U.face, U.cell, U.along)
-
-# The boundary-normal velocity plus the depth-uniform correction that integrates it to `ū H`
-struct ConsistentBoundaryVelocity{Dim, S, M}
-    series     :: S
-    depth_mean :: M
-    index      :: Int
-    cell       :: Int
-    along      :: NTuple{2, Int}
-end
-
-ConsistentBoundaryVelocity{Dim}(series::S, depth_mean::M, index, cell, along) where {Dim, S, M} =
-    ConsistentBoundaryVelocity{Dim, S, M}(series, depth_mean, index, cell, along)
-
-Adapt.adapt_structure(to, b::ConsistentBoundaryVelocity{Dim}) where Dim =
-    ConsistentBoundaryVelocity{Dim}(adapt(to, b.series), adapt(to, b.depth_mean), b.index, b.cell, b.along)
-
-Oceananigans.Architectures.on_architecture(to, b::ConsistentBoundaryVelocity{Dim}) where Dim =
-    ConsistentBoundaryVelocity{Dim}(on_architecture(to, b.series), on_architecture(to, b.depth_mean), b.index, b.cell, b.along)
-
 # Halo fills without a clock (e.g. during `set!`) evaluate the boundary at t = 0.
 @inline boundary_time(clock) = Time(clock.time)
 @inline boundary_time(::Nothing) = Time(0)
 
-@inline band_value_at(dim, band, normal, along, k, t) = band_value(band, horizontal_indices(dim, normal, along)..., k, t)
+@inline band_value_at(dim, band, normal, along, k, t) = @inbounds band[horizontal_indices(dim, normal, along)..., k, t]
 
 @inline BoundaryConditions.getbc(b::BoundaryTimeSeries{Dim}, s::Integer, k::Integer, grid::AbstractGrid,
                                  clock=nothing, args...) where Dim =
@@ -88,23 +51,16 @@ end
 @inline exterior_transport(dim, ::Nothing, U, H, face, sᵇ, t) = U
 @inline exterior_transport(dim, depth_mean, U, H, face, sᵇ, t) = band_value_at(dim, depth_mean, face, sᵇ, 1, t) * H
 
-@inline function BoundaryConditions.getbc(U::BarotropicBoundaryTransport{Dim}, s::Integer, k::Integer, grid::AbstractGrid,
-                                          clock=nothing, args...) where Dim
+# Flather's exterior state of one open side: the transport `ū H` with the parent's depth mean `ū`, or `Σₖ uₖ Δzₖ` over the
+# child's wet column, and the parent's sea level plus the child's inverse-barometer response
+@inline function flather_exterior(s, k, grid, clock, fields, p)
     t = boundary_time(clock)
-    sᵇ = clamp(s, U.along...)
-    Σ, H = wet_column_integral(Val(Dim), U.velocity, U.face, U.cell, s, sᵇ, grid, t)
-    return exterior_transport(Val(Dim), U.depth_mean, Σ, H, U.face, sᵇ, t)
-end
-
-@inline function BoundaryConditions.getbc(b::ConsistentBoundaryVelocity{Dim}, s::Integer, k::Integer, grid::AbstractGrid,
-                                          clock=nothing, args...) where Dim
-    t = boundary_time(clock)
-    sᵇ = clamp(s, b.along...)
-    u = band_value_at(Val(Dim), b.series, b.index, sᵇ, k, t)
-    Σ, H = wet_column_integral(Val(Dim), b.series, b.index, b.cell, s, sᵇ, grid, t)
-    ū = band_value_at(Val(Dim), b.depth_mean, b.index, sᵇ, 1, t)
-    correction = (ū * H - Σ) / max(H, eps(H))
-    return u + ifelse(H > 0, correction, zero(correction))
+    sᵇ = clamp(s, p.along...)
+    Σ, H = wet_column_integral(p.dim, p.velocity, p.face, p.cell, s, sᵇ, grid, t)
+    U = exterior_transport(p.dim, p.depth_mean, Σ, H, p.face, sᵇ, t)
+    i, j = horizontal_indices(p.dim, p.cell, sᵇ)
+    η = band_value_at(p.dim, p.sea_level, p.cell, sᵇ, 1, t) + @inbounds p.inverse_barometer[i, j, 1]
+    return U, η
 end
 
 const velocity_locations = (u = (Face(), Center(), Center()), v = (Center(), Face(), Center()))
@@ -136,14 +92,13 @@ function ocean_open_boundary_conditions(grid, bands;
         dim = boundary_dimension(side)
         loc = boundary_location(name)
         index = boundary_index(loc[dim], side, size(grid, dim))
-        return BoundaryTimeSeries{dim}(band, index, along_bounds(grid, band.previous.data, loc, side))
+        return BoundaryTimeSeries{dim}(band, index, along_bounds(grid, band.data, loc, side))
     end
 
     u_bcs = Pair{Symbol, Any}[]
     v_bcs = Pair{Symbol, Any}[]
     U_bcs = Pair{Symbol, Any}[]
     V_bcs = Pair{Symbol, Any}[]
-    η_bcs = Pair{Symbol, Any}[]
     tracer_bcs = Dict(name => Pair{Symbol, Any}[] for name in tracer_names)
 
     for side in sides
@@ -156,20 +111,18 @@ function ocean_open_boundary_conditions(grid, bands;
         face = boundary_index(Face(), side, N)
         cell = boundary_index(Center(), side, N)
         depth_mean = depth_means[side]
-        along = along_bounds(grid, side_bands[normal].previous.data, boundary_location(normal), side)
+        along = along_bounds(grid, side_bands[normal].data, boundary_location(normal), side)
 
-        normal_value = isnothing(depth_mean) ? boundary_value(side_bands[normal], normal, side) :
-                       ConsistentBoundaryVelocity{dim}(side_bands[normal], depth_mean, face, cell, along)
-
-        push!(normal_bcs, side => NormalFlowBoundaryCondition(normal_value; scheme = side_scheme(normal_velocity_scheme, side)))
+        push!(normal_bcs, side => NormalFlowBoundaryCondition(boundary_value(side_bands[normal], normal, side);
+                                                              scheme = side_scheme(normal_velocity_scheme, side)))
         push!(tangential_bcs, side => ValueBoundaryCondition(boundary_value(side_bands[tangential], tangential, side);
                                                              scheme = side_scheme(tangential_velocity_scheme, side)))
 
         # Flather is the only route by which the parent's η reaches the child: Chapman on η only radiates.
-        transport = BarotropicBoundaryTransport{dim}(side_bands[normal], depth_mean, face, cell, along)
-        sea_level = with_inverse_barometer(boundary_value(side_bands.η, :η, side), inverse_barometer)
-        push!(transport_bcs, side => GravityWaveRadiationBoundaryCondition((transport, sea_level)))
-        push!(η_bcs, side => SurfaceWaveRadiationBoundaryCondition())
+        exterior = (; dim = Val(dim), velocity = side_bands[normal], depth_mean, sea_level = side_bands.η,
+                    inverse_barometer = something(inverse_barometer, ZeroField(eltype(grid))), face, cell, along)
+        push!(transport_bcs, side => GravityWaveRadiationBoundaryCondition(flather_exterior; discrete_form = true,
+                                                                           parameters = exterior))
 
         for name in tracer_names
             push!(tracer_bcs[name], side => ValueBoundaryCondition(boundary_value(side_bands[name], name, side); scheme = side_scheme(tracer_scheme, side)))
@@ -179,8 +132,7 @@ function ocean_open_boundary_conditions(grid, bands;
     velocity_bcs = (u = FieldBoundaryConditions(; u_bcs...),
                     v = FieldBoundaryConditions(; v_bcs...),
                     U = FieldBoundaryConditions(grid, (Face(), Center(), nothing); U_bcs...),
-                    V = FieldBoundaryConditions(grid, (Center(), Face(), nothing); V_bcs...),
-                    η = FieldBoundaryConditions(grid, (Center(), Center(), Face()); η_bcs...))
+                    V = FieldBoundaryConditions(grid, (Center(), Face(), nothing); V_bcs...))
 
     tracer_conditions = NamedTuple(name => FieldBoundaryConditions(; tracer_bcs[name]...) for name in tracer_names)
 

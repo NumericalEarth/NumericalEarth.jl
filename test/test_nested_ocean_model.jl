@@ -3,8 +3,7 @@ include("runtests_setup.jl")
 using NumericalEarth.Bathymetry: bottom_height_from_mask
 using NumericalEarth.DataWrangling: bracketing_dates, sea_level_includes_inverse_barometer
 using NumericalEarth.Oceans: open_boundary_sides, parent_ocean_sources, relaxation_masks, sample_parent!,
-                             BoundaryTimeSeries, BarotropicBoundaryTransport, ConsistentBoundaryVelocity,
-                             OceanBoundaryExchanger, ocean_boundary_relaxation
+                             BoundaryTimeSeries, OceanBoundaryExchanger, ocean_boundary_relaxation
 using NumericalEarth.Oceans: fill_prescribed_halo_regions!, forcing_barotropic_potential
 using Oceananigans.Grids: TwoSided, halo_size, topology
 using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, ocean_surface_temperature, ocean_surface_salinity,
@@ -67,7 +66,7 @@ function check_nested_ocean(nested, grid)
 
     # Five conditions on each open side, none on the closed (land) west side
     @test u.boundary_conditions.east.classification isa NormalFlow
-    @test u.boundary_conditions.east.condition isa Union{BoundaryTimeSeries, ConsistentBoundaryVelocity}
+    @test u.boundary_conditions.east.condition isa BoundaryTimeSeries
     @test u.boundary_conditions.south.condition isa BoundaryTimeSeries    # tangential
     @test v.boundary_conditions.north.classification isa NormalFlow
     @test v.boundary_conditions.east.condition isa BoundaryTimeSeries     # tangential
@@ -84,8 +83,7 @@ function check_nested_ocean(nested, grid)
         cpu_grid = on_architecture(CPU(), grid)
         U_bcs = model.free_surface.barotropic_velocities.U.boundary_conditions
         exterior = on_architecture(CPU(), U_bcs.east.condition)
-        @test first(exterior) isa BarotropicBoundaryTransport
-        Uᵉˣᵗ, ηᵉˣᵗ = getbc(exterior, j, 1, cpu_grid, clock)
+        Uᵉˣᵗ, ηᵉˣᵗ = getbc(exterior, j, 1, cpu_grid, clock, nothing)
         wet_depth = sum(Δzᶠᶜᶜ(Nx + 1, j, k, cpu_grid) for k in 1:Nz if !inactive_cell(Nx, j, k, cpu_grid))
         @test Uᵉˣᵗ ≈ 0.1 * wet_depth rtol = 1e-6
         @test ηᵉˣᵗ ≈ 0.2 rtol = 1e-6
@@ -112,7 +110,7 @@ end
     # The parent steps first, and the bands then bracket the child's step
     time_step!(nested, 60)
     @test nested.parent.clock.time == nested.child.model.clock.time == 60
-    @test (nested.exchanger.times.previous, nested.exchanger.times.current) == (0, 60)
+    @test Tuple(nested.exchanger.bands.east.T.times) == (0, 60)
     time_step!(nested, 60)
     @test !any(isnan, interior(nested.child.model.velocities.u))
     @test !any(isnan, interior(nested.child.model.tracers.T))
@@ -134,12 +132,11 @@ end
     @test !any(isnan, interior(ocean.model.child.model.tracers.T))
 end
 
-band_levels(band) = (Array(parent(band.previous)), Array(parent(band.current)))
+band_levels(band) = (Tuple(band.times), Array(parent(band[1])), Array(parent(band[2])))
 band_levels(::Nothing) = ()
 
 # The times and both levels of every band, which a step after a restore must reproduce
-exchanger_state(exchanger) = (exchanger.times.previous, exchanger.times.current,
-                              [level for side in exchanger.bands for band in side for level in band_levels(band)]...,
+exchanger_state(exchanger) = ([level for side in exchanger.bands for band in side for level in band_levels(band)]...,
                               [level for band in exchanger.depth_means for level in band_levels(band)]...)
 
 @testset "A restored nested ocean brings its parent to the checkpoint time on $(arch)" for arch in test_architectures
@@ -155,7 +152,7 @@ exchanger_state(exchanger) = (exchanger.times.previous, exchanger.times.current,
 
     restore_prognostic_state!(restarted, prognostic_state(continuous))
     @test restarted.parent.clock.time == restarted.child.model.clock.time == 180
-    @test (restarted.exchanger.times.previous, restarted.exchanger.times.current) == (180, 180)
+    @test last(restarted.exchanger.bands.east.T.times) == 180
 
     time_step!(continuous, 60)
     time_step!(restarted, 60)
@@ -180,7 +177,7 @@ end
     time_step!(nested, 60)
     time_step!(nested, 60)
     @test prescribed.clock.time == nested.child.model.clock.time == 120
-    @test nested.exchanger.times.current == 120
+    @test last(nested.exchanger.bands.east.T.times) == 120
     @test !any(isnan, interior(nested.child.model.velocities.u))
 end
 
@@ -439,11 +436,11 @@ end
     @test all(isapprox(v[:, :, k], v★; atol = 1e-4) for k in 1:Nz)
 
     bands = nested.exchanger.bands
-    @test Array(interior(bands.west.u.current))[1, :, 1]    ≈ u★[1, :]    atol = 1e-4
-    @test Array(interior(bands.east.u.current))[end, :, 1]  ≈ u★[Nx+1, :] atol = 1e-4
-    @test Array(interior(bands.south.v.current))[:, 1, 1]   ≈ v★[:, 1]    atol = 1e-4
-    @test Array(interior(bands.north.v.current))[:, end, 1] ≈ v★[:, Ny+1] atol = 1e-4
-    @test Array(interior(bands.west.v.current))[1, :, 1]    ≈ v★[1, :]    atol = 1e-4
+    @test Array(interior(bands.west.u[2]))[1, :, 1]    ≈ u★[1, :]    atol = 1e-4
+    @test Array(interior(bands.east.u[2]))[end, :, 1]  ≈ u★[Nx+1, :] atol = 1e-4
+    @test Array(interior(bands.south.v[2]))[:, 1, 1]   ≈ v★[:, 1]    atol = 1e-4
+    @test Array(interior(bands.north.v[2]))[:, end, 1] ≈ v★[:, Ny+1] atol = 1e-4
+    @test Array(interior(bands.west.v[2]))[1, :, 1]    ≈ v★[1, :]    atol = 1e-4
 
     for n in 1:3
         time_step!(nested, 60)
@@ -488,7 +485,7 @@ end
 
     U_condition = on_architecture(CPU(), model.child.model.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
     η_parent(t) = t / 10days
-    η_boundary(t) = getbc(U_condition, 10, 1, on_architecture(CPU(), grid), (; time = t))[2]
+    η_boundary(t) = getbc(U_condition, 10, 1, on_architecture(CPU(), grid), (; time = t), nothing)[2]
 
     @test η_boundary(Δt / 2) ≈ η_parent(Δt / 2)
     @test η_boundary(Δt) ≈ η_parent(Δt)
@@ -522,7 +519,7 @@ end
     @test abs(sum(ηᴵᴮ .* Az)) < 1e-12 * sum(abs, ηᴵᴮ .* Az)
 
     bcs = child.free_surface.barotropic_velocities
-    η_boundary(bc, s) = getbc(on_architecture(CPU(), bc.condition), s, 1, cpu_grid, (; time = 0.0))[2]
+    η_boundary(bc, s) = getbc(on_architecture(CPU(), bc.condition), s, 1, cpu_grid, (; time = 0.0), nothing)[2]
 
     @test [η_boundary(bcs.U.boundary_conditions.west, j) for j in 1:Ny] ≈ η₀ .+ ηᴵᴮ[1, :]
     @test [η_boundary(bcs.U.boundary_conditions.east, j) for j in 1:Ny] ≈ η₀ .+ ηᴵᴮ[Nx, :]
@@ -575,7 +572,7 @@ end
         expected = parent_includes_inverse_barometer ? fill(η₀, Ny) : η₀ .+ ηᴵᴮ
 
         west = on_architecture(CPU(), child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
-        η_west = [getbc(west, j, 1, cpu_grid, (; time = 0.0))[2] for j in 1:Ny]
+        η_west = [getbc(west, j, 1, cpu_grid, (; time = 0.0), nothing)[2] for j in 1:Ny]
 
         @test haskey(model.child.callbacks, :inverse_barometer) == !parent_includes_inverse_barometer
         @test η_west ≈ expected
@@ -595,7 +592,7 @@ end
     update_state!(model)
     cpu_grid = on_architecture(CPU(), grid)
     west = on_architecture(CPU(), child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition)
-    @test [getbc(west, j, 1, cpu_grid, (; time = 0.0))[2] for j in 1:Ny] ≈ fill(η₀, Ny)
+    @test [getbc(west, j, 1, cpu_grid, (; time = 0.0), nothing)[2] for j in 1:Ny] ≈ fill(η₀, Ny)
 
     time_step!(model, 600)
     @test all(isfinite, Array(interior(child.free_surface.displacement)))
@@ -686,7 +683,7 @@ end
     @test abs(mean_sea_level_drift) < 1e-6
 end
 
-@testset "Flather takes the parent's own depth mean, and the normal velocity integrates to it, on $(arch)" for arch in test_architectures
+@testset "Flather takes the parent's own depth mean on $(arch)" for arch in test_architectures
     # A sheared parent current, u = 0.1 + 0.01k on its six levels, over a 500 m seafloor
     parent_ocean = nesting_test_parent(arch)
     for k in 1:6
@@ -701,20 +698,13 @@ end
     model = nested_ocean_model(parent_ocean, grid; parent_bottom_height)
     child = model.child.model
     clock = child.clock
-    Nz = size(grid, 3)
-    Δz = 1000 / Nz
 
     @allowscalar begin
-        u_condition = child.velocities.u.boundary_conditions.west.condition
-        @test u_condition isa ConsistentBoundaryVelocity
         U_condition = child.free_surface.barotropic_velocities.U.boundary_conditions.west.condition
 
         # The parent's levels with centers above -500 m are k = 4, 5, 6: ū = 0.15, over the child's 1000 m column
-        Uᵉˣᵗ, _ = getbc(on_architecture(CPU(), U_condition), 10, 1, on_architecture(CPU(), grid), clock)
+        Uᵉˣᵗ, _ = getbc(on_architecture(CPU(), U_condition), 10, 1, on_architecture(CPU(), grid), clock, nothing)
         @test Uᵉˣᵗ ≈ 0.15 * 1000
-
-        transport = sum(getbc(on_architecture(CPU(), u_condition), 10, k, on_architecture(CPU(), grid), clock) * Δz for k in 1:Nz)
-        @test transport ≈ Uᵉˣᵗ
     end
 end
 

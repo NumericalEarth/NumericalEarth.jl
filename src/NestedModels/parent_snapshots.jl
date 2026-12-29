@@ -29,15 +29,24 @@ function ParentSnapshots(sources::NamedTuple, time)
     return ParentSnapshots{typeof(sources), typeof(windows)}(sources, windows)
 end
 
-# A new exchange time moves the current level to the previous one; the same time only refreshes it
-# (`update_state!` and checkpoint restores exchange at a time already held).
+# A later time moves a two-level window's current level to the previous one; an earlier time, a restore, restarts the
+# window there.
+function roll_window!(window, time)
+    current_time = last(window.times)
+    if time > current_time
+        parent(window[1]) .= parent(window[2])
+        window.times = range(current_time, time; length = 2)
+    elseif time < current_time
+        window.times = range(time - 1, time; length = 2)
+    end
+    return nothing
+end
+
+# The same time only refreshes the current level (`update_state!` and checkpoint restores exchange at a time already
+# held).
 function exchange_state!(snapshots::ParentSnapshots, time)
     for (source, window) in zip(snapshots.sources, snapshots.windows)
-        current_time = last(window.times)
-        if time != current_time
-            parent(window[1]) .= parent(window[2])
-            window.times = range(current_time, time; length = 2)
-        end
+        roll_window!(window, time)
         parent(window[2]) .= parent(source)
     end
     return nothing

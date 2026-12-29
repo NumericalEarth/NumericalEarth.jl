@@ -8,33 +8,6 @@ using Oceananigans.TimeSteppers: reconcile_state!
 using Oceananigans.Operators: Azᶜᶜᶜ
 using Oceananigans.Simulations: Callback
 
-# The Flather exterior sea level of one open side: the parent's plus the child's inverse-barometer sea level
-struct InverseBarometerSeaLevel{Dim, S, I}
-    sea_level         :: S
-    inverse_barometer :: I
-end
-
-InverseBarometerSeaLevel{Dim}(sea_level::S, inverse_barometer::I) where {Dim, S, I} =
-    InverseBarometerSeaLevel{Dim, S, I}(sea_level, inverse_barometer)
-
-Adapt.adapt_structure(to, η::InverseBarometerSeaLevel{Dim}) where Dim =
-    InverseBarometerSeaLevel{Dim}(adapt(to, η.sea_level), adapt(to, η.inverse_barometer))
-
-Oceananigans.Architectures.on_architecture(to, η::InverseBarometerSeaLevel{Dim}) where Dim =
-    InverseBarometerSeaLevel{Dim}(on_architecture(to, η.sea_level), on_architecture(to, η.inverse_barometer))
-
-@inline function BoundaryConditions.getbc(η::InverseBarometerSeaLevel{Dim}, s::Integer, k::Integer, grid::AbstractGrid,
-                                          clock=nothing, args...) where Dim
-    b = η.sea_level
-    i, j = horizontal_indices(Val(Dim), b.index, clamp(s, b.along...))
-    ηᴵᴮ = @inbounds η.inverse_barometer[i, j, 1]
-    return BoundaryConditions.getbc(b, s, k, grid, clock, args...) + ηᴵᴮ
-end
-
-with_inverse_barometer(sea_level, ::Nothing) = sea_level
-with_inverse_barometer(sea_level::BoundaryTimeSeries{Dim}, inverse_barometer::Field) where Dim =
-    InverseBarometerSeaLevel{Dim}(sea_level, inverse_barometer)
-
 # ηᴵᴮ = -(pᵃ / ρ₀ - ⟨pᵃ / ρ₀⟩) / g, with ⟨⟩ the mean over the child's wet surface, so that ηᴵᴮ moves no volume
 struct InverseBarometer{S, P, A, FT}
     sea_level                  :: S

@@ -148,7 +148,7 @@ function nested_sea_ice_boundary_conditions(ocean::Simulation, parent_ice::Named
         face = boundary_index(Face(), side, N)
         cell = boundary_index(Center(), side, N)
         inward = side ∈ (:west, :south) ? 1 : -1
-        along = along_bounds(grid, band.previous.data, tracer_location, side)
+        along = along_bounds(grid, band.data, tracer_location, side)
         return SeaIceBoundaryVelocity{dim}((parent_ice.u, parent_ice.v), parent_ice.ℵ, band, cell, face, surface, inward, along)
     end
 
