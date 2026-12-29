@@ -10,8 +10,6 @@ using Oceananigans.Architectures: Architectures, ReactantState, architecture, on
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.Grids: Grids, AbstractGrid, Bounded, Face, Flat, OrthogonalSphericalShellGrid, LatitudeLongitudeGrid, _node, halo_size, nodes, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Models: Models
-using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface, SingleColumnGrid
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind, north_fold_boundary_condition
 using Oceananigans.Utils: SIGNATURES
 using Oceananigans.AbstractOperations: AbstractOperations
@@ -35,12 +33,6 @@ AbstractOperations.interpolate_operation(L, x::AbstractField{Nothing, Nothing, N
 
 # TODO: upstream to Oceananigans. A `ZeroField` has no grid, so it broadcasts as the zero it holds everywhere.
 Base.Broadcast.broadcastable(field::ZeroField) = zero(eltype(field))
-
-# TODO: upstream to Oceananigans. A single column keeps its split-explicit free surface, as any other grid does.
-Models.materialize_free_surface(free_surface::SplitExplicitFreeSurface, velocities::NamedTuple, grid::SingleColumnGrid, boundary_conditions) =
-    invoke(Models.materialize_free_surface, Tuple{SplitExplicitFreeSurface, Any, Any, Any}, free_surface, velocities, grid, boundary_conditions)
-
-HydrostaticFreeSurfaceModels.free_surface_names(::SplitExplicitFreeSurface, ::Nothing, ::SingleColumnGrid) = (:η, :U, :V)
 
 AbstractOperations.@binary Base.min
 
