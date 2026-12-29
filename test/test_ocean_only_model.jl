@@ -2,7 +2,7 @@ include("runtests_setup.jl")
 
 using CUDA
 using Oceananigans.OrthogonalSphericalShellGrids
-using SeawaterPolynomials.TEOS10: θ_from_Θ
+using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 
 @testset "OceanOnly Time stepping test" begin
     for arch in test_architectures
@@ -173,7 +173,7 @@ end
             Oceananigans.TimeSteppers.update_state!(model)
 
             T = Array(interior(model.interfaces.exchanger.ocean.state.T))
-            @test all(T .≈ θ_from_Θ(35, 15))
+            @test all(T .≈ θᴾ_from_θ(35, 15))
         end
     end
 end

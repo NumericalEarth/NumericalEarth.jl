@@ -238,11 +238,12 @@ Simulation of HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds
 ├── stop_iteration: Inf
 ├── wall_time_limit: Inf
 ├── minimum_relative_step: 0.0
-├── callbacks: OrderedDict with 4 entries:
+├── callbacks: OrderedDict with 5 entries:
 │   ├── stop_time_exceeded => Callback of stop_time_exceeded on IterationInterval(1)
 │   ├── stop_iteration_exceeded => Callback of stop_iteration_exceeded on IterationInterval(1)
 │   ├── wall_time_limit_exceeded => Callback of wall_time_limit_exceeded on IterationInterval(1)
-│   └── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   ├── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   └── frazil => Callback of Frazil with LinearLiquidus on IterationInterval(1)
 └── output_writers: OrderedDict with no entries
 
 julia> les = ocean_simulation(grid; model = :nonhydrostatic, Δt = 2)
@@ -367,6 +368,7 @@ override the defaults on a per-field basis.
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
+- `frazil`: frazil formation at the end of each step, a [`Frazil`](@ref), or `nothing` for none. Default: `Frazil(eltype(grid))`.
 - `warn`: If `true`, warnings are emitted for potentially unintended setups.
 - `verbose`: If `true`, prints additional setup information.
 """
@@ -400,6 +402,7 @@ function hydrostatic_ocean_simulation(grid;
                                       river_routing = nothing,
                                       river_mouth_diffusivity = 0.1,
                                       river_mouth_mixing_depth = 10,
+                                      frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
 
@@ -565,6 +568,7 @@ function hydrostatic_ocean_simulation(grid;
                                               boundary_conditions)
 
     ocean = Simulation(ocean_model; Δt, stop_time, verbose)
+    add_frazil!(ocean, frazil)
 
     return ocean
 end

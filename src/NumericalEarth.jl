@@ -179,11 +179,17 @@ export
     breeze_prognostic_state,
     hydrostatic_pressure_from_surface,
     ocean_simulation,
+    Frazil,
     river_mouth_vertical_diffusivity,
     earth_tidal_harmonics,
     earth_tidal_constituents,
     sea_ice_simulation,
     default_sea_ice,
+    IceShelfOceanInterface,
+    VelocityBasedFrictionVelocity,
+    compute_ice_shelf_fluxes!,
+    ice_shelf_boundary_conditions,
+    ice_shelf_tracer_forcing,
     initialize!,
     net_ocean_heat_flux, sea_ice_ocean_heat_flux, atmosphere_ocean_heat_flux,
     net_ocean_freshwater_flux, sea_ice_ocean_freshwater_flux, atmosphere_ocean_freshwater_flux,
@@ -257,6 +263,7 @@ include("Atmospheres/Atmospheres.jl")
 include("Lands/Lands.jl")
 include("Radiations/Radiations.jl")
 include("SeaIces/SeaIces.jl")
+include("IceShelves/IceShelves.jl")
 include("Bathymetry/Bathymetry.jl")
 include("Diagnostics/Diagnostics.jl")
 include("NestedModels/NestedModels.jl")   # last: wraps a parent + a child (any component) model
@@ -270,6 +277,7 @@ using .Lands
 using .Radiations
 using .Oceans
 using .SeaIces
+using .IceShelves
 using .Diagnostics
 using .EarthSystemModels: ComponentInterfaces, MomentumRoughnessLength, ScalarRoughnessLength, default_sea_ice
 using .NestedModels

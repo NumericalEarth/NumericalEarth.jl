@@ -20,7 +20,7 @@ using Oceananigans.Grids: Sides, Closed
 using Oceananigans.Operators: Azᶜᶜᶜ
 using NumericalEarth.Lands: build_flux_routing
 using NumericalEarth.Oceans: river_mouth_vertical_diffusivity
-using SeawaterPolynomials.TEOS10: θ_from_Θ
+using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
 using Oceananigans.BoundaryConditions: regularize_boundary_condition, LeftBoundary
@@ -146,7 +146,7 @@ end
 
         Tᵉˣ = model.interfaces.exchanger.ocean.state.T
         Nx, Ny, Nz = size(grid)
-        @test all(Tᵉˣ[i, j, 1] == θ_from_Θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
+        @test all(Tᵉˣ[i, j, 1] == θᴾ_from_θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
     end
 end
 
