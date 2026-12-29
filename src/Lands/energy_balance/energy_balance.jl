@@ -1,18 +1,13 @@
 #####
 ##### `AbstractEnergyBalance` — slab-land energy-balance closure interface.
 #####
-##### A concrete `AbstractEnergyBalance` is responsible for advancing the
-##### skin temperature (and any companion thermal state) of a `SlabLand`.
-##### It declares which prognostic state variables and which incoming flux
-##### accumulators it owns through `prognostic_variables` and
-##### `flux_variables`. The container queries those at construction time
-##### to size the shared `state` and `fluxes` `NamedTuple`s.
+##### A concrete `AbstractEnergyBalance` advances the bulk temperature (and any companion thermal state) of a
+##### `SlabLand`. It declares which prognostic state variables and which incoming flux accumulators it owns through
+##### `prognostic_variables` and `flux_variables`. The container queries those at construction time to size the
+##### shared `state` and `fluxes` `NamedTuple`s.
 #####
-##### Atmosphere-facing contract: `surface_temperature(energy, state)` is
-##### the field the atmosphere reads as the surface BC. Simple slabs return
-##### `state.T`; force-restore returns the skin temperature regardless of
-##### deep-soil companion state; data-driven and prescribed variants return
-##### whatever they hold or compute.
+##### `surface_temperature(energy, land)` is the temperature the land presents to the atmosphere-land interface,
+##### which holds the skin.
 #####
 
 abstract type AbstractEnergyBalance end

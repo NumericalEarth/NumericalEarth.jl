@@ -18,6 +18,14 @@ and surface optical computations for radiation.
 
 ## Land surface configuration and prognostic state
 
+A land either lets the `atmosphere_land` interface close its surface energy balance or closes it itself. A `SlabLand`
+has no skin of its own: the interface solves the balance of the skin, the canopy air and the canopy water, and the land
+receives the `surface_energy`, the `surface_vapor` and the `throughfall`, and the snowfall straight from the atmosphere:
+the canopy intercepts only rain. A land that keeps its skin temperature as its
+own state, as Terrarium does, is coupled with `LandSurfaceEnergyBalance`: the interface solves the surface layer at that
+skin temperature, the land receives the `friction_velocity` and the `temperature_transfer_coefficient`, and the interface
+gives the atmosphere the land's own sensible heat, latent heat and vapor.
+
 The `interface_state` of the `atmosphere_land` coupling's formulation specifies how to compute the interface state. For
 an ordinary surface it holds separate `temperature` and `specific_humidity` formulations in a named tuple. A
 `CanopyInterface` is the `interface_state` itself and solves the coupled canopy and ground balances. The computed
