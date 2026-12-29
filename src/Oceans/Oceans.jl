@@ -2,12 +2,12 @@ module Oceans
 
 export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
-       earth_tidal_harmonics, earth_tidal_constituents
+       earth_tidal_harmonics, earth_tidal_constituents, Frazil
 
 using Adapt: Adapt, adapt
 using Dates: Dates, DateTime
 using KernelAbstractions: @kernel, @index
-using Oceananigans: Oceananigans
+using Oceananigans: Oceananigans, TimeStepCallsite
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Advection: WENO, WENOVectorInvariant
 using Oceananigans.Architectures: architecture
@@ -18,21 +18,23 @@ using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Coriolis: HydrostaticSphericalCoriolis
 using Oceananigans.Fields: Field, CenterField, compute!, set!, interior
 using Oceananigans.Forcings: Forcings, MultipleForcings, DiscreteForcing
-using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znodes, RectilinearGrid
+using Oceananigans.Grids: Grids, inactive_node, peripheral_node, Face, Center, xspacings, yspacings, znodes, znode, rnode,
+                          RectilinearGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, ImmersedBoundaryCondition, MutableGridOfSomeKind
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
 using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
-using Oceananigans.Operators: active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
-using Oceananigans.Simulations: Simulation, add_callback!
+using Oceananigans.Operators: Δzᶜᶜᶜ, active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
+using Oceananigans.Simulations: Simulation, Callback, add_callback!
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES
+using ClimaSeaIce.SeaIceThermodynamics: melting_temperature, LinearLiquidus
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θ_from_Θ
 
@@ -48,7 +50,8 @@ using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ComponentExchanger, 
                                                  state2dindex, 
                                                  interface_kernel_parameters,
-                                                 vector_component_boundary_conditions
+                                                 vector_component_boundary_conditions,
+                                                 immersed_top_height
 
 default_gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration
 default_planet_rotation_rate = Oceananigans.defaults.planet_rotation_rate
@@ -76,6 +79,7 @@ include("earth_tides.jl")
 include("barotropic_potential_forcing.jl")
 include("radiative_forcing.jl")
 include("multiple_surface_fluxes.jl")
+include("frazil.jl")
 include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
@@ -89,6 +93,9 @@ include("ocean_boundary_exchanger.jl")
 include("nested_ocean_model.jl")
 
 forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(component_model(nm.child))
+
+frazil(ocean::Simulation{<:NestedModel}) = frazil(ocean.model.child)
+add_frazil!(ocean::Simulation{<:NestedModel}, frazil::Frazil) = add_frazil!(ocean.model.child, frazil)
 
 #####
 ##### Extend utility functions to grab the state of the ocean

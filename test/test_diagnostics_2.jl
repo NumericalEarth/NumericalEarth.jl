@@ -44,7 +44,7 @@ for arch in test_architectures
 
             if config.with_sea_ice
                 sea_ice_ocean_fluxes = esm.interfaces.sea_ice_ocean_interface.fluxes
-                fill!(sea_ice_ocean_fluxes.frazil_heat, frazil_heat_flux_value)
+                fill!(NumericalEarth.EarthSystemModels.frazil_heat(ocean), frazil_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.interface_heat, interface_heat_flux_value)
                 fill!(sea_ice_ocean_fluxes.salt, sea_ice_ocean_salt_flux_value)
             end

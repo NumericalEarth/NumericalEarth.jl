@@ -1,6 +1,5 @@
-using Oceananigans.Operators: Δzᶜᶜᶜ
-using Oceananigans.Grids: znode
-using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
+using Oceananigans.Grids: znode, rnode
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, top_height
 using ClimaSeaIce.SeaIceDynamics: implicit_τx_coefficient, implicit_τy_coefficient, update_external_stress!
 
 using ..EarthSystemModels: ocean_temperature, ocean_salinity
@@ -11,7 +10,6 @@ using ..EarthSystemModels: ocean_temperature, ocean_salinity
 Compute heat, salt, and momentum fluxes at the sea ice-ocean interface.
 
 This function computes:
-- Frazil heat flux: heat released when ocean temperature drops below freezing (all formulations)
 - Interface heat flux: heat flux from ocean to ice, computed using the specified formulation
 - Salt flux: salt exchange due to ice growth/melt
 - Momentum stresses: ice-ocean momentum transfer
@@ -32,7 +30,6 @@ function compute_sea_ice_ocean_fluxes!(coupled_model)
 end
 
 function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properties)
-    Δt = sea_ice.Δt
     Tᵒᶜ = ocean_temperature(ocean)
     Sᵒᶜ = ocean_salinity(ocean)
     Sˢⁱ = sea_ice.model.tracers.S
@@ -73,7 +70,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
             hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
-            liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow)
+            liquidus, ocean_properties, L, mass_fluxes.ice, mass_fluxes.snow)
 
     return nothing
 end
@@ -128,14 +125,12 @@ end
                                                 liquidus,
                                                 ocean_properties,
                                                 latent_heat,
-                                                Δt,
                                                 ice_ocean_mass_flux,
                                                 snow_ocean_mass_flux)
 
     i, j = @index(Global, NTuple)
 
     Nz = size(grid, 3)
-    𝒬ᶠʳᶻ = fluxes.frazil_heat
     𝒬ⁱⁿ = fluxes.interface_heat
     Jˢ = fluxes.salt
     Jʷ = fluxes.freshwater
@@ -148,44 +143,6 @@ end
     ℰ  = latent_heat
 
     ρᵒᶜ = ocean_properties.reference_density
-    cᵒᶜ = ocean_properties.heat_capacity
-
-    # =============================================
-    # Part 1: Frazil ice formation (all formulations)
-    # =============================================
-    # When ocean temperature drops below freezing, frazil ice forms
-    # and heat is released to the ice component.
-
-    δ𝒬ᶠʳᶻ = zero(grid)
-
-    for k = Nz:-1:1
-        @inbounds begin
-            Δz = Δzᶜᶜᶜ(i, j, k, grid)
-            Tᵏ = Tᵒᶜ[i, j, k]
-            Sᵏ = Sᵒᶜ[i, j, k]
-        end
-
-        # Melting/freezing temperature at this depth
-        z  = znode(i, j, k, grid, Center(), Center(), Center())
-        Tₘ = melting_temperature(liquidus, Sᵏ, z)
-        freezing = Tᵏ < Tₘ
-
-        # Compute change in ocean heat energy due to freezing.
-        # When Tᵏ < Tₘ, we heat the ocean back to melting temperature
-        # by extracting heat from the ice.
-        δE = freezing * ρᵒᶜ * cᵒᶜ * (Tₘ - Tᵏ)
-
-        # Perform temperature adjustment
-        @inbounds Tᵒᶜ[i, j, k] = ifelse(freezing, Tₘ, Tᵏ)
-
-        # Compute the heat flux from ocean into ice during frazil formation.
-        # A negative value δ𝒬ᶠʳᶻ < 0 implies heat is fluxed from the ice into
-        # the ocean (frazil ice formation).
-        δ𝒬ᶠʳᶻ -= δE * Δz / Δt
-    end
-
-    # Store frazil heat flux
-    @inbounds 𝒬ᶠʳᶻ[i, j, 1] = δ𝒬ᶠʳᶻ
 
     @inbounds begin
         Tᴺ  = Tᵒᶜ[i, j, Nz]
@@ -208,19 +165,19 @@ end
                                sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
 
     # =============================================
-    # Part 3: Interface heat flux (formulation-specific)
+    # Part 1: Interface heat flux (formulation-specific)
     # =============================================
     # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
-    𝒬ⁱᵒ, Tb, Sb, q = compute_interface_heat_flux(flux_formulation,
-                                                 ocean_surface_state, ice_state,
-                                                 liquidus, ocean_properties, ℰ, u★)
+    zᵈ = znode(i, j, Nz + 1, grid, Center(), Center(), Face())
+    𝒬ⁱᵒ, Tb, Sb, q = ice_ocean_interface_heat_flux(flux_formulation, ocean_surface_state, ice_state,
+                                                   liquidus, zᵈ, ocean_properties, ℰ, u★)
 
     # Store interface values and heat flux
     @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
     store_interface_state!(flux_formulation, T★, S★, i, j, Tb, Sb)
 
     # =============================================
-    # Part 4: Freshwater and salt fluxes
+    # Part 2: Freshwater and salt fluxes
     # =============================================
     # Jʷ is the total ice+snow mass lost to the ocean (top + bottom + any flooding). 
     # Jˢ the salinity flux carried by the ice-share of the total meltwater Jʷ (the snow does not carry salinity), 
@@ -235,3 +192,7 @@ end
         Jᴴ[i, j, 1] = - Tb * Eᵢᵒ / ρᵒᶜ # ice meltwater enters at the interface temperature, snow melts at 0
     end
 end
+
+# Reference (r) height of the immersed top, or of the domain top in columns without one
+@inline immersed_top_height(i, j, grid) = rnode(i, j, grid.Nz+1, grid, Center(), Center(), Face())
+@inline immersed_top_height(i, j, ibg::ImmersedTopIBG) = top_height(i, j, ibg)

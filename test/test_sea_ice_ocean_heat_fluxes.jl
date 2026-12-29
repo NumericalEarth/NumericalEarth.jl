@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
+using NumericalEarth.EarthSystemModels: frazil_heat, IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
                                         MomentumBasedFrictionVelocity
 
@@ -13,7 +13,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: ConstantField
+using Oceananigans.Fields: ConstantField, ZeroField
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
@@ -464,7 +464,7 @@ end
 
                 # Get the computed fluxes
                 Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
+                𝒬ᶠʳᶻ = frazil_heat(ocean)
 
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 𝒬ᶠʳᶻ_cpu = Array(interior(𝒬ᶠʳᶻ, :, :, 1))
@@ -478,6 +478,111 @@ end
             end
         end
     end
+end
+
+@testset "Frazil as an ocean-only callback" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing the ocean's Frazil on $A"
+
+        grid = RectilinearGrid(arch; size=(2, 2, 4), extent=(100e3, 100e3, 100), topology=(Periodic, Periodic, Bounded))
+        kw = (; momentum_advection=nothing, tracer_advection=nothing, closure=nothing, coriolis=nothing, warn=false)
+        Δt = 60
+
+        # The first step initializes the simulation, which runs the frazil callback once before stepping
+        ocean = ocean_simulation(grid; kw...)
+        time_step!(ocean, Δt)
+        set!(ocean.model, T=-2.5, S=35)
+        time_step!(ocean, Δt)
+
+        frazil = ocean.callbacks[:frazil].func
+        z = reshape(Array(znodes(grid, Center())), 1, 1, :)
+        Tₘ = melting_temperature.(Ref(frazil.liquidus), 35, z)
+        ρᵒᶜ = NumericalEarth.EarthSystemModels.reference_density(ocean)
+        cᵒᶜ = NumericalEarth.EarthSystemModels.heat_capacity(ocean)
+        𝒬ᶠʳᶻ = - ρᵒᶜ * cᵒᶜ * sum(Tₘ .+ 2.5) * 25 / Δt
+
+        @test all(Array(interior(ocean.model.tracers.T)) .≈ Tₘ)
+        @test all(Array(interior(frazil.heat, :, :, 1)) .≈ 𝒬ᶠʳᶻ)
+
+        unclipped = ocean_simulation(grid; frazil=nothing, kw...)
+        time_step!(unclipped, Δt)
+        set!(unclipped.model, T=-2.5, S=35)
+        time_step!(unclipped, Δt)
+
+        @test !haskey(unclipped.callbacks, :frazil)
+        @test all(Array(interior(unclipped.model.tracers.T)) .≈ -2.5)
+
+        # The coupled sea ice reads the ocean's frazil heat, which must freeze at the ice's liquidus
+        fresh = ocean_simulation(grid; kw...)
+        coupled_model = OceanSeaIceModel(fresh, sea_ice_simulation(grid, fresh))
+        @test frazil_heat(fresh) === fresh.callbacks[:frazil].func.heat
+        @test frazil_heat(unclipped) isa ZeroField
+        @test !hasproperty(coupled_model.interfaces.sea_ice_ocean_interface.fluxes, :frazil_heat)
+
+        mismatched = ocean_simulation(grid; frazil=Frazil(liquidus=LinearLiquidus(Float64; salinity_slope=0.06)), kw...)
+        @test_throws ArgumentError OceanSeaIceModel(mismatched, sea_ice_simulation(grid, mismatched))
+    end
+end
+
+# Needs an Oceananigans release with CliMA/Oceananigans.jl#6175
+if isdefined(Oceananigans, :TopPressure)
+
+@testset "No sea ice or frazil under an ice shelf" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing frazil masking under an ice shelf on $A"
+
+        underlying_grid = LatitudeLongitudeGrid(arch,
+                                                size = (4, 4, 4),
+                                                latitude = (-10, 10),
+                                                longitude = (0, 10),
+                                                z = (-400, 0))
+
+        # An ice shelf with its draft at -200 m covers the western half (i = 1, 2).
+        ice_draft(λ, φ) = λ < 5 ? -200 : 0
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -400, top_height = ice_draft))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+
+        set!(ocean.model, T=-2.5, S=35)
+        set!(sea_ice.model, h=1, ℵ=0.5)
+        ocean.callbacks[:frazil](ocean)
+
+        liquidus = sea_ice.model.phase_transitions.liquidus
+        z = reshape(Array(znodes(grid, Center())), 1, 1, :)
+        Tₘ = melting_temperature.(Ref(liquidus), 35, z)
+        T = Array(interior(ocean.model.tracers.T))
+        𝒬ᶠʳᶻ = Array(interior(frazil_heat(ocean), :, :, 1))
+
+        @test all(T[3:4, :, :] .≈ Tₘ)
+        @test all(T[1:2, :, 1:2] .== -2.5)
+        @test all(𝒬ᶠʳᶻ[1:2, :] .== 0)
+        @test all(𝒬ᶠʳᶻ[3:4, :] .< 0)
+
+        time_step!(coupled_model, 600)
+
+        h = Array(interior(sea_ice.model.ice_thickness, :, :, 1))
+        ℵ = Array(interior(sea_ice.model.ice_concentration, :, :, 1))
+        fluxes = coupled_model.interfaces.sea_ice_ocean_interface.fluxes
+
+        @test all(h[1:2, :] .== 0)
+        @test all(ℵ[1:2, :] .== 0)
+        @test all(h[3:4, :] .> 0)
+
+        for flux in (fluxes.interface_heat, frazil_heat(ocean), fluxes.salt, fluxes.freshwater)
+            J = Array(interior(flux, :, :, 1))
+            @test all(J[1:2, :] .== 0)
+        end
+    end
+end
+
+else
+    @warn "Skipping the ice shelf frazil-masking test: this Oceananigans has no immersed tops"
 end
 
 @testset "Coupled model with different heat flux formulations" begin
