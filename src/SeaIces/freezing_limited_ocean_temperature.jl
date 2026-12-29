@@ -75,7 +75,7 @@ const OnlyAtmospherewithFreezingLimited = EarthSystemModel{<:Any, <:Any,     <:A
 const SingleComponentPlusFreezingLimited = Union{OnlyAtmospherewithFreezingLimited, OnlyOceanwithFreezingLimited}
 
 # Also for the ocean nothing really happens here
-EarthSystemModels.update_net_fluxes!(::SingleComponentPlusFreezingLimited, ocean::HydrostaticFreeSurfaceModel) = nothing
+EarthSystemModels.update_net_fluxes!(::SingleComponentPlusFreezingLimited, ocean::Simulation{<:HydrostaticFreeSurfaceModel}) = nothing
 
 # No need to compute fluxes for this "sea ice model"
 InterfaceComputations.compute_atmosphere_sea_ice_fluxes!(cm::FreezingLimitedEarthSystemModel) = nothing

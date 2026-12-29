@@ -137,9 +137,7 @@ is left out.
 The child's `clock` starts at the parent's time; a `clock` passed in must already be there. The child starts from
 `initial_state` (default: the parent, unless the parent knows only the boundaries) interpolated onto `grid`, and
 `nothing` leaves it as built. A caller's `boundary_conditions` replace the nested ones side by side, and a caller's
-`forcing` is added to the relaxation. The child forms `frazil` at the end of each of its steps (default:
-`Frazil(eltype(grid))`, `nothing` for none). The remaining keyword arguments `kw` go to the ocean model, as in
-[`ocean_simulation`](@ref).
+`forcing` is added to the relaxation. The remaining keyword arguments `kw` go to [`ocean_simulation`](@ref).
 """
 function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             open_sides = open_boundary_sides(grid),
@@ -153,7 +151,6 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
                             parent_bottom_height = nothing,
                             parent_includes_inverse_barometer = false,
                             atmospheric_pressure = true,
-                            frazil = Frazil(eltype(grid)),
                             initial_state = default_initial_state(parent),
                             clock = Clock{Float64}(time = parent.clock.time, kernel_time_type = eltype(grid)),
                             boundary_conditions = NamedTuple(),
@@ -184,22 +181,21 @@ function nested_ocean_model(parent::OceanParent, grid::AbstractGrid;
     relaxation = isnothing(relaxation_rate) ? NamedTuple() :
                  ocean_boundary_relaxation(grid, exchanger.bands; rate = relaxation_rate, width)
 
-    child = hydrostatic_ocean_model(grid;
-                                    clock,
-                                    atmospheric_pressure,
-                                    boundary_conditions = merge_by_name(merge_boundary_conditions, NamedTuple(boundary_conditions), nested_bcs),
-                                    forcing = merge_by_name((user, nested) -> (nested, user), NamedTuple(forcing), relaxation),
-                                    kw...)
+    child = ocean_simulation(grid;
+                             Δt = Inf,
+                             clock,
+                             atmospheric_pressure,
+                             boundary_conditions = merge_by_name(merge_boundary_conditions, NamedTuple(boundary_conditions), nested_bcs),
+                             forcing = merge_by_name((user, nested) -> (nested, user), NamedTuple(forcing), relaxation),
+                             kw...)
 
-    isnothing(initial_state) || set_from_parent!(child, initial_state, time)
+    isnothing(initial_state) || set_from_parent!(child.model, initial_state, time)
 
-    simulation = Simulation(child; Δt = Inf, verbose = false)
-    add_frazil!(simulation, frazil)
-    for callback in inverse_barometer_callbacks(child, inverse_barometer_sea_level)
-        add_callback!(simulation, callback; name = :inverse_barometer)
+    for callback in inverse_barometer_callbacks(child.model, inverse_barometer_sea_level)
+        add_callback!(child, callback; name = :inverse_barometer)
     end
 
-    return NestedModel(parent, simulation, exchanger)
+    return NestedModel(parent, child, exchanger)
 end
 
 """

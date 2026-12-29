@@ -72,7 +72,7 @@ grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height; mi
 # We nest in GLORYS for the first half of January 2000. The open sides, the width of the
 # relaxation band (2/3ᵒ), the relaxation rate (1/6 hours), and the width of the bathymetry
 # blend (1/3ᵒ) all take their defaults. The remaining keyword arguments go to
-# `hydrostatic_ocean_model`.
+# `ocean_simulation`.
 
 dates = (DateTime(2000, 1, 1), DateTime(2000, 1, 16))
 
