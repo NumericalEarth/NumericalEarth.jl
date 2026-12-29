@@ -64,9 +64,13 @@ end
         u★ = ice_shelf_friction_velocity(flux_formulation.friction_velocity, i, j, kd, grid, U², H_TBL)
 
         ocean_state = (; T = Tᵈ, S = Sᵈ)
-        ice_state = (; S = Sˢⁱ, h = zero(FT), hc = zero(FT), ℵ = @inbounds(ℵ[i, j, 1]), T = zero(FT))
+        ice_state = (; S = Sˢⁱ, h = zero(FT), hc = zero(FT), T = zero(FT))
         𝒬, q, Tᵦ, Sᵦ = ice_ocean_interface_fluxes(nothing, i, j, flux_formulation, ocean_state, ice_state,
                                                  liquidus, zᵈ, properties, ℰ, u★)
+
+        # The interface solve is per unit area of ice, the stored fluxes per unit cell area
+        𝒬 *= @inbounds ℵ[i, j, 1]
+        q *= @inbounds ℵ[i, j, 1]
 
         Jʷ = q / ρᵒᶜ
         Jˢ = - Jʷ * Sˢⁱ

@@ -68,7 +68,7 @@ using Oceananigans.Utils: launch!, prettysummary, prettytime, SIGNATURES, TYPEDS
 using Base: ForwardOrdering
 
 using ..DataWrangling: DataWrangling, stateindex, building_morphometry
-using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature
+using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, surface_temperature, default_prescribed_clock
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations,
                                                  ConstantTortuosity, PowerLawTortuosity,
                                                  effective_vapor_diffusivity,
