@@ -59,5 +59,5 @@ EarthSystemModels.update_net_fluxes!(coupled_model, sim::NestedModelSimulation) 
     EarthSystemModels.update_net_fluxes!(coupled_model, component_model(sim))
 
 # The advective CFL belongs to the innermost prognostic model (the child).
-Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:Any, <:NestedModelSimulation}) =
+Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:Any, <:Union{NestedModel, NestedModelSimulation}}) =
     Oceananigans.Advection.cell_advection_timescale(component_model(esm.atmosphere))
