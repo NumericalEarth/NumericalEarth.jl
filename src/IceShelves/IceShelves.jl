@@ -19,7 +19,7 @@ using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, Δzᶜᶜᶜ
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
-using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
+using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θᶠʳ, ∂Sᴬ_θᶠʳ
 using ClimaSeaIce.SeaIceThermodynamics: SeaIceThermodynamics, LinearLiquidus, melting_temperature
 
 using ..EarthSystemModels: reference_density, heat_capacity
