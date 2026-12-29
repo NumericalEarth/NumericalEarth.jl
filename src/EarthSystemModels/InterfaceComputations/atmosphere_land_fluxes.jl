@@ -55,7 +55,7 @@ function build_atmosphere_land_interface(grid, fluxes, state, velocity_differenc
     validate_flux_formulation(fluxes, grid)
     validate_interface_solver(fluxes, state)
     al_fluxes = AtmosphereSurfaceFluxes(grid)
-    formulation = InterfaceFormulation(fluxes, state, velocity_difference)
+    formulation = InterfaceFormulation(LandSurface(), fluxes, state, velocity_difference)
     return AtmosphereInterface(al_fluxes, build_interface_state(temperature_formulation(state), grid), formulation)
 end
 
@@ -369,7 +369,7 @@ function land_saturation end
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = store_interface_diagnostics!(interface_state, i, j, temperature_formulation(formulation.state),
                                        Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ)
-    store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
+    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
 @kernel function _step_atmosphere_land_interface!(interface_fluxes, interface_state, solve_inputs, Δt)
@@ -379,7 +379,7 @@ end
     ℙₐ = solve_inputs.atmosphere_properties
     Ψⁱⁿ = step_interface_state!(interface_state, i, j, temperature_formulation(formulation.state),
                                 Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation, ℙₐ, convert(typeof(Ψˡᵃ.T), Δt))
-    store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
+    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
 end
 
 # The atmosphere, land and radiation states and the interface formulation at one cell.
@@ -435,13 +435,6 @@ end
     return @inbounds AirLandInterfaceState(scales, InterfaceVelocities(zero(FT), zero(FT)),
                                            convert(FT, interface_state.temperature[i, j, 1]),
                                            convert(FT, interface_state.specific_humidity[i, j, 1]))
-end
-
-@inline function store_atmosphere_land_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℙₐ, formulation)
-    ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    ℒˡ = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Ψᵃᵗ.T)
-    store_interface_fluxes!(interface_fluxes, i, j, Ψⁱⁿ, Ψᵃᵗ, ℂᵃᵗ, ℒˡ, formulation)
-    return nothing
 end
 
 """

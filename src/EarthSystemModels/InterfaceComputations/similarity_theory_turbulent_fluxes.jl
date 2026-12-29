@@ -964,7 +964,7 @@ end
 ##### The solver of each interface with similarity fluxes
 #####
 
-@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:SimilarityTheoryFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
+@inline compute_interface_state(ℙⁱⁿ::InterfaceFormulation{<:Any, <:SimilarityTheoryFluxes}, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ) =
     similarity_interface_state(ℙⁱⁿ.turbulent_fluxes.solver, temperature_formulation(ℙⁱⁿ.state),
                                ℙⁱⁿ, Ψⁱⁿ, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ℙᵢ)
 

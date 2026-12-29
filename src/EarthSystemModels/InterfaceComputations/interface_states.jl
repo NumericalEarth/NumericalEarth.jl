@@ -9,13 +9,14 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 """
 $(TYPEDSIGNATURES)
 
-The physics of one atmosphere interface (air–sea, air–ice, or air–land): the turbulent-flux
-closure (e.g. `SimilarityTheoryFluxes`), the interface-state formulation, and the
+The physics of one atmosphere interface over `surface` (`WaterSurface()`, `IceSurface()` or `LandSurface()`): the
+turbulent-flux closure (e.g. `SimilarityTheoryFluxes`), the interface-state formulation, and the
 atmosphere–surface velocity difference. `state` is a named tuple of `temperature` and
 `specific_humidity` formulations, or a coupled formulation such as `CanopyInterface`.
 """
-struct InterfaceFormulation{F, S, V}
-    turbulent_fluxes     :: F
+struct InterfaceFormulation{U, F, S, V}
+    surface             :: U
+    turbulent_fluxes    :: F
     state               :: S
     velocity_difference :: V
 end
@@ -30,7 +31,8 @@ Adapt.@adapt_structure InterfaceFormulation
 
 # Collapse Field-valued roughness lengths, displacement, and surface optics to the values at cell `(i, j)`.
 @inline local_interface_formulation(formulation::InterfaceFormulation, i, j) =
-    InterfaceFormulation(local_flux_formulation(formulation.turbulent_fluxes, i, j),
+    InterfaceFormulation(formulation.surface,
+                         local_flux_formulation(formulation.turbulent_fluxes, i, j),
                          local_interface_formulation(formulation.state, i, j),
                          formulation.velocity_difference)
 
@@ -459,7 +461,7 @@ end
 InteriorDiffusivity(FT::DataType = Oceananigans.defaults.FloatType; minimum_diffusivity = 1.4e-7) =  InteriorDiffusivity(convert(FT, minimum_diffusivity))
 
 @inline internal_diffusivity(κ::Number, Ψᵢ) = κ
-@inline internal_diffusivity(d::InteriorDiffusivity, Ψᵢ) = max(Ψᵢ.κ, d.minimum_diffusivity)
+@inline internal_diffusivity(d::InteriorDiffusivity, Ψᵢ) = max(Ψᵢ.vertical_diffusivity, d.minimum_diffusivity)
 
 # A skin temperature whose internal flux uses the interior model's diffusivity
 const IDST = SkinTemperature{<:DiffusiveFlux{<:InteriorDiffusivity}}
