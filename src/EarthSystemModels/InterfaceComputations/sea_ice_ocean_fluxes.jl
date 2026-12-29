@@ -223,7 +223,7 @@ The fluxes between sea ice and the ocean below it at one point, by `heat_flux` (
 `freshwater_heat_content` of the bottom meltwater at the temperature of `meltwater_enthalpy`; the
 `interface_temperature` (°C) and `interface_salinity`.
 """
-@inline function interface_fluxes(heat_flux, meltwater_enthalpy, inputs, zᵈ)
+@inline function interface_fluxes(heat_flux::Union{IceBathHeatFlux, ThreeEquationHeatFlux}, meltwater_enthalpy, inputs, zᵈ)
     ice   = inputs.upper
     ocean = inputs.lower
     ρᵒᶜ   = ocean.reference_density
