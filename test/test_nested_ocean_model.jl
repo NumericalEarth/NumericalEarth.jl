@@ -646,6 +646,23 @@ end
     @test all(isfinite, Array(interior(model.child.model.tracers.T)))
 end
 
+@testset "A child deeper than its parent takes the parent's deepest level on $(arch)" for arch in test_architectures
+    parent_ocean = nesting_test_parent(arch; T = (λ, φ, z, t) -> 20 + z / 100)
+    T_parent = parent_ocean_sources(parent_ocean).T
+
+    # The child's three deepest levels lie below the parent's 1000 m
+    grid = LatitudeLongitudeGrid(arch; size = (20, 20, 9), halo = (7, 7, 7),
+                                 longitude = (-1, 1), latitude = (29, 31), z = (-1500, 0),
+                                 topology = (Bounded, Bounded, Bounded))
+
+    T = CenterField(grid)
+    sample_parent!(T, (Center(), Center(), Center()), T_parent, 0)
+
+    z = znodes(T_parent.grid, Center())
+    @test all(Array(interior(T, :, :, 1:3)) .≈ 20 + z[1] / 100)
+    @test Array(interior(T, 1, 1, 4:9)) ≈ 20 .+ Array(z[1:6]) ./ 100
+end
+
 @testset "nested_ocean_model: Flather holds the volume budget on $(arch)" for arch in test_architectures
     u₀ = 0.1
     model = nested_ocean_model(nesting_test_parent(arch; u = u₀), nesting_test_child_grid(arch); coriolis = nothing)
