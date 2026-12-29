@@ -44,5 +44,22 @@ if haskey(ENV, "NUMERICALEARTH_VERIFY_DIR")
             @test median(std(flux(:incoming); dims=1)) > 0.01
             @test median(std(series(:skin); dims=1)) > 0.01 # K
         end
+
+        @testset "Six-hour skin warming across the east and west edges of panel 1" begin
+            # West continues across the reversed north edge of panel 5, east onto panel 2.
+            function transects(a)
+                west = reverse(permutedims(a[2:end-1, end-1:end, 5]); dims=2)
+                return hcat(vcat(west, a[1:2, 2:end-1, 1]),
+                            vcat(a[end-1:end, 2:end-1, 1], a[1:2, 2:end-1, 2]))
+            end
+
+            land = transects(JLD2.load(joinpath(dir, "atm_grid.jld2"), "land_frac"))
+            warming = transects(last(frames).skin .- first(frames).skin)
+            # Exclude coasts and compare each seam with the two neighboring interior differences.
+            inland = vec(all(land .>= 0.95; dims=1))
+            jumps = abs.(diff(warming[:, inland]; dims=1))
+            # Allow a factor of two for regional gradients in this six-hour weather check.
+            @test mean(jumps[2, :]) < 2 * mean(jumps[[1, 3], :])
+        end
     end
 end
