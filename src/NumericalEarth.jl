@@ -247,6 +247,9 @@ function visualize_nested_domain end
 ##### Source code
 #####
 
+include("oceananigans_changes.jl")
+include("conservative_regridding_changes.jl")
+
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
 include("Oceans/Oceans.jl")
