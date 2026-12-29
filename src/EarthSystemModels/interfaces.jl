@@ -97,12 +97,16 @@ end
 $(SIGNATURES)
 
 Advance the prognostic state of `interface` over `Δt`, and store every output at the stepped state: the step starts
-from the similarity scales and transfer coefficients of the last diagnosis. A diagnostic interface has no state to
-advance.
+from the similarity scales and transfer coefficients of the last diagnosis. The formulation's `FieldTimeSeries` are
+first brought to hold the times from the start to the end of the step. A diagnostic interface has no state to advance.
 """
 function Oceananigans.TimeSteppers.time_step!(interface::ComponentInterface, Δt)
     if !isempty(prognostic_fields(interface.formulation, interface.state))
-        compute_interface_state!(interface, interface.formulation, interface.clock.time, Δt)
+        time = interface.clock.time
+        foreach_element(extract_field_time_series(interface.formulation)) do fts
+            update_field_time_series!(fts, Time(time), Time(time + Δt))
+        end
+        compute_interface_state!(interface, interface.formulation, time, Δt)
     end
     return nothing
 end

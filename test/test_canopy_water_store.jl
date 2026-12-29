@@ -113,7 +113,7 @@ end
         set!(fraction, set!(field, covers[n]), n)
     end
 
-    in_memory(name) = FieldTimeSeries(path, name; backend = InMemory(2), architecture = CPU())
+    in_memory(name) = FieldTimeSeries(path, name; backend = InMemory(3), architecture = CPU())
     model = canopy_water_model(CPU(), Float64; leaf_area_index = in_memory("lai"), cover_fraction = in_memory("fraction"))
     set_canopy_water!(model, 0.05)
     update_state!(model)
