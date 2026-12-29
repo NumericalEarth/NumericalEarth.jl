@@ -154,6 +154,16 @@ end
                                                   rnode(i, j, k, grid, ℓx, ℓy, ℓz))
 @inline parent_node(i, j, k, grid, ℓx, ℓy, ℓz::Nothing) = (ξnode(i, j, k, grid, ℓx, ℓy, ℓz), ηnode(i, j, k, grid, ℓx, ℓy, ℓz))
 
+# Beyond its deepest or top level the parent takes that level's value, since only its first halo level is filled
+@inline within_parent_levels(X::NTuple{2}, source_grid) = X
+
+@inline function within_parent_levels((ξ, η, z)::NTuple{3}, source_grid)
+    levels_grid = parent_levels_grid(source_grid)
+    z_bottom = rnode(1, 1, 1, levels_grid, Center(), Center(), Center())
+    z_top = rnode(1, 1, size(levels_grid, 3), levels_grid, Center(), Center(), Center())
+    return (ξ, η, clamp(z, z_bottom, z_top))
+end
+
 # Halo points beyond a wall take the nearest interior point's value; across a rank seam they are sampled in place
 function sample_parent!(field, loc, source, time)
     grid = field.grid
@@ -170,7 +180,7 @@ end
     i′ = clamp(i, bounds[1]...)
     j′ = clamp(j, bounds[2]...)
     k′ = clamp(k, bounds[3]...)
-    X = parent_node(i′, j′, k′, grid, loc...)
+    X = within_parent_levels(parent_node(i′, j′, k′, grid, loc...), source_grid)
     @inbounds field[i, j, k] = parent_value(source, X, source_loc, source_grid, time, i′, j′, grid, loc[1], loc[2])
 end
 
