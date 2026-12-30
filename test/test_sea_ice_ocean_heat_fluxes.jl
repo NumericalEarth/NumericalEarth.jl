@@ -5,7 +5,8 @@ using NumericalEarth.EarthSystemModels: frazil_heat, IceBathHeatFlux,
                                         MomentumBasedFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
-                                                              get_friction_velocity,
+                                                              friction_velocity,
+                                                              ice_momentum_squared,
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces,
@@ -20,9 +21,10 @@ using Oceananigans.Fields: ConstantField, ZeroField
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
-@kernel function _compute_friction_velocity!(u★, friction_velocity, grid, τₛ, clock, fields, ρᵒᶜ)
+@kernel function _compute_friction_velocity!(u★, formulation, grid, τₛ, clock, fields, ρᵒᶜ)
     i, j = @index(Global, NTuple)
-    @inbounds u★[i, j, 1] = get_friction_velocity(friction_velocity, i, j, 1, grid, τₛ, clock, fields, ρᵒᶜ)
+    ice = (; ice_momentum_squared = ice_momentum_squared(i, j, 1, grid, τₛ, clock, fields))
+    @inbounds u★[i, j, 1] = friction_velocity(formulation, ice, ρᵒᶜ)
 end
 
 @testset "Ocean-sea ice heat flux formulations" begin
@@ -771,7 +773,7 @@ end
         clock  = Clock{Float64}(time = 0)
         u★     = CenterField(grid)
 
-        function friction_velocity(uᵒ₀, uⁱ₀)
+        function computed_friction_velocity(uᵒ₀, uⁱ₀)
             set!(uᵒ, uᵒ₀)
             set!(uⁱ, uⁱ₀)
             fill_halo_regions!((uᵒ, vᵒ, uⁱ, vⁱ))
@@ -784,12 +786,12 @@ end
         expected = sqrt(ρₑ * Cᴰ / ρᵒᶜ) * Δu
 
         # Stationary ice under a moving ocean
-        @test all(friction_velocity(Δu, 0) .≈ expected)
+        @test all(computed_friction_velocity(Δu, 0) .≈ expected)
 
         # Ice drifting with the ocean: no shear, no friction velocity
-        @test all(friction_velocity(Δu, Δu) .== 0)
+        @test all(computed_friction_velocity(Δu, Δu) .== 0)
 
         # Only the velocity difference matters
-        @test all(friction_velocity(0.3, 0.3 - Δu) .≈ expected)
+        @test all(computed_friction_velocity(0.3, 0.3 - Δu) .≈ expected)
     end
 end

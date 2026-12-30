@@ -175,69 +175,89 @@ end
                                                 meltwater_enthalpy)
 
     i, j = @index(Global, NTuple)
-
-    Nz = size(grid, 3)
-    𝒬ⁱⁿ = fluxes.interface_heat
-    Jˢ = fluxes.salt
-    Jʷ = fluxes.freshwater
-    Jᴴ = fluxes.freshwater_heat_content
-    T★ = interface_temperature
-    S★ = interface_salinity
-    Tᵒᶜ = ocean_temperature
-    Sᵒᶜ = ocean_salinity
-    hc = ice_consolidation_thickness
-    ℰ  = latent_heat
-
-    ρᵒᶜ = ocean_properties.reference_density
-
-    @inbounds begin
-        Tᴺ  = Tᵒᶜ[i, j, Nz]
-        Sᴺ  = Sᵒᶜ[i, j, Nz]
-        Sˢⁱ = ice_salinity[i, j, 1]
-        hˢⁱ = ice_thickness[i, j, 1]
-        ℵˢⁱ = ice_concentration[i, j, 1]
-        hc  = ice_consolidation_thickness[i, j, 1]
-    end
-
-    # Extract internal temperature (for ConductiveFluxTEF, zero otherwise)
-    Tˢⁱ = extract_internal_temperature(flux_formulation, i, j)
-
-    # Package states
-    ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
-    ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵˢⁱ, T = Tˢⁱ)
+    Nz   = size(grid, 3)
 
     sea_ice_fields = (; u = sea_ice_u_velocity, v = sea_ice_v_velocity, h = ice_thickness, ℵ = ice_concentration)
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, Nz, grid,
-                               sea_ice_ocean_stresses, clock, sea_ice_fields, ρᵒᶜ)
 
-    # =============================================
-    # Part 1: Interface heat flux (formulation-specific)
-    # =============================================
-    # Returns interfacial heat flux, interface T, S, and the implied ocean-driven melt rate q
-    zᵈ = znode(i, j, Nz + 1, grid, Center(), Center(), Face())
-    𝒬ⁱᵒ, Tb, Sb, q = ice_ocean_interface_heat_flux(flux_formulation, ocean_surface_state, ice_state,
-                                                   liquidus, zᵈ, ocean_properties, ℰ, u★)
-
-    # Store interface values and heat flux
-    @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
-    store_interface_state!(flux_formulation, T★, S★, i, j, Tb, Sb)
-
-    # =============================================
-    # Part 2: Freshwater and salt fluxes
-    # =============================================
-    # Jʷ is the total ice+snow mass lost to the ocean (top + bottom + any flooding). 
-    # Jˢ the salinity flux carried by the ice-share of the total meltwater Jʷ (the snow does not carry salinity), 
-    # while Jᴴ the heat content associated with Jʷ. All of Jʷ arrives at 0 except, with
-    # InterfaceTemperatureMeltwater, the bottom (ice-ocean) share, which arrives at the interface temperature.
     @inbounds begin
-        Eᵢ = ice_ocean_mass_flux[i, j, 1]
-        Eₛ = snow_ocean_mass_flux[i, j, 1]
-        Jʷ[i, j, 1] = - (Eᵢ + Eₛ) / ρᵒᶜ
-        Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
-        # q and 𝒬ⁱᵒ are per unit area of ice; the ice concentration converts them to per unit cell area
-        Eᵢᵒ = - ℵˢⁱ * q # bottom-only (ocean-driven) ice mass tendency, self-consistent with Tb/Sb
-        Jᴴ[i, j, 1] = meltwater_heat_content(meltwater_enthalpy, Tb, - Eᵢᵒ / ρᵒᶜ)
+        ice = (salinity                    = ice_salinity[i, j, 1],
+               ice_thickness               = ice_thickness[i, j, 1],
+               ice_consolidation_thickness = ice_consolidation_thickness[i, j, 1],
+               area_fraction               = ice_concentration[i, j, 1],
+               internal_temperature        = extract_internal_temperature(flux_formulation, i, j),
+               liquidus                    = liquidus,
+               reference_latent_heat       = latent_heat,
+               ice_mass_flux               = ice_ocean_mass_flux[i, j, 1],
+               snow_mass_flux              = snow_ocean_mass_flux[i, j, 1],
+               ice_momentum_squared        = ice_momentum_squared(i, j, Nz, grid, sea_ice_ocean_stresses, clock, sea_ice_fields))
+
+        ocean = merge(ocean_properties, (conservative_temperature = ocean_temperature[i, j, Nz],
+                                         salinity                 = ocean_salinity[i, j, Nz]))
     end
+
+    zᵈ      = znode(i, j, Nz + 1, grid, Center(), Center(), Face())
+    outputs = interface_fluxes(flux_formulation, meltwater_enthalpy, (upper = ice, lower = ocean), zᵈ)
+
+    @inbounds begin
+        fluxes.interface_heat[i, j, 1]          = outputs.interface_heat
+        fluxes.freshwater[i, j, 1]              = outputs.freshwater
+        fluxes.salt[i, j, 1]                    = outputs.salt
+        fluxes.freshwater_heat_content[i, j, 1] = outputs.freshwater_heat_content
+    end
+
+    store_interface_state!(flux_formulation,
+                           interface_temperature,
+                           interface_salinity,
+                           i, j,
+                           outputs.interface_temperature,
+                           outputs.interface_salinity)
+end
+
+"""
+$(SIGNATURES)
+
+The fluxes between sea ice and the ocean below it at one point, by `heat_flux` (`IceBathHeatFlux` or
+`ThreeEquationHeatFlux`) with the ice's liquidus at height `zᵈ`, from the ice's values `inputs.upper` and the ocean's
+`inputs.lower`: the `interface_heat` per unit area of ice (W m⁻², positive from the ocean into the ice); the
+`freshwater` the ice and snow give the ocean (m s⁻¹) and the `salt` the ice's mass flux carries; the
+`freshwater_heat_content` of the bottom meltwater at the temperature of `meltwater_enthalpy`; the
+`interface_temperature` (°C) and `interface_salinity`.
+"""
+@inline function interface_fluxes(heat_flux::Union{IceBathHeatFlux, ThreeEquationHeatFlux}, meltwater_enthalpy, inputs, zᵈ)
+    ice   = inputs.upper
+    ocean = inputs.lower
+    ρᵒᶜ   = ocean.reference_density
+    ℵˢⁱ   = ice.area_fraction
+    Sˢⁱ   = ice.salinity
+    u★    = friction_velocity(heat_flux.friction_velocity, ice, ρᵒᶜ)
+
+    ice_state   = (S  = Sˢⁱ,
+                   h  = ice.ice_thickness,
+                   hc = ice.ice_consolidation_thickness,
+                   ℵ  = ℵˢⁱ,
+                   T  = ice.internal_temperature)
+    ocean_state = (T = ocean.conservative_temperature,
+                   S = ocean.salinity)
+
+    𝒬ⁱᵒ, Tb, Sb, q = ice_ocean_interface_heat_flux(heat_flux,
+                                                   ocean_state,
+                                                   ice_state,
+                                                   ice.liquidus,
+                                                   zᵈ,
+                                                   ocean,
+                                                   ice.reference_latent_heat,
+                                                   u★)
+
+    Eᵢ = ice.ice_mass_flux
+    Eₛ = ice.snow_mass_flux
+
+    # q is per unit area of ice
+    return (interface_heat          = 𝒬ⁱᵒ,
+            freshwater              = - (Eᵢ + Eₛ) / ρᵒᶜ,
+            salt                    = Eᵢ * Sˢⁱ / ρᵒᶜ,
+            freshwater_heat_content = meltwater_heat_content(meltwater_enthalpy, Tb, ℵˢⁱ * q / ρᵒᶜ),
+            interface_temperature   = Tb,
+            interface_salinity      = Sb)
 end
 
 # TODO: move to Oceananigans

@@ -29,7 +29,7 @@ struct MomentumBasedFrictionVelocity end
 @inline τˣ²(i, j, k, grid, τₛ, clock, fields) = x_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
 @inline τʸ²(i, j, k, grid, τₛ, clock, fields) = y_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
 
-@inline τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) = sqrt(ℑxᶜᵃᵃ(i, j, k, grid, τˣ², τₛ, clock, fields) + ℑyᵃᶜᵃ(i, j, k, grid, τʸ², τₛ, clock, fields))
+@inline ice_momentum_squared(i, j, k, grid, τₛ, clock, fields) = ℑxᶜᵃᵃ(i, j, k, grid, τˣ², τₛ, clock, fields) + ℑyᵃᶜᵃ(i, j, k, grid, τʸ², τₛ, clock, fields)
 
 Base.summary(::MomentumBasedFrictionVelocity) = "MomentumBasedFrictionVelocity"
 
@@ -38,13 +38,10 @@ function Base.show(io::IO, ::MomentumBasedFrictionVelocity)
 end
 
 """
-$(TYPEDSIGNATURES)
+$(SIGNATURES)
 
-Return the friction velocity at grid point `(i, j)`.
-
-For a constant friction velocity (`u★::Number`), returns the value directly.
-For `MomentumBasedFrictionVelocity`, computes ``u_* = \\sqrt{|\\boldsymbol{\\tau}| / \\rho_o}`` from
-the total sea ice-ocean stress `τₛ` evaluated at level `k` with the sea ice `fields` (velocities).
+The friction velocity: `u★` itself when it is a number; `√(τ / ρᵒᶜ)`, from the magnitude `τ` of the ice's total stress on
+the ocean per ice area, for `MomentumBasedFrictionVelocity`.
 """
-@inline get_friction_velocity(u★::Number, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = u★
-@inline get_friction_velocity(::MomentumBasedFrictionVelocity, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = sqrt(τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) / ρᵒᶜ)
+@inline friction_velocity(u★::Number, ice, ρᵒᶜ) = u★
+@inline friction_velocity(::MomentumBasedFrictionVelocity, ice, ρᵒᶜ) = sqrt(sqrt(ice.ice_momentum_squared) / ρᵒᶜ)
