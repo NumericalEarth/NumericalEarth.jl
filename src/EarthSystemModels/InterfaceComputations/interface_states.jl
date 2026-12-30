@@ -10,15 +10,17 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 $(TYPEDSIGNATURES)
 
 The physics of one atmosphere interface over `surface` (`WaterSurface()`, `IceSurface()` or `LandSurface()`): the
-turbulent-flux closure (e.g. `SimilarityTheoryFluxes`), the interface-state formulation, and the
-atmosphere–surface velocity difference. `state` is a named tuple of `temperature` and
-`specific_humidity` formulations, or a coupled formulation such as `CanopyInterface`.
+turbulent-flux closure (e.g. `SimilarityTheoryFluxes`), the interface-state formulation, the
+atmosphere–surface velocity difference, and the surface's albedo and emissivity. `state` is a named tuple of
+`temperature` and `specific_humidity` formulations, or a coupled formulation such as `CanopyInterface`.
+`radiative_properties` is a `SurfaceRadiationProperties`, or `nothing` for a surface that does not radiate.
 """
-struct InterfaceFormulation{U, F, S, V}
-    surface             :: U
-    turbulent_fluxes    :: F
-    state               :: S
-    velocity_difference :: V
+struct InterfaceFormulation{U, F, S, V, R}
+    surface              :: U
+    turbulent_fluxes     :: F
+    state                :: S
+    velocity_difference  :: V
+    radiative_properties :: R
 end
 
 Adapt.@adapt_structure InterfaceFormulation
@@ -34,7 +36,8 @@ Adapt.@adapt_structure InterfaceFormulation
     InterfaceFormulation(formulation.surface,
                          local_flux_formulation(formulation.turbulent_fluxes, i, j),
                          local_interface_formulation(formulation.state, i, j),
-                         formulation.velocity_difference)
+                         formulation.velocity_difference,
+                         formulation.radiative_properties)
 
 #####
 ##### Interface specific humidity formulations
@@ -1190,3 +1193,6 @@ struct AirLandRadiationState{FT}
 end
 
 Base.eltype(::AirLandRadiationState{FT}) where FT = FT
+
+@inline AirLandRadiationState(FT, Ψᵣ) = AirLandRadiationState(convert(FT, Ψᵣ.σ), convert(FT, Ψᵣ.α), convert(FT, Ψᵣ.ϵ),
+                                                             convert(FT, Ψᵣ.ℐꜜˢʷ), convert(FT, Ψᵣ.ℐꜜˡʷ))

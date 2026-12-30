@@ -1,5 +1,3 @@
-using Oceananigans.Grids: ηnode
-
 struct LatitudeDependentAlbedo{FT}
     direct :: FT
     diffuse :: FT
@@ -45,9 +43,12 @@ end
 
 Base.show(io::IO, α::LatitudeDependentAlbedo) = print(io, summary(α))
 
-@inline function DataWrangling.stateindex(α::LatitudeDependentAlbedo, i, j, k, grid, time, (LX, LY, LZ), args...)
-    φ = ηnode(i, j, k, grid, LX(), LY(), LZ())
+@inline hack_cosd(φ) = cos(π * φ / 180)
+
+@inline DataWrangling.stateindex(α::LatitudeDependentAlbedo, i, j, k, args...) = α
+
+@inline function InterfaceComputations.surface_albedo(α::LatitudeDependentAlbedo, point, T, inputs)
     α₀ = α.diffuse
     α₁ = α.direct
-    return α₀ - α₁ * hack_cosd(2φ)
+    return α₀ - α₁ * hack_cosd(2 * point.φ)
 end

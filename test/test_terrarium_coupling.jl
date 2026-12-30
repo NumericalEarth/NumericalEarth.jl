@@ -30,7 +30,7 @@ using Oceananigans.Fields: interior
     fill!(parent(atmosphere.specific_humidity), 0.005)
     fill!(parent(atmosphere.pressure), 101325)
 
-    model = AtmosphereLandModel(atmosphere, land; radiation = nothing)
+    model = AtmosphereLandModel(atmosphere, land)
     update_state!(model)
 
     # The land exchanger publishes the land temperature (K) and surface saturation for the
@@ -68,27 +68,24 @@ end
     exchange_grid = land.model.grid
     atmosphere = NumericalEarth.PrescribedAtmosphere(exchange_grid;
                                                      surface_layer_height = 10,
-                                                     boundary_layer_height = 512)
+                                                     boundary_layer_height = 512,
+                                                     downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(exchange_grid, [0.0]),
+                                                     downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(exchange_grid, [0.0]))
     fill!(parent(atmosphere.velocities.u), 3)
     fill!(parent(atmosphere.velocities.v), 0)
     fill!(parent(atmosphere.temperature), 288)
     fill!(parent(atmosphere.specific_humidity), 0.005)
     fill!(parent(atmosphere.pressure), 101325)
+    fill!(parent(atmosphere.downwelling_shortwave), 400)
+    fill!(parent(atmosphere.downwelling_longwave), 320)
 
     α, ϵ = 0.18, 0.95
-    radiation = NumericalEarth.PrescribedRadiation(exchange_grid;
-                                                   land_surface = SurfaceRadiationProperties(α, ϵ),
-                                                   ocean_surface = nothing,
-                                                   sea_ice_surface = nothing)
-    fill!(parent(radiation.downwelling_shortwave), 400)
-    fill!(parent(radiation.downwelling_longwave), 320)
-
-    model = AtmosphereLandModel(atmosphere, land; radiation)
+    model = AtmosphereLandModel(atmosphere, land; atmosphere_land_radiative_properties = SurfaceRadiationProperties(α, ϵ))
     update_state!(model)
 
     state = land.model.state
     turbulent = model.interfaces.atmosphere_land_interface.fluxes
-    radiative = model.radiation.interface_fluxes.land
+    radiative = model.interfaces.atmosphere_land_interface.fluxes
 
     # Downwelling radiation reaches Terrarium's inputs.
     @test all(interior(state.surface_shortwave_down) .≈ 400)
@@ -102,8 +99,8 @@ end
     G = interior(state.ground_heat_flux)
     expected_G = interior(turbulent.sensible_heat) .+ interior(turbulent.latent_heat) .+
                  interior(radiative.upwelling_longwave) .+
-                 interior(radiative.downwelling_longwave) .+
-                 interior(radiative.downwelling_shortwave)
+                 interior(radiative.absorbed_longwave) .+
+                 interior(radiative.transmitted_shortwave)
     @test all(G .≈ expected_G)
 
     # The prescribed surface energy balance leaves `G` untouched through a land step.

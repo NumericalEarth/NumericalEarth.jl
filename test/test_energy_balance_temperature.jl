@@ -15,7 +15,7 @@ using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
 function skin_column(arch, temperature, FT = Float64; air_temperature = 290.0, efficiency = 1.0)
     humidity = FractionalHumidity(AtmosphericThermodynamics.Liquid(); efficiency)
     model = coupled_land_model(arch, FT; air_temperature, land_temperature=300.0, air_specific_humidity=0.006, wind=5.0,
-                               water=90.0, radiation=nothing, atmosphere_land_interface_state=(; temperature, specific_humidity=humidity))
+                               water=90.0, radiation=false, atmosphere_land_interface_state=(; temperature, specific_humidity=humidity))
     interface = model.interfaces.atmosphere_land_interface
     T = scalar(interface.state.temperature)
     return T, scalar(interface.fluxes.sensible_heat) + scalar(interface.fluxes.latent_heat), 1.5 / 0.05 * (300 - T)
@@ -139,13 +139,13 @@ end
                                        water_vapor_roughness_length = ℓ / 10)
         model = tiled_land_model(arch; vegetated = soil, cover_fraction = 0.0, interface_kw = (; bare_fluxes = rough), column...)
         skin = model.interfaces.atmosphere_land_interface.bare
-        radiation = model.interfaces.exchanger.radiation.state
+        atmosphere = model.interfaces.exchanger.atmosphere.state
         T = scalar(skin.state.temperature)
 
-        σ = model.radiation.stefan_boltzmann_constant
-        α = model.radiation.surface_properties.land.albedo
-        ϵ = model.radiation.surface_properties.land.emissivity
-        net_radiation = - (1 - α) * scalar(radiation.ℐꜜˢʷ) - ϵ * (scalar(radiation.ℐꜜˡʷ) + σ * T^4)
+        σ = model.interfaces.properties.stefan_boltzmann_constant
+        α = skin.formulation.radiative_properties.albedo
+        ϵ = skin.formulation.radiative_properties.emissivity
+        net_radiation = - (1 - α) * scalar(atmosphere.ℐꜜˢʷ) - ϵ * (scalar(atmosphere.ℐꜜˡʷ) + σ * T^4)
         ground_heat_flux = conductivity / thickness * (T - scalar(model.land.temperature))
         turbulent_heat_flux = scalar(skin.fluxes.sensible_heat) + scalar(skin.fluxes.latent_heat)
         @test net_radiation - ground_heat_flux - turbulent_heat_flux ≈ 0 atol=1e-2

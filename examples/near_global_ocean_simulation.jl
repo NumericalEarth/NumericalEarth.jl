@@ -85,20 +85,18 @@ set!(ocean.model, MetadataSet(:temperature, :salinity; dataset=ECCO4Monthly(), d
 
 # ### Prescribed atmosphere and radiation
 #
-# Next we build a prescribed atmosphere state and radiation component,
-# which together drive the ocean simulation. The atmospheric data and
-# downwelling shortwave / longwave radiation are both prescribed using JRA55.
+# Next we build a prescribed atmosphere, which drives the ocean simulation. The atmospheric state and
+# the downwelling shortwave / longwave radiation it carries are both prescribed using JRA55.
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
-radiation  = JRA55PrescribedRadiation(arch)
 land       = JRA55PrescribedLand(grid)
 
 # ## The coupled simulation
 
-# Next we assemble the ocean, atmosphere, and radiation
+# Next we assemble the ocean, atmosphere, and land
 # into a coupled model,
 
-coupled_model = OceanOnlyModel(ocean; atmosphere, land, radiation)
+coupled_model = OceanOnlyModel(ocean; atmosphere, land)
 
 # We then create a coupled simulation.
 

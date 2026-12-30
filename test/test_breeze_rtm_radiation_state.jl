@@ -27,8 +27,17 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
                            topology = (Periodic, Flat, Bounded))
 
     constants = ThermodynamicConstants(FT)
+    radiation = RadiativeTransferModel(grid, optics, constants;
+                                       solar_position = ApparentSolarPosition(coordinate = (0, 30),
+                                                                             epoch = DateTime(2024, 3, 20, hour)),
+                                       albedos...,
+                                       surface_emissivity = rtm_emissivity,
+                                       surface_temperature,
+                                       schedule = IterationInterval(1))
+
     atmosphere = atmosphere_simulation(grid; thermodynamic_constants = constants,
-                                      potential_temperature = 295)
+                                      potential_temperature = 295,
+                                      radiation)
     set!(atmosphere.model, θ = atmosphere.model.dynamics.reference_state.surface_potential_temperature, u = 2)
 
     land_grid = RectilinearGrid(arch, FT; size = grid.Nx, halo = grid.Hx,
@@ -40,15 +49,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
     set!(land; T = 298)
     fill!(parent(land.water_storage), 45)
 
-    radiation = RadiativeTransferModel(grid, optics, constants;
-                                       solar_position = ApparentSolarPosition(coordinate = (0, 30),
-                                                                             epoch = DateTime(2024, 3, 20, hour)),
-                                       albedos...,
-                                       surface_emissivity = rtm_emissivity,
-                                       surface_temperature,
-                                       schedule = IterationInterval(1))
-
-    return AtmosphereLandModel(atmosphere, land; radiation)
+    return AtmosphereLandModel(atmosphere, land)
 end
 
 @testset "Breeze RadiativeTransferModel publishes its downwelling fluxes" begin
@@ -58,19 +59,19 @@ end
         @testset "Initial radiation and first land step via $advance on $A" for advance in (:time_step!, :run!)
             # The RTM radiates at the land's 298 K, not the configured 310 K.
             model = build_rtm_land_model(arch; surface_temperature = 310)
-            radiation = model.interfaces.exchanger.radiation.state
+            atmosphere = model.interfaces.exchanger.atmosphere.state
             land = model.land
             initial_temperature = Array(interior(land.temperature))
             initial_energy_flux = Array(interior(land.fluxes.surface_energy_flux))
 
-            @test all(Array(interior(radiation.ℐꜜˢʷ)) .< 0)
-            @test all(Array(interior(radiation.ℐꜜˡʷ)) .< 0)
+            @test all(Array(interior(atmosphere.ℐꜜˢʷ)) .< 0)
+            @test all(Array(interior(atmosphere.ℐꜜˡʷ)) .< 0)
             @test all(initial_energy_flux .< 0)
 
             σ = NumericalEarth.Radiations.default_stefan_boltzmann_constant
             expected_longwave = rtm_emissivity .* σ .* initial_temperature .^ 4 .-
-                                (1 - rtm_emissivity) .* Array(interior(radiation.ℐꜜˡʷ))
-            @test Array(interior(model.radiation.upwelling_longwave_flux))[:, :, 1] ≈ expected_longwave
+                                (1 - rtm_emissivity) .* Array(interior(atmosphere.ℐꜜˡʷ))
+            @test Array(interior(model.atmosphere.model.radiation.upwelling_longwave_flux))[:, :, 1] ≈ expected_longwave
 
             Δt = 1.0
             if advance == :time_step!
@@ -90,8 +91,8 @@ end
 
         @testset "Interface radiation state and bulk surface energy budget on $A" begin
             model = build_rtm_land_model(arch)
-            rtm = model.radiation
-            exchanger = model.interfaces.exchanger.radiation
+            rtm = model.atmosphere.model.radiation
+            exchanger = model.interfaces.exchanger.atmosphere
             interface = model.interfaces.atmosphere_land_interface
 
             # A step's land fluxes are computed from the radiation and interface state published before it.
@@ -116,7 +117,7 @@ end
         @testset "Two-stream surface shortwave with distinct direct and diffuse albedos on $A" begin
             model = build_rtm_land_model(arch; optics = ClearSkyOptics(),
                                          albedos = (direct_surface_albedo = 0.2, diffuse_surface_albedo = 0.6))
-            rtm = model.radiation
+            rtm = model.atmosphere.model.radiation
             interface = model.interfaces.atmosphere_land_interface
 
             ℐꜜˡʷ = Array(interior(rtm.downwelling_longwave_flux))[:, :, 1]
@@ -137,8 +138,8 @@ end
             night = build_rtm_land_model(arch; hour = 0)
             time_step!(night, 1.0)
 
-            @test all(Array(interior(night.interfaces.exchanger.radiation.state.ℐꜜˢʷ)) .== 0)
-            @test all(Array(interior(night.interfaces.exchanger.radiation.state.ℐꜜˡʷ)) .< 0)
+            @test all(Array(interior(night.interfaces.exchanger.atmosphere.state.ℐꜜˢʷ)) .== 0)
+            @test all(Array(interior(night.interfaces.exchanger.atmosphere.state.ℐꜜˡʷ)) .< 0)
         end
 
         @testset "Checkpoint restores the coupled atmosphere and land on $A" begin
@@ -175,8 +176,16 @@ end
                                    topology = (Periodic, Flat, Bounded))
 
             constants = ThermodynamicConstants(FT)
+            radiation = RadiativeTransferModel(grid, GrayOptics(), constants;
+                                               solar_position = ApparentSolarPosition(coordinate = (0, 30),
+                                                                                     epoch = DateTime(2024, 3, 20, 12)),
+                                               surface_albedo = rtm_albedo,
+                                               surface_emissivity = rtm_emissivity,
+                                               schedule = IterationInterval(1))
+
             atmosphere = atmosphere_simulation(grid; thermodynamic_constants = constants,
-                                              potential_temperature = 295)
+                                              potential_temperature = 295,
+                                              radiation)
             set!(atmosphere.model, θ = atmosphere.model.dynamics.reference_state.surface_potential_temperature, u = 2)
 
             ocean_grid = RectilinearGrid(arch, FT; size = grid.Nx, halo = grid.Hx,
@@ -186,19 +195,12 @@ end
             ocean = SlabOcean(ocean_grid, depth = 50, density = 1025, heat_capacity = 4000)
             set!(ocean, T = 298)
 
-            radiation = RadiativeTransferModel(grid, GrayOptics(), constants;
-                                               solar_position = ApparentSolarPosition(coordinate = (0, 30),
-                                                                                     epoch = DateTime(2024, 3, 20, 12)),
-                                               surface_albedo = rtm_albedo,
-                                               surface_emissivity = rtm_emissivity,
-                                               schedule = IterationInterval(1))
-
-            model = AtmosphereOceanModel(atmosphere, ocean; radiation)
+            model = AtmosphereOceanModel(atmosphere, ocean)
             interface = model.interfaces.atmosphere_ocean_interface
 
-            ℐꜜˡʷ = Array(interior(model.radiation.downwelling_longwave_flux))[:, :, 1]
-            ℐꜜˢʷ = Array(interior(model.radiation.downwelling_shortwave_flux))[:, :, 1]
-            ℐꜛˡʷ = Array(interior(model.radiation.upwelling_longwave_flux))[:, :, 1]
+            ℐꜜˡʷ = Array(interior(model.atmosphere.model.radiation.downwelling_longwave_flux))[:, :, 1]
+            ℐꜜˢʷ = Array(interior(model.atmosphere.model.radiation.downwelling_shortwave_flux))[:, :, 1]
+            ℐꜛˡʷ = Array(interior(model.atmosphere.model.radiation.upwelling_longwave_flux))[:, :, 1]
             Tⁱⁿ = Array(interior(interface.state.temperature))
             𝒬 = Array(interior(interface.fluxes.sensible_heat)) .+
                 Array(interior(interface.fluxes.latent_heat))

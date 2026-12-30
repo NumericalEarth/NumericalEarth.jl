@@ -16,11 +16,10 @@ function make_coupled_model(grid)
     set!(sea_ice.model, h=hi, ℵ=hi)
 
     arch = architecture(grid)
-    atmosphere = synthetic_prescribed_atmosphere(arch)
+    atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
     land = synthetic_prescribed_land(arch)
-    radiation = synthetic_prescribed_radiation(arch)
 
-    return OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation)
+    return OceanSeaIceModel(ocean, sea_ice; atmosphere, land)
 end
 
 function test_clock_time_and_iteration(simulation, expected_iteration)
@@ -176,7 +175,7 @@ end
                                               specific_humidity = q,
                                               pressure = windowed(:p))
 
-            return OceanOnlyModel(ocean; atmosphere, radiation = PrescribedRadiation(grid))
+            return OceanOnlyModel(ocean; atmosphere, atmosphere_ocean_radiative_properties = SurfaceRadiationProperties(0.05, 0.97))
         end
 
         # The windows of u, v, T and p start at time index 3 in the uninterrupted run and at
@@ -228,7 +227,6 @@ end
         # check that clock stops when intended
         @test model.atmosphere isa AbstractPrescribedComponent
         @test model.land isa AbstractPrescribedComponent
-        @test model.radiation isa AbstractPrescribedComponent
 
         # check that clock stops when intended
         run!(simulation)

@@ -32,7 +32,7 @@ using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
-using Oceananigans.Units: minutes, hours
+using Oceananigans.Units: minutes, hours, Time
 using Oceananigans.Utils: with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature, LinearLiquidus
 using SeawaterPolynomials: SeawaterPolynomials

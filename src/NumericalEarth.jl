@@ -74,12 +74,9 @@ export
     ChlorophyllOptics,
     absorption_coefficient,
     equivalent_chlorophyll,
-    PrescribedRadiation,
     PrescribedAtmosphere,
     BoundaryPrescribedComponent,
     PrescribedLand,
-    ECCOPrescribedRadiation,
-    JRA55PrescribedRadiation,
     JRA55PrescribedAtmosphere,
     JRA55PrescribedLand,
     GloFASPrescribedLand,
@@ -87,10 +84,8 @@ export
     GEUSPrescribedLand,
     GEUSSolidIceDischarge,
     ERA5PrescribedAtmosphere,
-    ERA5PrescribedRadiation,
     FreezingLimitedOceanTemperature,
     SurfaceRadiationProperties,
-    InterfaceRadiationFlux,
     LatitudeDependentAlbedo,
     TabulatedAlbedo,
     SeaIceAlbedo,
@@ -255,10 +250,10 @@ function visualize_nested_domain end
 
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
+include("Radiations/Radiations.jl")
 include("Oceans/Oceans.jl")
 include("Atmospheres/Atmospheres.jl")
 include("Lands/Lands.jl")
-include("Radiations/Radiations.jl")
 include("SeaIces/SeaIces.jl")
 include("IceShelves/IceShelves.jl")
 include("Bathymetry/Bathymetry.jl")

@@ -21,7 +21,8 @@ a named tuple of `temperature` and `specific_humidity` models, or a `CanopyInter
 that solves the coupled canopy and ground balances. A `CanopyInterface` with a
 `canopy_air_depth` or a `capacity_per_leaf_area`, or an [`EnergyBalanceTemperature`](@ref) with a
 `heat_capacity`, makes the interface state prognostic. `fluxes` and `velocity_difference` specify turbulent
-transport and relative motion.
+transport and relative motion, `radiative_properties` the land's albedo and emissivity (a
+`SurfaceRadiationProperties`, or `nothing` for a land that does not radiate).
 
 The flux closure's roughness lengths and zero-plane displacement may be per-cell
 `Field`s at `(Center, Center, Nothing)` on `grid` — for example from
@@ -29,10 +30,11 @@ The flux closure's roughness lengths and zero-plane displacement may be per-cell
 Monin--Obukhov solve.
 """
 function atmosphere_land_interface(grid, atmosphere, land;
-                                   fluxes              = default_atmosphere_land_fluxes(land, eltype(grid)),
-                                   state               = default_al_interface_state(land),
-                                   velocity_difference = RelativeVelocity())
-    return build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
+                                   fluxes               = default_atmosphere_land_fluxes(land, eltype(grid)),
+                                   state                = default_al_interface_state(land),
+                                   velocity_difference  = RelativeVelocity(),
+                                   radiative_properties = surface_radiative_properties(atmosphere, LandSurface()))
+    return build_atmosphere_land_interface(grid, fluxes, state, velocity_difference, radiative_properties)
 end
 
 # A massless skin is solved for its stability between the finite bounds of the land stability functions, with a
@@ -51,11 +53,11 @@ function validate_solver_temperature(::DefaultInterfaceSolver, fluxes, t::Energy
     return nothing
 end
 
-function build_atmosphere_land_interface(grid, fluxes, state, velocity_difference)
+function build_atmosphere_land_interface(grid, fluxes, state, velocity_difference, radiative_properties)
     validate_flux_formulation(fluxes, grid)
     validate_interface_solver(fluxes, state)
     al_fluxes = AtmosphereSurfaceFluxes(grid)
-    formulation = InterfaceFormulation(LandSurface(), fluxes, state, velocity_difference)
+    formulation = InterfaceFormulation(LandSurface(), fluxes, state, velocity_difference, radiative_properties)
     return AtmosphereInterface(al_fluxes, build_interface_state(temperature_formulation(state), grid), formulation)
 end
 
@@ -198,23 +200,6 @@ end
     return store_interface_diagnostics!(interface_state, i, j, t, Ψⁿ⁺¹, Ψₐ, Ψˡᵃ, Ψᵣ, ℙⁱⁿ, ℙₐ)
 end
 
-# Fallback: assume land has a `fluxes` property like SlabLand
-land_surface_energy_flux(land) = land.fluxes.surface_energy_flux
-
-"""
-    land_surface_shortwave_up(land)
-    land_surface_longwave_up(land)
-
-Fields into which `apply_air_land_radiative_fluxes!` writes the upwelling radiation (positive
-upward), for land components that take it as a prescribed input. The upwelling fluxes are only
-known in the radiative phase, after `update_net_fluxes!`, so they are pushed rather than pulled.
-Returns `nothing` by default, in which case nothing is written.
-"""
-land_surface_shortwave_up(land) = nothing
-
-@doc (@doc land_surface_shortwave_up)
-land_surface_longwave_up(land) = nothing
-
 #####
 ##### Flux compute driver
 #####
@@ -280,7 +265,8 @@ function atmosphere_land_solve_inputs(coupled_model, formulation)
 
     atmosphere_properties = (thermodynamics_parameters = thermodynamics_parameters(coupled_model.atmosphere),
                              surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
-                             gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
+                             gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration,
+                             stefan_boltzmann_constant = coupled_model.interfaces.properties.stefan_boltzmann_constant)
 
     # The land's temperature and saturation are the solve's `T` and `𝒮`
     land       = exchanger.land.state
@@ -295,12 +281,7 @@ function atmosphere_land_solve_inputs(coupled_model, formulation)
     leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(formulation.state))
     vegetation, time_interpolator = kernel_surface_field(leaf_area_index, arch, clock.time)
 
-    radiation_exchanger = exchanger.radiation
-
-    return (; grid, clock, formulation, land_state, vegetation, time_interpolator,
-              atmosphere_state, atmosphere_properties,
-              radiation_properties = kernel_radiation_properties(coupled_model.radiation, radiation_exchanger),
-              radiation_state = isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state)
+    return (; grid, clock, formulation, land_state, vegetation, time_interpolator, atmosphere_state, atmosphere_properties)
 end
 
 # The rain `Jʳⁿ` of the atmosphere, or none for an atmosphere without precipitation.
@@ -385,18 +366,25 @@ end
 
     formulation = local_interface_formulation(interface_formulation, i, j)
 
-    radiation_state = air_land_interface_radiation_state(inputs.radiation_properties,
-                                                         inputs.radiation_state,
-                                                         i, j, 1, grid, time)
+    point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()),
+             φ = ηnode(i, j, 1, grid, Center(), Center(), Center()),
+             t = inputs.clock.time)
 
-    return Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation
+    @inbounds radiation = (σ    = ℙₐ.stefan_boltzmann_constant,
+                           ℐꜜˢʷ = inputs.atmosphere_state.ℐꜜˢʷ[i, j, 1],
+                           ℐꜜˡʷ = inputs.atmosphere_state.ℐꜜˡʷ[i, j, 1])
+
+    properties = stateindex(interface_formulation.radiative_properties, i, j, 1, grid, time, (Center, Center, Center))
+    Ψᵣ = AirLandRadiationState(eltype(grid), radiation_state(properties, Ψˡᵃ.T, point, (; radiation)))
+
+    return Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation
 end
 
 # The interface state at one cell. Prognostic interface state is held fixed.
 @inline function solve_atmosphere_land_interface(i, j, inputs, interface_state)
     ℙₐ = inputs.atmosphere_properties
     ℂᵃᵗ = ℙₐ.thermodynamics_parameters
-    Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation = local_atmosphere_land_state(i, j, inputs, interface_state)
+    Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation = local_atmosphere_land_state(i, j, inputs, interface_state)
     # `typeof(Ψˡᵃ.T)`, not `eltype(grid)`, which is a traced type inside a Reactant kernel.
     FT  = typeof(Ψˡᵃ.T)
 
@@ -405,9 +393,9 @@ end
     Tⁱⁿ, qⁱⁿ = initial_interface_values(temperature_formulation(formulation.state), interface_state, i, j, Ψˡᵃ.T, qⁱⁿ)
     Ψⁱⁿ⁰ = AirLandInterfaceState(u★, u★, u★, zero(FT), zero(FT), convert(FT, Tⁱⁿ), convert(FT, qⁱⁿ))
 
-    Ψⁱⁿ = compute_interface_state(formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, radiation_state, ℙₐ, (;))
+    Ψⁱⁿ = compute_interface_state(formulation, Ψⁱⁿ⁰, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, ℙₐ, (;))
 
-    return Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, radiation_state, formulation
+    return Ψⁱⁿ, Ψᵃᵗ, Ψˡᵃ, Ψᵣ, formulation
 end
 
 # The converged interface state at one cell, as `compute_atmosphere_land_fluxes!` stored it: the
@@ -428,7 +416,9 @@ end
 $(TYPEDSIGNATURES)
 
 Surface energy loss and water fluxes consumed by land, positive upward (W m⁻² and kg m⁻² s⁻¹),
-and under a canopy the throughfall, positive downward (kg m⁻² s⁻¹).
+and under a canopy the throughfall, positive downward (kg m⁻² s⁻¹). The energy loss of an interface without ground
+conductance includes the radiation its surface absorbs and emits; a skin that closes its own energy balance absorbs
+the radiation itself and passes on its conduction to the land.
 """
 land_surface_fluxes(interface::AtmosphereInterface, Tˡᵃ) = land_surface_fluxes(interface.state, interface, Tˡᵃ)
 
@@ -458,8 +448,13 @@ end
 land_surface_fluxes(canopy::CanopyState, interface, Tˡᵃ) =
     (; energy=-canopy.ground_heat_flux, vapor=canopy.land_vapor_flux, throughfall=canopy.throughfall)
 
-@inline surface_energy_loss(i, j, grid, Tⁱⁿ, fluxes, Tˡᵃ, ::Nothing) =
-    @inbounds fluxes.sensible_heat[i, j, 1] + fluxes.latent_heat[i, j, 1]
+@inline function surface_energy_loss(i, j, grid, Tⁱⁿ, fluxes, Tˡᵃ, ::Nothing)
+    inactive = inactive_node(i, j, 1, grid, Center(), Center(), Center())
+    @inbounds begin
+        ΣQ = fluxes.upwelling_longwave[i, j, 1] + fluxes.absorbed_longwave[i, j, 1] + fluxes.transmitted_shortwave[i, j, 1]
+        return fluxes.sensible_heat[i, j, 1] + fluxes.latent_heat[i, j, 1] + ifelse(inactive, zero(grid), ΣQ)
+    end
+end
 
 @inline surface_energy_loss(i, j, grid, Tⁱⁿ, fluxes, Tˡᵃ, Λᵍʳⁿᵈ) =
     @inbounds -Λᵍʳⁿᵈ * (Tⁱⁿ[i, j, 1] - Tˡᵃ[i, j, 1])
@@ -476,6 +471,73 @@ radiative_surface(state, direct_albedo, diffuse_albedo, emissivity) =
 radiative_surface(canopy::CanopyState, direct_albedo, diffuse_albedo, emissivity) =
     (; temperature=canopy.effective, direct_albedo=canopy.effective_albedo,
        diffuse_albedo=canopy.effective_albedo, emissivity=1)
+
+#####
+##### The radiation of the land
+#####
+
+radiative_properties(interface::AtmosphereInterface) = interface.formulation.radiative_properties
+
+"""
+$(TYPEDSIGNATURES)
+
+Store the longwave the land emits and absorbs and the shortwave it transmits and reflects (positive upward) in the
+fluxes of the atmosphere–land `interface`, at the temperature, albedo and emissivity the land radiates with: a
+canopy's effective ones, the interface's otherwise.
+"""
+compute_atmosphere_land_radiative_fluxes!(coupled_model, ::Nothing) = nothing
+
+function compute_atmosphere_land_radiative_fluxes!(coupled_model, interface)
+    exchanger = coupled_model.interfaces.exchanger
+    grid = exchanger.grid
+    atmosphere_state = exchanger.atmosphere.state
+
+    launch!(architecture(grid), grid, :xy,
+            _compute_atmosphere_land_radiative_fluxes!,
+            computed_fluxes(interface),
+            grid,
+            coupled_model.clock,
+            radiative_properties(interface),
+            coupled_model.interfaces.properties.stefan_boltzmann_constant,
+            atmosphere_state.ℐꜜˢʷ,
+            atmosphere_state.ℐꜜˡʷ,
+            radiative_surface(interface, nothing, nothing, nothing))
+
+    return nothing
+end
+
+@inline radiating_surface(surface, i, j, Ψᵣ) =
+    (stateindex(surface.temperature, i, j, 1), radiative_surface_value(surface.direct_albedo, Ψᵣ.α, i, j),
+     radiative_surface_value(surface.emissivity, Ψᵣ.ϵ, i, j))
+
+@inline radiative_surface_value(::Nothing, value, i, j) = value
+@inline radiative_surface_value(field, value, i, j) = stateindex(field, i, j, 1)
+
+@kernel function _compute_atmosphere_land_radiative_fluxes!(fluxes, grid, clock, radiative_properties, σ, ℐꜜˢʷ, ℐꜜˡʷ, surface)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    time = Time(clock.time)
+
+    point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()),
+             φ = ηnode(i, j, 1, grid, Center(), Center(), Center()),
+             t = clock.time)
+
+    @inbounds radiation = (σ = σ, ℐꜜˢʷ = ℐꜜˢʷ[i, j, 1], ℐꜜˡʷ = ℐꜜˡʷ[i, j, 1])
+
+    properties = stateindex(radiative_properties, i, j, kᴺ, grid, time, (Center, Center, Center))
+    T  = stateindex(surface.temperature, i, j, 1)
+    Ψᵣ = AirLandRadiationState(eltype(grid), radiation_state(properties, T, point, (; radiation)))
+
+    Tʳ, αʳ, ϵʳ = radiating_surface(surface, i, j, Ψᵣ)
+    outputs = radiative_outputs(Ψᵣ, Tʳ, αʳ, ϵʳ)
+
+    @inbounds begin
+        fluxes.upwelling_longwave[i, j, 1]    = outputs.upwelling_longwave
+        fluxes.absorbed_longwave[i, j, 1]     = outputs.absorbed_longwave
+        fluxes.transmitted_shortwave[i, j, 1] = outputs.transmitted_shortwave
+        fluxes.reflected_shortwave[i, j, 1]   = outputs.reflected_shortwave
+    end
+end
 
 #####
 ##### Which interfaces are prognostic

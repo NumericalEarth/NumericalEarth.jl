@@ -1,5 +1,5 @@
 const SpeedySimulation = SpeedyWeather.Simulation
-const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:Any, <:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
+const SpeedyNoSeaIceEarthSystemModel = NumericalEarth.EarthSystemModel{<:SpeedySimulation, <:Any, <:Union{Nothing, NumericalEarth.SeaIces.FreezingLimitedOceanTemperature}}
 
 Base.summary(::SpeedySimulation) = "SpeedyWeather.Simulation"
 
@@ -34,6 +34,9 @@ NumericalEarth.EarthSystemModels.boundary_layer_height(::SpeedySimulation) = 600
 
 # This is a _hack_!! The parameters should be consistent with what is specified in SpeedyWeather
 NumericalEarth.EarthSystemModels.thermodynamics_parameters(::SpeedySimulation) = AtmosphereThermodynamicsParameters(Float32)
+
+NumericalEarth.EarthSystemModels.surface_state(sim::SpeedySimulation) =
+    (; stefan_boltzmann_constant = sim.model.atmosphere.stefan_boltzmann)
 
 function initialize_atmospheric_state!(simulation::SpeedyWeather.Simulation)
     vars, model = SpeedyWeather.unpack(simulation)

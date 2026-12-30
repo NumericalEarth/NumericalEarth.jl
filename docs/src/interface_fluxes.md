@@ -10,11 +10,20 @@ computing turbulent fluxes between model components.
 
 ## Component interfaces we consider
 
-The `EarthSystemModel` has atmosphere, ocean, sea ice, land, and radiation components.
+The `EarthSystemModel` has atmosphere, ocean, sea ice, and land components.
 We envision that the tutorial will eventually cover all turbulent flux computations; for the time being we
 focus on atmosphere-ocean fluxes.
 Future expansions of this tutorial should cover atmosphere-sea ice fluxes, ocean-sea ice fluxes, ocean-land fluxes,
 and surface optical computations for radiation.
+
+The atmosphere carries the downwelling shortwave and longwave radiation. Each atmosphere interface computes the
+longwave the surface emits and absorbs and the shortwave it transmits and reflects, positive upward and per unit area
+of the interface: the `upwelling_longwave`, `absorbed_longwave`, `transmitted_shortwave`, and `reflected_shortwave` of
+`interface.fluxes`. The ocean, the sea ice, and the land receive them when they assemble their fluxes. The surface
+optics are the coupling's `radiative_properties`, a [`SurfaceRadiationProperties`](@ref) of albedo and emissivity given
+by the keywords `atmosphere_ocean_radiative_properties`, `atmosphere_sea_ice_radiative_properties`, and
+`atmosphere_land_radiative_properties`; by default each is what the atmosphere gives the surface,
+`surface_radiative_properties(atmosphere, surface)`.
 
 ## Land surface configuration and prognostic state
 
@@ -47,8 +56,7 @@ soil_humidity = DryLayerHumidity(
                                                 molecular_diffusivity = 2.4e-5))
 canopy = CanopyInterface(; soil_humidity, canopy_air_depth = 10)
 atmosphere = PrescribedAtmosphere(land_grid)
-land_model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state=canopy,
-                                radiation=PrescribedRadiation(land_grid))
+land_model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state=canopy)
 ```
 
 Each coupled time step first advances the interface state with `step_interface!`, which computes

@@ -3,18 +3,17 @@ using ..EarthSystemModels.InterfaceComputations: maybe_write!, net_fluxes
 
 @inline τᶜᶜᶜ(i, j, k, grid, ρᵒᶜ⁻¹, ℵˢⁱ, ρτᶜᶜᶜ) = @inbounds ρᵒᶜ⁻¹ * (1 - ℵˢⁱ[i, j, k]) * ρτᶜᶜᶜ[i, j, k]
 
-#####
-##### Generic flux assembler — turbulent + sea-ice contributions only.
-##### Radiative contributions are added later by `apply_air_sea_radiative_fluxes!`.
-#####
-
-# What an ocean receives: the fluxes of the atmosphere and the sea ice above it, the atmosphere's precipitation, the sea
-# ice's concentration and the snowfall it intercepts, and the land's runoff and icebergs.
+# What an ocean receives: the turbulent and radiative fluxes of the atmosphere and the fluxes of the sea ice above it,
+# the atmosphere's precipitation, the sea ice's concentration and the snowfall it intercepts, and the land's runoff and
+# icebergs.
 const ocean_boundaries = (atmosphere_ocean_interface = (:sensible_heat,
                                                         :latent_heat,
                                                         :water_vapor,
                                                         :x_momentum,
-                                                        :y_momentum),
+                                                        :y_momentum,
+                                                        :upwelling_longwave,
+                                                        :absorbed_longwave,
+                                                        :transmitted_shortwave),
                           sea_ice_ocean_interface    = (:interface_heat,
                                                         :salt,
                                                         :freshwater,
@@ -34,29 +33,37 @@ EarthSystemModels.boundaries(::OceananigansModelSimulations) = ocean_boundaries
 
 function EarthSystemModels.apply_boundaries!(ocean::OceananigansModelSimulations, boundaries::NamedTuple)
     grid = ocean.model.grid
+    penetrating_radiation = get_radiative_forcing(ocean)
+    compute_absorption_coefficient!(penetrating_radiation, Time(ocean.model.clock.time))
     update_net_ocean_fluxes!(net_fluxes(ocean),
                              boundaries,
                              grid,
                              ocean_surface_temperature(ocean),
-                             ocean_properties(ocean, eltype(grid)))
+                             ocean_properties(ocean, eltype(grid)),
+                             penetrating_radiation)
     return nothing
 end
 
-# The ocean's biogeochemical tracers exchange gases with the atmosphere after the ocean's fluxes are assembled; an
-# ocean-only model has no interfaces.
+# The ocean's biogeochemical tracers exchange gases with the atmosphere and take their light after the ocean's fluxes are
+# assembled; an ocean-only model has no interfaces.
 EarthSystemModels.update_net_fluxes!(coupled_model::Union{NoOceanInterfaceModel, NoInterfaceModel}, ocean::OceananigansModelSimulations) = nothing
 
-EarthSystemModels.update_net_fluxes!(coupled_model, ocean::OceananigansModelSimulations) =
+function EarthSystemModels.update_net_fluxes!(coupled_model, ocean::OceananigansModelSimulations)
     update_net_ocean_biogeochemical_fluxes!(coupled_model, ocean.model.biogeochemistry, ocean, ocean.model.grid)
+    apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean.model.biogeochemistry)
+    return nothing
+end
 
 update_net_ocean_biogeochemical_fluxes!(coupled_model, biogeochemistry, ocean, grid) = nothing
+apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry) = nothing
 
 # The constants an ocean's assembly reads, in the float type `FT` of its grid.
 ocean_properties(ocean, FT) = (reference_density     = convert(FT, reference_density(ocean)),
                                heat_capacity         = convert(FT, heat_capacity(ocean)),
                                latent_heat_of_fusion = convert(FT, default_latent_heat_of_fusion))
 
-function update_net_ocean_fluxes!(net_ocean_fluxes, received, grid, ocean_surface_temperature, ocean_properties)
+function update_net_ocean_fluxes!(net_ocean_fluxes, received, grid, ocean_surface_temperature, ocean_properties,
+                                  penetrating_radiation)
     launch!(architecture(grid), grid, :xy,
             _assemble_net_ocean_fluxes!,
             net_ocean_fluxes,
@@ -70,7 +77,8 @@ function update_net_ocean_fluxes!(net_ocean_fluxes, received, grid, ocean_surfac
             received.sea_ice.intercepted_snowfall,
             received.land.runoff_freshwater_flux,
             received.land.iceberg_freshwater_flux,
-            ocean_properties)
+            ocean_properties,
+            penetrating_radiation)
 
     if grid isa MutableGridOfSomeKind
         fill_halo_regions!(net_ocean_fluxes.η)
@@ -90,7 +98,8 @@ end
                                              intercepted_snowfall_flux,
                                              runoff_freshwater_flux,
                                              iceberg_freshwater_flux,
-                                             ocean_properties)
+                                             ocean_properties,
+                                             penetrating_radiation)
 
     i, j = @index(Global, NTuple)
     kᴺ = size(grid, 3)
@@ -113,12 +122,19 @@ end
         𝒬ᵀ = atmos_ocean_fluxes.sensible_heat[i, j, 1]
         𝒬ᵛ = atmos_ocean_fluxes.latent_heat[i, j, 1]
         Jᵛ = atmos_ocean_fluxes.water_vapor[i, j, 1]
+        ℐꜛˡʷ = atmos_ocean_fluxes.upwelling_longwave[i, j, 1]
+        ℐₐˡʷ = atmos_ocean_fluxes.absorbed_longwave[i, j, 1]
+        ℐₜˢʷ = atmos_ocean_fluxes.transmitted_shortwave[i, j, 1]
     end
 
-    # Turbulent contributions to surface heat flux (radiation added later),
+    # Turbulent contributions to surface heat flux,
     # plus the fusion enthalpy the ocean supplies to melt the snowfall and icebergs
     ℒᶠ = ocean_properties.latent_heat_of_fusion
     ΣQao = (𝒬ᵀ + 𝒬ᵛ) * (1 - ℵˢⁱ) + ℒᶠ * (Jˢⁿ - Pˢⁿ + Jⁱᵇ)
+
+    # Radiative contributions over the open water; a penetrating radiation takes the transmitted shortwave below the surface
+    Qss   = shortwave_radiative_forcing(i, j, grid, penetrating_radiation, ℐₜˢʷ * (1 - ℵˢⁱ), ocean_properties)
+    ΣQʳᵃᵈ = ℐꜛˡʷ * (1 - ℵˢⁱ) + ℐₐˡʷ * (1 - ℵˢⁱ) + Qss
 
     # Freshwater flux to the ocean per unit cell area (volume flux, positive up = leaving ocean):
     # - rain, land runoff, and icebergs reach the ocean everywhere (rain runs through cracks in ice)
@@ -147,6 +163,7 @@ end
         Jᴴio = sea_ice_ocean_fluxes.freshwater_heat_content[i, j, 1]
         Jᵀao = ΣQao * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
         Jᵀio = ℵˢⁱ * 𝒬ⁱⁿ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
+        Jᵀʳᵃᵈ = ΣQʳᵃᵈ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
 
         τˣᵃᵒ = ℑxᶠᵃᵃ(i, j, 1, grid, τᶜᶜᶜ, ρᵒᶜ⁻¹, sea_ice_concentration, ρτˣᵃᵒ)
         τʸᵃᵒ = ℑyᵃᶠᵃ(i, j, 1, grid, τᶜᶜᶜ, ρᵒᶜ⁻¹, sea_ice_concentration, ρτʸᵃᵒ)
@@ -174,11 +191,10 @@ end
             maybe_write!(λˣ, i, j, λˣⁱᵒ)
             maybe_write!(λʸ, i, j, λʸⁱᵒ)
 
-            # Tracer fluxes — radiative contributions added later by apply_air_sea_radiative_fluxes!.
-            # The atmosphere-ocean virtual salt flux (Sᴺ Jʷ) and the surface-value heat exchange
+            # Tracer fluxes. The atmosphere-ocean virtual salt flux (Sᴺ Jʷ) and the surface-value heat exchange
             # (Tᴺ Jʷ) are applied live in the salinity/temperature top BCs, so Jˢ holds only the
             # sea-ice contribution and Jᴴ the freshwater enthalpy (rain − evaporation at SST).
-            maybe_write!(Jᵀ, i, j, Jᵀao + Jᵀio)
+            maybe_write!(Jᵀ, i, j, Jᵀao + Jᵀio + Jᵀʳᵃᵈ)
             maybe_write!(Jˢ, i, j, Jˢio)
             maybe_write!(Jʷ, i, j, Jʷao + Jʷio)
             maybe_write!(Jᴴ, i, j, Tᵒᶜ * Jʷao + Jᴴio)

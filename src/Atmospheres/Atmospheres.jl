@@ -22,7 +22,9 @@ using Thermodynamics.Parameters: AbstractThermodynamicsParameters
 using ..DataWrangling: DataWrangling
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, set_prescribed_field!, molmass_dryair, default_clock,
                            default_prescribed_clock
-using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, ComponentExchanger, _compute_fractional_indices!
+using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, ComponentExchanger, _compute_fractional_indices!,
+                                                 WaterSurface, IceSurface
+using ..Radiations: SurfaceRadiationProperties, default_stefan_boltzmann_constant, default_water_emissivity
 
 # Can be extended by atmosphere models. `atmosphere_model` builds the model; `atmosphere_simulation`
 # wraps it in a `Simulation`.

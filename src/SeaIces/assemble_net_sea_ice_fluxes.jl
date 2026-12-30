@@ -1,12 +1,15 @@
 using ..EarthSystemModels.InterfaceComputations: interface_kernel_parameters, maybe_write!, net_fluxes
 
-# What a sea ice receives: the fluxes and the solved surface temperature of the atmosphere above it, the interface heat
-# of the ocean below it, the atmosphere's snowfall and the ocean's frazil heat.
+# What a sea ice receives: the turbulent and radiative fluxes and the solved surface temperature of the atmosphere above
+# it, the interface heat of the ocean below it, the atmosphere's snowfall and the ocean's frazil heat.
 EarthSystemModels.boundaries(::Simulation{<:SeaIceModel}) = (atmosphere_sea_ice_interface = (:sensible_heat,
                                                                                               :latent_heat,
                                                                                               :x_momentum,
                                                                                               :y_momentum,
-                                                                                              :temperature),
+                                                                                              :temperature,
+                                                                                              :upwelling_longwave,
+                                                                                              :absorbed_longwave,
+                                                                                              :transmitted_shortwave),
                                                              sea_ice_ocean_interface      = (:interface_heat,),
                                                              atmosphere                   = (:Jˢⁿ,),
                                                              ocean                        = (:frazil_heat,))
@@ -54,12 +57,16 @@ end
         𝒬ᶠʳᶻ = frazil_heat_flux[i, j, 1]                         # the ocean's frazil heat flux
         𝒬ⁱⁿ  = sea_ice_ocean_fluxes.interface_heat[i, j, 1]       # interfacial heat flux
         Jˢⁿ  = snowfall_flux[i, j, 1]
+        ℐꜛˡʷ = atmosphere_sea_ice_fluxes.upwelling_longwave[i, j, 1]
+        ℐₐˡʷ = atmosphere_sea_ice_fluxes.absorbed_longwave[i, j, 1]
+        ℐₜˢʷ = atmosphere_sea_ice_fluxes.transmitted_shortwave[i, j, 1]
     end
 
     ρτˣ = atmosphere_sea_ice_fluxes.x_momentum # zonal momentum flux
     ρτʸ = atmosphere_sea_ice_fluxes.y_momentum # meridional momentum flux
 
     ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵˢⁱ
+    ΣQʳᵃᵈ = (ℐꜛˡʷ + ℐₐˡʷ + ℐₜˢʷ) * ℵˢⁱ
 
     # Frazil heat is per unit cell area, interface heat per unit ice area
     ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ * ℵˢⁱ
@@ -67,7 +74,7 @@ end
     # Mask fluxes over land for convenience
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
-    @inbounds top_fluxes.heat[i, j, 1]     = ifelse(inactive, zero(grid), ΣQt)
+    @inbounds top_fluxes.heat[i, j, 1]     = ifelse(inactive, zero(grid), ΣQt) + ifelse(inactive, zero(grid), ΣQʳᵃᵈ)
     @inbounds top_fluxes.snowfall[i, j, 1] = ifelse(inactive, zero(grid), Jˢⁿ)
     @inbounds bottom_heat_flux[i, j, 1]    = ifelse(inactive, zero(grid), ΣQb)
 

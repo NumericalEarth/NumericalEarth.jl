@@ -139,7 +139,7 @@ end
             set!(atmosphere.temperature[n], 290)
         end
 
-        model = OceanOnlyModel(ocean; atmosphere, radiation = PrescribedRadiation(grid))
+        model = OceanOnlyModel(ocean; atmosphere, atmosphere_ocean_radiative_properties = SurfaceRadiationProperties(0.05, 0.97))
         time_step!(model, 60)
 
         T, S = ocean.model.tracers.T, ocean.model.tracers.S
@@ -168,7 +168,9 @@ function ocean_sea_ice_model(grid; dynamics = false)
         set!(atmosphere.temperature[n], 253)
     end
 
-    return OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation = PrescribedRadiation(atmosphere_grid))
+    return OceanSeaIceModel(ocean, sea_ice; atmosphere,
+                            atmosphere_ocean_radiative_properties = SurfaceRadiationProperties(0.05, 0.97),
+                            atmosphere_sea_ice_radiative_properties = SurfaceRadiationProperties(0.7, 1.0))
 end
 
 ocean_sea_ice_grid(arch) = LatitudeLongitudeGrid(arch; size = (80, 80, 4), longitude = (0, 20), latitude = (50, 60),

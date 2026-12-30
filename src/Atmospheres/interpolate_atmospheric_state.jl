@@ -48,6 +48,8 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, atmosphere::Presc
     pressure_time_arguments = time_arguments(arch, atmosphere.pressure, t)
     rainfall_time_arguments = time_arguments(arch, precipitation_flux.rain, t)
     snowfall_time_arguments = time_arguments(arch, precipitation_flux.snow, t)
+    shortwave_time_arguments = time_arguments(arch, atmosphere.downwelling_shortwave, t)
+    longwave_time_arguments = time_arguments(arch, atmosphere.downwelling_longwave, t)
 
     # Tracers other than T and q carry their own grid and location
     tracer_fractional_indices = merge((T = space_fractional_indices, q = space_fractional_indices), regridder.tracers)
@@ -69,7 +71,11 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, atmosphere::Presc
             rainfall_flux,
             rainfall_time_arguments,
             snowfall_flux,
-            snowfall_time_arguments)
+            snowfall_time_arguments,
+            field_data(atmosphere.downwelling_shortwave),
+            shortwave_time_arguments,
+            field_data(atmosphere.downwelling_longwave),
+            longwave_time_arguments)
 
     # Set ocean barotropic pressure forcing
     #
@@ -111,7 +117,11 @@ time_arguments(arch, ::Nothing, t) = (nothing, nothing, nothing)
                                                          rainfall_flux,
                                                          rainfall_time_arguments,
                                                          snowfall_flux,
-                                                         snowfall_time_arguments)
+                                                         snowfall_time_arguments,
+                                                         downwelling_shortwave,
+                                                         shortwave_time_arguments,
+                                                         downwelling_longwave,
+                                                         longwave_time_arguments)
 
     i, j = @index(Global, NTuple)
 
@@ -129,6 +139,9 @@ time_arguments(arch, ::Nothing, t) = (nothing, nothing, nothing)
     Mr = interp_atmos_time_series(rainfall_flux, x_itp, rainfall_time_arguments...)
     Ms = interp_atmos_time_series(snowfall_flux, x_itp, snowfall_time_arguments...)
 
+    ℐꜜˢʷ = interp_atmos_time_series(downwelling_shortwave, x_itp, shortwave_time_arguments...)
+    ℐꜜˡʷ = interp_atmos_time_series(downwelling_longwave,  x_itp, longwave_time_arguments...)
+
     # Convert atmosphere velocities (usually defined on a latitude-longitude grid) to
     # the frame of reference of the native grid
     kᴺ = size(exchange_grid, 3) # index of the top ocean cell
@@ -140,6 +153,10 @@ time_arguments(arch, ::Nothing, t) = (nothing, nothing, nothing)
         surface_atmos_state.p[i, j, 1] = pᵃᵗ
         surface_atmos_state.Jʳⁿ[i, j, 1] = Mr
         surface_atmos_state.Jˢⁿ[i, j, 1] = Ms
+
+        # positive upward
+        surface_atmos_state.ℐꜜˢʷ[i, j, 1] = - ℐꜜˢʷ
+        surface_atmos_state.ℐꜜˡʷ[i, j, 1] = - ℐꜜˡʷ
     end
 
     update_tracer_states!(i, j, surface_atmos_state, atmos_tracers, tracer_fractional_indices, tracer_time_arguments)

@@ -98,7 +98,7 @@ using NumericalEarth.SeaIces: default_snow_thermodynamics
 
                 atmosphere = PrescribedAtmosphere(ocean_grid, [0.0])
                 parent(atmosphere.velocities.u) .= 2.0
-                return OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation=nothing)
+                return OceanSeaIceModel(ocean, sea_ice; atmosphere)
             end
 
             bare  = build_coupled(with_snow = false)
@@ -142,10 +142,9 @@ end
                                          dynamics = nothing)
 
             atmosphere = PrescribedAtmosphere(grid, [0.0])
-            radiation = nothing
 
             @test begin
-                coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+                coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere)
                 time_step!(coupled, 1)
                 true
             end
@@ -163,9 +162,8 @@ end
                                          snow_thermodynamics = nothing)
 
             atmosphere = PrescribedAtmosphere(grid, [0.0])
-            radiation = nothing
 
-            coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+            coupled = OceanSeaIceModel(ocean, sea_ice; atmosphere)
 
             # The snowfall field should exist in the exchanger
             exchanger = coupled.interfaces.exchanger

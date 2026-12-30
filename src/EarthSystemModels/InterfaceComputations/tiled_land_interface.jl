@@ -37,21 +37,23 @@ $(TYPEDSIGNATURES)
 
 Build a tiled atmosphere–land interface from the `vegetated` canopy formulation and the
 vegetated `cover_fraction`. `bare` defaults to a soil skin that shares the canopy's ground heat
-flux and soil humidity. `vegetated_fluxes` and `bare_fluxes` specify the turbulent transport for each tile.
+flux and soil humidity. `vegetated_fluxes` and `bare_fluxes` specify the turbulent transport for each tile, and
+`radiative_properties` the land's albedo and emissivity, which both tiles see.
 """
 function TiledLandInterface(grid, atmosphere, land;
                             vegetated,
                             cover_fraction,
-                            bare                = (temperature       = EnergyBalanceTemperature(vegetated.ground_heat_flux),
-                                                   specific_humidity = vegetated.soil_humidity),
-                            vegetated_fluxes    = default_atmosphere_land_fluxes(land, eltype(grid)),
-                            bare_fluxes         = default_atmosphere_land_fluxes(land, eltype(grid)),
-                            velocity_difference = RelativeVelocity())
+                            bare                 = (temperature       = EnergyBalanceTemperature(vegetated.ground_heat_flux),
+                                                    specific_humidity = vegetated.soil_humidity),
+                            vegetated_fluxes     = default_atmosphere_land_fluxes(land, eltype(grid)),
+                            bare_fluxes          = default_atmosphere_land_fluxes(land, eltype(grid)),
+                            velocity_difference  = RelativeVelocity(),
+                            radiative_properties = surface_radiative_properties(atmosphere, LandSurface()))
 
     ground_conductance(temperature_formulation(bare)) == ground_conductance(vegetated) ||
         throw(ArgumentError("the bare and vegetated tiles must share the ground conductance Λᵍʳⁿᵈ"))
-    vegetated_interface = build_atmosphere_land_interface(grid, vegetated_fluxes, vegetated, velocity_difference)
-    bare_interface      = build_atmosphere_land_interface(grid, bare_fluxes, bare, velocity_difference)
+    vegetated_interface = build_atmosphere_land_interface(grid, vegetated_fluxes, vegetated, velocity_difference, radiative_properties)
+    bare_interface      = build_atmosphere_land_interface(grid, bare_fluxes, bare, velocity_difference, radiative_properties)
 
     return TiledLandInterface(vegetated_interface, bare_interface, convert_if_number(eltype(grid), cover_fraction),
                               AtmosphereSurfaceFluxes(grid), CanopyState(grid))
@@ -65,6 +67,8 @@ Base.show(io::IO, interface::TiledLandInterface) =
 @inline computed_fluxes(interface::TiledLandInterface) = interface.fluxes
 
 ground_conductance(interface::TiledLandInterface) = ground_conductance(interface.vegetated)
+
+radiative_properties(interface::TiledLandInterface) = radiative_properties(interface.bare)
 
 # The land publishes the state both tiles read.
 land_state_accessors(interface::TiledLandInterface) =
@@ -135,14 +139,15 @@ function blend_tiles!(coupled_model, interface)
     clock = coupled_model.clock
 
     cover_fraction, cover_fraction_time_interpolator = kernel_surface_field(interface.cover_fraction, arch, clock.time)
-    radiation_state = isnothing(exchanger.radiation) ? nothing : exchanger.radiation.state
+    atmosphere_state = exchanger.atmosphere.state
 
     launch!(arch, grid, :xy, _blend_tiled_land_fluxes!,
             interface.fluxes, interface.state,
             interface.vegetated.fluxes, interface.vegetated.state,
             interface.bare.fluxes, interface.bare.state, ground_conductance(interface.bare), exchanger.land.state.temperature,
-            liquid_precipitation(exchanger.atmosphere.state), cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
-            kernel_radiation_properties(coupled_model.radiation, exchanger.radiation), radiation_state)
+            liquid_precipitation(atmosphere_state), cover_fraction, cover_fraction_time_interpolator, grid, Time(clock.time),
+            radiative_properties(interface.bare), coupled_model.interfaces.properties.stefan_boltzmann_constant,
+            atmosphere_state.ℐꜜˢʷ, atmosphere_state.ℐꜜˡʷ)
 
     return nothing
 end
@@ -151,11 +156,19 @@ end
                                            vegetated_fluxes, vegetated_state,
                                            bare_fluxes, bare_state, Λ, T, Pˡ,
                                            cover_fraction, cover_fraction_time_interpolator, grid, time,
-                                           radiation_properties, radiation_state)
+                                           radiative_properties, σ, ℐꜜˢʷ, ℐꜜˡʷ)
     i, j = @index(Global, NTuple)
     f = clamp(stateindex(cover_fraction, i, j, 1, cover_fraction_time_interpolator), 0, 1)
-    bare_radiation = air_land_interface_radiation_state(radiation_properties, radiation_state,
-                                                       i, j, size(grid, 3), grid, time)
+
+    point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()),
+             φ = ηnode(i, j, 1, grid, Center(), Center(), Center()),
+             t = time.time)
+
+    @inbounds radiation = (σ = σ, ℐꜜˢʷ = ℐꜜˢʷ[i, j, 1], ℐꜜˡʷ = ℐꜜˡʷ[i, j, 1])
+
+    properties = stateindex(radiative_properties, i, j, size(grid, 3), grid, time, (Center, Center, Center))
+    bare_radiation = @inbounds AirLandRadiationState(eltype(grid), radiation_state(properties, bare_state.temperature[i, j, 1],
+                                                                                   point, (; radiation)))
 
     @inbounds begin
         blended_fluxes.latent_heat[i, j, 1]       = f * vegetated_fluxes.latent_heat[i, j, 1]       + (1 - f) * bare_fluxes.latent_heat[i, j, 1]

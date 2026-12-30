@@ -93,12 +93,12 @@ end
         @test scalar(T.ground_latent_heat) ≈ blend(:ground_latent_heat, scalar(bare.fluxes.latent_heat)) rtol = 1e-12
         @test scalar(T.canopy_latent_heat) == scalar(veg.state.canopy_latent_heat)
         @test scalar(T.canopy) == scalar(veg.state.canopy)
-        σ = model.radiation.stefan_boltzmann_constant
-        ϵ = model.radiation.surface_properties.land.emissivity
-        ℐꜜˡʷ = scalar(model.interfaces.exchanger.radiation.state.ℐꜜˡʷ)
+        σ = model.interfaces.properties.stefan_boltzmann_constant
+        ϵ = bare.formulation.radiative_properties.emissivity
+        ℐꜜˡʷ = scalar(model.interfaces.exchanger.atmosphere.state.ℐꜜˡʷ)
         @test σ * scalar(T.effective)^4 ≈
               f * σ * scalar(veg.state.effective)^4 + (1 - f) * (ϵ * σ * Tᵇ^4 - (1 - ϵ) * ℐꜜˡʷ) rtol = 1e-12
-        @test scalar(T.effective_albedo) ≈ blend(:effective_albedo, model.radiation.surface_properties.land.albedo)
+        @test scalar(T.effective_albedo) ≈ blend(:effective_albedo, bare.formulation.radiative_properties.albedo)
 
         @test scalar(veg.state.ground) < scalar(veg.state.canopy)
         @test scalar(veg.state.canopy_latent_heat) > scalar(veg.state.ground_latent_heat)

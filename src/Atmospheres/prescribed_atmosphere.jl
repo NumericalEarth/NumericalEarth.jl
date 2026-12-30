@@ -2,7 +2,7 @@
 ##### Prescribed atmosphere (as opposed to dynamically evolving / prognostic)
 #####
 
-mutable struct PrescribedAtmosphere{S, FT, G, T, U, Θ, Q, M, P, C, F, TP, TI} <: AbstractPrescribedComponent
+mutable struct PrescribedAtmosphere{S, FT, G, T, U, Θ, Q, M, P, C, F, SW, LW, TP, TI} <: AbstractPrescribedComponent
     source :: S
     grid :: G
     clock :: Clock{T}
@@ -13,6 +13,8 @@ mutable struct PrescribedAtmosphere{S, FT, G, T, U, Θ, Q, M, P, C, F, TP, TI} <
     pressure :: P
     tracers :: C
     precipitation_flux :: F
+    downwelling_shortwave :: SW
+    downwelling_longwave :: LW
     thermodynamics_parameters :: TP
     times :: TI
     surface_layer_height :: FT
@@ -178,6 +180,25 @@ end
 @inline EarthSystemModels.surface_layer_height(atmos::PrescribedAtmosphere) = atmos.surface_layer_height
 @inline EarthSystemModels.boundary_layer_height(atmos::PrescribedAtmosphere) = atmos.boundary_layer_height
 
+EarthSystemModels.surface_state(atmos::PrescribedAtmosphere) =
+    (; stefan_boltzmann_constant = convert(eltype(atmos.grid), default_stefan_boltzmann_constant))
+
+function EarthSystemModels.surface_radiative_properties(atmos::PrescribedAtmosphere, ::WaterSurface)
+    if isnothing(atmos.downwelling_shortwave)
+        return nothing
+    else
+        return SurfaceRadiationProperties(0.05, default_water_emissivity)
+    end
+end
+
+function EarthSystemModels.surface_radiative_properties(atmos::PrescribedAtmosphere, ::IceSurface)
+    if isnothing(atmos.downwelling_shortwave)
+        return nothing
+    else
+        return SurfaceRadiationProperties(0.7, 1.0)
+    end
+end
+
 # No need to compute anything here...
 EarthSystemModels.update_net_fluxes!(coupled_model, ::PrescribedAtmosphere) = nothing
 
@@ -192,7 +213,8 @@ The state holds `velocities`, `temperature`, `specific_humidity`, an optional
 `microphysical_variables` `NamedTuple` (cloud / precipitation species such as `(; qᶜˡ, qʳ, qᶜⁱ, qˢ)`,
 empty by default), `pressure`, gas-species `tracers` (e.g. CO₂; empty by default), and — for a
 surface atmosphere — a `precipitation_flux` (a 3D atmosphere defaults to none, carrying precipitation
-in `microphysical_variables` instead).
+in `microphysical_variables` instead). `downwelling_shortwave` and `downwelling_longwave` (W m⁻², positive
+downward) are `FieldTimeSeries` on `grid`, or `nothing` (the default) for an atmosphere without radiation.
 
 `source` records what the atmosphere was built from (a dataset object, e.g. `ERA5HourlyPressureLevels()`;
 `nothing` for a hand-built atmosphere). Dataset constructors set it so that aliases like
@@ -202,11 +224,6 @@ Surface (2D, `(Center, Center, Nothing)`) vs 3D (`(Center, Center, Center)`, add
 default fields are inferred from the grid's vertical size: `Nz == 1` builds a surface atmosphere
 (ocean / sea-ice coupling), `Nz > 1` a 3D atmosphere (e.g. a [`NestedSimulation`](@ref NumericalEarth.NestedModels.NestedSimulation) parent).
 Pass any field explicitly to override; pass `precipitation_flux = nothing` to omit it.
-
-!!! compat "Radiation component"
-    The downwelling shortwave / longwave radiation part of the top-level `radiation`
-    component (see [`Radiations.PrescribedRadiation`](@ref NumericalEarth.Radiations.PrescribedRadiation),
-    [`JRA55PrescribedRadiation`](@ref NumericalEarth.Radiations.JRA55PrescribedRadiation)).
 """
 function PrescribedAtmosphere(grid, times=[zero(grid)];
                               source = nothing,
@@ -220,7 +237,14 @@ function PrescribedAtmosphere(grid, times=[zero(grid)];
                               microphysical_variables = default_atmosphere_microphysical_variables(grid, times),
                               pressure                = default_atmosphere_pressure(grid, times),
                               tracers                 = NamedTuple(),
-                              precipitation_flux      = default_precipitation_flux(grid, times))
+                              precipitation_flux      = default_precipitation_flux(grid, times),
+                              downwelling_shortwave   = nothing,
+                              downwelling_longwave    = nothing)
+
+    for series in (downwelling_shortwave, downwelling_longwave)
+        isnothing(series) || series.grid == grid ||
+            throw(ArgumentError("the downwelling radiation must be on the atmosphere's grid"))
+    end
 
     FT = eltype(grid)
     if isnothing(thermodynamics_parameters)
@@ -237,6 +261,8 @@ function PrescribedAtmosphere(grid, times=[zero(grid)];
                                  pressure,
                                  tracers,
                                  precipitation_flux,
+                                 downwelling_shortwave,
+                                 downwelling_longwave,
                                  thermodynamics_parameters,
                                  times,
                                  convert(FT, surface_layer_height),
@@ -270,17 +296,19 @@ Oceananigans.restore_prognostic_state!(atmos::PrescribedAtmosphere, ::Nothing) =
 $(SIGNATURES)
 
 Set the prescribed atmospheric velocities (`u`, `v`), air temperature (`T`),
-specific humidity (`q`), and surface pressure (`p`), then refresh
-the interpolated state. Omitted keywords are left untouched. A `Number` sets a
+specific humidity (`q`), surface pressure (`p`) and downwelling shortwave and longwave radiation (`ℐꜜˢʷ`, `ℐꜜˡʷ`,
+positive downward), then refresh the interpolated state. Omitted keywords are left untouched. A `Number` sets a
 constant in space and time.
 """
 function Oceananigans.set!(atmosphere::PrescribedAtmosphere;
-                           u=nothing, v=nothing, T=nothing, q=nothing, p=nothing)
+                           u=nothing, v=nothing, T=nothing, q=nothing, p=nothing, ℐꜜˢʷ=nothing, ℐꜜˡʷ=nothing)
     set_prescribed_field!(atmosphere.velocities.u, u)
     set_prescribed_field!(atmosphere.velocities.v, v)
     set_prescribed_field!(atmosphere.temperature, T)
     set_prescribed_field!(atmosphere.specific_humidity, q)
     set_prescribed_field!(atmosphere.pressure, p)
+    set_prescribed_field!(atmosphere.downwelling_shortwave, ℐꜜˢʷ)
+    set_prescribed_field!(atmosphere.downwelling_longwave, ℐꜜˡʷ)
     update_state!(atmosphere)
     return atmosphere
 end

@@ -21,6 +21,11 @@ EarthSystemModels.surface_layer_height(nm::NestedModel, exchange_grid) =
 EarthSystemModels.boundary_layer_height(nm::NestedModel) =
     EarthSystemModels.boundary_layer_height(component_model(nm.child))
 
+EarthSystemModels.surface_state(nm::NestedModel) = EarthSystemModels.surface_state(component_model(nm.child))
+
+EarthSystemModels.surface_radiative_properties(nm::NestedModel, surface) =
+    EarthSystemModels.surface_radiative_properties(component_model(nm.child), surface)
+
 InterfaceComputations.ComponentExchanger(nm::NestedModel, exchange_grid; kw...) =
     ComponentExchanger(component_model(nm.child), exchange_grid; kw...)
 
@@ -46,6 +51,11 @@ EarthSystemModels.surface_layer_height(sim::NestedModelSimulation, exchange_grid
 EarthSystemModels.boundary_layer_height(sim::NestedModelSimulation) =
     EarthSystemModels.boundary_layer_height(component_model(sim))
 
+EarthSystemModels.surface_state(sim::NestedModelSimulation) = EarthSystemModels.surface_state(component_model(sim))
+
+EarthSystemModels.surface_radiative_properties(sim::NestedModelSimulation, surface) =
+    EarthSystemModels.surface_radiative_properties(component_model(sim), surface)
+
 InterfaceComputations.ComponentExchanger(sim::NestedModelSimulation, exchange_grid; kw...) =
     ComponentExchanger(component_model(sim), exchange_grid; kw...)
 
@@ -59,5 +69,5 @@ EarthSystemModels.update_net_fluxes!(coupled_model, sim::NestedModelSimulation) 
     EarthSystemModels.update_net_fluxes!(coupled_model, component_model(sim))
 
 # The advective CFL belongs to the innermost prognostic model (the child).
-Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:Any, <:NestedModelSimulation}) =
+Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:NestedModelSimulation}) =
     Oceananigans.Advection.cell_advection_timescale(component_model(esm.atmosphere))

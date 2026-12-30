@@ -14,7 +14,9 @@ function EarthSystemModels.InterfaceComputations.ComponentExchanger(atmosphere::
                p   = Field{Center, Center, Nothing}(grid),
                q   = Field{Center, Center, Nothing}(grid),
                Jʳⁿ = Field{Center, Center, Nothing}(grid),
-               Jˢⁿ = Field{Center, Center, Nothing}(grid))
+               Jˢⁿ = Field{Center, Center, Nothing}(grid),
+               ℐꜜˢʷ = Field{Center, Center, Nothing}(grid),
+               ℐꜜˡʷ = Field{Center, Center, Nothing}(grid))
 
     state = merge(state, map(tracer -> similar_surface_field(grid, tracer), atmosphere.tracers))
 

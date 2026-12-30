@@ -71,9 +71,11 @@ end
 """
     AtmosphereSurfaceFluxes{F}
 
-Atmosphere↔surface turbulent flux container, shared by the atmosphere–ocean, atmosphere–land and
-atmosphere–sea-ice interfaces: the five fluxes, and the three characteristic scales of the
-Monin–Obukhov solve with the transfer coefficients of the temperature and water vapor scales.
+Atmosphere↔surface flux container, shared by the atmosphere–ocean, atmosphere–land and
+atmosphere–sea-ice interfaces: the five turbulent fluxes, the three characteristic scales of the
+Monin–Obukhov solve with the transfer coefficients of the temperature and water vapor scales, and the
+longwave the surface emits and absorbs and the shortwave it transmits and reflects (positive upward, per unit area of
+the interface).
 """
 struct AtmosphereSurfaceFluxes{F}
     latent_heat       :: F
@@ -86,6 +88,10 @@ struct AtmosphereSurfaceFluxes{F}
     water_vapor_scale :: F
     temperature_transfer_coefficient :: F # Ξθ, with θ★ = Ξθ Δθ
     water_vapor_transfer_coefficient :: F # Ξq, with q★ = Ξq Δq
+    upwelling_longwave    :: F
+    absorbed_longwave     :: F
+    transmitted_shortwave :: F
+    reflected_shortwave   :: F
 end
 
 function AtmosphereSurfaceFluxes(grid)
@@ -94,10 +100,11 @@ function AtmosphereSurfaceFluxes(grid)
     return AtmosphereSurfaceFluxes(F(grid), F(grid), F(grid),
                                    F(grid; boundary_conditions = velocity_bcs),
                                    F(grid; boundary_conditions = velocity_bcs),
-                                   F(grid), F(grid), F(grid), F(grid), F(grid))
+                                   F(grid), F(grid), F(grid), F(grid), F(grid),
+                                   F(grid), F(grid), F(grid), F(grid))
 end
 
-AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 10)...)
+AtmosphereSurfaceFluxes(::Nothing) = AtmosphereSurfaceFluxes(ntuple(_ -> ZeroField(), 14)...)
 
 Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(Adapt.adapt(to, fluxes.latent_heat),
@@ -109,7 +116,11 @@ Adapt.adapt_structure(to, fluxes::AtmosphereSurfaceFluxes) =
                             Adapt.adapt(to, fluxes.temperature_scale),
                             Adapt.adapt(to, fluxes.water_vapor_scale),
                             Adapt.adapt(to, fluxes.temperature_transfer_coefficient),
-                            Adapt.adapt(to, fluxes.water_vapor_transfer_coefficient))
+                            Adapt.adapt(to, fluxes.water_vapor_transfer_coefficient),
+                            Adapt.adapt(to, fluxes.upwelling_longwave),
+                            Adapt.adapt(to, fluxes.absorbed_longwave),
+                            Adapt.adapt(to, fluxes.transmitted_shortwave),
+                            Adapt.adapt(to, fluxes.reflected_shortwave))
 
 Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes) =
     AtmosphereSurfaceFluxes(on_architecture(arch, fluxes.latent_heat),
@@ -121,7 +132,11 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.temperature_scale),
                             on_architecture(arch, fluxes.water_vapor_scale),
                             on_architecture(arch, fluxes.temperature_transfer_coefficient),
-                            on_architecture(arch, fluxes.water_vapor_transfer_coefficient))
+                            on_architecture(arch, fluxes.water_vapor_transfer_coefficient),
+                            on_architecture(arch, fluxes.upwelling_longwave),
+                            on_architecture(arch, fluxes.absorbed_longwave),
+                            on_architecture(arch, fluxes.transmitted_shortwave),
+                            on_architecture(arch, fluxes.reflected_shortwave))
 
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat          :: C
@@ -173,8 +188,7 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::SeaIceOceanFluxes) =
 # ZeroFluxes is returned by computed_fluxes(::Nothing) for absent interfaces.
 # It contains the union of all flux field names across interface types.
 struct ZeroFluxes{Z}
-    # Atmosphere-ocean and atmosphere-sea-ice flux fields (turbulent only;
-    # radiative diagnostic fields live on the radiation component)
+    # Atmosphere-ocean and atmosphere-sea-ice flux fields
     latent_heat             :: Z
     sensible_heat           :: Z
     water_vapor             :: Z
@@ -212,7 +226,7 @@ mutable struct ComponentInterfaces{AO, ASI, SIO, AL, C, AP, OP, SIP, EX, B, P, S
     initialized :: Bool # whether prognostic interface state was set, restored or kept through a clock reset
 end
 
-using ..EarthSystemModels: exchange_grid, surface_state, boundaries,
+using ..EarthSystemModels: exchange_grid, surface_state, boundaries, surface_radiative_properties,
                            celsius_to_kelvin, convert_to_kelvin, convert_from_kelvin
 
 Base.summary(crf::ComponentInterfaces) = "ComponentInterfaces"
@@ -303,14 +317,16 @@ function atmosphere_ocean_interface(grid,
                                     ao_flux_formulation,
                                     temperature_formulation,
                                     velocity_formulation,
-                                    specific_humidity_formulation)
+                                    specific_humidity_formulation,
+                                    radiative_properties)
 
     ao_fluxes = AtmosphereSurfaceFluxes(grid)
 
     formulation = InterfaceFormulation(WaterSurface(),
                                        ao_flux_formulation,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
-                                       velocity_formulation)
+                                       velocity_formulation,
+                                       radiative_properties)
 
     validate_interface_solver(ao_flux_formulation, formulation.state)
 
@@ -331,14 +347,16 @@ function atmosphere_sea_ice_interface(grid,
                                       ai_flux_formulation,
                                       temperature_formulation,
                                       velocity_formulation,
-                                      specific_humidity_formulation)
+                                      specific_humidity_formulation,
+                                      radiative_properties)
 
     fluxes = AtmosphereSurfaceFluxes(grid)
 
     formulation = InterfaceFormulation(IceSurface(),
                                        ai_flux_formulation,
                                        (temperature = temperature_formulation, specific_humidity = specific_humidity_formulation),
-                                       velocity_formulation)
+                                       velocity_formulation,
+                                       radiative_properties)
 
     validate_interface_solver(ai_flux_formulation, formulation.state)
 
@@ -427,7 +445,6 @@ Keyword Arguments
   - `IceBathHeatFlux()`: bulk heat flux with interface at freezing point
   - `ThreeEquationHeatFlux()`: coupled heat/salt/freezing point system (default)
 
-- `radiation`: radiation component. Default: `nothing`.
 - `freshwater_density`: reference density of freshwater. Default: `default_freshwater_density`.
 - `atmosphere_ocean_fluxes`: flux formulation for atmosphere-ocean interface. Default: `SimilarityTheoryFluxes()`.
 - `atmosphere_sea_ice_fluxes`: flux formulation for atmosphere-sea ice interface. Default: `SimilarityTheoryFluxes()`.
@@ -440,6 +457,9 @@ Keyword Arguments
 - `atmosphere_sea_ice_interface_specific_humidity`: specific humidity formulation for atmosphere-sea ice interface.
    Default: `ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice())`.
 - `atmosphere_land_interface_state`: a coupled canopy formulation or a named tuple of temperature and humidity formulations.
+- `atmosphere_ocean_radiative_properties`, `atmosphere_sea_ice_radiative_properties`, `atmosphere_land_radiative_properties`:
+   the albedo and emissivity of the ocean, the sea ice and the land (a `SurfaceRadiationProperties`, or `nothing` for a
+   surface that does not radiate). Default: the atmosphere's `surface_radiative_properties` for the surface.
 - `ocean_fraction`: fraction of each exchange-grid cell covered by ocean (anything `set!` accepts:
    a `Field`, function, or number), forming the [`SurfacePartition`](@ref) that weights the
    atmosphere's net surface fluxes. Required when the model has both land and ocean interfaces;
@@ -447,7 +467,6 @@ Keyword Arguments
 - `gravitational_acceleration`: gravitational acceleration. Default: `default_gravitational_acceleration`.
 """
 function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
-                             radiation = nothing,
                              land = nothing,
                              exchange_grid = exchange_grid(atmosphere, ocean, sea_ice, land),
                              freshwater_density = default_freshwater_density,
@@ -464,10 +483,14 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                              atmosphere_sea_ice_interface_specific_humidity = ImpureSaturationSpecificHumidity(AtmosphericThermodynamics.Ice()),
                              atmosphere_land_velocity_difference = RelativeVelocity(),
                              atmosphere_land_interface_state = default_al_interface_state(land),
+                             atmosphere_ocean_radiative_properties = surface_radiative_properties(atmosphere, WaterSurface()),
+                             atmosphere_sea_ice_radiative_properties = surface_radiative_properties(atmosphere, IceSurface()),
+                             atmosphere_land_radiative_properties = surface_radiative_properties(atmosphere, LandSurface()),
                              atmosphere_land_interface = atmosphere_land_interface(exchange_grid, atmosphere, land;
-                                                                                   fluxes              = atmosphere_land_fluxes,
-                                                                                   state               = atmosphere_land_interface_state,
-                                                                                   velocity_difference = atmosphere_land_velocity_difference),
+                                                                                   fluxes               = atmosphere_land_fluxes,
+                                                                                   state                = atmosphere_land_interface_state,
+                                                                                   velocity_difference  = atmosphere_land_velocity_difference,
+                                                                                   radiative_properties = atmosphere_land_radiative_properties),
                              ocean_fraction = nothing,
                              gravitational_acceleration = default_gravitational_acceleration,
                              exchanger_correction = nothing,
@@ -511,7 +534,8 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                               atmosphere_ocean_fluxes,
                                               atmosphere_ocean_interface_temperature,
                                               atmosphere_ocean_velocity_difference,
-                                              atmosphere_ocean_interface_specific_humidity)
+                                              atmosphere_ocean_interface_specific_humidity,
+                                              atmosphere_ocean_radiative_properties)
 
     io_interface = sea_ice_ocean_interface(exchange_grid, sea_ice, ocean, sea_ice_ocean_heat_flux;
                                           meltwater_enthalpy = ice_meltwater_enthalpy)
@@ -522,7 +546,8 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                                 atmosphere_sea_ice_fluxes,
                                                 atmosphere_sea_ice_interface_temperature,
                                                 atmosphere_sea_ice_velocity_difference,
-                                                atmosphere_sea_ice_interface_specific_humidity)
+                                                atmosphere_sea_ice_interface_specific_humidity,
+                                                atmosphere_sea_ice_radiative_properties)
 
     # `atmosphere_land_interface` is either user-supplied or built from the four
     # sibling kwargs above by the same-named keyword default.
@@ -536,7 +561,7 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
 
     land_accessors = isnothing(atmosphere_land_interface) ? (;) : land_state_accessors(atmosphere_land_interface)
 
-    exchanger = StateExchanger(exchange_grid, radiation, atmosphere, land, ocean, sea_ice;
+    exchanger = StateExchanger(exchange_grid, atmosphere, land, ocean, sea_ice;
                                atmosphere_correction = exchanger_correction,
                                land_accessors)
 
@@ -551,7 +576,9 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
         isnothing(interface) || validate_zero_plane_displacement(interface, zᵃᵗ)
     end
 
-    properties = merge((; gravitational_acceleration, surface_layer_height = zᵃᵗ),
+    stefan_boltzmann_constant = isnothing(atmosphere) ? nothing : surface_state(atmosphere).stefan_boltzmann_constant
+
+    properties = merge((; gravitational_acceleration, surface_layer_height = zᵃᵗ, stefan_boltzmann_constant),
                           biogeochemical_interface(exchanger, ocean; biogeochemistry_interface_kwargs...))
 
     # The origins a surface receives from: the interfaces, then the components, through their exchangers
@@ -568,8 +595,7 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                          sea_ice_ocean_interface      = io_interface,
                          atmosphere_land_interface    = land_interface_fields)
 
-    component_origins = (radiation  = exchanger.radiation,
-                         atmosphere = exchanger.atmosphere,
+    component_origins = (atmosphere = exchanger.atmosphere,
                          land       = exchanger.land,
                          sea_ice    = exchanger.sea_ice,
                          ocean      = exchanger.ocean)

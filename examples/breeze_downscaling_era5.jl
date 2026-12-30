@@ -121,6 +121,25 @@ grid = LatitudeLongitudeGrid(arch;
                              halo = (5, 5, 5),
                              topology = (Bounded, Bounded, Bounded))
 
+# ## RRTMGP radiation
+#
+# All-sky RRTMGP: interior heating on the evolving clouds, surface fluxes into the land
+# budget. The surface albedo is observed, not constant — passing the dataset materializes
+# the CGLS 1 km blue-sky albedo at the ten-day date nearest `epoch`, with water pixels
+# (NaN in the land product) defaulting to open water — the Gulf gets its open-water albedo the
+# same way. Everything else is a Breeze default — per-column sun angles from the grid,
+# climatological ozone, emissivity, effective radii. No surface temperature either: the coupled
+# model below binds the partition-blended skin temperature, re-read every solve. Hourly solves
+# match the ERA5 cadence. The child atmosphere carries the radiative transfer model, so it is built
+# first, with the thermodynamic constants the child shares.
+
+thermodynamic_constants = ThermodynamicConstants(eltype(grid))
+
+radiation = RadiativeTransferModel(grid, AllSkyOptics(), thermodynamic_constants;
+                                   solar_position = ApparentSolarPosition(epoch = start_date),
+                                   surface_albedo = CopernicusAlbedo(),
+                                   schedule = TimeInterval(1hour))
+
 # ## Build the nest
 #
 # `nested_atmosphere_model(grid, dataset; dates, …)` loads ERA5 on its native pressure-level grid along
@@ -148,7 +167,9 @@ nest = nested_atmosphere_model(grid, dataset;
                                terrain_blend_width = relax_width,
                                relaxation_rate = 1/300,
                                relaxation_width = relax_width,
-                               momentum_advection = WENO(order = 5))
+                               momentum_advection = WENO(order = 5),
+                               thermodynamic_constants,
+                               radiation)
 
 # No `bottom_drag_coefficient`: the surface stress (with the heat and moisture fluxes) comes from
 # the surface coupling below, so the child's bottom boundary conditions stay the coupler's flux fields.
@@ -252,25 +273,9 @@ save("gulf_ocean_fraction.png", fig_partition)
 
 fig_partition
 
-# ## RRTMGP radiation
-#
-# All-sky RRTMGP: interior heating on the evolving clouds, surface fluxes into the land
-# budget. The surface albedo is observed, not constant — passing the dataset materializes
-# the CGLS 1 km blue-sky albedo at the ten-day date nearest `epoch`, with water pixels
-# (NaN in the land product) defaulting to open water — the Gulf gets its open-water albedo the
-# same way. Everything else is a Breeze default — per-column sun angles from the grid,
-# climatological ozone, emissivity, effective radii. No surface temperature either: the coupled
-# model below binds the partition-blended skin temperature, re-read every solve. Hourly solves
-# match the ERA5 cadence.
-
-radiation = RadiativeTransferModel(grid, AllSkyOptics(), nest.child.model.thermodynamic_constants;
-                                   solar_position = ApparentSolarPosition(epoch = start_date),
-                                   surface_albedo = CopernicusAlbedo(),
-                                   schedule = TimeInterval(1hour))
-
 # ## Coupled model
 #
-# `EarthSystemModel` wires nest, land, ocean, and radiation together. Because the model has both
+# `EarthSystemModel` wires the nest, which carries the radiation, the land, and the ocean together. Because the model has both
 # a land and an ocean component, the `SurfacePartition` activates automatically: each coupled
 # step computes Monin–Obukhov fluxes over both surfaces from the child's lowest-cell state,
 # blends them by the cell's `ocean_fraction`, and writes the blend into the child's bottom flux
@@ -281,7 +286,7 @@ radiation = RadiativeTransferModel(grid, AllSkyOptics(), nest.child.model.thermo
 
 Δt = 10
 atmosphere = Simulation(nest; Δt, verbose = false)   ## the coupled model manages Δt and the stop time
-model = EarthSystemModel(; atmosphere, land, ocean, radiation, ocean_fraction)
+model = EarthSystemModel(; atmosphere, land, ocean, ocean_fraction)
 
 simulation = Simulation(model; Δt, stop_time=duration)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide

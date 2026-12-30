@@ -4,10 +4,9 @@ using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Grids: znode, Center
 using KernelAbstractions: @kernel, @index
 
-mutable struct EarthSystemModel{R, A, L, I, O, F, C, Arch} <: AbstractModel{Nothing, Arch}
+mutable struct EarthSystemModel{A, L, I, O, F, C, Arch} <: AbstractModel{Nothing, Arch}
     architecture :: Arch
     clock :: C
-    radiation :: R
     atmosphere :: A
     land :: L
     sea_ice :: I
@@ -39,7 +38,6 @@ function Base.show(io::IO, cm::ESM)
         ocean_summary = summary(cm.ocean)
     end
 
-    print(io, "├── radiation: ", summary(cm.radiation), "\n")
     print(io, "├── atmosphere: ", summary(cm.atmosphere), "\n")
     print(io, "├── land: ", summary(cm.land), "\n")
     print(io, "├── sea_ice: ", sea_ice_summary, "\n")
@@ -78,7 +76,6 @@ function Oceananigans.Simulations.reset_clock!(model::ESM)
     # Refill the prescribed forcing windows at the rewound time; stepping does this only
     # after the first step's fluxes are computed.
     update_state!(model.atmosphere)
-    update_state!(model.radiation)
 
     # Prognostic interface state is kept, as the state of every component is.
     model.interfaces.initialized = true
@@ -139,38 +136,15 @@ reference_density(unsupported) =
 heat_capacity(unsupported) =
     throw(ArgumentError("Cannot deduce the heat capacity from $(typeof(unsupported))"))
 
-# Hook called after `interfaces` is constructed and the exchange grid is known.
-# Concrete radiation types (e.g. `PrescribedRadiation`) overload this to
-# allocate `interface_fluxes` per-surface on the exchange grid.
-allocate_interface_fluxes!(::Any, exchange_grid, surfaces) = nothing
-allocate_interface_fluxes!(::Nothing, exchange_grid, surfaces) = nothing
-
-"""
-    materialize_earth_system_radiation!(atmosphere, radiation)
-
-Return `atmosphere` with any radiation skeletons populated against the
-coupled-model `radiation`. Atmospheric components that carry an internal
-radiation handle (e.g. Breeze's `AtmosphereModel.radiation`) overload this to
-alias their internal flux divergence onto `radiation.flux_divergence`, so the
-atmosphere's tendency machinery reads from the same field the coupled
-`radiation` writes. Default: no-op, returning `atmosphere` unchanged.
-
-Called from inside the [`EarthSystemModel`](@ref) constructor, after
-`ComponentInterfaces` is built (so the radiation has already been bound to the
-interfaces' surface temperature — see
-[`materialize_earth_system_surface_properties`](@ref)).
-"""
-materialize_earth_system_radiation!(atmosphere, radiation) = atmosphere
-
 """
 $(TYPEDSIGNATURES)
 
-Return `radiation` with the surface properties it reads bound to the coupled interfaces:
+Return `atmosphere` with the surface properties its radiation reads bound to the coupled interfaces:
 the radiating temperature, and any optics the surface computes for itself rather than
-takes as configuration. Radiation components that read surface properties (e.g. Breeze's
-`RadiativeTransferModel`) overload this. Default: no-op, returning `radiation` unchanged.
+takes as configuration. Atmospheres whose radiation reads surface properties (e.g. Breeze's
+`RadiativeTransferModel`) overload this. Default: no-op, returning `atmosphere` unchanged.
 """
-materialize_earth_system_surface_properties(radiation, interfaces) = radiation
+materialize_earth_system_surface_properties(atmosphere, interfaces) = atmosphere
 
 """
 $(TYPEDSIGNATURES)
@@ -218,7 +192,7 @@ materialize_sea_ice!(sea_ice, ocean) = sea_ice
 $(SIGNATURES)
 
 Construct a coupled earth system model. Components are passed in struct order
-(top to bottom): radiation, atmosphere, land, sea_ice, ocean. Pass `nothing`
+(top to bottom): atmosphere, land, sea_ice, ocean. Pass `nothing`
 for components that are absent. For simpler configurations, see
 [`OceanOnlyModel`](@ref), [`OceanSeaIceModel`](@ref), and
 [`AtmosphereOceanModel`](@ref).
@@ -226,12 +200,10 @@ for components that are absent. For simpler configurations, see
 Arguments
 ==========
 
-- `radiation`: Radiation component, or `nothing` for a radiatively decoupled surface.
-               Pass a `PrescribedRadiation` (e.g. `JRA55PrescribedRadiation(...)`) to
-               enable radiative forcing.
 - `atmosphere`: A representation of a possibly time-dependent atmospheric state, or `nothing`.
                 For a prognostic atmosphere, use `atmosphere_simulation`. For prescribed
                 atmospheric forcing, use `JRA55PrescribedAtmosphere` or `PrescribedAtmosphere`.
+                The atmosphere carries the downwelling radiation the surfaces receive.
 - `land`: Land component, or `nothing`.
 - `sea_ice`: A representation of a possibly time-dependent sea ice state, or `nothing`.
              For example, the minimalist `FreezingLimitedOceanTemperature` represents
@@ -248,33 +220,15 @@ Keyword Arguments
 - `interfaces`: Component interfaces for coupling. Defaults to `nothing` and will be constructed automatically.
   To customize the sea ice-ocean heat flux formulation, create interfaces manually using `ComponentInterfaces`.
 """
-function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
+function EarthSystemModel(atmosphere, land, sea_ice, ocean;
                           clock = default_earth_system_clock(atmosphere, ocean, sea_ice, land),
                           interfaces = nothing,
                           interface_kw...) # e.g. `atmosphere_land_interface_state`
-
-    if isnothing(radiation) && atmosphere isa AbstractPrescribedComponent
-        @warn """
-            `EarthSystemModel` was constructed with a `PrescribedAtmosphere` but \
-            `radiation = nothing`. This means no upwelling longwave (ϵσT⁴), no \
-            absorbed downwelling longwave, and no shortwave absorption — \
-            results will be physically inconsistent.
-
-            If you previously relied on `Radiation()` defaults: pass \
-            `radiation = JRA55PrescribedRadiation(arch; kwargs...)` (or \
-            `ECCOPrescribedRadiation`) to restore \
-            radiative forcing. Pass `radiation = PrescribedRadiation(grid)` for \
-            emission-only mode. To suppress this warning, build the model \
-            without a `PrescribedAtmosphere` (radiatively decoupled is the \
-            intended `nothing` semantics).
-        """ maxlog=1
-    end
 
     ocean   isa Simulation && remove_default_stop_callbacks!(ocean)
     sea_ice isa Simulation && remove_default_stop_callbacks!(sea_ice)
 
     # Enforce a single clock time type across all components
-    radiation  = adopt_clock(radiation, clock)
     atmosphere = adopt_clock(atmosphere, clock)
     land       = adopt_clock(land, clock)
     sea_ice    = adopt_clock(sea_ice, clock)
@@ -295,26 +249,17 @@ function EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean;
     # Contains information about flux contributions: bulk formula, prescribed fluxes, etc.
     if isnothing(interfaces) && !(isnothing(atmosphere) && isnothing(sea_ice))
         interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                         radiation,
                                          land,
                                          interface_kw...)
     end
 
-    # Bind the interfaces' skin temperature into the radiation, then materialize the
-    # atmosphere's radiation skeletons against it — in that order, so the atmosphere's
-    # proxy aliases the bound radiation. Both are no-ops by default.
-    radiation  = materialize_earth_system_surface_properties(radiation, interfaces)
-    atmosphere = materialize_earth_system_radiation!(atmosphere, radiation)
+    # Bind the interfaces' skin temperature into the atmosphere's radiation (a no-op by default)
+    atmosphere = materialize_earth_system_surface_properties(atmosphere, interfaces)
 
     arch = architecture(interfaces.exchanger.grid)
 
-    # Allocate per-surface InterfaceRadiationFlux on the exchange grid.
-    surfaces = present_surfaces(ocean, sea_ice, land)
-    allocate_interface_fluxes!(radiation, interfaces.exchanger.grid, surfaces)
-
     earth_system_model = EarthSystemModel(arch,
                                           clock,
-                                          radiation,
                                           atmosphere,
                                           land,
                                           sea_ice,
@@ -336,19 +281,18 @@ Keyword-only constructor for `EarthSystemModel`. Equivalent to the positional
 form, but lets you pass only the components you actually have:
 
 ```julia
-EarthSystemModel(; atmosphere, ocean)                       # ocean + atmosphere
-EarthSystemModel(; atmosphere, sea_ice, ocean, radiation)   # full coupled
+EarthSystemModel(; atmosphere, ocean)            # ocean + atmosphere
+EarthSystemModel(; atmosphere, sea_ice, ocean)   # full coupled
 ```
 
 All keyword arguments accepted by the positional constructor are forwarded.
 """
-EarthSystemModel(; radiation = nothing,
-                   atmosphere = nothing,
+EarthSystemModel(; atmosphere = nothing,
                    land = nothing,
                    sea_ice = nothing,
                    ocean = nothing,
                    kw...) =
-    EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean; kw...)
+    EarthSystemModel(atmosphere, land, sea_ice, ocean; kw...)
 
 """
     components(model::ESM)
@@ -357,22 +301,11 @@ Return a named tuple of the non-`nothing` components of an Earth System `model`.
 """
 function components(model::ESM)
     all_components = (atmosphere = model.atmosphere,
-                      radiation  = model.radiation,
                       ocean      = model.ocean,
                       land       = model.land,
                       sea_ice    = model.sea_ice,)
 
     return (; filter(p -> !isnothing(last(p)), pairs(all_components))...)
-end
-
-# Determine which surfaces are present in the model — used to allocate
-# per-surface diagnostic radiation flux buffers.
-function present_surfaces(ocean, sea_ice, land)
-    surfaces = Symbol[]
-    isnothing(ocean)   || push!(surfaces, :ocean)
-    isnothing(sea_ice) || push!(surfaces, :sea_ice)
-    isnothing(land)    || push!(surfaces, :land)
-    return Tuple(surfaces)
 end
 
 # Blacklist predicates for catching swapped positional arguments to the convenience
@@ -394,7 +327,7 @@ Construct an ocean-only model without a sea ice component.
 This is a convenience constructor for [`EarthSystemModel`](@ref) that sets `sea_ice`
 to `FreezingLimitedOceanTemperature` (a simple freezing limiter that does not evolve sea ice variables).
 
-The `atmosphere`, `radiation`, and `land` keywords can be used to specify prescribed
+The `atmosphere` and `land` keywords can be used to specify prescribed
 components (e.g., `JRA55PrescribedAtmosphere`). All other keyword arguments are forwarded
 to `EarthSystemModel`.
 
@@ -415,7 +348,6 @@ ocean = OceanOnlyModel(ocean)
 # output
 
 EarthSystemModel{GPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
 ├── atmosphere: Nothing
 ├── land: Nothing
 ├── sea_ice: FreezingLimitedOceanTemperature
@@ -423,9 +355,9 @@ EarthSystemModel{GPU}(time = 0 seconds, iteration = 0)
 └── interfaces: ComponentInterfaces
 ```
 """
-function OceanOnlyModel(ocean; atmosphere=nothing, land=nothing, radiation=nothing, kw...)
+function OceanOnlyModel(ocean; atmosphere=nothing, land=nothing, kw...)
     is_ocean_component(ocean) || throw(invalid_component(:OceanOnlyModel, 1, "an ocean simulation", ocean))
-    return EarthSystemModel(radiation, atmosphere, land, default_sea_ice(), ocean; kw...)
+    return EarthSystemModel(atmosphere, land, default_sea_ice(), ocean; kw...)
 end
 
 """
@@ -434,7 +366,7 @@ $(SIGNATURES)
 Construct a coupled ocean--sea ice model.
 
 This is a convenience constructor for [`EarthSystemModel`](@ref) with explicit ocean and sea ice components
-and optional prescribed atmosphere, prescribed radiation, and prescribed land.
+and optional prescribed atmosphere and prescribed land.
 
 Positional arguments are `ocean` then `sea_ice`.
 
@@ -463,7 +395,6 @@ coupled_model = OceanSeaIceModel(ocean, sea_ice)
 # output
 
 EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
-├── radiation: Nothing
 ├── atmosphere: Nothing
 ├── land: Nothing
 ├── sea_ice: SeaIceModel{CPU, LatitudeLongitudeGrid}(time = 0 seconds, iteration = 0)
@@ -471,10 +402,10 @@ EarthSystemModel{CPU}(time = 0 seconds, iteration = 0)
 └── interfaces: ComponentInterfaces
 ```
 """
-function OceanSeaIceModel(ocean, sea_ice; atmosphere=nothing, land=nothing, radiation=nothing, kw...)
+function OceanSeaIceModel(ocean, sea_ice; atmosphere=nothing, land=nothing, kw...)
     is_ocean_component(ocean) || throw(invalid_component(:OceanSeaIceModel, 1, "an ocean simulation", ocean))
     is_sea_ice_component(sea_ice) || throw(invalid_component(:OceanSeaIceModel, 2, "a sea ice simulation", sea_ice))
-    return EarthSystemModel(radiation, atmosphere, land, sea_ice, ocean; kw...)
+    return EarthSystemModel(atmosphere, land, sea_ice, ocean; kw...)
 end
 
 """
@@ -484,9 +415,9 @@ Construct a coupled atmosphere--ocean model.
 Convenience constructor for [`EarthSystemModel`](@ref) with an atmosphere and ocean
 but no sea ice. All keyword arguments are forwarded to `EarthSystemModel`.
 """
-function AtmosphereOceanModel(atmosphere, ocean; land=nothing, radiation=nothing, kw...)
+function AtmosphereOceanModel(atmosphere, ocean; land=nothing, kw...)
     is_ocean_component(ocean) || throw(invalid_component(:AtmosphereOceanModel, 2, "an ocean simulation", ocean))
-    return EarthSystemModel(radiation, atmosphere, land, nothing, ocean; kw...)
+    return EarthSystemModel(atmosphere, land, nothing, ocean; kw...)
 end
 
 """
@@ -501,8 +432,8 @@ The atmosphere--land turbulent fluxes are computed via
 `SimilarityTheoryFluxes` using land-side roughness and a β-reduced surface
 specific humidity (`qᵃᵗ + β·[qⁱⁿ - qᵃᵗ]`).
 """
-AtmosphereLandModel(atmosphere, land; radiation=nothing, kw...) =
-    EarthSystemModel(radiation, atmosphere, land, nothing, nothing; kw...)
+AtmosphereLandModel(atmosphere, land; kw...) =
+    EarthSystemModel(atmosphere, land, nothing, nothing; kw...)
 
 time(coupled_model::EarthSystemModel) = coupled_model.clock.time
 
@@ -559,7 +490,6 @@ above_freezing_ocean_temperature!(ocean, grid, ::Nothing) = nothing
 
 function Oceananigans.prognostic_state(esm::EarthSystemModel)
     return (clock = prognostic_state(esm.clock),
-            radiation = prognostic_state(esm.radiation),
             ocean = prognostic_state(esm.ocean),
             atmosphere = prognostic_state(esm.atmosphere),
             land = prognostic_state(esm.land),
@@ -580,8 +510,6 @@ end
 
 function Oceananigans.restore_prognostic_state!(esm::EarthSystemModel, state)
     restore_prognostic_state!(esm.clock, state.clock)
-    # Older checkpoints may not have a `radiation` entry
-    restore_prognostic_state!(esm.radiation, get(state, :radiation, nothing))
     restore_prognostic_state!(esm.interfaces, state.interfaces)
     restore_prognostic_state!(esm.ocean, state.ocean)
     restore_prognostic_state!(esm.atmosphere, state.atmosphere)

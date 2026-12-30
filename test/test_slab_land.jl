@@ -274,11 +274,14 @@ end
         @test isapprox(CUDA.@allowscalar(P[1, 1, 1]), 1.7; atol=1e-12)
         @test isapprox(CUDA.@allowscalar(E[1, 1, 1]), 0; atol=1e-12)
 
-        # `surface_energy_flux` adds turbulent sensible + latent, positive upward
-        # (out of the slab): Es = 𝒬ᵀ + 𝒬ᵛ = 2 + (−5) = −3.
-        fill!(parent(interface_fluxes.sensible_heat),  2)
-        fill!(parent(interface_fluxes.latent_heat),   -5)
-        fill!(parent(interface_fluxes.water_vapor),    0)
+        # `surface_energy_flux` adds the turbulent and radiative fluxes, positive upward (out of the slab):
+        # Es = 𝒬ᵀ + 𝒬ᵛ + ℐꜛˡʷ + ℐₐˡʷ + ℐₜˢʷ = 2 − 5 + 400 − 350 − 100 = −53.
+        fill!(parent(interface_fluxes.sensible_heat),           2)
+        fill!(parent(interface_fluxes.latent_heat),            -5)
+        fill!(parent(interface_fluxes.upwelling_longwave),    400)
+        fill!(parent(interface_fluxes.absorbed_longwave),    -350)
+        fill!(parent(interface_fluxes.transmitted_shortwave), -100)
+        fill!(parent(interface_fluxes.water_vapor),             0)
         fill!(parent(Jʳⁿ), 0)
         fill!(parent(Es), 0)
 
@@ -286,7 +289,7 @@ end
                 NumericalEarth.Lands._assemble_slab_land_fluxes!,
                 P, E, nothing, Es, nothing, land_fluxes)
 
-        @test isapprox(only(Array(interior(Es))), -3; atol=1e-12)
+        @test isapprox(only(Array(interior(Es))), -53; atol=1e-12)
     end
 end
 
@@ -308,14 +311,9 @@ end
                                hydrology = DryLand(),
                                energy = SlabEnergy(eltype(grid); dry_heat_capacity = 10_000))
 
-        radiation_none = PrescribedRadiation(grid; ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-        radiation_land = PrescribedRadiation(grid; land_surface = SurfaceRadiationProperties(0, 1),
-                                            ocean_surface = SurfaceRadiationProperties(0, 1),
-                                            sea_ice_surface = SurfaceRadiationProperties(0, 1))
-
-        model_no_land = AtmosphereLandModel(make_atmosphere(), make_land(); radiation = radiation_none)
-        model_with_land = AtmosphereLandModel(make_atmosphere(), make_land(); radiation = radiation_land)
+        model_no_land = AtmosphereLandModel(make_atmosphere(), make_land())
+        model_with_land = AtmosphereLandModel(make_atmosphere(), make_land();
+                                              atmosphere_land_radiative_properties = SurfaceRadiationProperties(0, 1))
 
         for m in (model_no_land, model_with_land)
             fill!(parent(m.atmosphere.velocities.u), 1)
@@ -332,8 +330,8 @@ end
         update_state!(model_with_land)
 
         # Land radiative fluxes are only populated when land surface properties are provided.
-        @test all(parent(model_no_land.radiation.interface_fluxes.land.upwelling_longwave) .== 0)
-        @test all(parent(model_with_land.radiation.interface_fluxes.land.upwelling_longwave) .> 0)
+        @test all(parent(model_no_land.interfaces.atmosphere_land_interface.fluxes.upwelling_longwave) .== 0)
+        @test all(parent(model_with_land.interfaces.atmosphere_land_interface.fluxes.upwelling_longwave) .> 0)
 
         # `surface_energy_flux` is positive upward, so the emitted longwave radiative
         # cooling term *raises* it (more energy leaving the slab) when land properties
@@ -402,13 +400,15 @@ end
     # `time_step!(land, Δt)`, so a restored model must carry them to reproduce the uninterrupted run.
     using Oceananigans.TimeSteppers: time_step!
     using NumericalEarth.Atmospheres: PrescribedAtmosphere
-    using NumericalEarth.Radiations: PrescribedRadiation, SurfaceRadiationProperties
+    using NumericalEarth.Radiations: SurfaceRadiationProperties
     using NumericalEarth.Lands: BucketHydrology, SlabEnergy
 
     function coupled_slab_model(arch)
         grid = LatitudeLongitudeGrid(arch, Float64; size = 1, latitude = 10, longitude = 10,
                                      z = (-1, 0), topology = (Flat, Flat, Bounded))
-        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512)
+        atmosphere = PrescribedAtmosphere(grid; surface_layer_height = 10, boundary_layer_height = 512,
+                                          downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]),
+                                          downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(grid, [0.0]))
         fill!(parent(atmosphere.temperature), 300.0)
         fill!(parent(atmosphere.specific_humidity), 0.008)
         fill!(parent(atmosphere.velocities.u), 3.0)
@@ -417,12 +417,9 @@ end
                         energy = SlabEnergy(Float64))
         set!(land; T = 298.0)
         fill!(parent(land.water_storage), 90.0)
-        radiation = PrescribedRadiation(grid; ocean_surface = nothing, sea_ice_surface = nothing,
-                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
-        fill!(parent(radiation.downwelling_shortwave), 600.0)
-        fill!(parent(radiation.downwelling_longwave), 350.0)
-        update_state!(radiation)
-        model = AtmosphereLandModel(atmosphere, land; radiation)
+        fill!(parent(atmosphere.downwelling_shortwave), 600.0)
+        fill!(parent(atmosphere.downwelling_longwave), 350.0)
+        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
         update_state!(model.land)
         update_state!(model)
         return model
@@ -431,9 +428,9 @@ end
     for arch in test_architectures
         m1 = coupled_slab_model(arch)
         m2 = coupled_slab_model(arch)
-        radiation_fluxes = m1.radiation.interface_fluxes.land
-        @test only(Array(interior(radiation_fluxes.downwelling_shortwave))) ≈ -0.8 * 600
-        @test only(Array(interior(radiation_fluxes.downwelling_longwave))) ≈ -0.95 * 350
+        radiation_fluxes = m1.interfaces.atmosphere_land_interface.fluxes
+        @test only(Array(interior(radiation_fluxes.transmitted_shortwave))) ≈ -0.8 * 600
+        @test only(Array(interior(radiation_fluxes.absorbed_longwave))) ≈ -0.95 * 350
         for _ in 1:6
             time_step!(m1, 300.0)
         end
@@ -493,7 +490,7 @@ end
         T_skin = Tᵃᵗ + 2
         set!(land; T = T_skin)
 
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
+        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes)
         update_state!(model)
 
         g = model.interfaces.properties.gravitational_acceleration
@@ -543,7 +540,7 @@ end
                                               stability_functions = SimilarityScales(zero_ψ, zero_ψ, zero_ψ))
             land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
             set!(land; T = 288.0)
-            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
+            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes)
             update_state!(model)
             return first(Array(interior(model.interfaces.atmosphere_land_interface.fluxes.friction_velocity)))
         end
@@ -625,7 +622,7 @@ end
         land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
         set!(land; T = 288.0)
 
-        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
+        model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes)
         update_state!(model)
 
         u★ = Array(interior(model.interfaces.atmosphere_land_interface.fluxes.friction_velocity))
@@ -642,7 +639,7 @@ end
                                                zero_plane_displacement = tall_displacement,
                                                subgrid_velocities = nothing,
                                                stability_functions = SimilarityScales(zero_ψ, zero_ψ, zero_ψ))
-        @test_throws ArgumentError AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = tall_fluxes, radiation = nothing)
+        @test_throws ArgumentError AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = tall_fluxes)
     end
 end
 
@@ -674,7 +671,7 @@ end
                                               stability_functions = atmosphere_land_stability_functions(Float64))
             land = SlabLand(grid; hydrology = DryLand(), energy = SlabEnergy(eltype(grid)))
             set!(land; T = T_skin)
-            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes, radiation = nothing)
+            model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes = fluxes)
             update_state!(model)
             f = model.interfaces.atmosphere_land_interface.fluxes
             return (u★ = @allowscalar(f.friction_velocity[1, 1, 1]),
@@ -714,8 +711,7 @@ end
         Γ  = 6.5e-3 # K m⁻¹
         Δz = 50     # the surface sits above the elevation the atmosphere data assumes
         correction = AltitudeCorrection(300, 250; lapse_rate = Γ)
-        model = AtmosphereLandModel(atmosphere, land; radiation = nothing,
-                                    exchanger_correction = correction)
+        model = AtmosphereLandModel(atmosphere, land; exchanger_correction = correction)
 
         # The correction shares a single float type with the exchange grid, so it
         # materializes on a `Float32` grid too.

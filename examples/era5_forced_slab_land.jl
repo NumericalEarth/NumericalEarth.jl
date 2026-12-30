@@ -72,26 +72,18 @@ rain_pulse(t, 𝒫̇) = ifelse(in_rain_pulse(t), 𝒫̇, zero(𝒫̇))
 # `forced_atmosphere` fills each `FieldTimeSeries` time slice from the analytic functions.
 
 function forced_atmosphere(grid, times, 𝒫̇)
-    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512)
+    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512,
+                                      downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, times),
+                                      downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(grid, times))
     set!(atmosphere; u = wind_speed, q = specific_humidity, p = surface_pressure)
     for n in eachindex(times)
         set!(atmosphere.temperature[n], air_temperature(times[n]))
         set!(atmosphere.precipitation_flux.rain[n], rain_pulse(times[n], 𝒫̇))
+        set!(atmosphere.downwelling_shortwave[n], downwelling_shortwave(times[n]))
+        set!(atmosphere.downwelling_longwave[n],  downwelling_longwave(times[n]))
     end
     update_state!(atmosphere)
     return atmosphere
-end
-
-function forced_radiation(grid, times; albedo = 0.2, emissivity = 0.97)
-    radiation = PrescribedRadiation(grid, times;
-                                    land_surface  = SurfaceRadiationProperties(albedo, emissivity),
-                                    ocean_surface = nothing, sea_ice_surface = nothing)
-    for n in eachindex(times)
-        set!(radiation.downwelling_shortwave[n], downwelling_shortwave(times[n]))
-        set!(radiation.downwelling_longwave[n],  downwelling_longwave(times[n]))
-    end
-    update_state!(radiation)
-    return radiation
 end
 
 # ## Define land-model constants
@@ -179,12 +171,12 @@ make_dry_layer_humidity() = DryLayerHumidity(;
 # but a Reactant `ConcreteRNumber` clock on a `ReactantState` grid — the latter
 # advances model time *inside* the compiled XLA loop, so the time-dependent forcing
 # is sampled correctly each step.
-function coupled_slab_land_model(grid, atmosphere, radiation; energy, hydrology,
+function coupled_slab_land_model(grid, atmosphere, radiative_properties; energy, hydrology,
                                  exchanger_correction = nothing)
     slab_land = SlabLand(grid; energy, hydrology)
     fluxes = NumericalEarth.EarthSystemModels.InterfaceComputations.default_atmosphere_land_fluxes(
                  slab_land, eltype(grid); solver = DefaultInterfaceSolver(FixedIterations(8)))
-    return AtmosphereLandModel(atmosphere, slab_land; radiation,
+    return AtmosphereLandModel(atmosphere, slab_land; atmosphere_land_radiative_properties = radiative_properties,
                                atmosphere_land_fluxes = fluxes,
                                atmosphere_land_interface_state = (temperature = BulkTemperature(),
                                                                   specific_humidity = make_dry_layer_humidity()),
@@ -197,8 +189,7 @@ function dry_layer_model(grid, times, 𝒫̇)
     energy     = soil_energy(eltype(grid); deep_time_scale = 10days)
     hydrology  = variably_saturated_hydrology(eltype(grid), porosity; slab_depth)
     atmosphere = forced_atmosphere(grid, times, 𝒫̇)
-    radiation  = forced_radiation(grid, times)
-    return coupled_slab_land_model(grid, atmosphere, radiation; energy, hydrology)
+    return coupled_slab_land_model(grid, atmosphere, SurfaceRadiationProperties(0.2, 0.97); energy, hydrology)
 end
 
 # ## Integration length
@@ -241,7 +232,6 @@ for n in 1:Nsteps
     time_step!(forward_model, Δt)
     land      = forward_model.land
     interface = forward_model.interfaces.atmosphere_land_interface.fluxes
-    rad       = forward_model.radiation.interface_fluxes.land
 
     t[n]  = forward_model.clock.time / day
     T[n]  = scalar(land.temperature)
@@ -249,8 +239,8 @@ for n in 1:Nsteps
     𝒮[n]  = scalar(land.saturation)
     H[n]  = scalar(interface.sensible_heat)   # positive upward
     LE[n] = scalar(interface.latent_heat)     # positive upward
-    Rₙ[n] = -(scalar(rad.downwelling_shortwave) + scalar(rad.downwelling_longwave) +
-              scalar(rad.upwelling_longwave)) # net radiation into the surface
+    Rₙ[n] = -(scalar(interface.transmitted_shortwave) + scalar(interface.absorbed_longwave) +
+              scalar(interface.upwelling_longwave)) # net radiation into the surface
     G[n]  = -scalar(land.fluxes.surface_energy_flux)  # storage residual Rₙ − H − LE
 end
 
@@ -429,11 +419,10 @@ nothing #hide
 # The domain is a 2° × 2° box (0.5–2.5 °N × 113–115 °E, ≈ 220 × 220 km) at
 # 200 × 200 = 40 000 cells (≈ 1 km resolution).
 #
-# The land is coupled through `AtmosphereLandModel` to an
-# [`ERA5PrescribedAtmosphere`](@ref) and [`ERA5PrescribedRadiation`](@ref): these
-# download the required ERA5 single-level fields (T₂ₘ, dewpoint, 10 m wind,
+# The land is coupled through `AtmosphereLandModel` to an [`ERA5PrescribedAtmosphere`](@ref): it
+# downloads the required ERA5 single-level fields (T₂ₘ, dewpoint, 10 m wind,
 # surface pressure, total precipitation, downwelling shortwave/longwave) over the domain,
-# derive specific humidity from the dewpoint, and convert ERA5's accumulated
+# derives specific humidity from the dewpoint, and converts ERA5's accumulated
 # radiation/precipitation to fluxes. Since the raw datasets live on the ERA5 native grid, the
 # coupled model interpolates them onto the 1 km land exchange grid.
 #
@@ -472,9 +461,6 @@ Nt         = length(dates)
 atmosphere = ERA5PrescribedAtmosphere(arch; dataset, start_date, end_date, region,
                                       surface_layer_height  = 10,
                                       boundary_layer_height = 800)
-
-radiation = ERA5PrescribedRadiation(arch; dataset, start_date, end_date, region,
-                                    land_surface = SurfaceRadiationProperties(0.18, 0.95))
 
 # ## Altitude correction and downscaling
 #
@@ -560,10 +546,10 @@ atmosphere_land_fluxes = SimilarityTheoryFluxes(momentum_roughness_length    = 0
 interface = atmosphere_land_interface(slab_land.grid, atmosphere, slab_land;
                                       fluxes = atmosphere_land_fluxes,
                                       state = (temperature = BulkTemperature(),
-                                               specific_humidity = make_dry_layer_humidity()))
+                                               specific_humidity = make_dry_layer_humidity()),
+                                      radiative_properties = SurfaceRadiationProperties(0.18, 0.95))
 
 model = AtmosphereLandModel(atmosphere, slab_land;
-                            radiation,
                             atmosphere_land_interface = interface,
                             exchanger_correction = correction)
 
@@ -609,7 +595,7 @@ run!(simulation)
 
 close(simulation.output_writers[:land])
 delete!(simulation.output_writers, :land)
-atmosphere = radiation = simulation = model = nothing
+atmosphere = simulation = model = nothing
 GC.gc(true); GC.gc(true)
 
 # ## Animation
@@ -746,11 +732,11 @@ initial_water_storage = 100.0      # kg m⁻²
 # A `DatasetBackend` ERA5 `FieldTimeSeries` does host file I/O and cannot be
 # time-stepped inside a compiled XLA loop, so we load the ERA5 required for
 #  the simulation length once on the CPU and interpolate every hourly slice
-# onto an in-memory `PrescribedAtmosphere` / `PrescribedRadiation` on the patch grid.
+# onto an in-memory `PrescribedAtmosphere` on the patch grid.
 
 # This is done by applying `op!(dst, src)` to every forcing field in turn, pairing a patch-grid
-# atmosphere / radiation destination with a matching source set.
-function map_forcing_slices!(op!, times, dst_atmos, dst_rad, src_atmos, src_rad)
+# atmosphere destination with a matching source.
+function map_forcing_slices!(op!, times, dst_atmos, src_atmos)
     for n in eachindex(times)
         op!(dst_atmos.velocities.u[n],            src_atmos.velocities.u[n])
         op!(dst_atmos.velocities.v[n],            src_atmos.velocities.v[n])
@@ -759,8 +745,8 @@ function map_forcing_slices!(op!, times, dst_atmos, dst_rad, src_atmos, src_rad)
         op!(dst_atmos.pressure[n],                src_atmos.pressure[n])
         op!(dst_atmos.precipitation_flux.rain[n], src_atmos.precipitation_flux.rain[n])
         op!(dst_atmos.precipitation_flux.snow[n], src_atmos.precipitation_flux.snow[n])
-        op!(dst_rad.downwelling_shortwave[n],     src_rad.downwelling_shortwave[n])
-        op!(dst_rad.downwelling_longwave[n],      src_rad.downwelling_longwave[n])
+        op!(dst_atmos.downwelling_shortwave[n],   src_atmos.downwelling_shortwave[n])
+        op!(dst_atmos.downwelling_longwave[n],    src_atmos.downwelling_longwave[n])
     end
     return nothing
 end
@@ -768,36 +754,34 @@ end
 function inmemory_forcing(land_grid)
     era5_atmos = ERA5PrescribedAtmosphere(CPU(); dataset, start_date = patch_start_date, end_date = patch_end_date,
                                           region = patch_region, surface_layer_height, boundary_layer_height)
-    era5_rad   = ERA5PrescribedRadiation(CPU(); dataset, start_date = patch_start_date, end_date = patch_end_date,
-                                         region = patch_region, land_surface)
     times = era5_atmos.velocities.u.times
 
-    atmos = PrescribedAtmosphere(land_grid, times; surface_layer_height, boundary_layer_height)
-    rad   = PrescribedRadiation(land_grid, times; land_surface,
-                                ocean_surface = nothing, sea_ice_surface = nothing)
+    atmos = PrescribedAtmosphere(land_grid, times; surface_layer_height, boundary_layer_height,
+                                 downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(land_grid, times),
+                                 downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(land_grid, times))
 
     ## Interpolate every hourly slice onto the patch grid up front: this drops the
     ## disk-backed `DatasetBackend` and bakes in the ERA5→patch regrid, leaving only
     ## time interpolation between resident slices for the compiled loop to do.
-    map_forcing_slices!(interpolate!, times, atmos, rad, era5_atmos, era5_rad)
-    update_state!(atmos); update_state!(rad)
-    return (; atmos, rad, times)
+    map_forcing_slices!(interpolate!, times, atmos, era5_atmos)
+    update_state!(atmos)
+    return (; atmos, times)
 end
 
 # Then, we move the CPU forcing set onto the `ReactantState` grid buffer-by-buffer.
 function transfer_forcing(grid, cpu)
     times = cpu.times
-    atmos = PrescribedAtmosphere(grid, times; surface_layer_height, boundary_layer_height)
-    rad   = PrescribedRadiation(grid, times; land_surface,
-                                ocean_surface = nothing, sea_ice_surface = nothing)
+    atmos = PrescribedAtmosphere(grid, times; surface_layer_height, boundary_layer_height,
+                                 downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, times),
+                                 downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(grid, times))
     ## Copy the already-interpolated CPU arrays straight into the XLA buffers rather
     ## than re-`interpolate!`: the ERA5 load and regrid are host work that cannot run
     ## on a Reactant grid, and reusing the arrays makes the compiled run see forcing
     ## identical to the CPU forward run, so the adjoint and finite-difference compare.
     copy_slice!(dst, src) = (parent(dst) .= Array(parent(src)); nothing)
-    map_forcing_slices!(copy_slice!, times, atmos, rad, cpu.atmos, cpu.rad)
-    update_state!(atmos); update_state!(rad)
-    return (; atmos, rad, times)
+    map_forcing_slices!(copy_slice!, times, atmos, cpu.atmos)
+    update_state!(atmos)
+    return (; atmos, times)
 end
 
 # ## Model builder
@@ -813,7 +797,7 @@ end
 function era5_slab_land_model(grid, forcing, porosity_field; exchanger_correction = nothing)
     energy    = soil_energy(eltype(grid); deep_time_scale = 12hours)
     hydrology = variably_saturated_hydrology(eltype(grid), porosity_field; slab_depth)
-    return coupled_slab_land_model(grid, forcing.atmos, forcing.rad;
+    return coupled_slab_land_model(grid, forcing.atmos, land_surface;
                                    energy, hydrology,
                                    exchanger_correction)
 end

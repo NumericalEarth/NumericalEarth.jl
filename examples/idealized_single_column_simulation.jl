@@ -17,21 +17,20 @@ u₁₀ = 10 # wind at 10 m, m/s
 qᵃᵗ = 0.01 # specific humidity
 ℐꜜˢʷ = 400 # shortwave radiation (W m⁻², positive means heating right now)
 
-# Build the atmosphere
+# Build the atmosphere, which carries the downwelling radiation, and prescribe a constant shortwave forcing.
 atmosphere_grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
 atmosphere_times = range(0, 1days, length=3)
-atmosphere = PrescribedAtmosphere(atmosphere_grid, atmosphere_times)
+atmosphere = PrescribedAtmosphere(atmosphere_grid, atmosphere_times;
+                                  downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, atmosphere_times),
+                                  downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, atmosphere_times))
 
-# Build the radiation component (lives on the same grid + times as the atmosphere
-# in this single-column setup) and prescribe a constant shortwave forcing.
 # Override the default ocean albedo (0.05) but keep the default emissivity (0.97).
-radiation = PrescribedRadiation(atmosphere_grid, atmosphere_times;
-                                ocean_surface = SurfaceRadiationProperties(albedo=0.1))
+atmosphere_ocean_radiative_properties = SurfaceRadiationProperties(albedo=0.1)
 
 parent(atmosphere.temperature) .= Tᵃᵗ     # K
 parent(atmosphere.velocities.u) .= u₁₀ # m/s
 parent(atmosphere.specific_humidity) .= qᵃᵗ     # mass ratio
-parent(radiation.downwelling_shortwave) .= ℐꜜˢʷ # W
+parent(atmosphere.downwelling_shortwave) .= ℐꜜˢʷ # W
 
 # Build ocean model at rest with initial temperature stratification
 grid = RectilinearGrid(size=20, z=(-100, 0), topology=(Flat, Flat, Bounded))
@@ -45,8 +44,9 @@ Tᵢ(z) = T₀ + dTdz * z
 set!(ocean.model, T=Tᵢ, S=S₀)
 
 atmosphere_ocean_fluxes = SimilarityTheoryFluxes(stability_functions=nothing)
-interfaces = NumericalEarth.EarthSystemModels.ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes, radiation)
-model = OceanOnlyModel(ocean; atmosphere, radiation, interfaces)
+interfaces = NumericalEarth.EarthSystemModels.ComponentInterfaces(atmosphere, ocean; atmosphere_ocean_fluxes,
+                                                                  atmosphere_ocean_radiative_properties)
+model = OceanOnlyModel(ocean; atmosphere, interfaces)
 
 𝒬ᵛ  = model.interfaces.atmosphere_ocean_interface.fluxes.latent_heat
 𝒬ᵀ  = model.interfaces.atmosphere_ocean_interface.fluxes.sensible_heat

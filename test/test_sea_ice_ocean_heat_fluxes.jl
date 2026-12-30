@@ -257,15 +257,13 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Salt flux with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
 
                 # Test melting conditions: warm ocean above freezing
                 # Freezing point at S=35 is about -1.9°C
@@ -312,16 +310,14 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         for sea_ice_ocean_heat_flux in (IceBathHeatFlux(), ThreeEquationHeatFlux())
             @testset "$(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux,
                                                  ice_meltwater_enthalpy = InterfaceTemperatureMeltwater())
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
                 fluxes = coupled_model.interfaces.sea_ice_ocean_interface.fluxes
 
                 𝒬ⁱⁿ = Dict()
@@ -361,15 +357,13 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Flux magnitude with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
 
                 # Set up melting conditions
                 set!(ocean.model, T=2.0, S=35.0)  # Warm ocean
@@ -498,15 +492,13 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(), ThreeEquationHeatFlux()]
             @testset "Frazil with $(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
 
                 # Set up conditions where frazil might form:
                 # Cold ocean near freezing with ice present
@@ -599,9 +591,8 @@ if isdefined(Oceananigans, :TopPressure)
 
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
 
         set!(ocean.model, T=-2.5, S=35)
         set!(sea_ice.model, h=1, ℵ=0.5)
@@ -656,12 +647,11 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         # Test with ThreeEquationHeatFlux (default)
         @test begin
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
             flux_form = coupled_model.interfaces.sea_ice_ocean_interface.flux_formulation
             flux_form isa ThreeEquationHeatFlux
         end
@@ -670,9 +660,8 @@ end
         @test begin
             flux = IceBathHeatFlux()
             interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                              radiation,
                                               sea_ice_ocean_heat_flux = flux)
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
             flux_form = coupled_model.interfaces.sea_ice_ocean_interface.flux_formulation
             flux_form isa IceBathHeatFlux
         end
@@ -683,9 +672,8 @@ end
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
                 @test begin
                     time_step!(coupled_model, 60)
                     true
@@ -713,8 +701,7 @@ end
         ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
         sea_ice = sea_ice_simulation(grid, ocean)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         for friction_velocity in (0.002, MomentumBasedFrictionVelocity()),
             ice_meltwater_enthalpy in (ZeroHeatContentMeltwater(), InterfaceTemperatureMeltwater())
@@ -723,10 +710,9 @@ end
             @testset "$(nameof(typeof(ice_meltwater_enthalpy))) with $u★_name" begin
                 sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity)
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
-                                                 radiation,
                                                  sea_ice_ocean_heat_flux,
                                                  ice_meltwater_enthalpy)
-                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, interfaces)
 
                 Jᴴ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.freshwater_heat_content
 

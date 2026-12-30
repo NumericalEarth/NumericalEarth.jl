@@ -1,4 +1,5 @@
-using NumericalEarth.Radiations: apply_air_sea_biogeochemical_radiative_fluxes!
+using NumericalEarth.EarthSystemModels: sea_ice_concentration
+using NumericalEarth.Oceans: apply_air_sea_biogeochemical_radiative_fluxes!
 
 function OceanBioME.Light.PARFromShortwave(grid::AbstractGrid;
                                            photosynthetic_fraction_of_shortwave = 0.43)
@@ -8,13 +9,14 @@ function OceanBioME.Light.PARFromShortwave(grid::AbstractGrid;
     return PARFromShortwave(surface_PAR; photosynthetic_fraction_of_shortwave)
 end
 
-NumericalEarth.Radiations.apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}) =
+NumericalEarth.Oceans.apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry::DiscreteBiogeochemistry{<:NutrientsPlanktonDetritus}) =
     apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry.light_attenuation)
 
-function NumericalEarth.Radiations.apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, light::AbstractPhotosyntheticallyActiveRadiation{<:PARFromShortwave})
-    penetrating_shortwave = coupled_model.radiation.interface_fluxes.ocean.downwelling_shortwave
-    PAR = surface_PAR(light)
-    # Interface fluxes are positive upward; PAR takes the downwelling magnitude.
-    set!(PAR.surface_shortwave, -penetrating_shortwave)
+function NumericalEarth.Oceans.apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, light::AbstractPhotosyntheticallyActiveRadiation{<:PARFromShortwave})
+    ℐₜˢʷ = coupled_model.interfaces.atmosphere_ocean_interface.fluxes.transmitted_shortwave
+    ℵˢⁱ  = sea_ice_concentration(coupled_model.sea_ice)
+    PAR  = surface_PAR(light)
+    # Interface fluxes are positive upward; PAR takes the downwelling magnitude over the open water.
+    set!(PAR.surface_shortwave, - ℐₜˢʷ * (1 - ℵˢⁱ))
     return nothing
 end

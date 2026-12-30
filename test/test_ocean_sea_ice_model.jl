@@ -50,13 +50,12 @@ using ClimaSeaIce.Rheologies
         Tm = KernelFunctionOperation{Center, Center, Center}(kernel_melting_temperature, grid, liquidus, S)
         @test all(T .≥ Tm)
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         # Fluxes are computed when the model is constructed, so we just test that this works.
         # And that we can time step with sea ice
         @test begin
-            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+            coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
             time_step!(coupled_model, 1)
             true
         end
@@ -70,7 +69,7 @@ using ClimaSeaIce.Rheologies
             sea_ice_with_land = sea_ice_simulation(grid, ocean_with_land; advection=WENO(order=7))
             above_freezing_ocean_temperature!(ocean_with_land, grid, sea_ice_with_land)
 
-            coupled_model = OceanSeaIceModel(ocean_with_land, sea_ice_with_land; atmosphere, land, radiation)
+            coupled_model = OceanSeaIceModel(ocean_with_land, sea_ice_with_land; atmosphere, land)
             @test !isnothing(coupled_model.interfaces.exchanger.land)
             time_step!(coupled_model, 1)
             true

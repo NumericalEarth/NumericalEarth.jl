@@ -134,8 +134,12 @@ function update_net_fluxes! end
 update_net_fluxes!(coupled_model, component) = nothing
 interpolate_state!(exchanger, grid, component, coupled_model) = nothing
 
-# Fallback for radiative coupling when no radiation is configured.
-apply_air_land_radiative_fluxes!(::Any) = nothing
+"""
+$(SIGNATURES)
+
+The albedo and emissivity models `atmosphere` gives `surface` by default, `nothing` where the surface does not radiate.
+"""
+surface_radiative_properties(atmosphere, surface) = nothing
 
 #####
 ##### Surface (skin) temperature diagnostic

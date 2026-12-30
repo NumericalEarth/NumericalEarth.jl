@@ -76,11 +76,10 @@ ocean.set_forcing = set_forcing_tke_only
 # radiation, as well as freshwater fluxes.
 
 atmos = JRA55PrescribedAtmosphere()
-radiation = JRA55PrescribedRadiation()
 
 # The coupled ocean--atmosphere model. We do not couple an ice model for simplicity.
 
-coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere=atmos, radiation)
+coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere=atmos)
 simulation = Simulation(coupled_model; Δt = 30minutes, stop_time = 60days)
 
 # We set up a progress callback that will print the current time, iteration, and maximum velocities

@@ -82,8 +82,7 @@ end
             ρᵃᵗ = Thermodynamics.air_density(ℂᵃᵗ, Tᵃᵗ, pᵃᵗ, qᵃᵗ)
             ℰv = Thermodynamics.latent_heat_vapor(ℂᵃᵗ, Tᵃᵗ)
 
-            # No radiation: pass `radiation = nothing` to disable radiative
-            # contributions wholesale.
+            # No radiation: an atmosphere without downwelling radiation gives the ocean no optics.
             for atmosphere_ocean_interface_temperature in (BulkTemperature(),
                                                            SkinTemperature(DiffusiveFlux(1e-2, 1)),
                                                            SkinTemperature(DiffusiveFlux(InteriorDiffusivity(), 1)))

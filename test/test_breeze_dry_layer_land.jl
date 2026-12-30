@@ -5,7 +5,7 @@ using NumericalEarth
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.TimeSteppers: update_state!
-using NumericalEarth.Radiations: PrescribedRadiation, SurfaceRadiationProperties
+using NumericalEarth.Radiations: SurfaceRadiationProperties
 using Statistics
 using Test
 
@@ -63,20 +63,13 @@ function build_coupled_test_model(arch; M₀, T₀, with_radiation = false)
             minimum_dry_layer_depth = 1e-4,
             molecular_diffusivity = 2.5e-5,
             tortuosity = PowerLawTortuosity()))
+    # The atmosphere carries no downwelling radiation, so the land radiative contribution is its emission.
+    radiative_properties = with_radiation ? SurfaceRadiationProperties(0.2, 0.95) : nothing
     al = atmosphere_land_interface(land_grid, atmosphere, land;
-                                   state = (temperature = BulkTemperature(), specific_humidity))
+                                   state = (temperature = BulkTemperature(), specific_humidity),
+                                   radiative_properties)
 
-    radiation = nothing
-    if with_radiation
-        # Lightweight prescribed radiation with known nonzero downwelling fluxes,
-        # so the land radiative contribution is unambiguous and nonzero.
-        radiation = PrescribedRadiation(land_grid; ocean_surface = nothing,
-                                        sea_ice_surface = nothing,
-                                        land_surface = SurfaceRadiationProperties(0.2, 0.95))
-        set!(radiation; downwelling_shortwave = 600, downwelling_longwave = 350)  # W m⁻²
-    end
-
-    return AtmosphereLandModel(atmosphere, land; atmosphere_land_interface = al, radiation)
+    return AtmosphereLandModel(atmosphere, land; atmosphere_land_interface = al)
 end
 
 @testset "Breeze + DryLayerHumidity wiring" begin
@@ -131,14 +124,13 @@ end
             # The radiative flux is added to the turbulent `surface_energy_flux` that
             # `WaterCoupledEnergy` reads, rather than either one overwriting the other.
             model_with_radiation = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0, with_radiation = true)
-            @test haskey(model_with_radiation.radiation.interface_fluxes, :land)
             update_state!(model_with_radiation)
             surface_energy_with_radiation = Array(interior(model_with_radiation.land.fluxes.surface_energy_flux))
 
             # Net upward radiative flux (downwelling negative, upwelling positive).
-            rf = model_with_radiation.radiation.interface_fluxes.land
-            ΣQʳᵃᵈ = Array(interior(rf.downwelling_longwave)) .+
-                    Array(interior(rf.downwelling_shortwave)) .+
+            rf = model_with_radiation.interfaces.atmosphere_land_interface.fluxes
+            ΣQʳᵃᵈ = Array(interior(rf.absorbed_longwave)) .+
+                    Array(interior(rf.transmitted_shortwave)) .+
                     Array(interior(rf.upwelling_longwave))
 
             model_without_radiation = build_coupled_test_model(arch; M₀ = 200.0, T₀ = 295.0, with_radiation = false)

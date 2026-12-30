@@ -7,12 +7,8 @@ atmosphere_ocean_data(coupled_model) = merge(atmosphere_ocean_fields(coupled_mod
 
 atmosphere_ocean_properties(coupled_model) = (; thermodynamics_parameters = thermodynamics_parameters(coupled_model.atmosphere),
                                                 surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
-                                                gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
-
-atmosphere_ocean_radiation_state(coupled_model) = begin
-    radiation_exchanger = coupled_model.interfaces.exchanger.radiation
-    return isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state
-end
+                                                gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration,
+                                                stefan_boltzmann_constant = coupled_model.interfaces.properties.stefan_boltzmann_constant)
 
 # Before the first flux solve, the interface radiates at the ocean's surface temperature.
 function initialize_ocean_interface!(coupled_model)
@@ -49,14 +45,6 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
     atmosphere_properties = atmosphere_ocean_properties(coupled_model)
     ocean_state = assemble_interior_fields(exchanger.ocean.state, temperature_formulation(interface_formulation.state))
 
-    # Radiation state for the interface solve (used by SkinTemperature).
-    # When `radiation === nothing` these are `nothing`s and the getter
-    # returns zero-valued radiative state, so SkinTemperature degrades to
-    # a turbulent-only flux balance.
-    radiation = coupled_model.radiation
-    radiation_kernel_props = kernel_radiation_properties(radiation, exchanger.radiation)
-    radiation_state = atmosphere_ocean_radiation_state(coupled_model)
-
     kernel_parameters = interface_kernel_parameters(grid)
 
     launch!(arch, grid, kernel_parameters,
@@ -70,9 +58,7 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
             ocean_state,
             atmosphere_data,
             atmosphere_properties,
-            ocean_properties,
-            radiation_kernel_props,
-            radiation_state)
+            ocean_properties)
 
     return nothing
 end
@@ -103,9 +89,7 @@ end
                                                             interior_state,
                                                             atmosphere_state,
                                                             atmosphere_properties,
-                                                            ocean_properties,
-                                                            radiation_kernel_props,
-                                                            radiation_exchanger_state)
+                                                            ocean_properties)
 
     i, j = @index(Global, NTuple)
     kᴺ   = size(grid, 3) # index of the top ocean cell
@@ -116,13 +100,22 @@ end
     ocean = merge(assemble_interior_state(i, j, kᴺ, grid, interior_state, temperature_formulation(interface_formulation.state)),
                   ocean_properties)
 
-    radiation_state = air_sea_interface_radiation_state(radiation_kernel_props,
-                                                        radiation_exchanger_state,
-                                                        i, j, kᴺ, grid, time)
+    properties = stateindex(interface_formulation.radiative_properties, i, j, kᴺ, grid, time, (Center, Center, Center))
+    formulation = InterfaceFormulation(interface_formulation.surface,
+                                       interface_formulation.turbulent_fluxes,
+                                       interface_formulation.state,
+                                       interface_formulation.velocity_difference,
+                                       properties)
 
-    inputs = (upper     = atmosphere_properties,
-              lower     = ocean,
-              radiation = radiation_state)
+    point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()),
+             φ = ηnode(i, j, 1, grid, Center(), Center(), Center()),
+             t = clock.time)
+
+    @inbounds radiation = (σ    = atmosphere_properties.stefan_boltzmann_constant,
+                           ℐꜜˢʷ = atmosphere_state.ℐꜜˢʷ[i, j, 1],
+                           ℐꜜˡʷ = atmosphere_state.ℐꜜˡʷ[i, j, 1])
+
+    inputs = (upper = atmosphere_properties, lower = ocean, radiation)
 
     FT = typeof(ocean.temperature)
 
@@ -134,13 +127,15 @@ end
     if needs_to_converge && not_water
         Ψⁱⁿ = zero_interface_state(FT)
     else
-        Ψⁱⁿ = interface_state(interface_formulation.surface, interface_formulation, Ψₐ, inputs)
+        Ψⁱⁿ = interface_state(formulation.surface, formulation, Ψₐ, inputs, point)
     end
 
     # In the case of FixedIterations, make sure interface state is zero'd
     Ψⁱⁿ = ifelse(not_water, zero_interface_state(FT), Ψⁱⁿ)
     Tⁱⁿ = convert_from_kelvin(ocean_properties.temperature_units, Ψⁱⁿ.temperature)
+    Ψᵣ  = radiation_state(properties, Ψⁱⁿ.temperature, point, inputs)
 
     store_interface_fluxes!(interface_fluxes, interface_temperature, interface_specific_humidity, i, j,
-                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tⁱⁿ, interface_formulation)
+                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tⁱⁿ, formulation,
+                            radiative_outputs(Ψᵣ, Ψⁱⁿ.temperature, Ψᵣ.α, Ψᵣ.ϵ))
 end

@@ -19,7 +19,7 @@ using Oceananigans.Fields: ZeroField, interior
 using Oceananigans.Utils: launch!
 
 using NumericalEarth.EarthSystemModels: DegreesCelsius, convert_to_kelvin, convert_from_kelvin
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger, land_surface_fluxes
 
 # The exchange grid is the Terrarium land's (flattened) Oceananigans field grid, on which all
 # state/flux `Field`s live. `land` is an Oceananigans `Simulation` wrapping the `ModelIntegrator`
@@ -27,16 +27,6 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
 # `exchange_grid(..., land) = land.grid` accessor does not resolve on a bare `Simulation`, so
 # specialize it here.
 NumericalEarth.EarthSystemModels.exchange_grid(atmosphere, ::Nothing, ::Nothing, land::TerrariumSimulation) = land.model.grid
-
-# The coupler writes these at `[i, j, 1]`, but `ground_heat_flux` is a z-windowed `Ground(Top())`
-# field whose absolute index is the top face. `interior` aliases the same memory with 1-based
-# indexing, so the returned views are 2D from the coupler's point of view.
-# TODO: Figure out how to handle the case where snow is present
-NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_energy_flux(land::TerrariumSimulation) = interior(land.model.state.ground_heat_flux)
-
-# Targets for the upwelling radiation `PrescribedRadiativeFluxes` declares as inputs.
-NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_shortwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_shortwave_up)
-NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_longwave_up(land::TerrariumSimulation) = interior(land.model.state.surface_longwave_up)
 
 # Land exchanger: expose the land temperature (K) and surface saturation, the land state
 # the default atmosphere-land interface formulations read. No regridder (exchange grid == land grid).
@@ -80,10 +70,11 @@ end
 #####
 
 @kernel function _terrarium_push_forcing!(skin_temperature, sensible_heat_flux, latent_heat_flux,
-                                          ground_heat_flux,
+                                          ground_heat_flux, shortwave_up, longwave_up,
                                           air_temperature, specific_humidity, air_pressure,
                                           windspeed, rainfall, snowfall,
-                                          interface_temperature, sensible_heat, latent_heat,
+                                          interface_temperature, sensible_heat, latent_heat, surface_energy,
+                                          reflected_shortwave, upwelling_longwave,
                                           atmos_u, atmos_v, atmos_T, atmos_q, atmos_p, Jʳⁿ, Jˢⁿ)
     i, j = @index(Global, NTuple)
     @inbounds begin
@@ -92,8 +83,9 @@ end
         skin_temperature[i, j, end]   = convert_from_kelvin(DegreesCelsius(), interface_temperature[i, j, 1])
         sensible_heat_flux[i, j, end] = sensible_heat[i, j, 1]
         latent_heat_flux[i, j, end]   = latent_heat[i, j, 1]
-        # Turbulent part of `G`; `apply_air_land_radiative_fluxes!` adds the radiative part.
-        ground_heat_flux[i, j, end]   = sensible_heat[i, j, 1] + latent_heat[i, j, 1]
+        ground_heat_flux[i, j, end]   = surface_energy[i, j, 1]
+        shortwave_up[i, j, end]       = reflected_shortwave[i, j, 1]
+        longwave_up[i, j, end]        = upwelling_longwave[i, j, 1]
         # Near-surface atmospheric forcing for Terrarium's hydrology / evapotranspiration.
         air_temperature[i, j, 1]      = convert_from_kelvin(DegreesCelsius(), atmos_T[i, j, 1])
         specific_humidity[i, j, 1]    = atmos_q[i, j, 1]
@@ -104,8 +96,6 @@ end
     end
 end
 
-# Push the downwelling shortwave/longwave radiation from the radiation exchanger into
-# Terrarium's radiation input fields. Skipped when no radiation is configured.
 # Terrarium takes positive-downward magnitudes; the exchanged fluxes are positive upward.
 @kernel function _terrarium_push_downwelling!(shortwave_down, longwave_down, ℐꜜˢʷ, ℐꜜˡʷ)
     i, j = @index(Global, NTuple)
@@ -125,6 +115,7 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land
 
     interface_fluxes = atmosphere_land_interface.fluxes
     atmos_state = coupled_model.interfaces.exchanger.atmosphere.state
+    surface_energy = land_surface_fluxes(atmosphere_land_interface, coupled_model.interfaces.exchanger.land.state.temperature).energy
     Jʳⁿ = hasproperty(atmos_state, :Jʳⁿ) ? atmos_state.Jʳⁿ : ZeroField()
     Jˢⁿ = hasproperty(atmos_state, :Jˢⁿ) ? atmos_state.Jˢⁿ : ZeroField()
 
@@ -134,6 +125,8 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land
             state.sensible_heat_flux,
             state.latent_heat_flux,
             state.ground_heat_flux,
+            state.surface_shortwave_up,
+            state.surface_longwave_up,
             state.air_temperature,
             state.specific_humidity,
             state.air_pressure,
@@ -143,6 +136,9 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land
             atmosphere_land_interface.state.temperature,
             interface_fluxes.sensible_heat,
             interface_fluxes.latent_heat,
+            surface_energy,
+            interface_fluxes.reflected_shortwave,
+            interface_fluxes.upwelling_longwave,
             atmos_state.u,
             atmos_state.v,
             atmos_state.T,
@@ -150,16 +146,12 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land
             atmos_state.p,
             Jʳⁿ, Jˢⁿ)
 
-    # Downwelling radiation (when a radiation component is configured).
-    radiation_exchanger = coupled_model.interfaces.exchanger.radiation
-    if !isnothing(radiation_exchanger)
-        radiation_state = radiation_exchanger.state
-        launch!(arch, grid, :xy,
-                _terrarium_push_downwelling!,
-                state.surface_shortwave_down,
-                state.surface_longwave_down,
-                radiation_state.ℐꜜˢʷ,
-                radiation_state.ℐꜜˡʷ)
-    end
+    launch!(arch, grid, :xy,
+            _terrarium_push_downwelling!,
+            state.surface_shortwave_down,
+            state.surface_longwave_down,
+            atmos_state.ℐꜜˢʷ,
+            atmos_state.ℐꜜˡʷ)
+
     return nothing
 end

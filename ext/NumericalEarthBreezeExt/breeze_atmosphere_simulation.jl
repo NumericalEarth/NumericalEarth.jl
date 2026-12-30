@@ -1,6 +1,6 @@
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
-using Oceananigans.Fields: Field
+using Oceananigans.Fields: Field, ConstantField
 using Oceananigans.Grids: znode, Center, Face
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, DefaultBoundaryCondition
 using Oceananigans.Utils: launch!
@@ -59,13 +59,10 @@ similarity theory), not by Breeze's own boundary conditions, so the bottom
 BCs on the prognostic momentum, energy, and moisture fields are pre-wired to
 2D coupling fields that the coupler fills each step.
 
-Radiation is wired in by the coupled-model constructor through
-[`materialize_earth_system_radiation!`](@ref NumericalEarth.EarthSystemModels.materialize_earth_system_radiation!). The atmosphere is built with a
-skeleton `CoupledRadiation` proxy (no allocation, no tendency contribution),
-which is replaced inside `EarthSystemModel` with a materialized proxy that
-aliases `coupled_model.radiation.flux_divergence`. Passing a
-`Breeze.RadiativeTransferModel` directly as `radiation` here is rejected — use
-`AtmosphereLandModel(atmosphere, land; radiation = rtm)` instead.
+`radiation` is a `Breeze.RadiativeTransferModel`, or `nothing` (the default) for an atmosphere without radiative
+transfer. The model gets `Field`s for its surface temperature, emissivity and direct and diffuse albedos, which hold its
+configured values (a surface temperature it does not configure starts at `potential_temperature`); a coupled model
+writes the surface temperature at each coupling point and binds the optics of a land surface.
 
 `formulation` selects the thermodynamic formulation (for example a
 `Breeze.LiquidIcePotentialTemperatureFormulation` with non-default options); `nothing` (the default) keeps Breeze's
@@ -92,13 +89,9 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
                                                      formulation = nothing,
                                                      clock = Oceananigans.TimeSteppers.Clock(grid),
                                                      initialize = true,
-                                                     radiation = CoupledRadiation())
+                                                     radiation = nothing)
 
-    if radiation isa Breeze.RadiativeTransferModel
-        throw(ArgumentError("`atmosphere_simulation` does not accept a `Breeze.RadiativeTransferModel`. " *
-                            "Pass the RTM to the coupled-model constructor instead, e.g. " *
-                            "`AtmosphereLandModel(atmos, land; radiation = rtm)`."))
-    end
+    radiation = materialize_surface_radiation(radiation, grid, potential_temperature)
 
     # Create 2D coupling-flux fields populated by the ESM coupler each step.
     ρτˣ = Field{Center, Center, Nothing}(grid)
@@ -149,6 +142,35 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
 
     return model
 end
+
+# A radiative transfer model with its surface temperature, emissivity and direct and diffuse albedos made `Field`s that
+# hold its configured values. A surface temperature it does not configure starts at `surface_temperature`.
+function materialize_surface_radiation(radiation::Breeze.RadiativeTransferModel, grid, surface_temperature)
+    configured             = radiation.surface_radiation
+    temperature            = Field{Center, Center, Nothing}(grid)
+    surface_emissivity     = Field{Center, Center, Nothing}(grid)
+    direct_surface_albedo  = Field{Center, Center, Nothing}(grid)
+    diffuse_surface_albedo = Field{Center, Center, Nothing}(grid)
+
+    if isnothing(configured.surface_temperature)
+        set!(temperature, surface_temperature)
+    else
+        set!(temperature, configured_value(configured.surface_temperature))
+    end
+    set!(surface_emissivity,     configured_value(configured.surface_emissivity))
+    set!(direct_surface_albedo,  configured_value(configured.direct_surface_albedo))
+    set!(diffuse_surface_albedo, configured_value(configured.diffuse_surface_albedo))
+
+    surface_radiation = Breeze.AtmosphereModels.SurfaceRadiation(temperature, surface_emissivity,
+                                                                 direct_surface_albedo, diffuse_surface_albedo)
+    return @set radiation.surface_radiation = surface_radiation
+end
+
+materialize_surface_radiation(radiation, grid, surface_temperature) = radiation
+
+# Breeze stores a configured number as a `ConstantField`
+configured_value(property::ConstantField) = property.constant
+configured_value(property) = property
 
 """
 $(TYPEDSIGNATURES)

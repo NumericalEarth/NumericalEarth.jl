@@ -131,7 +131,8 @@ EarthSystemModels.apply_boundaries!(ocean::SlabOcean, boundaries::NamedTuple) =
                              boundaries,
                              ocean.grid,
                              ocean_surface_temperature(ocean),
-                             ocean_properties(ocean, eltype(ocean.grid)))
+                             ocean_properties(ocean, eltype(ocean.grid)),
+                             nothing)
 
 # `FT` is not inferable from the fields, so rebuild explicitly to preserve it.
 function EarthSystemModels.adopt_clock(ocean::SlabOcean{FT}, clock) where FT

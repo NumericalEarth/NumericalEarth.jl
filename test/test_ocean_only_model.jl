@@ -18,9 +18,8 @@ using SeawaterPolynomials.TEOS10: θᴾ_from_θ
         data = Int[]
         pushdata(sim) = push!(data, iteration(sim))
         add_callback!(ocean, pushdata)
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        coupled_model = OceanOnlyModel(ocean; atmosphere)
         Δt = 60
         for n = 1:3
             time_step!(coupled_model, Δt)
@@ -50,12 +49,11 @@ using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 
         @test NumericalEarth.Oceans.get_radiative_forcing(ocean) isa NumericalEarth.Oceans.TwoColorRadiation
 
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
 
         # Fluxes are computed when the model is constructed, so we just test that this works.
         @test begin
-            coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+            coupled_model = OceanOnlyModel(ocean; atmosphere)
             time_step!(coupled_model, 1)
             true
         end
@@ -65,7 +63,7 @@ using SeawaterPolynomials.TEOS10: θᴾ_from_θ
         @test isnothing(NumericalEarth.Oceans.forcing_barotropic_potential(ocean_without_pressure))
 
         @test begin
-            coupled_model = OceanOnlyModel(ocean_without_pressure; atmosphere, radiation)
+            coupled_model = OceanOnlyModel(ocean_without_pressure; atmosphere)
             time_step!(coupled_model, 1)
             true
         end
@@ -79,7 +77,7 @@ using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 
         @test begin
             ocean_with_land = ocean_simulation(grid; free_surface)
-            coupled_model = OceanOnlyModel(ocean_with_land; atmosphere, land, radiation)
+            coupled_model = OceanOnlyModel(ocean_with_land; atmosphere, land)
 
             @test !isnothing(coupled_model.interfaces.exchanger.land)
             @test coupled_model.land.freshwater_flux === land.freshwater_flux
@@ -217,21 +215,20 @@ end
         free_surface = SplitExplicitFreeSurface(grid; substeps=10)
         ocean = ocean_simulation(grid; momentum_advection=nothing, tracer_advection=nothing,
                                  closure=nothing, free_surface)
-        atmosphere = synthetic_prescribed_atmosphere(arch)
-        radiation = synthetic_prescribed_radiation(arch)
-        coupled_model = EarthSystemModel(radiation, atmosphere, nothing, nothing, ocean)
+        atmosphere = synthetic_prescribed_atmosphere(arch; radiation = true)
+        coupled_model = EarthSystemModel(atmosphere, nothing, nothing, ocean)
 
         # Step past two monthly records so both two-record windows slide forward.
         for n = 1:70
             time_step!(coupled_model, 86400)
         end
         @test atmosphere.velocities.u.backend.start > 1
-        @test radiation.downwelling_shortwave.backend.start > 1
+        @test atmosphere.downwelling_shortwave.backend.start > 1
 
         Oceananigans.TimeSteppers.reset!(coupled_model)
         @test coupled_model.clock.time == 0
         @test atmosphere.velocities.u.backend.start == 1
-        @test radiation.downwelling_shortwave.backend.start == 1
+        @test atmosphere.downwelling_shortwave.backend.start == 1
         @test !ocean.initialized
     end
 end

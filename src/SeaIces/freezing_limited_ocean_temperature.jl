@@ -26,7 +26,7 @@ The clipping is the ocean's [`Frazil`](@ref); an ocean without one gets one with
 FreezingLimitedOceanTemperature(FT::DataType=Oceananigans.defaults.FloatType; liquidus=LinearLiquidus(FT)) =
     FreezingLimitedOceanTemperature(liquidus)
 
-const FreezingLimitedEarthSystemModel = EarthSystemModel{R, A, L, <:FreezingLimitedOceanTemperature, O, <:NoSeaIceInterface} where {R, A, L, O}
+const FreezingLimitedEarthSystemModel = EarthSystemModel{A, L, <:FreezingLimitedOceanTemperature, O, <:NoSeaIceInterface} where {A, L, O}
 
 function EarthSystemModels.materialize_sea_ice!(sea_ice::FreezingLimitedOceanTemperature, ocean::Simulation)
     isnothing(frazil(ocean)) && add_frazil!(ocean, Frazil(sea_ice.liquidus, nothing))
@@ -67,8 +67,8 @@ InterfaceComputations.sea_ice_ocean_interface(grid, ::FreezingLimitedOceanTemper
 
 InterfaceComputations.net_fluxes(::FreezingLimitedOceanTemperature) = nothing
 
-const OnlyOceanwithFreezingLimited      = EarthSystemModel{<:Any, <:Nothing, <:Any, <:FreezingLimitedOceanTemperature, <:Any}
-const OnlyAtmospherewithFreezingLimited = EarthSystemModel{<:Any, <:Any,     <:Any, <:FreezingLimitedOceanTemperature, <:Nothing}
+const OnlyOceanwithFreezingLimited      = EarthSystemModel{<:Nothing, <:Any, <:FreezingLimitedOceanTemperature, <:Any}
+const OnlyAtmospherewithFreezingLimited = EarthSystemModel{<:Any,     <:Any, <:FreezingLimitedOceanTemperature, <:Nothing}
 const SingleComponentPlusFreezingLimited = Union{OnlyAtmospherewithFreezingLimited, OnlyOceanwithFreezingLimited}
 
 # Also for the ocean nothing really happens here

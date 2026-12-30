@@ -59,7 +59,7 @@ using Printf
 @inline ClimaSeaIce.SeaIceThermodynamics.latent_heat(pt::ClimaSeaIce.SeaIceThermodynamics.PhaseTransitions, T) =
     pt.reference_latent_heat
 
-# ## Grid, ocean, sea ice, atmosphere, and radiation
+# ## Grid, ocean, sea ice, and atmosphere
 #
 # The ocean is 100 m deep with 10 levels on a doubly periodic `RectilinearGrid` whose vertical coordinate is a
 # `MutableVerticalDiscretization`, so the levels stretch and compress with the free surface. A `SplitExplicitFreeSurface`
@@ -100,8 +100,8 @@ sea_ice = sea_ice_simulation(grid, ocean;
 
 set!(sea_ice.model, h = 1, ℵ = 1, hs = 0.1)
 
-# The atmosphere and radiation are prescribed and spatially uniform, on a single-level grid spanning the same
-# horizontal domain. We overwrite the `parent` array of their variables in place at the start of each phase.
+# The atmosphere and the downwelling radiation it carries are prescribed and spatially uniform, on a single-level grid
+# spanning the same horizontal domain. We overwrite the `parent` array of its variables in place at the start of each phase.
 
 atmosphere_grid = RectilinearGrid(arch;
                                   size     = (4, 4, 1),
@@ -109,18 +109,18 @@ atmosphere_grid = RectilinearGrid(arch;
                                   topology = (Periodic, Periodic, Bounded))
 
 times = [0.0, 1e9]
-atmosphere = PrescribedAtmosphere(atmosphere_grid, times)
-radiation = PrescribedRadiation(atmosphere_grid, times)
+atmosphere = PrescribedAtmosphere(atmosphere_grid, times;
+                                  downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, times),
+                                  downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, times))
 
-coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
 
 # ## Helpers
 #
-# `set_forcing!` fills every `FieldTimeSeries` of the prescribed atmosphere and
-# prescribed radiation with scalar constants so the forcing is
+# `set_forcing!` fills every `FieldTimeSeries` of the prescribed atmosphere with scalar constants so the forcing is
 # spatio-temporally uniform.
 
-function set_forcing!(atmosphere, radiation, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡʷ, Jᶜ, Jˢⁿ)
+function set_forcing!(atmosphere, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡʷ, Jᶜ, Jˢⁿ)
     fill!(parent(atmosphere.temperature),          T   )
     fill!(parent(atmosphere.specific_humidity),    q   )
     fill!(parent(atmosphere.velocities.u),         u   )
@@ -128,8 +128,8 @@ function set_forcing!(atmosphere, radiation, T, q, u, v, p, ℐꜜˢʷ, ℐꜜˡ
     fill!(parent(atmosphere.pressure),             p   )
     fill!(parent(atmosphere.precipitation_flux.rain), Jᶜ  )
     fill!(parent(atmosphere.precipitation_flux.snow), Jˢⁿ )
-    fill!(parent(radiation.downwelling_shortwave), ℐꜜˢʷ)
-    fill!(parent(radiation.downwelling_longwave),  ℐꜜˡʷ)
+    fill!(parent(atmosphere.downwelling_shortwave), ℐꜜˢʷ)
+    fill!(parent(atmosphere.downwelling_longwave),  ℐꜜˡʷ)
     return nothing
 end
 
@@ -323,7 +323,7 @@ end
 function phase_switch_callback(simulation)
     simulation.model.clock.time < Δτ && return nothing
 
-    set_forcing!(atmosphere, radiation, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
+    set_forcing!(atmosphere, melt_phase.T, melt_phase.q, melt_phase.u, melt_phase.v,
                  melt_phase.p, melt_phase.ℐꜜˢʷ, melt_phase.ℐꜜˡʷ, melt_phase.Jᶜ, melt_phase.Jˢⁿ)
 
     𝒬ᵖ = - melt_phase.Jˢⁿ * ℒ₀ * Aᵗᵒᵗ
@@ -346,7 +346,7 @@ add_callback!(simulation, phase_switch_callback, SpecifiedTimes([Δτ]))
 # Initialize the coupler for the freeze atmosphere. Oceananigans' `run!` will re-run `update_state!` at init
 # and then fire `budget_callback` once, which serves as the `t = 0` seed entry for the history.
 
-set_forcing!(atmosphere, radiation, freeze_phase.T, freeze_phase.q, freeze_phase.u, freeze_phase.v,
+set_forcing!(atmosphere, freeze_phase.T, freeze_phase.q, freeze_phase.u, freeze_phase.v,
              freeze_phase.p, freeze_phase.ℐꜜˢʷ, freeze_phase.ℐꜜˡʷ, freeze_phase.Jᶜ, freeze_phase.Jˢⁿ)
 
 @info "Running $(simulation.stop_time / days)-day coupled freeze/melt cycle…"

@@ -102,12 +102,14 @@ Base.show(io::IO, α::TabulatedAlbedo) = print(io, summary(α))
 @inline simulation_day(time::Time{<:Number})      = time.time ÷ 86400
 @inline seconds_in_day(time::Time{<:Number}, day) = time.time - day * 86400
 
-@inline function DataWrangling.stateindex(α::TabulatedAlbedo, i, j, k, grid, time, loc, ℐꜜˢʷ)
-    FT = eltype(α)
-    λ, φ, z = _node(i, j, k, grid, Center(), Center(), Center())
+@inline DataWrangling.stateindex(α::TabulatedAlbedo, i, j, k, args...) = α
 
-    φ = deg2rad(φ)
-    λ = deg2rad(λ)
+@inline function InterfaceComputations.surface_albedo(α::TabulatedAlbedo, point, T, inputs)
+    FT = eltype(α)
+    φ = deg2rad(point.φ)
+    λ = deg2rad(point.λ)
+    time = Time(point.t)
+    ℐꜜˢʷ = inputs.radiation.ℐꜜˢʷ
 
     day         = simulation_day(time)
     day2rad     = α.day_to_radians

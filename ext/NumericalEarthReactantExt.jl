@@ -18,9 +18,9 @@ const ReactantModel{TS} = Union{
 }
 
 # Any EarthSystemModel (every component combination) carried on `ReactantState`.
-const ReactantESM{R, A, L, I, O, F, C} = Union{
-    EarthSystemModel{R, A, L, I, O, F, C, <:ReactantState},
-    EarthSystemModel{R, A, L, I, O, F, C, <:Distributed{ReactantState}},
+const ReactantESM{A, L, I, O, F, C} = Union{
+    EarthSystemModel{A, L, I, O, F, C, <:ReactantState},
+    EarthSystemModel{A, L, I, O, F, C, <:Distributed{ReactantState}},
 }
 
 function NestedModels.initialize_on!(::ReactantState, initialize!, args...)

@@ -12,20 +12,16 @@
 # the contrast drives a low-level "sea breeze"-like circulation.
 #
 # Coupling lives entirely in the `EarthSystemModel`:
-#   * `AtmosphereLandModel(atmos, slab_land; radiation)` wires turbulent
+#   * The atmosphere carries the RRTMGP `RadiativeTransferModel`, and its own
+#     `update_state!` drives the RRTMGP solve (honoring the RTM's `schedule`).
+#   * `AtmosphereLandModel(atmos, slab_land)` wires turbulent
 #     surface fluxes (sensible, latent, momentum) through Monin–Obukhov
 #     similarity theory — using land stability functions
 #     (`atmosphere_land_stability_functions`, the Businger–Dyer /
-#     Large–Yeager form) rather than the ocean Edson default — and hands
-#     the RRTMGP `RadiativeTransferModel` to the coupled model.
-#   * The atmosphere is built with a skeleton `CoupledRadiation`
-#     placeholder; the coupled-model constructor materializes it to alias
-#     `radiative_transfer_model.flux_divergence` so Breeze's tendency
-#     machinery reads directly from the RTM's flux divergence.
-#   * The atmosphere's own `update_state!` drives the RRTMGP solve
-#     through the proxy (honoring the RTM's `schedule`).
-#   * Net surface SW/LW from the RTM feeds the slab's `surface_energy_flux`
-#     via `apply_air_land_radiative_fluxes!`, closing the surface
+#     Large–Yeager form) rather than the ocean Edson default — and binds
+#     the RTM's surface temperature and optics to the land.
+#   * The atmosphere–land interface takes the net surface SW/LW from the RTM
+#     into the slab's `surface_energy_flux`, closing the surface
 #     energy balance.
 
 using NumericalEarth
@@ -216,10 +212,10 @@ radiation = RadiativeTransferModel(grid, AllSkyOptics(), constants;
 
 # ## Atmosphere (Simulation wrapping a Breeze `AtmosphereModel`)
 #
-# The atmosphere is built with a skeleton `CoupledRadiation` placeholder.
-# `AtmosphereLandModel` materializes it against the RTM below.
+# The atmosphere carries the RTM; `AtmosphereLandModel` binds it to the land below.
 
-atmos = atmosphere_simulation(grid; dynamics,
+atmos = atmosphere_simulation(grid; dynamics, radiation,
+                              thermodynamic_constants = constants,
                               forcing  = (; ρθ = sponge),
                               coriolis = FPlane(latitude = latitude))
 
@@ -250,9 +246,6 @@ set_to_mean!(reference_state, atmos.model, rescale_densities = true)
 set!(θᵣ, liquid_ice_potential_temperature(atmos.model))
 
 # ## Coupled model
-#
-# Passing `radiation` here aliases the atmosphere's
-# `CoupledRadiation.flux_divergence` to the RTM's `flux_divergence`.
 
 # The interface is a [`CanopyInterface`](@ref): a big-leaf canopy over the soil,
 # exchanging heat and vapor with the atmosphere through the canopy air space.
@@ -267,7 +260,7 @@ set!(θᵣ, liquid_ice_potential_temperature(atmos.model))
 canopy_humidity = CanopyConductanceHumidity(moisture_stress = CriticalSaturation(0.5))
 canopy = CanopyInterface(; soil_humidity, canopy_humidity)
 
-model = AtmosphereLandModel(atmos, slab_land; radiation,
+model = AtmosphereLandModel(atmos, slab_land;
                             atmosphere_land_interface_state = canopy,
                             clock = Clock(grid))
 
@@ -296,7 +289,7 @@ function progress(sim)
     Tˡᵃ = sim.model.land.temperature
     Tˡᵃ_min, Tˡᵃ_max = extrema(Tˡᵃ)
 
-    radiative_transfer_model = sim.model.radiation
+    radiative_transfer_model = sim.model.atmosphere.model.radiation
     OLR = mean(view(radiative_transfer_model.upwelling_longwave_flux, :, 1, Nz+1))
 
     @info @sprintf("iter %5d, t %8s, Δt %4.1fs, wall %6s, max|w| %4.2f m/s, Tᵃᵗ [%5.1f,%5.1f] K, Tˡᵃ [%5.1f,%5.1f] K, OLR %5.1f W/m²",

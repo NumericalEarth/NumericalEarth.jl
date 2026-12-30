@@ -42,8 +42,7 @@ set!(sea_ice.model, ecco_set)   # h, ℵ
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
 land       = JRA55PrescribedLand(grid)
-radiation  = JRA55PrescribedRadiation(arch)
-esm = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation)
+esm = OceanSeaIceModel(ocean, sea_ice; atmosphere, land)
 
 simulation = Simulation(esm; Δt=20minutes, stop_time=5*365days)
 

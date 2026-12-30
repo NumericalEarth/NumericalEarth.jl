@@ -46,7 +46,6 @@ calm = (; shortwave = 50.0, wind = 0.2, air_temperature = 304.0, land_temperatur
             Tⁱⁿ⁻ = Tⁱⁿ
 
             # The remainder of `time_step!`, which then matches the coupled model exactly.
-            time_step!(model.radiation, Δt)
             time_step!(model.atmosphere, Δt)
             time_step!(model.land, Δt)
             tick!(model.clock, Δt)

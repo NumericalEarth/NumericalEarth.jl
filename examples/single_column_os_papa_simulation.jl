@@ -61,15 +61,12 @@ set!(ocean.model, T=Metadatum(:temperature, dataset=GLORYSMonthly(), region=col)
 # # A prescribed atmosphere based on JRA55 re-analysis
 #
 # We build a `JRA55PrescribedAtmosphere` at the same location as the single-colunm grid
-# which is based on the JRA55 reanalysis.
+# which is based on the JRA55 reanalysis. The atmosphere carries the downwelling shortwave
+# and longwave radiation.
 
 atmosphere = JRA55PrescribedAtmosphere(region   = Column(λ★, φ★),
                                        end_date = DateTime(1990, 1, 31), # Last day of the simulation
                                        time_indices_in_memory = 1000)
-
-radiation = JRA55PrescribedRadiation(region   = Column(λ★, φ★),
-                                     end_date = DateTime(1990, 1, 31),
-                                     time_indices_in_memory = 1000)
 
 # This builds a representation of the atmosphere on the small grid
 
@@ -104,7 +101,7 @@ lines!(axq, t_days, qa)
 current_figure()
 
 # We continue constructing a simulation.
-coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+coupled_model = OceanOnlyModel(ocean; atmosphere)
 simulation = Simulation(coupled_model, Δt=ocean.Δt, stop_time=30days)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 
@@ -208,8 +205,8 @@ ua  = atmosphere.velocities.u
 va  = atmosphere.velocities.v
 Ta  = atmosphere.temperature
 qa  = atmosphere.specific_humidity
-ℐꜜˡʷ = radiation.downwelling_longwave
-ℐꜜˢʷ = radiation.downwelling_shortwave
+ℐꜜˡʷ = atmosphere.downwelling_longwave
+ℐꜜˢʷ = atmosphere.downwelling_shortwave
 Pr  = atmosphere.precipitation_flux.rain
 Ps  = atmosphere.precipitation_flux.snow
 

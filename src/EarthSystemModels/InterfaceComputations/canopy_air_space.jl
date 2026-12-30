@@ -387,7 +387,8 @@ end
 # The same interface without heat capacity; a canopy keeps its water store.
 massless(formulation) = formulation
 massless(state::NamedTuple) = map(massless, state)
-massless(f::InterfaceFormulation) = InterfaceFormulation(f.surface, f.turbulent_fluxes, massless(f.state), f.velocity_difference)
+massless(f::InterfaceFormulation) =
+    InterfaceFormulation(f.surface, f.turbulent_fluxes, massless(f.state), f.velocity_difference, f.radiative_properties)
 massless(t::EnergyBalanceTemperature) = EnergyBalanceTemperature(t.coupling, nothing)
 massless(c::CanopyInterface) =
     CanopyInterface(c.soil_humidity, c.canopy_humidity, c.ground_heat_flux, c.leaf_albedo, c.ground_albedo,

@@ -49,17 +49,54 @@ the interface and `-` for heating.
 end
 
 #####
+##### The radiation of a surface
+#####
+
+"""
+    surface_albedo(albedo, point, T, inputs)
+
+The albedo of the model `albedo` at `point` (`λ, φ, t`) for a surface at temperature `T` (K), given the `inputs` of the
+coupling there.
+"""
+@inline surface_albedo(α::Number, point, T, inputs) = α
+
+"""
+    surface_emissivity(emissivity, point, inputs)
+
+The emissivity of the model `emissivity` at `point`, given the `inputs` of the coupling there.
+"""
+@inline surface_emissivity(ϵ::Number, point, inputs) = ϵ
+
+# The Stefan–Boltzmann constant, the surface's albedo and emissivity, and the downwelling radiation (positive upward)
+@inline radiation_state(::Nothing, T, point, inputs) = (σ = zero(T), α = zero(T), ϵ = zero(T), ℐꜜˢʷ = zero(T), ℐꜜˡʷ = zero(T))
+
+@inline function radiation_state(properties, T, point, inputs)
+    radiation = inputs.radiation
+    return (σ    = radiation.σ,
+            α    = surface_albedo(properties.albedo, point, T, inputs),
+            ϵ    = surface_emissivity(properties.emissivity, point, inputs),
+            ℐꜜˢʷ = radiation.ℐꜜˢʷ,
+            ℐꜜˡʷ = radiation.ℐꜜˡʷ)
+end
+
+# The radiative balance of a surface at temperature `T` of albedo `α` and emissivity `ϵ`, positive upward.
+@inline radiative_outputs(Ψᵣ, T, α, ϵ) = (upwelling_longwave    = Ψᵣ.σ * ϵ * T^4,
+                                          absorbed_longwave     = ϵ * Ψᵣ.ℐꜜˡʷ,
+                                          transmitted_shortwave = (1 - α) * Ψᵣ.ℐꜜˢʷ,
+                                          reflected_shortwave   = - α * Ψᵣ.ℐꜜˢʷ)
+
+#####
 ##### The interface state of each surface
 #####
 
 """
 $(TYPEDSIGNATURES)
 
-The converged interface state over `surface` under the atmosphere state `Ψₐ`, from the `inputs` at one point: the
-atmosphere's properties (`upper`), the surface's values (`lower`), the ocean below sea ice (`base`), and the radiation
-state (`radiation`).
+The converged interface state over `surface` under the atmosphere state `Ψₐ`, from the `inputs` at `point` (`λ, φ, t`):
+the atmosphere's properties (`upper`), the surface's values (`lower`), the ocean below sea ice (`base`), and the
+Stefan–Boltzmann constant and the downwelling radiation (`radiation`).
 """
-@inline function interface_state(::WaterSurface, f, Ψₐ, inputs)
+@inline function interface_state(::WaterSurface, f, Ψₐ, inputs, point)
     ℙₐ    = inputs.upper
     ocean = inputs.lower
     T     = convert_to_kelvin(ocean.temperature_units, ocean.temperature)
@@ -71,11 +108,12 @@ state (`radiation`).
     q   = surface_specific_humidity(specific_humidity_formulation(f.state), ℂᵃᵗ, Ψₐ.p, T, S)
     Ψ₀  = AirSeaInterfaceState(u★, u★, u★, ocean.x_velocity, ocean.y_velocity, T, S, q)
     Ψᵢ  = merge(ocean, (; T, S))
+    Ψᵣ  = radiation_state(f.radiative_properties, T, point, inputs)
 
-    return compute_interface_state(f, Ψ₀, Ψₐ, Ψᵢ, inputs.radiation, ℙₐ, ocean)
+    return compute_interface_state(f, Ψ₀, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ocean)
 end
 
-@inline function interface_state(::IceSurface, f, Ψₐ, inputs)
+@inline function interface_state(::IceSurface, f, Ψₐ, inputs, point)
     ℙₐ    = inputs.upper
     ice   = inputs.lower
     ocean = inputs.base
@@ -101,7 +139,8 @@ end
                hi = ice.ice_thickness,
                hs = ice.snow_thickness,
                hc = ice.ice_consolidation_thickness)
-        Ψⁱⁿ = compute_interface_state(f, Ψ₀, Ψₐ, Ψᵢ, inputs.radiation, ℙₐ, ice)
+        Ψᵣ  = radiation_state(f.radiative_properties, Tⁱⁿ, point, inputs)
+        Ψⁱⁿ = compute_interface_state(f, Ψ₀, Ψₐ, Ψᵢ, Ψᵣ, ℙₐ, ice)
     end
 
     return Ψⁱⁿ

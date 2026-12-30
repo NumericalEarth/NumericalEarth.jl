@@ -52,8 +52,6 @@ end
 
 Oceananigans.initialize!(exchanger::ComponentExchanger, grid, ::VerosOceanSimulation) = nothing
 
-NumericalEarth.Oceans.get_radiative_forcing(ocean::VerosOceanSimulation) = nothing
-
 function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, ocean::VerosOceanSimulation)
 
     # Update the flux containers
@@ -62,7 +60,8 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, ocea
                                                    coupled_model.interfaces.boundaries.ocean,
                                                    coupled_model.interfaces.exchanger.grid,
                                                    ocean_surface_temperature(ocean),
-                                                   coupled_model.interfaces.ocean_properties)
+                                                   coupled_model.interfaces.ocean_properties,
+                                                   nothing)
 
     # Pass the flux values to the python ocean
     nx = pyconvert(Int, ocean.setup.state.settings.nx) + 4

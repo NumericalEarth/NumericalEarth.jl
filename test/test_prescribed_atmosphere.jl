@@ -141,7 +141,7 @@ end
 
         atmosphere = PrescribedAtmosphere(atmosphere_grid, [0, 3600.0]; tracers)
         ocean = ocean_simulation(grid, closure = nothing)
-        model = OceanOnlyModel(ocean; atmosphere, radiation = nothing)
+        model = OceanOnlyModel(ocean; atmosphere)
         time_step!(model, 60)
 
         # Linear fields are interpolated exactly
@@ -171,7 +171,7 @@ end
         precipitation_flux = NumericalEarth.Atmospheres.PrescribedPrecipitationFlux(; rain)
         atmosphere = PrescribedAtmosphere(grid, [0, 3600.0]; precipitation_flux)
         ocean = ocean_simulation(grid, closure = nothing)
-        model = OceanOnlyModel(ocean; atmosphere, radiation = nothing)
+        model = OceanOnlyModel(ocean; atmosphere)
         time_step!(model, 60)
 
         Jʳ = Array(interior(model.interfaces.exchanger.atmosphere.state.Jʳⁿ))

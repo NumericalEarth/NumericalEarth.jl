@@ -11,8 +11,8 @@
 # (infiltration, runoff, and evapotranspiration).
 #
 # The land runs on an ordinary Oceananigans `LatitudeLongitudeGrid`, so the ERA5 atmosphere
-# and radiation are passed to the coupler directly on their native grid and regridded onto the
-# land each step.
+# and the radiation it carries are passed to the coupler directly on their native grid and regridded
+# onto the land each step.
 #
 # We run a short (~5 day) forward simulation over a snow-free equatorial box on the CPU.
 #
@@ -91,10 +91,11 @@ land = NumericalEarth.land_simulation(land_grid;
 
 # ## ERA5 forcing
 #
-# `ERA5PrescribedAtmosphere` and `ERA5PrescribedRadiation` download the required ERA5
+# `ERA5PrescribedAtmosphere` downloads the required ERA5
 # single-level fields over the region (10 m wind, 2 m temperature, dewpoint, surface pressure,
-# total precipitation, and downwelling shortwave and longwave radiation) and convert the
-# accumulated radiation and precipitation to fluxes.
+# total precipitation, and downwelling shortwave and longwave radiation) and converts the
+# accumulated radiation and precipitation to fluxes. The land's albedo and emissivity are the
+# `atmosphere_land_radiative_properties` of the coupled model.
 
 dataset    = ERA5HourlySingleLevel()
 start_date = DateTime(2020, 4, 1)
@@ -102,8 +103,6 @@ end_date   = DateTime(2020, 4, 5, 23)
 
 atmosphere = ERA5PrescribedAtmosphere(arch; dataset, start_date, end_date, region = era5_region,
                                       surface_layer_height = 10, boundary_layer_height = 800)
-radiation  = ERA5PrescribedRadiation(arch; dataset, start_date, end_date, region = era5_region,
-                                     land_surface = SurfaceRadiationProperties(0.18, 0.95))
 
 Nt = length(atmosphere.velocities.u.times)
 
@@ -114,7 +113,7 @@ Nt = length(atmosphere.velocities.u.times)
 # the individual fluxes, their sum as the ground heat flux, the precipitation, and the
 # near-surface forcing into Terrarium, which then steps the soil.
 
-model      = AtmosphereLandModel(atmosphere, land; radiation)
+model      = AtmosphereLandModel(atmosphere, land; atmosphere_land_radiative_properties = SurfaceRadiationProperties(0.18, 0.95))
 simulation = Oceananigans.Simulation(model; Δt = 1minute, stop_time = (Nt - 1) * hour)
 Oceananigans.Diagnostics.erroring_NaNChecker!(simulation) #hide
 

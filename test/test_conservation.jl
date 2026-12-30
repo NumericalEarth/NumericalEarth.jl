@@ -13,7 +13,6 @@ using ClimaSeaIce
 using ClimaSeaIce.SeaIceThermodynamics: latent_heat
 
 using NumericalEarth.Atmospheres: PrescribedAtmosphere
-using NumericalEarth.Radiations: PrescribedRadiation
 using NumericalEarth.Diagnostics: atmosphere_ocean_heat_flux, frazil_heat_flux
 using NumericalEarth.EarthSystemModels: OceanSeaIceModel, update_state!
 using NumericalEarth.Oceans: ocean_simulation
@@ -50,12 +49,13 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
     set!(sea_ice.model, h = 1.0, ℵ = 1.0, hs = 0.10)
 
-    atmosphere = PrescribedAtmosphere(atmosphere_grid, [0.0, 1e9])
-    radiation  = PrescribedRadiation(atmosphere_grid, [0.0, 1e9])
+    atmosphere = PrescribedAtmosphere(atmosphere_grid, [0.0, 1e9];
+                                      downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0.0, 1e9]),
+                                      downwelling_longwave  = FieldTimeSeries{Center, Center, Nothing}(atmosphere_grid, [0.0, 1e9]))
 
-    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation)
+    coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere)
 
-    function set_forcing!(atmosphere, radiation;
+    function set_forcing!(atmosphere;
                           T_air, q_air, u_air, v_air, p_air,
                           SW_down, LW_down, rain_flux, snow_flux)
         for (fts, value) in ((atmosphere.temperature,       T_air),
@@ -65,8 +65,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
                              (atmosphere.pressure,     p_air),
                              (atmosphere.precipitation_flux.rain, rain_flux),
                              (atmosphere.precipitation_flux.snow, snow_flux),
-                             (radiation.downwelling_shortwave, SW_down),
-                             (radiation.downwelling_longwave,  LW_down))
+                             (atmosphere.downwelling_shortwave, SW_down),
+                             (atmosphere.downwelling_longwave,  LW_down))
             fill!(parent(fts), value)
         end
         return nothing
@@ -215,8 +215,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
     record!(history, coupled_model, 0, 0.0, 0.0, 0.0)
 
     # The pending frazil flux `𝒬ᶠʳᶻ` belongs to the ocean's `Frazil` and survives the phase-boundary refresh.
-    function run_phase!(coupled_model, spec, phase_id; Nsteps, Δt, history, atmosphere, radiation)
-        set_forcing!(atmosphere, radiation;
+    function run_phase!(coupled_model, spec, phase_id; Nsteps, Δt, history, atmosphere)
+        set_forcing!(atmosphere;
                      T_air = spec.T_air, q_air = spec.q_air,
                      u_air = spec.u_air, v_air = spec.v_air,
                      p_air = spec.p_air,
@@ -247,8 +247,8 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
         end
     end
 
-    run_phase!(coupled_model, freeze_phase, 1; Nsteps, Δt, history, atmosphere, radiation)
-    run_phase!(coupled_model, melt_phase,   2; Nsteps, Δt, history, atmosphere, radiation)
+    run_phase!(coupled_model, freeze_phase, 1; Nsteps, Δt, history, atmosphere)
+    run_phase!(coupled_model, melt_phase,   2; Nsteps, Δt, history, atmosphere)
 
     t = history.t
 
@@ -411,7 +411,7 @@ end
         rainfall = 1e-2 # kg m⁻² s⁻¹
         fill!(parent(atmosphere.precipitation_flux.rain), rainfall)
 
-        coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere, radiation=nothing)
+        coupled_model = OceanSeaIceModel(ocean, nothing; atmosphere)
         update_state!(coupled_model)
 
         # The net freshwater volume flux assembled at the surface is (rain - evaporation) / ρᵒᶜ

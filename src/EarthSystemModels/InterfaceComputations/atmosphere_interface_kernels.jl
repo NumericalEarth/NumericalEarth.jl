@@ -29,14 +29,20 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Write the turbulent fluxes and characteristic scales of the converged interface state `Ψⁱⁿ` into `fluxes` at cell
-`(i, j)`, the interface temperature `Tⁱⁿ` into `interface_temperature`, and the converged interface specific humidity
-into `interface_specific_humidity`.
+Write the turbulent fluxes and characteristic scales of the converged interface state `Ψⁱⁿ` and the radiative outputs
+`radiation` into `fluxes` at cell `(i, j)`, the interface temperature `Tⁱⁿ` into `interface_temperature`, and the
+converged interface specific humidity into `interface_specific_humidity`.
 """
 @inline function store_interface_fluxes!(fluxes, interface_temperature, interface_specific_humidity, i, j,
-                                         Ψⁱⁿ, Ψₐ, ℙₐ, Tⁱⁿ, formulation)
-    @inbounds interface_temperature[i, j, 1] = Tⁱⁿ
-    @inbounds interface_specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
+                                         Ψⁱⁿ, Ψₐ, ℙₐ, Tⁱⁿ, formulation, radiation)
+    @inbounds begin
+        interface_temperature[i, j, 1] = Tⁱⁿ
+        interface_specific_humidity[i, j, 1] = Ψⁱⁿ.specific_humidity
+        fluxes.upwelling_longwave[i, j, 1]    = radiation.upwelling_longwave
+        fluxes.absorbed_longwave[i, j, 1]     = radiation.absorbed_longwave
+        fluxes.transmitted_shortwave[i, j, 1] = radiation.transmitted_shortwave
+        fluxes.reflected_shortwave[i, j, 1]   = radiation.reflected_shortwave
+    end
     return store_interface_fluxes!(fluxes, i, j, Ψⁱⁿ, Ψₐ, ℙₐ, formulation)
 end
 

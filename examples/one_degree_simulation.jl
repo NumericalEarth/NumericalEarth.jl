@@ -160,13 +160,10 @@ set!(sea_ice.model, MetadataSet((:sea_ice_thickness, :sea_ice_concentration); da
 
 atmosphere = JRA55PrescribedAtmosphere(arch)
 
-sea_ice_albedo = SeaIceAlbedo(sea_ice.model.ice_thickness,
-                              sea_ice.model.snow_thickness,
-                              sea_ice.model.snow_thermodynamics.top_surface_temperature)
+sea_ice_albedo = SeaIceAlbedo()
 
-ocean_surface   = SurfaceRadiationProperties(0.06, 1)
-sea_ice_surface = SurfaceRadiationProperties(sea_ice_albedo, 1)
-radiation = JRA55PrescribedRadiation(arch; ocean_surface, sea_ice_surface)
+atmosphere_ocean_radiative_properties   = SurfaceRadiationProperties(0.06, 1)
+atmosphere_sea_ice_radiative_properties = SurfaceRadiationProperties(sea_ice_albedo, 1)
 
 # ### Turbulent fluxes
 #
@@ -212,7 +209,8 @@ sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice; heat_transfer_coefficie
 # Now we are ready to build the coupled ocean--sea ice model and bring everything together into a
 # `simulation` with a 90-minute time step.
 
-coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land, radiation,
+coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land,
+                                 atmosphere_ocean_radiative_properties, atmosphere_sea_ice_radiative_properties,
                                  atmosphere_ocean_fluxes, atmosphere_sea_ice_fluxes, sea_ice_ocean_heat_flux,
                                  atmosphere_ocean_interface_specific_humidity,
                                  atmosphere_sea_ice_interface_specific_humidity)

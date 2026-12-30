@@ -63,12 +63,10 @@ ecco_set = MetadataSet(:temperature, :salinity;
 set!(ocean.model, ecco_set)
 
 # Finally, we construct a coupled model, which will compute fluxes during construction.
-# We omit `sea_ice` so the model is ocean-only, and pair the JRA55 atmosphere with a
-# matching `JRA55PrescribedRadiation` that supplies downwelling shortwave and
-# longwave radiation as well as ocean / sea-ice surface properties.
+# We omit `sea_ice` so the model is ocean-only; the JRA55 atmosphere carries the downwelling
+# shortwave and longwave radiation that the ocean absorbs.
 
-radiation = JRA55PrescribedRadiation(; backend = JRA55NetCDFBackend(2))
-coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+coupled_model = OceanOnlyModel(ocean; atmosphere)
 
 # Now that the surface fluxes are computed, we can extract and visualize them.
 # The turbulent fluxes are stored in `coupled_model.interfaces.atmosphere_ocean_interface.fluxes`.

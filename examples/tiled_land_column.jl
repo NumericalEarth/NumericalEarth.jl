@@ -33,28 +33,20 @@ in_rain_pulse(t) = 2day ≤ t ≤ 2.5day
 rain_pulse(t)    = ifelse(in_rain_pulse(t), rain_rate, zero(rain_rate))
 
 function forced_atmosphere(grid, times)
-    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512)
+    atmosphere = PrescribedAtmosphere(grid, times; surface_layer_height = 10, boundary_layer_height = 512,
+                                      downwelling_shortwave = FieldTimeSeries{Center, Center, Nothing}(grid, times),
+                                      downwelling_longwave = FieldTimeSeries{Center, Center, Nothing}(grid, times))
     for n in eachindex(times)
         set!(atmosphere.velocities.u[n],            wind_speed)
         set!(atmosphere.specific_humidity[n],       specific_humidity)
         set!(atmosphere.pressure[n],                surface_pressure)
         set!(atmosphere.temperature[n],             air_temperature(times[n]))
         set!(atmosphere.precipitation_flux.rain[n], rain_pulse(times[n]))
+        set!(atmosphere.downwelling_shortwave[n],   downwelling_shortwave(times[n]))
+        set!(atmosphere.downwelling_longwave[n],    downwelling_longwave(times[n]))
     end
     update_state!(atmosphere)
     return atmosphere
-end
-
-function forced_radiation(grid, times)
-    radiation = PrescribedRadiation(grid, times;
-                                    land_surface  = SurfaceRadiationProperties(0.2, 0.95),
-                                    ocean_surface = nothing, sea_ice_surface = nothing)
-    for n in eachindex(times)
-        set!(radiation.downwelling_shortwave[n], downwelling_shortwave(times[n]))
-        set!(radiation.downwelling_longwave[n],  downwelling_longwave(times[n]))
-    end
-    update_state!(radiation)
-    return radiation
 end
 
 # ## The vegetated tile and the roughness contrast
@@ -123,18 +115,18 @@ variably_saturated_soil() = VariablySaturatedHydrology(;
 function tiled_land_column(; cover_fraction, label)
     grid       = RectilinearGrid(CPU(); size = (), topology = (Flat, Flat, Flat))
     atmosphere = forced_atmosphere(grid, times)
-    radiation  = forced_radiation(grid, times)
 
     land = SlabLand(grid; energy = SlabEnergy(),
                     hydrology = variably_saturated_soil())
     set!(land; T = initial_temperature, M = initial_water_storage)
 
     tiled = TiledLandInterface(grid, atmosphere, land; cover_fraction,
-                               vegetated        = vegetated_tile(),
-                               vegetated_fluxes = forest_fluxes(),
-                               bare_fluxes      = bare_fluxes())
+                               vegetated            = vegetated_tile(),
+                               vegetated_fluxes     = forest_fluxes(),
+                               bare_fluxes          = bare_fluxes(),
+                               radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
 
-    model = AtmosphereLandModel(atmosphere, land; radiation, atmosphere_land_interface = tiled)
+    model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface = tiled)
     interface = model.interfaces.atmosphere_land_interface
 
     t                           = zeros(number_of_steps)   # time (days)

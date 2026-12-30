@@ -39,7 +39,7 @@ function single_column_land_model(grid;
     fill!(land.water_storage, water_storage)
 
     atmosphere_land_fluxes = isnothing(fluxes) ? default_atmosphere_land_fluxes(land, FT) : fluxes
-    model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes, radiation = nothing)
+    model = AtmosphereLandModel(atmosphere, land; atmosphere_land_fluxes)
     update_state!(model.land)
     update_state!(model)
 

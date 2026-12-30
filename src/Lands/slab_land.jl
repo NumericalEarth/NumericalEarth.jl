@@ -213,7 +213,7 @@ temperature — is exact only when both use the mass flux hydrology actually
 applied this step.
 
 The closures see `land.clock.time = t + Δt`. Time-dependent property providers should
-therefore evaluate at the post-step time (consistent with `Atmospheres` and `Radiations`),
+therefore evaluate at the post-step time (consistent with `Atmospheres`),
 and every `FieldTimeSeries` among them is brought into memory at that time.
 """
 function Oceananigans.TimeSteppers.time_step!(land::SlabLand, Δt)
@@ -335,8 +335,8 @@ Consume the atmosphere-land fluxes the land receives and populate the
 `precipitation`, `evaporation`, `vapor_flux`, `surface_energy_flux`,
 and `liquid_water_precipitation_flux` accumulators declared by the land closures.
 
-* `surface_energy_flux`        ← `𝒬ᵀ + 𝒬ᵛ`, positive upward (out of the slab), or the
-                                 skin→bulk conduction `−Λᵍʳⁿᵈ (Tᵍʳⁿᵈ − Tˡᵃ)` when the interface
+* `surface_energy_flux`        ← `𝒬ᵀ + 𝒬ᵛ` and the net radiation of the surface, positive upward (out of the
+                                 slab), or the skin→bulk conduction `−Λᵍʳⁿᵈ (Tᵍʳⁿᵈ − Tˡᵃ)` when the interface
                                  temperature formulation closes its own energy balance.
 * `precipitation`              ← throughfall + condensation, positive into the slab.
 * `evaporation`                ← positive part of upward vapor flux.
@@ -345,9 +345,6 @@ and `liquid_water_precipitation_flux` accumulators declared by the land closures
 * `liquid_water_precipitation_flux`  ← the throughfall, the rain that reaches the ground past a
                                  canopy water store, positive downward (consumed by
                                  `VariablySaturatedHydrology`).
-
-Radiative contributions are added on top in
-`apply_air_land_radiative_fluxes!`.
 """
 function EarthSystemModels.apply_boundaries!(land::SlabLand, boundaries::NamedTuple)
     fluxes = land.fluxes

@@ -1,6 +1,6 @@
 using Oceananigans.Grids: Center
 using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
-using Oceananigans.Fields: compute!
+using Oceananigans.Fields: compute!, ZeroField
 using Breeze.AtmosphereModels: thermodynamic_density, dynamics_pressure,
                                specific_humidity, bottom_precipitation_flux
 using Breeze.TerrainFollowingDiscretization: TerrainFollowingGrid
@@ -106,7 +106,8 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmos:
 ##### Interpolate atmospheric state onto exchange grid
 #####
 
-@kernel function _interpolate_breeze_state!(state, u, v, T, qᵛ, p)
+# The downwelling radiation at the surface face is negative in Breeze, as in the exchanged state.
+@kernel function _interpolate_breeze_state!(state, u, v, T, qᵛ, p, ℐꜜˢʷ, ℐꜜˡʷ)
     i, j = @index(Global, NTuple)
 
     @inbounds begin
@@ -115,8 +116,8 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmos:
         state.T[i, j, 1]    = T[i, j, 1]
         state.q[i, j, 1]    = qᵛ[i, j, 1]
         state.p[i, j, 1]    = p[i, j, 1]
-        state.ℐꜜˢʷ[i, j, 1] = 0
-        state.ℐꜜˡʷ[i, j, 1] = 0
+        state.ℐꜜˢʷ[i, j, 1] = ℐꜜˢʷ[i, j, 1]
+        state.ℐꜜˡʷ[i, j, 1] = ℐꜜˡʷ[i, j, 1]
         state.Jˢⁿ[i, j, 1]  = 0
     end
 end
@@ -132,11 +133,14 @@ function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange
     # would bias fluxes over terrain).
     p = dynamics_pressure(atmosphere.dynamics)
 
+    rtm = atmosphere.radiation
+    ℐꜜˢʷ, ℐꜜˡʷ = isnothing(rtm) ? (ZeroField(), ZeroField()) : (rtm.downwelling_shortwave_flux, rtm.downwelling_longwave_flux)
+
     arch = architecture(exchange_grid)
     kernel_parameters = interface_kernel_parameters(exchange_grid)
     launch!(arch, exchange_grid, kernel_parameters,
             _interpolate_breeze_state!,
-            state, u, v, T, qᵛ, p)
+            state, u, v, T, qᵛ, p, ℐꜜˢʷ, ℐꜜˡʷ)
 
     compute!(state.Jʳⁿ)   # refresh the precipitation diagnostic
 
@@ -225,6 +229,8 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmo
     launch!(arch, grid, params, _assemble_net_atmosphere_fluxes!,
             net, ao_fluxes, ai_fluxes, al_fluxes, ℵᵒᶜ, ℵˢⁱ, grid)
 
+    set_surface_temperature!(atmosphere.radiation, interfaces)
+
     return nothing
 end
 
@@ -232,14 +238,14 @@ end
 ##### CFL wizard support
 #####
 
-Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphere}) =
+Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:BreezeAtmosphere}) =
     cell_advection_timescale(model.atmosphere)
 
-Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphereSim}) =
+Oceananigans.Advection.cell_advection_timescale(model::NumericalEarth.EarthSystemModel{<:BreezeAtmosphereSim}) =
     cell_advection_timescale(component_model(model.atmosphere))
 
-Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphere}) =
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:BreezeAtmosphere}) =
     cell_diffusion_timescale(model.atmosphere)
 
-Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:Any, <:BreezeAtmosphereSim}) =
+Oceananigans.Diagnostics.cell_diffusion_timescale(model::NumericalEarth.EarthSystemModel{<:BreezeAtmosphereSim}) =
     cell_diffusion_timescale(component_model(model.atmosphere))

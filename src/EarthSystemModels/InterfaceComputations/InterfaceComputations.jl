@@ -5,7 +5,7 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans, location, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
 using Oceananigans.Fields: AbstractField, Field, Face, Center, FractionalIndices, ZeroField
-using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode
+using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode, ξnode, ηnode
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: KernelParameters, worksize
@@ -95,32 +95,6 @@ using ...DataWrangling: DataWrangling, stateindex
 #####
 
 net_fluxes(::Nothing) = nothing
-
-#####
-##### Radiation hooks: declared here so the turbulent flux kernels can
-##### resolve them at parse time. The `Radiations` module extends them
-##### with concrete methods for `PrescribedRadiation`.
-#####
-
-# `nothing` fallback (radiation is off). Concrete methods for `PrescribedRadiation` (and
-# future radiation types) are added in `Radiations`; the exchanger is for radiations whose
-# surface optics the interfaces read from it.
-@inline kernel_radiation_properties(::Nothing, ::Nothing) = nothing
-
-@inline function air_sea_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return (σ = z, α = z, ϵ = z, ℐꜜˢʷ = z, ℐꜜˡʷ = z)
-end
-
-@inline function air_sea_ice_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return (σ = z, α = z, ϵ = z, ℐꜜˢʷ = z, ℐꜜˡʷ = z)
-end
-
-@inline function air_land_interface_radiation_state(::Nothing, ::Nothing, i, j, k, grid, time)
-    z = zero(eltype(grid))
-    return AirLandRadiationState(z, z, z, z, z)
-end
 
 #####
 ##### Utilities

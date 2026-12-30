@@ -1,5 +1,6 @@
 module NumericalEarthBreezeExt
 
+using Accessors: @set
 using Breeze: Breeze
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans
@@ -13,7 +14,6 @@ using NumericalEarth: NumericalEarth
 using NumericalEarth.EarthSystemModels: sea_ice_concentration
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger, computed_fluxes
 
-include("coupled_radiation.jl")
 include("breeze_atmosphere_interface.jl")
 include("breeze_atmosphere_simulation.jl")
 include("breeze_prognostic_state.jl")

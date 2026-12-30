@@ -34,11 +34,10 @@ using OceanBioME
 
         ocean = ocean_simulation(grid; free_surface, biogeochemistry, freshwater_tracer_content = (; Alk = river_alkalinity))
         sea_ice  = sea_ice_simulation(grid, ocean; advection=nothing)
-        atmosphere = synthetic_prescribed_atmosphere(arch; tracers = (; pCO₂))
-        radiation = synthetic_prescribed_radiation(arch)
+        atmosphere = synthetic_prescribed_atmosphere(arch; tracers = (; pCO₂), radiation = true)
         land = synthetic_prescribed_land(arch)
 
-        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, land)
+        coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, land)
 
         @test maximum(biogeochemistry.light_attenuation.surface_PAR.surface_shortwave) > 0
         @test maximum(abs, ocean.model.tracers.DIC.boundary_conditions.top.condition.func.flux_field) > 0

@@ -118,8 +118,8 @@ nothing #hide
 # We build the complete coupled `earth_model` and the coupled simulation.
 # NumericalEarth still computes turbulent (sensible heat, water vapor) fluxes
 # here using its own bulk-formula machinery and writes them back to Speedy.
-# Top-level radiation, however, is not yet wired up against SpeedyWeather's
-# upwelling-LW path, so we leave `radiation = nothing` for now.
+# The ocean and the sea ice do not radiate here: SpeedyWeather gives them no optics, and we pass no
+# `atmosphere_ocean_radiative_properties` or `atmosphere_sea_ice_radiative_properties`.
 
 earth_model = EarthSystemModel(; atmosphere, sea_ice, ocean)
 

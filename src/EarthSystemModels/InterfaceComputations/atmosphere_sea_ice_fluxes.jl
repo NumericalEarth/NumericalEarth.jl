@@ -8,12 +8,8 @@ atmosphere_sea_ice_data(coupled_model) = merge(atmosphere_sea_ice_fields(coupled
 
 atmosphere_sea_ice_properties(coupled_model) = (; thermodynamics_parameters = thermodynamics_parameters(coupled_model.atmosphere),
                                                   surface_layer_height = coupled_model.interfaces.properties.surface_layer_height,
-                                                  gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration)
-
-atmosphere_sea_ice_radiation_state(coupled_model) = begin
-    radiation_exchanger = coupled_model.interfaces.exchanger.radiation
-    return isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state
-end
+                                                  gravitational_acceleration = coupled_model.interfaces.properties.gravitational_acceleration,
+                                                  stefan_boltzmann_constant = coupled_model.interfaces.properties.stefan_boltzmann_constant)
 
 function compute_atmosphere_sea_ice_fluxes!(coupled_model)
     exchanger = coupled_model.interfaces.exchanger
@@ -37,10 +33,6 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
 
     atmosphere_properties = atmosphere_sea_ice_properties(coupled_model)
 
-    radiation = coupled_model.radiation
-    radiation_kernel_props = kernel_radiation_properties(radiation, exchanger.radiation)
-    radiation_state = atmosphere_sea_ice_radiation_state(coupled_model)
-
     kernel_parameters = interface_kernel_parameters(grid)
 
     launch!(arch, grid, kernel_parameters,
@@ -55,9 +47,7 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
             atmosphere_data,
             atmosphere_properties,
             sea_ice_properties,
-            ocean_properties,
-            radiation_kernel_props,
-            radiation_state)
+            ocean_properties)
 
     return nothing
 end
@@ -73,9 +63,7 @@ end
                                                               atmosphere_state,
                                                               atmosphere_properties,
                                                               sea_ice_properties,
-                                                              ocean_properties,
-                                                              radiation_kernel_props,
-                                                              radiation_exchanger_state)
+                                                              ocean_properties)
 
     i, j = @index(Global, NTuple)
     kᴺ   = size(grid, 3) # index of the top ocean cell
@@ -105,18 +93,28 @@ end
                  salinity          = interior_state.Sᵒᶜ[i, j, kᴺ])
     end
 
-    radiation_state = air_sea_ice_interface_radiation_state(radiation_kernel_props,
-                                                            radiation_exchanger_state,
-                                                            i, j, kᴺ, grid, time)
+    properties = stateindex(interface_formulation.radiative_properties, i, j, kᴺ, grid, time, (Center, Center, Center))
+    formulation = InterfaceFormulation(interface_formulation.surface,
+                                       interface_formulation.turbulent_fluxes,
+                                       interface_formulation.state,
+                                       interface_formulation.velocity_difference,
+                                       properties)
 
-    inputs = (upper     = atmosphere_properties,
-              lower     = ice,
-              base      = ocean,
-              radiation = radiation_state)
+    point = (λ = ξnode(i, j, 1, grid, Center(), Center(), Center()),
+             φ = ηnode(i, j, 1, grid, Center(), Center(), Center()),
+             t = clock.time)
 
-    Ψⁱⁿ = interface_state(interface_formulation.surface, interface_formulation, Ψₐ, inputs)
+    @inbounds radiation = (σ    = atmosphere_properties.stefan_boltzmann_constant,
+                           ℐꜜˢʷ = atmosphere_state.ℐꜜˢʷ[i, j, 1],
+                           ℐꜜˡʷ = atmosphere_state.ℐꜜˡʷ[i, j, 1])
+
+    inputs = (upper = atmosphere_properties, lower = ice, base = ocean, radiation)
+
+    Ψⁱⁿ = interface_state(formulation.surface, formulation, Ψₐ, inputs, point)
     Tᵢ  = convert_from_kelvin(sea_ice_properties.temperature_units, Ψⁱⁿ.temperature)
+    Ψᵣ  = radiation_state(properties, Ψⁱⁿ.temperature, point, inputs)
 
     store_interface_fluxes!(interface_fluxes, interface_temperature, interface_specific_humidity, i, j,
-                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tᵢ, interface_formulation)
+                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tᵢ, formulation,
+                            radiative_outputs(Ψᵣ, Ψⁱⁿ.temperature, Ψᵣ.α, Ψᵣ.ϵ))
 end
