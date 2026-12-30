@@ -8,7 +8,6 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.TimeSteppers: VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
-                                                                     CATKEMixingLength,
                                                                      CATKEEquation
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 using Statistics: mean
@@ -175,9 +174,8 @@ function default_free_surface(grid::DistributedGrid;
 end
 
 function default_ocean_closure(FT=Oceananigans.defaults.FloatType)
-    mixing_length = CATKEMixingLength(Cᵇ=0.01)
     turbulent_kinetic_energy_equation = CATKEEquation(Cᵂϵ=1.0)
-    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; mixing_length, turbulent_kinetic_energy_equation)
+    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; turbulent_kinetic_energy_equation)
 end
 
 @inline masked_river_mouth_diffusivity(i, j, k, grid, clock, fields, mask) = @inbounds mask[i, j, k]
@@ -344,7 +342,7 @@ override the defaults on a per-field basis.
   `DateTime(9999, 12, 31, 23, 59, 59)` for `DateTime` clocks. On Reactant architectures it defaults to `nothing`, since
   Reactant does not support `stop_time`.
 - `Δt`: Timestep used by the `Simulation`. Defaults to the maximum stable timestep estimated from the `grid`.
-- `closure`: A turbulence or mixing closure. Defaults to `default_ocean_closure()`.
+- `closure`: A turbulence or mixing closure. Defaults to CATKE with the Oceananigans mixing length and `Cᵂϵ = 1.0`.
 - `tracers`: Tuple of tracer names. Defaults to `(:T, :S)`.
 - `free_surface`: Free–surface solver. Defaults to `default_free_surface(grid)`.
 - `reference_density`: Reference seawater density used by the equation of state.
