@@ -8,10 +8,14 @@ struct DegreesCelsius end
 struct DegreesKelvin end
 
 const celsius_to_kelvin = 273.15
-@inline convert_to_kelvin(::DegreesCelsius, T::FT) where FT = T + convert(FT, celsius_to_kelvin)
+
+# Float32 holds 273.15 as 273.149994, and near 290 K it resolves 3 × 10⁻⁵ K, so `T + convert(FT, 273.15)` is
+# 6 × 10⁻⁶ K too cold on average, and adding 273 and then 0.15 loses the same part of the 0.15. Adding the 0.15 at
+# the precision of the Celsius temperature and then the exactly-held 273 leaves only rounding of either sign.
+@inline convert_to_kelvin(::DegreesCelsius, T::FT) where FT = (T + convert(FT, 15//100)) + convert(FT, 273)
 @inline convert_to_kelvin(::DegreesKelvin, T) = T
 
-@inline convert_from_kelvin(::DegreesCelsius, T::FT) where FT = T - convert(FT, celsius_to_kelvin)
+@inline convert_from_kelvin(::DegreesCelsius, T::FT) where FT = (T - convert(FT, 273)) - convert(FT, 15//100)
 @inline convert_from_kelvin(::DegreesKelvin, T) = T
 
 #####

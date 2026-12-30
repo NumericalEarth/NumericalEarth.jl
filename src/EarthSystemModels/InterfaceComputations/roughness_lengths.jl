@@ -148,7 +148,7 @@ end
 """ Calculate the air viscosity based on the temperature θ in Celsius. """
 @inline function compute_air_kinematic_viscosity(ν::TemperatureDependentAirViscosity, ℂ, T)
     FT = eltype(ν.ℂ₀)
-    T′ = convert(FT, T - celsius_to_kelvin)
+    T′ = convert(FT, convert_from_kelvin(DegreesCelsius(), T))
     return ν.ℂ₀ + ν.ℂ₁ * T′ + ν.ℂ₂ * T′^2 + ν.ℂ₃ * T′^3
 end
 
