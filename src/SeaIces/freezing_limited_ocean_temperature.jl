@@ -51,7 +51,7 @@ Oceananigans.Simulations.reset_clock!(::FreezingLimitedOceanTemperature) = nothi
 function EarthSystemModels.above_freezing_ocean_temperature!(ocean::Simulation, grid, sea_ice::FreezingLimitedOceanTemperature)
     Tᵒᶜ = ocean_temperature(ocean)
     Sᵒᶜ = ocean_salinity(ocean)
-    launch!(architecture(grid), grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ZeroField(), sea_ice.liquidus)
+    @apply_regionally launch!(architecture(grid), grid, :xy, _above_freezing_ocean_temperature!, Tᵒᶜ, grid, Sᵒᶜ, ZeroField(), sea_ice.liquidus)
     fill_halo_regions!(Tᵒᶜ, ocean.model.clock, Oceananigans.fields(ocean.model))
     return nothing
 end

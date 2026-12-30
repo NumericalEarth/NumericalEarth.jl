@@ -7,7 +7,7 @@ export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, Prescribed
 using Adapt: Adapt, adapt
 using Dates: Dates, DateTime
 using KernelAbstractions: @kernel, @index
-using Oceananigans: Oceananigans, TimeStepCallsite
+using Oceananigans: Oceananigans, TimeStepCallsite, instantiated_location
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Advection: WENO, WENOVectorInvariant
 using Oceananigans.Architectures: architecture
@@ -24,6 +24,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, ImmersedBoundaryCon
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurface
 using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
+using Oceananigans.MultiRegion: MultiRegionGrids, ConformalCubedSphereGridOfSomeKind, number_of_regions
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Operators: Δzᶜᶜᶜ, active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.Simulations: Simulation, Callback
@@ -33,7 +34,8 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
-using Oceananigans.Utils: with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: Utils, with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES,
+                          MultiRegionObject, @apply_regionally, @regional, construct_regionally, getregion, _getregion
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature, LinearLiquidus
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θᴾ_from_θ
@@ -84,6 +86,18 @@ include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
 include("assemble_net_ocean_fluxes.jl")
 
+@regional TwoColorRadiation, BarotropicPotentialForcing, MultipleFluxes
+
+@inline Utils.getregion(f::FreshwaterExchange{name}, r) where name =
+    FreshwaterExchange{name}(_getregion(f.carrying_flux, r),
+                             _getregion(f.content_flux, r),
+                             _getregion(f.additional, r))
+
+@inline Utils._getregion(f::FreshwaterExchange{name}, r) where name =
+    FreshwaterExchange{name}(getregion(f.carrying_flux, r),
+                             getregion(f.content_flux, r),
+                             getregion(f.additional, r))
+
 #####
 ##### Extend utility functions to grab the state of the ocean
 #####
@@ -96,12 +110,20 @@ EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)    = ocean
 EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean.model.tracers.T
 
 function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
-    kᴺ = size(ocean.model.grid, 3)
+    grid = ocean.model.grid
+    kᴺ = size(grid, 3)
+    if grid isa MultiRegionGrids
+        return construct_regionally(view, ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
+    end
     return view(ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
 end
 
 function EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations)
-    kᴺ = size(ocean.model.grid, 3)
+    grid = ocean.model.grid
+    kᴺ = size(grid, 3)
+    if grid isa MultiRegionGrids
+        return construct_regionally(view, ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
+    end
     return view(ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
 end
 
@@ -121,7 +143,8 @@ function EarthSystemModels.interpolate_state!(exchanger, grid, ocean::Oceananiga
     Sᵒᶜ = ocean.model.tracers.S
     kᴺ = size(ocean.model.grid, 3)
     arch = architecture(ocean.model.grid)
-    launch!(arch, grid, interface_kernel_parameters(grid), _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
+    params = interface_kernel_parameters(grid)
+    @apply_regionally launch!(arch, grid, params, _ocean_state_to_potential_temperature!, Tᵉˣ, Tᵒᶜ, Sᵒᶜ, kᴺ)
     return nothing
 end
 
@@ -202,24 +225,42 @@ end
 @inline net_flux_coefficient(condition) = nothing
 @inline net_flux_coefficient(bc::IMEXFlux) = net_flux(bc.implicit_coefficient)
 
+function _extract_top_flux(grid, bcs, extractor)
+    if grid isa MultiRegionGrids
+        np = number_of_regions(grid)
+        parts = ntuple(r -> extractor(getregion(bcs, r).top.condition), np)
+        first_part = parts[1]
+        if first_part isa Field
+            loc = instantiated_location(first_part)
+            data = MultiRegionObject(ntuple(r -> parts[r].data, np))
+            field_bcs = MultiRegionObject(ntuple(r -> parts[r].boundary_conditions, np))
+            return Field(loc, grid; data, boundary_conditions = field_bcs)
+        end
+        return first_part
+    end
+    return extractor(bcs.top.condition)
+end
+
 function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::OceananigansModelSimulations)
     # TODO: Generalize this to work with any ocean model
-    u_top = ocean.model.velocities.u.boundary_conditions.top.condition
-    v_top = ocean.model.velocities.v.boundary_conditions.top.condition
-    net_ocean_surface_fluxes = (; u = net_flux(u_top),
-                                  v = net_flux(v_top),
-                                  u_coefficient = net_flux_coefficient(u_top),
-                                  v_coefficient = net_flux_coefficient(v_top))
+    grid = ocean.model.grid
+    u_bcs = ocean.model.velocities.u.boundary_conditions
+    v_bcs = ocean.model.velocities.v.boundary_conditions
+    net_ocean_surface_fluxes = (; u = _extract_top_flux(grid, u_bcs, net_flux),
+                                  v = _extract_top_flux(grid, v_bcs, net_flux),
+                                  u_coefficient = _extract_top_flux(grid, u_bcs, net_flux_coefficient),
+                                  v_coefficient = _extract_top_flux(grid, v_bcs, net_flux_coefficient))
 
     tracers = ocean.model.tracers
-    ocean_surface_tracer_fluxes = NamedTuple(name => net_flux(tracers[name].boundary_conditions.top.condition) for name in keys(tracers))
+    ocean_surface_tracer_fluxes = NamedTuple(name => _extract_top_flux(grid, tracers[name].boundary_conditions, net_flux) for name in keys(tracers))
 
-    freshwater_volume_flux = extract_freshwater_flux(ocean.model.tracers.S.boundary_conditions.top.condition)
-    heat_exchange = freshwater_exchange(ocean.model.tracers.T.boundary_conditions.top.condition)
+    η_grid = ocean.model.free_surface isa SplitExplicitFreeSurface ? ocean.model.free_surface.displacement.grid : grid
+    freshwater_volume_flux = _extract_top_flux(η_grid, tracers.S.boundary_conditions, extract_freshwater_flux)
+    freshwater_heat_content = _extract_top_flux(grid, tracers.T.boundary_conditions, cond -> freshwater_exchange(cond).content_flux)
 
     fluxes = merge(ocean_surface_tracer_fluxes, net_ocean_surface_fluxes,
                    (; η = freshwater_volume_flux,
-                      freshwater_heat_content = heat_exchange.content_flux))
+                      freshwater_heat_content))
 
     return fluxes
 end

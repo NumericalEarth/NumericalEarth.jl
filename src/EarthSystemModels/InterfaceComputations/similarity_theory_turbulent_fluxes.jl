@@ -288,6 +288,12 @@ end
 validate_zero_plane_displacement(flux_formulation, zᵃᵗ) = nothing
 
 function validate_zero_plane_displacement(fluxes::SimilarityTheoryFluxes, zᵃᵗ)
+    if zᵃᵗ isa AbstractField && zᵃᵗ.grid isa MultiRegionGrids
+        for r in 1:length(zᵃᵗ.grid)
+            validate_zero_plane_displacement(fluxes, getregion(zᵃᵗ, r))
+        end
+        return nothing
+    end
     Δhᵈ = minimum(zᵃᵗ - fluxes.zero_plane_displacement)
     Δhᵈ > 0 || throw(ArgumentError("zero_plane_displacement must be below the surface layer height, found a displaced profile height of $Δhᵈ m"))
     return nothing

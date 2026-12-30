@@ -131,6 +131,8 @@ Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) =
                           f.salt_transfer_coefficient,
                           Adapt.adapt(to, f.friction_velocity))
 
+@regional ThreeEquationHeatFlux
+
 """
 $(SIGNATURES)
 

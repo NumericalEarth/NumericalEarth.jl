@@ -16,7 +16,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids
 using Oceananigans.Simulations: Simulation
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Units: minutes
-using Oceananigans.Utils: launch!, SIGNATURES
+using Oceananigans.Utils: launch!, SIGNATURES, @apply_regionally
 using KernelAbstractions: @kernel, @index
 
 using ..EarthSystemModels: EarthSystemModels, default_stop_time
@@ -39,8 +39,9 @@ EarthSystemModels.interpolate_state!(exchanger, grid, ::FreezingLimitedOceanTemp
 # The first interface fluxes average the ice state to the velocity faces, so its halos are filled first
 function Oceananigans.initialize!(::ComponentExchanger, grid, sea_ice::Simulation{<:SeaIceModel})
     model = sea_ice.model
-    ice_state = (model.ice_concentration, model.ice_thickness, model.velocities.u, model.velocities.v)
-    fill_halo_regions!(ice_state, model.clock, Oceananigans.fields(model))
+    model_fields = Oceananigans.fields(model)
+    fill_halo_regions!((model.ice_concentration, model.ice_thickness), model.clock, model_fields)
+    fill_halo_regions!((model.velocities.u, model.velocities.v), model.clock, model_fields)
     return nothing
 end
 

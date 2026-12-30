@@ -119,6 +119,7 @@ default_tracer_advection() = WENO(order=5)
 
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
 estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
+estimate_maximum_Δt(grid::MultiRegionGrids) = minimum(estimate_maximum_Δt(getregion(grid, r)) for r in 1:number_of_regions(grid))
 
 function estimate_maximum_Δt(grid)
     arch = architecture(grid)
@@ -147,6 +148,12 @@ function default_free_surface(grid::TripolarOfSomeKind;
                               cfl = 0.7)
     free_surface = SplitExplicitFreeSurface(grid; cfl, fixed_Δt)
     return free_surface
+end
+
+function default_free_surface(grid::ConformalCubedSphereGridOfSomeKind;
+                              fixed_Δt = estimate_maximum_Δt(grid),
+                              cfl = 0.7)
+    return SplitExplicitFreeSurface(grid; cfl, fixed_Δt, extend_halos = false)
 end
 
 function default_free_surface(grid::DistributedGrid;
@@ -489,7 +496,9 @@ function hydrostatic_ocean_simulation(grid;
     implicit_meridional_momentum_coefficient = λʸ = Field{Center, Face, Nothing}(grid)
 
     TX, TY, _ = topology(grid)
-    η_grid = if free_surface isa SplitExplicitFreeSurface
+    η_grid = if free_surface isa SplitExplicitFreeSurface{false}
+        grid
+    elseif free_surface isa SplitExplicitFreeSurface
         maybe_extend_halos(TX, TY, grid, free_surface.substepping)
     else
         grid

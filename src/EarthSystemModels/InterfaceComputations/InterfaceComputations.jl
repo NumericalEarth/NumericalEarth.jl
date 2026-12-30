@@ -4,11 +4,13 @@ using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans, location, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
+using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: AbstractField, Field, Face, Center, FractionalIndices, ZeroField
 using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode
+using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind, MultiRegionGrids
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: KernelParameters, worksize
+using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally, @regional, getregion
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
@@ -164,15 +166,20 @@ end
 function interface_kernel_parameters(grid)
     Sx, Sy, _ = worksize(grid)
     TX, TY, _ = topology(grid)
+    Hx, Hy, _ = halo_size(grid)
     single_column_grid = Sx == 1 && Sy == 1
 
     if single_column_grid
         kernel_parameters = KernelParameters(1:1, 1:1)
+    elseif grid isa ConformalCubedSphereGridOfSomeKind
+        # Cubed-sphere corner halo cells (e.g. (0, 0)) are not filled across 3-panel cube vertices;
+        # compute fluxes on the panel interior and exchange vector stress halos across panel edges.
+        kernel_parameters = KernelParameters(1:Sx, 1:Sy)
     else
-        # Compute fluxes into halo regions (0:N+1) for non-Flat dimensions.
-        # Flat dimensions have no halo cells, so only iterate over the interior.
-        x_range = TX === Flat ? (1:Sx) : (0:Sx+1)
-        y_range = TY === Flat ? (1:Sy) : (0:Sy+1)
+        # Compute fluxes into halo regions (0:N+1) for non-Flat dimensions with halos.
+        # Flat or zero-halo dimensions have no halo cells, so only iterate over the interior.
+        x_range = (TX === Flat || Hx == 0) ? (1:Sx) : (0:Sx+1)
+        y_range = (TY === Flat || Hy == 0) ? (1:Sy) : (0:Sy+1)
         kernel_parameters = KernelParameters(x_range, y_range)
     end
 

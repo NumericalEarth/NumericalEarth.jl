@@ -21,8 +21,8 @@ function initialize_ocean_interface!(coupled_model)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
     EarthSystemModels.interpolate_state!(exchanger.ocean, grid, coupled_model.ocean, coupled_model)
-    launch!(architecture(grid), grid, :xy, _initialize_ocean_interface!,
-            interface.state.temperature, exchanger.ocean.state.T, grid)
+    @apply_regionally launch!(architecture(grid), grid, :xy, _initialize_ocean_interface!,
+                              interface.state.temperature, exchanger.ocean.state.T, grid)
     return nothing
 end
 
@@ -59,7 +59,7 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
 
     kernel_parameters = interface_kernel_parameters(grid)
 
-    launch!(arch, grid, kernel_parameters,
+    @apply_regionally launch!(arch, grid, kernel_parameters,
             _compute_atmosphere_ocean_interface_state!,
             interface_fluxes,
             interface_temperature,
@@ -73,6 +73,10 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
             ocean_properties,
             radiation_kernel_props,
             radiation_state)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind
+        fill_halo_regions!(interface_fluxes.x_momentum, interface_fluxes.y_momentum; signed = true)
+    end
 
     return nothing
 end

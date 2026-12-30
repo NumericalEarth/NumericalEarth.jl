@@ -29,7 +29,8 @@ using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indice
 using Oceananigans.Simulations: Simulation
 using Oceananigans.TimeSteppers: Clock, tick!, update_state!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: launch!, prettysummary, interpolator, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: launch!, prettysummary, interpolator, SIGNATURES, TYPEDSIGNATURES,
+                          @apply_regionally, @regional
 
 using ..DataWrangling: DataWrangling, stateindex
 using ..EarthSystemModels: EarthSystemModels, AbstractPrescribedComponent, sea_ice_concentration, set_prescribed_field!,

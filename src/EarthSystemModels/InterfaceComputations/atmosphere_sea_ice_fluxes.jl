@@ -42,7 +42,7 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
 
     kernel_parameters = interface_kernel_parameters(grid)
 
-    launch!(arch, grid, kernel_parameters,
+    @apply_regionally launch!(arch, grid, kernel_parameters,
             _compute_atmosphere_sea_ice_interface_state!,
             interface_fluxes,
             interface_temperature,
@@ -57,6 +57,10 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
             ocean_properties,
             radiation_kernel_props,
             radiation_state)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind
+        fill_halo_regions!(interface_fluxes.x_momentum, interface_fluxes.y_momentum; signed = true)
+    end
 
     return nothing
 end
