@@ -47,17 +47,17 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
     compute_absorption_coefficient!(penetrating_radiation, Time(clock.time))
 
     @apply_regionally launch!(arch, grid, :xy,
-            _apply_air_sea_radiative_fluxes!,
-            net_ocean_fluxes,
-            ocean_interface_radiation_flux(radiation),
-            penetrating_radiation,
-            grid,
-            clock,
-            rk,
-            radiation_state,
-            ice_concentration,
-            interface_temperature,
-            ocean_properties)
+                              _apply_air_sea_radiative_fluxes!,
+                              net_ocean_fluxes,
+                              ocean_interface_radiation_flux(radiation),
+                              penetrating_radiation,
+                              grid,
+                              clock,
+                              rk,
+                              radiation_state,
+                              ice_concentration,
+                              interface_temperature,
+                              ocean_properties)
 
     apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean)
 

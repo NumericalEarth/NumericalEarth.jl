@@ -38,16 +38,16 @@ function _apply_air_sea_ice_radiative_fluxes_dispatch!(coupled_model::EarthSyste
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
 
     @apply_regionally launch!(arch, grid, :xy,
-            _apply_air_sea_ice_radiative_fluxes!,
-            top_heat_flux,
-            interface_fluxes.sea_ice,
-            grid,
-            clock,
-            rk,
-            radiation_state,
-            ice_concentration,
-            surface_temperature,
-            sea_ice_properties)
+                              _apply_air_sea_ice_radiative_fluxes!,
+                              top_heat_flux,
+                              interface_fluxes.sea_ice,
+                              grid,
+                              clock,
+                              rk,
+                              radiation_state,
+                              ice_concentration,
+                              surface_temperature,
+                              sea_ice_properties)
 
     return nothing
 end

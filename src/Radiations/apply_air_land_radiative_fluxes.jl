@@ -52,16 +52,16 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
     land_longwave_upwelling_flux = land_surface_longwave_up(land)
 
     @apply_regionally launch!(arch, grid, :xy,
-            _apply_air_land_radiative_fluxes!,
-            land_energy_flux,
-            land_interface_radiation_flux(radiation),
-            grid,
-            clock,
-            rk,
-            radiation_state,
-            radiative_surface(atmosphere_land_interface, nothing, nothing, nothing),
-            land_shortwave_upwelling_flux,
-            land_longwave_upwelling_flux)
+                              _apply_air_land_radiative_fluxes!,
+                              land_energy_flux,
+                              land_interface_radiation_flux(radiation),
+                              grid,
+                              clock,
+                              rk,
+                              radiation_state,
+                              radiative_surface(atmosphere_land_interface, nothing, nothing, nothing),
+                              land_shortwave_upwelling_flux,
+                              land_longwave_upwelling_flux)
 
     return nothing
 end

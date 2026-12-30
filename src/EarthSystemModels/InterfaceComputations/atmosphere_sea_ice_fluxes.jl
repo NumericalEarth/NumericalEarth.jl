@@ -43,20 +43,20 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
     kernel_parameters = interface_kernel_parameters(grid)
 
     @apply_regionally launch!(arch, grid, kernel_parameters,
-            _compute_atmosphere_sea_ice_interface_state!,
-            interface_fluxes,
-            interface_temperature,
-            interface_specific_humidity,
-            grid,
-            clock,
-            interface_formulation,
-            interior_state,
-            atmosphere_data,
-            atmosphere_properties,
-            sea_ice_properties,
-            ocean_properties,
-            radiation_kernel_props,
-            radiation_state)
+                              _compute_atmosphere_sea_ice_interface_state!,
+                              interface_fluxes,
+                              interface_temperature,
+                              interface_specific_humidity,
+                              grid,
+                              clock,
+                              interface_formulation,
+                              interior_state,
+                              atmosphere_data,
+                              atmosphere_properties,
+                              sea_ice_properties,
+                              ocean_properties,
+                              radiation_kernel_props,
+                              radiation_state)
 
     fill_momentum_flux_halos!(grid, interface_fluxes)
     return nothing

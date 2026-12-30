@@ -106,16 +106,16 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
         τₛ = dynamics.external_momentum_stresses.bottom
         update_external_stress!(τₛ, grid)
         @apply_regionally launch!(arch, grid, kernel_parameters, _compute_sea_ice_ocean_stress!,
-                fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
+                                  fluxes, grid, clock, hˢⁱ, ℵˢⁱ, uˢⁱ, vˢⁱ, τₛ)
     else
         τₛ = nothing
     end
 
     @apply_regionally launch!(arch, grid, :xy, _compute_sea_ice_ocean_fluxes!,
-            flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
-            hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
-            liquidus, ocean_properties, L, mass_fluxes.ice, mass_fluxes.snow,
-            interface.meltwater_enthalpy)
+                              flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
+                              hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
+                              liquidus, ocean_properties, L, mass_fluxes.ice, mass_fluxes.snow,
+                              interface.meltwater_enthalpy)
 
     return nothing
 end

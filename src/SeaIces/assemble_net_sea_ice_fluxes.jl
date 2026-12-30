@@ -25,17 +25,17 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, sea_ice::Simulation
     ice_concentration = sea_ice_concentration(sea_ice)
 
     @apply_regionally launch!(arch, grid, :xy,
-            _assemble_net_sea_ice_fluxes!,
-            top_fluxes,
-            bottom_heat_flux,
-            grid,
-            clock,
-            atmosphere_sea_ice_fluxes,
-            sea_ice_ocean_fluxes,
-            frazil_heat(ocean),
-            snowfall,
-            ice_concentration,
-            sea_ice_properties)
+                              _assemble_net_sea_ice_fluxes!,
+                              top_fluxes,
+                              bottom_heat_flux,
+                              grid,
+                              clock,
+                              atmosphere_sea_ice_fluxes,
+                              sea_ice_ocean_fluxes,
+                              frazil_heat(ocean),
+                              snowfall,
+                              ice_concentration,
+                              sea_ice_properties)
 
     return nothing
 end

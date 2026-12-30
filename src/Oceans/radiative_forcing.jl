@@ -191,7 +191,7 @@ function compute_absorption_coefficient!(R::TwoColorRadiation{<:Any, <:Field}, t
     grid = κ₂.grid
     update_field_time_series!(R.chlorophyll, time)
     @apply_regionally launch!(architecture(grid), grid, :xy, _compute_absorption_coefficient!,
-            κ₂, grid, R.chlorophyll, R.chlorophyll_optics, time)
+                              κ₂, grid, R.chlorophyll, R.chlorophyll_optics, time)
     return nothing
 end
 

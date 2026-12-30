@@ -59,20 +59,20 @@ function update_net_ocean_fluxes!(coupled_model, ocean_model, grid)
     ocean_properties = coupled_model.interfaces.ocean_properties
 
     @apply_regionally launch!(arch, grid, :xy,
-            _assemble_net_ocean_fluxes!,
-            net_ocean_fluxes,
-            grid,
-            clock,
-            atmos_ocean_fluxes,
-            sea_ice_ocean_fluxes,
-            ocean_surface_temperature,
-            ice_concentration,
-            rainfall,
-            snowfall,
-            intercepted_snowfall_flux,
-            runoff_freshwater_flux,
-            iceberg_freshwater_flux,
-            ocean_properties)
+                              _assemble_net_ocean_fluxes!,
+                              net_ocean_fluxes,
+                              grid,
+                              clock,
+                              atmos_ocean_fluxes,
+                              sea_ice_ocean_fluxes,
+                              ocean_surface_temperature,
+                              ice_concentration,
+                              rainfall,
+                              snowfall,
+                              intercepted_snowfall_flux,
+                              runoff_freshwater_flux,
+                              iceberg_freshwater_flux,
+                              ocean_properties)
 
     if grid isa MutableGridOfSomeKind
         fill_halo_regions!(net_ocean_fluxes.η)
