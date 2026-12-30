@@ -43,10 +43,14 @@ function NestedModel(parent, child::Simulation{<:AbstractModel{TS, A}}, exchange
         parent = Simulation(parent; Δt = Inf, verbose = false)
     end
 
-    # The outer simulation owns stopping. Per-exchange stop times just synchronize the components.
+    # The outer simulation owns stopping.
     parent isa Simulation && remove_default_stop_callbacks!(parent)
     remove_default_stop_callbacks!(child)
     clock = deepcopy(component_model(child).clock)
+
+    # The parent starts at the exchange clock's time and type, then steps with it
+    parent = adopt_clock(parent, clock)
+
     return NestedModel{typeof(parent), typeof(child), typeof(exchanger), typeof(clock), TS, A}(parent, child, exchanger, clock)
 end
 
@@ -128,7 +132,7 @@ Step `simulation` with its own Δt until its clock reaches `time`, shortening th
 """
 function step_until!(simulation::Simulation, time)
     clock = component_model(simulation).clock
-    target_time = oftype(clock.time, time)
+    target_time = convert(typeof(simulation.stop_time), time)
 
     while clock.time < target_time
         Δt = simulation.Δt

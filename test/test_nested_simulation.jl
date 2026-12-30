@@ -1409,22 +1409,19 @@ end
     @test all(isfinite, ρᵈ) && all(>(0), ρᵈ)
 end
 
-# A prescribed parent takes the child's clock after every step, with no branch on the gap between
-# the clocks (issue #816), and follows it back when it starts ahead.
+# A prescribed parent built at another time takes the child's clock, then steps with it with no branch on
+# the gap between the clocks (issue #816).
 @testset "NestedModel: a prescribed parent follows the child's clock" begin
     grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1), topology = (Periodic, Periodic, Bounded))
     parent = PrescribedAtmosphere(grid, [0.0, 10.0])
+    parent.clock.time = 7
     nested = NumericalEarth.NestedModels.NestedModel(parent, HydrostaticFreeSurfaceModel(grid))
 
     for _ in 1:3
         time_step!(nested, 1.0)
     end
-    @test parent.clock.time == nested.child.model.clock.time == 3
-    @test parent.clock.iteration == nested.child.model.clock.iteration == 3
-
-    parent.clock.time = 7
-    time_step!(nested, 1.0)
-    @test parent.clock.time == nested.child.model.clock.time == 4
+    @test nested.parent.clock.time == nested.child.model.clock.time == 3
+    @test nested.parent.clock.iteration == nested.child.model.clock.iteration == 3
 end
 
 # A live parent and its child each step with their own Δt and meet at every exchange time.
