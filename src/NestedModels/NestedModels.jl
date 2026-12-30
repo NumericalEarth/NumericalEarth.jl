@@ -33,7 +33,8 @@ using Oceananigans.Simulations: Simulation
 using Oceananigans.Units: Time
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
-using ..EarthSystemModels: EarthSystemModels, adopt_clock, component_model, remove_default_stop_callbacks!
+using ..EarthSystemModels: EarthSystemModels, component_model, AbstractPrescribedComponent,
+                           BoundaryPrescribedComponent, boundary_strips, remove_default_stop_callbacks!
 using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, ComponentExchanger
 
 include("nested_model.jl")
