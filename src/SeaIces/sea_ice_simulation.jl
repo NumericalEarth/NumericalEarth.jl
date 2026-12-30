@@ -233,6 +233,17 @@ EarthSystemModels.intercepted_snowfall(sea_ice::Simulation{<:SeaIceModel}) = sea
 EarthSystemModels.heat_capacity(sea_ice::Simulation{<:SeaIceModel}) = sea_ice.model.phase_transitions.heat_capacity
 EarthSystemModels.reference_density(sea_ice::Simulation{<:SeaIceModel}) = sea_ice.model.phase_transitions.density
 
+EarthSystemModels.validate_frazil_liquidus(ocean::Simulation, sea_ice::Simulation{<:SeaIceModel}) =
+    validate_liquidus(frazil(ocean), sea_ice.model.phase_transitions.liquidus)
+
+validate_liquidus(::Nothing, liquidus) = nothing
+
+function validate_liquidus(frazil::Frazil, liquidus)
+    frazil.liquidus == liquidus ||
+        throw(ArgumentError("the ocean's frazil liquidus $(frazil.liquidus) differs from the sea ice liquidus $liquidus"))
+    return nothing
+end
+
 function InterfaceComputations.net_fluxes(sea_ice::Simulation{<:SeaIceModel})
     net_momentum_fluxes = if isnothing(sea_ice.model.dynamics)
         u = Field{Face, Center, Nothing}(sea_ice.model.grid)

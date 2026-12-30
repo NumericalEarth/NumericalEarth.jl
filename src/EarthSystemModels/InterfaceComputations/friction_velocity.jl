@@ -57,7 +57,8 @@ end
 # A constant friction velocity is not tied to the stress the ocean feels (NumericalEarth#1052)
 function deprecate_constant_friction_velocity(u★::Number)
     @warn "A constant `friction_velocity` is deprecated and will be removed: it is inconsistent " *
-          "with the sea ice-ocean stress. Use `MomentumBasedFrictionVelocity()` instead."
+          "with the ice-ocean stress. Use `MomentumBasedFrictionVelocity()` for sea ice or " *
+          "`VelocityBasedFrictionVelocity()` for ice shelves instead."
     return u★
 end
 

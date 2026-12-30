@@ -887,15 +887,18 @@ the ocean warms the ice). The formulation used to compute this heat flux can sig
 
 ### Frazil ice formation
 
-Both formulations handle frazil ice formation identically. When ocean temperature drops below the local freezing point
-``T_m(S, z)``, which decreases with salinity and depth, the temperature is reset to the freezing point and the corresponding heat is extracted:
+Frazil formation belongs to the ocean, so both formulations handle it identically. At the end of each ocean step,
+the ocean's [`Frazil`](@ref) callback (on by default in `ocean_simulation`) finds where the ocean temperature has dropped
+below the local freezing point ``T_m(S, z)``, which decreases with salinity and depth. There it resets the temperature to
+the freezing point and extracts the corresponding heat:
 
 ```math
 Q_f = -\sum_{k=1}^{N_z} \rho_o c_o (T_m(S_k, z_k) - T_k) \frac{\Delta z_k}{\Delta t}
 ```
 
 where the sum is over all vertical levels where ``T_k < T_m(S_k, z_k)``. This heat flux (negative, indicating heat transfer
-from ice to ocean) represents the latent heat released during frazil ice formation.
+from ice to ocean) represents the latent heat released during frazil ice formation. A coupled sea ice reads it directly
+from the ocean, and its liquidus must match the one of the ocean's `Frazil`.
 
 ### Bulk heat flux formulation (`IceBathHeatFlux`)
 
