@@ -87,7 +87,7 @@ CFTime = "0.1, 0.2"
 ClimaSeaIce = "0.7.2"
 CodecZlib = "0.7"
 CondaPkg = "0.2.33"
-ConservativeRegridding = "0.2"
+ConservativeRegridding = "0.2.25"
 CopernicusClimateDataStore = "0.2.3"
 CopernicusMarine = "0.2"
 CubedSphere = "0.3.4"
@@ -128,6 +128,3 @@ WorldOceanAtlasTools = "0.6"
 Zarr = "0.10, 0.11"
 ZipFile = "0.10"
 julia = "1.10"
-
-[sources]
-ConservativeRegridding = {url = "https://github.com/JuliaGeo/ConservativeRegridding.jl", rev = "ss/regrid-halos"} # TODO: use the release with JuliaGeo/ConservativeRegridding.jl#168

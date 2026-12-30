@@ -43,7 +43,6 @@ Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [sources]
-ConservativeRegridding = {url = "https://github.com/JuliaGeo/ConservativeRegridding.jl", rev = "ss/regrid-halos"} # TODO: use the release with JuliaGeo/ConservativeRegridding.jl#168
 NumericalEarth = {path = ".."}
 Terrarium = {url = "https://github.com/NumericalEarth/Terrarium.jl", rev = "main"} # TODO: use registered Terrarium once a release supports Oceananigans 0.120
 
@@ -55,7 +54,7 @@ CFTime = "0.1, 0.2"
 CUDA = "5.9.5, 6"
 ClimaSeaIce = "0.7.2"
 CondaPkg = "0.2.33"
-ConservativeRegridding = "0.2"
+ConservativeRegridding = "0.2.25"
 CopernicusClimateDataStore = "0.2"
 CopernicusMarine = "0.2"
 Dates = "<0.0.1, 1"
