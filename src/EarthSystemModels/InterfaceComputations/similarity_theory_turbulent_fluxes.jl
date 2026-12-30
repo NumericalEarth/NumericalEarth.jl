@@ -288,7 +288,12 @@ end
 validate_zero_plane_displacement(flux_formulation, zᵃᵗ) = nothing
 
 function validate_zero_plane_displacement(fluxes::SimilarityTheoryFluxes, zᵃᵗ)
-    Δhᵈ = minimum(zᵃᵗ - fluxes.zero_plane_displacement)
+    @apply_regionally check_displaced_height(zᵃᵗ, fluxes.zero_plane_displacement)
+    return nothing
+end
+
+function check_displaced_height(zᵃᵗ, displacement)
+    Δhᵈ = minimum(zᵃᵗ - displacement)
     Δhᵈ > 0 || throw(ArgumentError("zero_plane_displacement must be below the surface layer height, found a displaced profile height of $Δhᵈ m"))
     return nothing
 end

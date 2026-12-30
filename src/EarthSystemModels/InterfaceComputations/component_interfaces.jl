@@ -35,6 +35,7 @@ TemperatureHumidityState(grid) =
     TemperatureHumidityState(Field{Center, Center, Nothing}(grid), Field{Center, Center, Nothing}(grid))
 
 Adapt.@adapt_structure TemperatureHumidityState
+@regional TemperatureHumidityState
 
 """
     SeaIceOceanInterface{J, F, T, S, E}
@@ -125,6 +126,8 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::AtmosphereSurfaceFluxes
                             on_architecture(arch, fluxes.temperature_transfer_coefficient),
                             on_architecture(arch, fluxes.water_vapor_transfer_coefficient))
 
+@regional AtmosphereSurfaceFluxes
+
 struct SeaIceOceanFluxes{C, FX, FY}
     interface_heat          :: C
     salt                    :: C
@@ -171,6 +174,8 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::SeaIceOceanFluxes) =
                       on_architecture(arch, fluxes.y_momentum),
                       on_architecture(arch, fluxes.x_momentum_coefficient),
                       on_architecture(arch, fluxes.y_momentum_coefficient))
+
+@regional SeaIceOceanFluxes
 
 # ZeroFluxes is returned by computed_fluxes(::Nothing) for absent interfaces.
 # It contains the union of all flux field names across interface types.
