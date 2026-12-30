@@ -16,7 +16,7 @@ using NumericalEarth.Lands: land_model
 const TerrariumSimulation = Simulation{<:Terrarium.ModelIntegrator}
 
 include("terrarium_land_simulations.jl")
-include("terrarium_exchanger.jl")
+include("terrarium_components.jl")
 include("terrarium_input_sources.jl")
 
 end # module NumericalEarthTerrariumExt

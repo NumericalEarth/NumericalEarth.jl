@@ -33,16 +33,14 @@ using Oceananigans.Fields: interior
     model = AtmosphereLandModel(atmosphere, land; radiation = nothing)
     update_state!(model)
 
-    # The land exchanger publishes the land temperature (K) and surface saturation for the
+    # The land presents the temperature (K) and saturation of its uppermost soil layer to the
     # atmosphere-land flux kernel.
-    ex = model.interfaces.exchanger.land
-    @test hasproperty(ex.state, :temperature)
-    @test hasproperty(ex.state, :saturation)
-    @test all(isfinite.(interior(ex.state.temperature)))
-    @test all(interior(ex.state.saturation) .≈ 0.5)
+    state = land.model.state
+    surface = NumericalEarth.EarthSystemModels.surface_state(land)
+    @test interior(Field(surface.temperature), :, :, 1) ≈ interior(state.temperature, :, :, size(exchange_grid, 3)) .+ 273.15
+    @test all(interior(Field(surface.saturation)) .≈ 0.5)
 
     # The MO scheme produced finite turbulent fluxes, pushed into Terrarium's inputs.
-    state = land.model.state
     @test all(isfinite.(interior(state.sensible_heat_flux)))
     @test all(isfinite.(interior(state.latent_heat_flux)))
     @test all(interior(state.windspeed) .≈ 3)

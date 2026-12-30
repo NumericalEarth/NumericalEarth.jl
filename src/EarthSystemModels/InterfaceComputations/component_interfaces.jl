@@ -559,8 +559,9 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
         land_interface_fields = nothing
     else
         rain = liquid_precipitation(exchanger.atmosphere.state)
-        land_interface_fields = merge((; throughfall = rain),
-                                      land_surface_fluxes(atmosphere_land_interface, exchanger.land.state.temperature))
+        surface_fluxes = merge((; throughfall = rain),
+                               land_surface_fluxes(atmosphere_land_interface, exchanger.land.state.temperature))
+        land_interface_fields = (atmosphere_land_interface, surface_fluxes)
     end
 
     interface_origins = (atmosphere_ocean_interface   = ao_interface,
@@ -617,7 +618,6 @@ end
 # The field named `name` an origin gives the components that receive from it; zero where the origin is absent or gives
 # no field of that name.
 received_field(::Nothing, name, FT) = ZeroField(FT)
-received_field(fields::NamedTuple, name, FT) = get(fields, name, ZeroField(FT))
 received_field(exchanger::ComponentExchanger, name, FT) = get(exchanger.state, name, ZeroField(FT))
 received_field(interface::SeaIceOceanInterface, name, FT) = getproperty(interface.fluxes, name)
 
@@ -626,6 +626,16 @@ function received_field(interface::AtmosphereInterface, name, FT)
         return getproperty(interface.fluxes, name)
     else
         return getproperty(interface.state, name)
+    end
+end
+
+# The atmosphere-land interface gives the land the surface fluxes it consumes, then its own fluxes and state
+function received_field(origin::Tuple, name, FT)
+    interface, surface_fluxes = origin
+    if haskey(surface_fluxes, name)
+        return surface_fluxes[name]
+    else
+        return received_field(interface, name, FT)
     end
 end
 

@@ -79,10 +79,8 @@ end
     return nothing
 end
 
-# No net fluxes to update for prescribed land; and there's no SlabLand-style
-# closure to build an atmosphere-land flux interface from, so the dispatch
-# returns nothing for this land type.
-EarthSystemModels.update_net_fluxes!(coupled_model, ::PrescribedLand) = nothing
+# There's no SlabLand-style closure to build an atmosphere-land flux interface from, so the dispatch returns
+# nothing for this land type.
 EarthSystemModels.InterfaceComputations.atmosphere_land_interface(grid, atmosphere, land::PrescribedLand; kw...) = nothing
 
 EarthSystemModels.adopt_clock(land::PrescribedLand, clock) = EarthSystemModels.reclock(land, clock)

@@ -1,20 +1,12 @@
 #####
-##### Atmosphere <-> Terrarium-land state exchange.
-#####
-##### Land -> exchange grid (`interpolate_state!`): publish the land surface
-##### temperature (uppermost soil layer) and top-layer saturation so
-##### NumericalEarth's `compute_atmosphere_land_fluxes!` can evaluate the
-##### Monin-Obukhov turbulent fluxes.
-#####
-##### Exchange grid -> land (`update_net_fluxes!`): push the computed skin
-##### temperature and turbulent fluxes, together with the near-surface
-##### atmospheric forcing and precipitation, into the Terrarium input fields.
+##### A Terrarium land simulation as the land of an Earth system model
 #####
 ##### No regridding: the exchange grid is the Terrarium field grid, so lateral
-##### points map one-to-one onto columns (direct copy).
+##### points map one-to-one onto columns.
 #####
 
-using Oceananigans: Field, Center, architecture
+using Oceananigans: Center, architecture
+using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Fields: ZeroField, interior
 using Oceananigans.Utils: launch!
 
@@ -40,44 +32,34 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.land_surface_longwave_up(
 
 # Land exchanger: expose the land temperature (K) and surface saturation, the land state
 # the default atmosphere-land interface formulations read. No regridder (exchange grid == land grid).
-function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land::TerrariumSimulation, exchange_grid; kw...)
-    state = (temperature = Field{Center, Center, Nothing}(exchange_grid),
-             saturation  = Field{Center, Center, Nothing}(exchange_grid))
-    return ComponentExchanger(state, nothing)
-end
+NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(land::TerrariumSimulation, exchange_grid; kw...) =
+    ComponentExchanger(NumericalEarth.EarthSystemModels.surface_state(land), nothing)
 
 #####
 ##### Land -> exchange grid
 #####
 
-@kernel function _terrarium_surface_to_exchange!(T, saturation, soil_T, soil_saturation, Nz)
-    i, j = @index(Global, NTuple)
-    @inbounds begin
-        # The uppermost soil layer gives the land surface temperature and saturation.
-        # `soil_T` and `soil_saturation` are full ground fields, not slices, so index the top
-        # cell explicitly.
-        T[i, j, 1] = convert_to_kelvin(DegreesCelsius(), soil_T[i, j, Nz])
-        saturation[i, j, 1] = soil_saturation[i, j, Nz]
-    end
-end
+# The uppermost soil layer of a Terrarium field, and its temperature in kelvin
+@inline top_layer(i, j, k, grid, c) = @inbounds c[i, j, size(grid, 3)]
+@inline top_layer_temperature(i, j, k, grid, T) = @inbounds convert_to_kelvin(DegreesCelsius(), T[i, j, size(grid, 3)])
 
-function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange_grid, land::TerrariumSimulation, coupled_model)
+function NumericalEarth.EarthSystemModels.surface_state(land::TerrariumSimulation)
     state = land.model.state
-    arch = architecture(exchange_grid)
-    Nz = size(exchange_grid, 3)
-    launch!(arch, exchange_grid, :xy,
-            _terrarium_surface_to_exchange!,
-            exchanger.state.temperature,
-            exchanger.state.saturation,
-            state.temperature,
-            state.saturation_water_ice,
-            Nz)
-    return nothing
+    grid  = land.model.grid
+    return (temperature = KernelFunctionOperation{Center, Center, Nothing}(top_layer_temperature, grid, state.temperature),
+            saturation  = KernelFunctionOperation{Center, Center, Nothing}(top_layer, grid, state.saturation_water_ice))
 end
 
 #####
 ##### Exchange grid -> land
 #####
+
+# The land receives the skin temperature and turbulent fluxes of the atmosphere-land interface, the near-surface
+# atmosphere and its precipitation, and the downwelling radiation.
+NumericalEarth.EarthSystemModels.boundaries(::TerrariumSimulation) =
+    (atmosphere_land_interface = (:temperature, :sensible_heat, :latent_heat),
+     atmosphere                = (:u, :v, :T, :q, :p, :Jʳⁿ, :Jˢⁿ),
+     radiation                 = (:ℐꜜˢʷ, :ℐꜜˡʷ))
 
 @kernel function _terrarium_push_forcing!(skin_temperature, sensible_heat_flux, latent_heat_flux,
                                           ground_heat_flux,
@@ -115,18 +97,14 @@ end
     end
 end
 
-function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land::TerrariumSimulation)
-    atmosphere_land_interface = coupled_model.interfaces.atmosphere_land_interface
-    isnothing(atmosphere_land_interface) && return nothing
-
+function NumericalEarth.EarthSystemModels.apply_boundaries!(land::TerrariumSimulation, boundaries::NamedTuple)
     state = land.model.state
     grid = land.model.grid
     arch = architecture(grid)
 
-    interface_fluxes = atmosphere_land_interface.fluxes
-    atmos_state = coupled_model.interfaces.exchanger.atmosphere.state
-    Jʳⁿ = hasproperty(atmos_state, :Jʳⁿ) ? atmos_state.Jʳⁿ : ZeroField()
-    Jˢⁿ = hasproperty(atmos_state, :Jˢⁿ) ? atmos_state.Jˢⁿ : ZeroField()
+    interface  = boundaries.atmosphere_land_interface
+    atmosphere = boundaries.atmosphere
+    radiation  = boundaries.radiation
 
     launch!(arch, grid, :xy,
             _terrarium_push_forcing!,
@@ -140,26 +118,25 @@ function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, land
             state.windspeed,
             state.rainfall,
             state.snowfall,
-            atmosphere_land_interface.state.temperature,
-            interface_fluxes.sensible_heat,
-            interface_fluxes.latent_heat,
-            atmos_state.u,
-            atmos_state.v,
-            atmos_state.T,
-            atmos_state.q,
-            atmos_state.p,
-            Jʳⁿ, Jˢⁿ)
+            interface.temperature,
+            interface.sensible_heat,
+            interface.latent_heat,
+            atmosphere.u,
+            atmosphere.v,
+            atmosphere.T,
+            atmosphere.q,
+            atmosphere.p,
+            atmosphere.Jʳⁿ,
+            atmosphere.Jˢⁿ)
 
     # Downwelling radiation (when a radiation component is configured).
-    radiation_exchanger = coupled_model.interfaces.exchanger.radiation
-    if !isnothing(radiation_exchanger)
-        radiation_state = radiation_exchanger.state
+    if !(radiation.ℐꜜˢʷ isa ZeroField)
         launch!(arch, grid, :xy,
                 _terrarium_push_downwelling!,
                 state.surface_shortwave_down,
                 state.surface_longwave_down,
-                radiation_state.ℐꜜˢʷ,
-                radiation_state.ℐꜜˡʷ)
+                radiation.ℐꜜˢʷ,
+                radiation.ℐꜜˡʷ)
     end
     return nothing
 end

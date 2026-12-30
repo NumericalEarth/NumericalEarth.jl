@@ -65,8 +65,6 @@ end
 function initialize_land_interface!(coupled_model)
     interface = coupled_model.interfaces.atmosphere_land_interface
     isnothing(interface) && return nothing
-    exchanger = coupled_model.interfaces.exchanger
-    EarthSystemModels.interpolate_state!(exchanger.land, exchanger.grid, coupled_model.land, coupled_model)
     initialize_land_interface!(coupled_model, interface)
     return nothing
 end
