@@ -105,76 +105,52 @@ end
 # Setting the initial state targets the child's prognostics.
 Oceananigans.Fields.set!(nm::NestedModel, args...; kwargs...) = set!(component_model(nm.child), args...; kwargs...)
 
-# Refresh the exchanger over the exchange interval, so the parent data the child interpolates is resident
-# before the child steps.
+# The parent is brought to the end of the exchange interval, then the exchanger samples it, then the child steps across.
 function Oceananigans.TimeSteppers.time_step!(nm::NestedModel, Δt; callbacks=())
     isempty(callbacks) || throw(ArgumentError("NestedModel does not run model callbacks; add them to the child Simulation instead."))
     start_time = nm.clock.time
     tick!(nm.clock, Δt)
-    advance_parent!(nm.parent, nm.clock)
+    advance!(nm.parent, Δt, nm.clock.time)
     exchange_state!(nm.exchanger, start_time, nm.clock.time)
-    step_until!(nm.child, nm.clock.time)
+    advance!(nm.child, Δt, nm.clock.time)
     return nothing
 end
 
-# TODO: move `step_until!` to Oceananigans.Simulations, aligning to `time` without resetting `stop_time`.
+# A simulation steps with its own Δt until it lands on `time`; a prescribed component takes one step of `Δt`
+advance!(component, Δt, time) = time_step!(component, Δt)
+advance!(simulation::Simulation, Δt, time) = step_until!(simulation, time)
+
+# TODO: move `step_until!` to Oceananigans.Simulations.
 """
 $(TYPEDSIGNATURES)
 
 Step `simulation` with its own Δt until its clock reaches `time`, shortening the last step to land on it.
 """
 function step_until!(simulation::Simulation, time)
-    simulation.stop_time = time
     clock = component_model(simulation).clock
-    stop_time = simulation.stop_time
-    while clock.time < stop_time
+    target_time = oftype(clock.time, time)
+
+    while clock.time < target_time
         Δt = simulation.Δt
-        remaining = unit_time(stop_time - clock.time)
-        # Even without schedule alignment, a step must end at or before the exchange.
-        clip = !simulation.align_time_step && remaining < Δt
-        # The stop can differ by an ulp, and subcycling can accumulate more than one ulp.
-        # Absorb that residual in the last step instead of taking an extra near-zero step.
-        roundoff = stop_time isa AbstractFloat && Δt < remaining < 2Δt &&
-                   remaining - Δt <= max(eps(stop_time), 1e-12 * Δt)
-        if clip || roundoff
-            adjusted_step = typeof(Δt)(remaining, RoundUp)
-            simulation.Δt = adjusted_step
-            try
-                time_step!(simulation)
-            finally
-                # Preserve a new step size selected by a callback.
-                simulation.Δt == adjusted_step && (simulation.Δt = Δt)
-            end
+        remaining = unit_time(target_time - clock.time)
+
+        roundoff = target_time isa AbstractFloat && Δt < remaining < 2Δt && remaining - Δt <= max(eps(target_time), 1e-12 * Δt)
+
+        if remaining <= Δt || roundoff
+            step = typeof(Δt)(remaining, RoundUp)
         else
+            step = Δt
+        end
+
+        simulation.Δt = step
+        try
             time_step!(simulation)
+        finally
+            # Preserve a new step size selected by a callback.
+            simulation.Δt == step && (simulation.Δt = Δt)
         end
     end
-    return nothing
-end
 
-# A prescribed parent is a function of time: it takes the exchange clock and refreshes its state there.
-# No branch on the gap between the clocks, which is a traced number inside a compiled step.
-function advance_parent!(parent::AbstractPrescribedComponent, clock)
-    copy_clock!(parent.clock, clock)
-    update_state!(parent)
-    return nothing
-end
-
-function advance_parent!(parent::BoundaryPrescribedComponent, clock)
-    copy_clock!(parent.clock, clock)
-    foreach(strip -> advance_parent!(strip, clock), boundary_strips(parent))
-    return nothing
-end
-
-advance_parent!(parent::Simulation, clock) = step_until!(parent, clock.time)
-
-# Rebinding the fields is for host clocks; a traced clock (NumericalEarthReactantExt) writes through its
-# own numbers instead, so the two clocks stay distinct program results.
-function copy_clock!(clock, source)
-    clock.time = source.time
-    clock.iteration = source.iteration
-    clock.last_Δt = source.last_Δt
-    clock.last_stage_Δt = source.last_stage_Δt
     return nothing
 end
 

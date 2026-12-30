@@ -75,19 +75,7 @@ function NestedModels.step_until!(simulation::Simulation{<:ReactantModel}, time)
     return nothing
 end
 
-# A nested parent following the child's clock inside a compiled step: write the child's values into the
-# parent's own traced numbers, as Oceananigans' traced `tick!` does, rather than rebinding the parent's
-# fields to the child's. Rebinding leaves both clocks holding one result buffer after the call, which the
-# next call refuses to donate twice.
 const TracedClock = Clock{<:Reactant.TracedRNumber}
-
-function NestedModels.copy_clock!(clock::TracedClock, source)
-    assign!(clock.time, source.time)
-    assign!(clock.iteration, source.iteration)
-    assign!(clock.last_Δt, source.last_Δt)
-    assign!(clock.last_stage_Δt, source.last_stage_Δt)
-    return nothing
-end
 
 function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedClock, coupled_model, interface)
     @trace track_numbers=false if clock.iteration == 0
@@ -95,7 +83,5 @@ function InterfaceComputations.initialize_atmosphere_land_state!(clock::TracedCl
     end
     return nothing
 end
-
-assign!(number::Reactant.TracedRNumber, value) = (number.mlir_data = Reactant.promote_to(typeof(number), value).mlir_data)
 
 end # module NumericalEarthReactantExt
