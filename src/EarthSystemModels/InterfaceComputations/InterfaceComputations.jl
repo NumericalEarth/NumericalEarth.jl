@@ -10,7 +10,7 @@ using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode
 using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally, @regional
+using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
@@ -79,6 +79,12 @@ export
     ThreeEquationHeatFlux,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
+
+@static if isdefined(Oceananigans.Utils, Symbol("@regional"))
+    using Oceananigans.Utils: @regional
+else
+    using NumericalEarth: @regional
+end
 
 using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,

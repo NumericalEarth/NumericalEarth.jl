@@ -17,6 +17,12 @@ using Statistics: mean
 ##### Utilities
 #####
 
+# Oceananigans #6900 added regional IMEX boundary fluxes after v0.121.0.
+# Probe the actual dispatch so that development versions work before the next release.
+const regional_imex_fluxes = let flux = IMEXFlux(MultiRegionObject((1, 2)), nothing)
+    getregion(flux, 2).explicit_flux === 2
+end
+
 keep_user_boundary_condition(user, default) = user isa DefaultBoundaryCondition ? default : user
 
 merge_boundary_conditions(user, default) = user
@@ -412,6 +418,10 @@ function hydrostatic_ocean_simulation(grid;
                                       frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind && !regional_imex_fluxes
+        throw(ArgumentError("A cubed-sphere ocean requires Oceananigans with regional IMEX boundary fluxes (Oceananigans.jl#6900)."))
+    end
 
     FT = eltype(grid)
 

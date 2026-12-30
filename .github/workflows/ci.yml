@@ -33,6 +33,42 @@ env:
 #####
 
 jobs:
+  # The full test environment still resolves Oceananigans without regional IMEX
+  # fluxes. Retire this job when the regular CPU tests include #6900 and #245.
+  cubed_sphere:
+    name: Cubed-sphere ocean step
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: CliMA/Oceananigans.jl
+          ref: 98df3470e1d4b2845b4d5027f27004926fb80c78 # Oceananigans.jl#6900
+          path: Oceananigans
+      - uses: actions/checkout@v7
+        with:
+          repository: CliMA/ClimaSeaIce.jl
+          ref: 4a8b75ec8d3bc85e00a2c8e0a26c381c608c6097 # ClimaSeaIce.jl#245
+          path: ClimaSeaIce
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.12.7'
+      - name: Run the coupled boundary and ocean tests
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: '0'
+        shell: julia --startup-file=no --check-bounds=yes -O0 {0}
+        run: |
+          using Pkg
+          Pkg.activate(; temp=true)
+          Pkg.develop([PackageSpec(path=dir) for dir in (".", "Oceananigans", "ClimaSeaIce")])
+          Pkg.add(["CFTime", "CUDA", "NCDatasets"])
+          using NumericalEarth
+          @assert NumericalEarth.Oceans.regional_imex_fluxes
+          include(abspath("test/test_cubed_sphere.jl"))
+
   cpu_tests:
     name: (CPU) - Julia ${{ matrix.version }}
     runs-on: ${{ matrix.os }}
@@ -326,6 +362,7 @@ jobs:
   ci:
     name: CI
     needs:
+      - cubed_sphere
       - cpu_tests
       - gpu_tests
       - reactant

@@ -35,10 +35,16 @@ using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVertic
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
 using Oceananigans.Utils: Utils, with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES,
-                          MultiRegionObject, @apply_regionally, @regional, construct_regionally, getregion, _getregion
+                          MultiRegionObject, @apply_regionally, construct_regionally, getregion, _getregion
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature, LinearLiquidus
 using SeawaterPolynomials: SeawaterPolynomials
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, θᴾ_from_θ
+
+@static if isdefined(Oceananigans.Utils, Symbol("@regional"))
+    using Oceananigans.Utils: @regional
+else
+    using NumericalEarth: @regional
+end
 
 using ..EarthSystemModels: EarthSystemModels,
                            ocean_surface_velocities,

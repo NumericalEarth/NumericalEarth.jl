@@ -56,6 +56,9 @@ Oceananigans.Simulations.reset_clock!(::TestCustomRadiation) = nothing
 
         # Panel 1 has a quarter turn on the west edge and an aligned east edge.
         stresses = AtmosphereSurfaceFluxes(grid)
+        for r in 1:6
+            @test getregion(stresses, r).x_momentum.data === getregion(stresses.x_momentum, r).data
+        end
         set!(stresses.x_momentum, 2)
         set!(stresses.y_momentum, 3)
         fill_momentum_flux_halos!(grid, stresses)
@@ -96,26 +99,30 @@ Oceananigans.Simulations.reset_clock!(::TestCustomRadiation) = nothing
         set!(getregion(displacement, 6), 11.0)
         @test_throws ArgumentError validate_zero_plane_displacement(fluxes, z1)
 
-        # ocean_simulation with default cubed-sphere SplitExplicitFreeSurface (extend_halos=false) and Frazil
-        ocean = ocean_simulation(grid; Δt = 60.0, frazil = Frazil(Float64), warn = false)
-        set!(ocean.model, T = (λ, φ, z) -> max(-1.5, 10 * cosd(φ)^2), S = 35.0)
+        if NumericalEarth.Oceans.regional_imex_fluxes
+            # ocean_simulation with default cubed-sphere SplitExplicitFreeSurface (extend_halos=false) and Frazil
+            ocean = ocean_simulation(grid; Δt = 60.0, frazil = Frazil(Float64), warn = false)
+            set!(ocean.model, T = (λ, φ, z) -> max(-1.5, 10 * cosd(φ)^2), S = 35.0)
 
-        @test NumericalEarth.Oceans.default_free_surface(grid) isa SplitExplicitFreeSurface{false}
-        @test Oceananigans.Grids.halo_size(ocean.model.free_surface.displacement.grid) == Oceananigans.Grids.halo_size(grid)
-        @test length(ocean_surface_temperature(ocean)) == 6
-        @test length(ocean_surface_salinity(ocean)) == 6
+            @test NumericalEarth.Oceans.default_free_surface(grid) isa SplitExplicitFreeSurface{false}
+            @test Oceananigans.Grids.halo_size(ocean.model.free_surface.displacement.grid) == Oceananigans.Grids.halo_size(grid)
+            @test length(ocean_surface_temperature(ocean)) == 6
+            @test length(ocean_surface_salinity(ocean)) == 6
 
-        nf = net_fluxes(ocean)
-        @test nf.T isa Field
-        @test nf.u isa Field
-        @test nf.v isa Field
+            nf = net_fluxes(ocean)
+            @test nf.T isa Field
+            @test nf.u isa Field
+            @test nf.v isa Field
 
-        # Step ocean + Frazil callback on cubed sphere
-        time_step!(ocean)
-        for r in 1:6
-            @test all(isfinite, Array(interior(getregion(ocean.model.tracers.T, r))))
-            @test all(isfinite, Array(interior(getregion(ocean.model.velocities.u, r))))
-            @test all(isfinite, Array(interior(getregion(ocean.model.velocities.v, r))))
+            # Step ocean + Frazil callback on cubed sphere
+            time_step!(ocean)
+            for r in 1:6
+                @test all(isfinite, Array(interior(getregion(ocean.model.tracers.T, r))))
+                @test all(isfinite, Array(interior(getregion(ocean.model.velocities.u, r))))
+                @test all(isfinite, Array(interior(getregion(ocean.model.velocities.v, r))))
+            end
+        else
+            @test_throws "regional IMEX boundary fluxes" ocean_simulation(grid; Δt = 60.0, warn = false)
         end
 
         # Custom radiation carrying interface_fluxes works for both ocean and land lookup
