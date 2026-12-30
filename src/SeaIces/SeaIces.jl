@@ -40,7 +40,8 @@ EarthSystemModels.interpolate_state!(exchanger, grid, ::FreezingLimitedOceanTemp
 function Oceananigans.initialize!(::ComponentExchanger, grid, sea_ice::Simulation{<:SeaIceModel})
     model = sea_ice.model
     model_fields = Oceananigans.fields(model)
-    fill_halo_regions!((model.ice_concentration, model.ice_thickness), model.clock, model_fields)
+    fill_halo_regions!(model.ice_concentration, model.clock, model_fields)
+    fill_halo_regions!(model.ice_thickness, model.clock, model_fields)
     fill_halo_regions!((model.velocities.u, model.velocities.v), model.clock, model_fields)
     return nothing
 end
