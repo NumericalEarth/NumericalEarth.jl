@@ -69,10 +69,11 @@ Whether the fields of `grid₁` and `grid₂` are indexed by the same horizontal
 function same_horizontal_cells(grid₁::AbstractGrid, grid₂::AbstractGrid)
     grid₂ isa unparameterized_type(typeof(grid₁)) || return false
     topology(grid₁, 1) === topology(grid₂, 1) && topology(grid₁, 2) === topology(grid₂, 2) || return false
+    size(grid₁)[1:2] == size(grid₂)[1:2] || return false
     halo_size(grid₁)[1:2] == halo_size(grid₂)[1:2] || return false
     x₁, y₁, _ = nodes(grid₁, (Face(), Face(), Face()))
     x₂, y₂, _ = nodes(grid₂, (Face(), Face(), Face()))
     return @allowscalar x₁ == x₂ && y₁ == y₂
 end
 
-same_horizontal_cells(grid₁::ImmersedBoundaryGrid, grid₂::AbstractGrid) = grid₁ == grid₂
+same_horizontal_cells(grid₁::ImmersedBoundaryGrid, grid₂::AbstractGrid) = halo_size(grid₁)[1:2] == halo_size(grid₂)[1:2] && grid₁ == grid₂
