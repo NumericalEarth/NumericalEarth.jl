@@ -85,6 +85,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     ℵˢⁱ = sea_ice.model.ice_concentration
     hˢⁱ = sea_ice.model.ice_thickness
     hc = sea_ice.model.ice_consolidation_thickness
+    ρˢⁱ = sea_ice.model.sea_ice_density
 
     phase_transitions = sea_ice.model.phase_transitions
     liquidus = phase_transitions.liquidus
@@ -119,7 +120,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
             flux_formulation, fluxes, Tⁱⁿ, Sⁱⁿ, grid, clock,
             hˢⁱ, hc, ℵˢⁱ, Sˢⁱ, Tᵒᶜ, Sᵒᶜ, uˢⁱ, vˢⁱ, τₛ,
             liquidus, ocean_properties, L, Δt, mass_fluxes.ice, mass_fluxes.snow,
-            interface.meltwater_enthalpy, rᵒᶜ)
+            interface.meltwater_enthalpy, rᵒᶜ, ρˢⁱ)
 
     return nothing
 end
@@ -201,7 +202,8 @@ end
                                                 ice_ocean_mass_flux,
                                                 snow_ocean_mass_flux,
                                                 meltwater_enthalpy,
-                                                ocean_temperature_residual)
+                                                ocean_temperature_residual,
+                                                ice_density)
 
     i, j = @index(Global, NTuple)
 
@@ -285,6 +287,13 @@ end
     𝒬ⁱᵒ, Tb, Sb, q = compute_interface_heat_flux(flux_formulation,
                                                  ocean_surface_state, ice_state,
                                                  liquidus, ocean_properties, ℰ, u★)
+
+    # The ocean melts no more ice than the cell holds: the sea ice model stops at an empty cell, and the heat
+    # of a larger flux would leave the ocean without melting anything
+    @inbounds 𝒬ᵐᵃˣ = ice_density[i, j, 1] * ℰ * hˢⁱ * ℵˢⁱ / Δt
+    limited = 𝒬ⁱᵒ > 𝒬ᵐᵃˣ
+    q = ifelse(limited, q * 𝒬ᵐᵃˣ / 𝒬ⁱᵒ, q)
+    𝒬ⁱᵒ = ifelse(limited, 𝒬ᵐᵃˣ, 𝒬ⁱᵒ)
 
     # Store interface values and heat flux
     @inbounds 𝒬ⁱⁿ[i, j, 1] = 𝒬ⁱᵒ
