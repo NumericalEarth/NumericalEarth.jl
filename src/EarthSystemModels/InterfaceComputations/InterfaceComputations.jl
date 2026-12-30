@@ -7,10 +7,10 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: AbstractField, Field, Face, Center, FractionalIndices, ZeroField
 using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode
-using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind, MultiRegionGrids
+using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally, @regional, getregion
+using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally, @regional
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export

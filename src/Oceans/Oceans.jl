@@ -110,21 +110,13 @@ EarthSystemModels.ocean_salinity(ocean::OceananigansModelSimulations)    = ocean
 EarthSystemModels.ocean_temperature(ocean::OceananigansModelSimulations) = ocean.model.tracers.T
 
 function EarthSystemModels.ocean_surface_salinity(ocean::OceananigansModelSimulations)
-    grid = ocean.model.grid
-    kᴺ = size(grid, 3)
-    if grid isa MultiRegionGrids
-        return construct_regionally(view, ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
-    end
-    return view(ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
+    kᴺ = size(ocean.model.grid, 3)
+    return construct_regionally(view, ocean.model.tracers.S.data, :, :, kᴺ:kᴺ)
 end
 
 function EarthSystemModels.ocean_surface_temperature(ocean::OceananigansModelSimulations)
-    grid = ocean.model.grid
-    kᴺ = size(grid, 3)
-    if grid isa MultiRegionGrids
-        return construct_regionally(view, ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
-    end
-    return view(ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
+    kᴺ = size(ocean.model.grid, 3)
+    return construct_regionally(view, ocean.model.tracers.T.data, :, :, kᴺ:kᴺ)
 end
 
 function EarthSystemModels.ocean_surface_velocities(ocean::OceananigansModelSimulations)
@@ -225,20 +217,16 @@ end
 @inline net_flux_coefficient(condition) = nothing
 @inline net_flux_coefficient(bc::IMEXFlux) = net_flux(bc.implicit_coefficient)
 
-function _extract_top_flux(grid, bcs, extractor)
-    if grid isa MultiRegionGrids
-        np = number_of_regions(grid)
-        parts = ntuple(r -> extractor(getregion(bcs, r).top.condition), np)
-        first_part = parts[1]
-        if first_part isa Field
-            loc = instantiated_location(first_part)
-            data = MultiRegionObject(ntuple(r -> parts[r].data, np))
-            field_bcs = MultiRegionObject(ntuple(r -> parts[r].boundary_conditions, np))
-            return Field(loc, grid; data, boundary_conditions = field_bcs)
-        end
-        return first_part
-    end
-    return extractor(bcs.top.condition)
+_extract_top_flux(grid, bcs, extractor) = extractor(bcs.top.condition)
+
+function _extract_top_flux(grid::MultiRegionGrids, bcs, extractor)
+    parts = ntuple(r -> extractor(getregion(bcs, r).top.condition), number_of_regions(grid))
+    first(parts) isa Field || return first(parts)
+
+    loc = instantiated_location(first(parts))
+    data = MultiRegionObject(map(f -> f.data, parts))
+    boundary_conditions = MultiRegionObject(map(f -> f.boundary_conditions, parts))
+    return Field(loc, grid; data, boundary_conditions)
 end
 
 function EarthSystemModels.InterfaceComputations.net_fluxes(ocean::OceananigansModelSimulations)

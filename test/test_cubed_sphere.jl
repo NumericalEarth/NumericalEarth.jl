@@ -89,6 +89,13 @@ Oceananigans.Simulations.reset_clock!(::TestCustomRadiation) = nothing
         fluxes = SimilarityTheoryFluxes(Float64)
         @test validate_zero_plane_displacement(fluxes, z1) === nothing
 
+        displacement = similar(z1)
+        set!(displacement, 1.0)
+        fluxes = SimilarityTheoryFluxes(Float64; zero_plane_displacement = displacement)
+        @test validate_zero_plane_displacement(fluxes, z1) === nothing
+        set!(getregion(displacement, 6), 11.0)
+        @test_throws ArgumentError validate_zero_plane_displacement(fluxes, z1)
+
         # ocean_simulation with default cubed-sphere SplitExplicitFreeSurface (extend_halos=false) and Frazil
         ocean = ocean_simulation(grid; Δt = 60.0, frazil = Frazil(Float64), warn = false)
         set!(ocean.model, T = (λ, φ, z) -> max(-1.5, 10 * cosd(φ)^2), S = 35.0)
