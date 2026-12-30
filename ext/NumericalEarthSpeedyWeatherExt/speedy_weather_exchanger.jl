@@ -68,6 +68,9 @@ function ConservativeRegridding.regrid!(data::AbstractArray, regridder::Regridde
     regrid!(vec(data), regridder, vec(interior(field)))
 end
 
+ConservativeRegridding.regrid!(destination::Oceananigans.Field, regridder::Regridder, source::Oceananigans.Field) =
+    invoke(regrid!, Tuple{Any, Any, Any}, destination, regridder, source)
+
 # Regrid the atmospheric state on the exchange grid
 function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange_grid, atmos::SpeedySimulation, coupled_model)
     from_atmosphere = exchanger.regridder.from_atmosphere

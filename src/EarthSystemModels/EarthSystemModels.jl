@@ -61,6 +61,8 @@ export
     TotalWaterNormalization
 
 using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
+using ConservativeRegridding: ConservativeRegridding, Regridder, IntersectionGridOperator
+using ConservativeRegridding.SparseArrays: sparse, findnz
 using Dates: Dates
 using KernelAbstractions: @kernel, @index
 using Thermodynamics: Thermodynamics as AtmosphericThermodynamics
@@ -71,11 +73,14 @@ using Oceananigans.Architectures: architecture, AbstractArchitecture, ReactantSt
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Diagnostics: NaNChecker
 using Oceananigans.DistributedComputations: Distributed
-using Oceananigans.Fields: ZeroField
+using Oceananigans.Fields: Field, ZeroField, interior
+using Oceananigans.ImmersedBoundaries: underlying_grid
 using Oceananigans.Simulations: reset_clock!, Simulation
 using Oceananigans.TimeSteppers: Clock, reset!, tick!, time_step!, update_state!, reconcile_state!
-using Oceananigans.Grids: x_domain, y_domain
+using Oceananigans.Grids: Center, x_domain, y_domain
 using Oceananigans.Utils: launch!, prettytime, SIGNATURES, TYPEDSIGNATURES
+
+using ..NumericalEarth: UnstructuredGrid, same_horizontal_cells, GeometryOps, GI, GOCore, Trees
 
 # Reactant does not support `stop_time`; it must stay `nothing` there.
 default_stop_time(grid, clock) = default_stop_time(architecture(grid), clock)
@@ -98,6 +103,7 @@ include("InterfaceComputations/InterfaceComputations.jl")
 
 using .InterfaceComputations
 
+include("exchange_grid.jl")
 include("earth_system_model.jl")
 include("time_step_earth_system_model.jl")
 include("total_water_normalization.jl")
