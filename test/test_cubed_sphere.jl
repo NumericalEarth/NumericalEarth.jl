@@ -9,6 +9,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger
                                                               interface_kernel_parameters, validate_zero_plane_displacement,
                                                               kernel_radiation_properties, net_fluxes
 using NumericalEarth.Oceans: ocean_simulation, Frazil
+using NumericalEarth.SeaIces: fill_sea_ice_halos!
 using NumericalEarth.Radiations: InterfaceRadiationFlux, SurfaceRadiationProperties,
                                  ocean_interface_radiation_flux, land_interface_radiation_flux,
                                  default_stefan_boltzmann_constant
@@ -63,6 +64,24 @@ Oceananigans.Simulations.reset_clock!(::TestCustomRadiation) = nothing
         Nx = size(grid, 1)
         @test (ρτˣ[0, 1, 1], ρτʸ[0, 1, 1]) == (3, -2)
         @test (ρτˣ[Nx+1, 1, 1], ρτʸ[Nx+1, 1, 1]) == (2, 3)
+
+        @testset "Ice scalars and velocity across a rotated seam" begin
+            ℵ = Field{Center, Center, Nothing}(grid)
+            h = Field{Center, Center, Nothing}(grid)
+            u = Field{Face, Center, Nothing}(grid)
+            v = Field{Center, Face, Nothing}(grid)
+            set!(ℵ, 0.8)
+            set!(h, 1.5)
+            set!(u, 0.1)
+            set!(v, 0.2)
+
+            fill_sea_ice_halos!((; ℵ, h, u, v), Oceananigans.TimeSteppers.Clock(grid))
+            west = map((ℵ, h, u, v)) do field
+                data = on_architecture(CPU(), getregion(field, 1).data)
+                data[0, 2, 1]
+            end
+            @test west == (0.8, 1.5, 0.2, -0.1)
+        end
 
         # validate_zero_plane_displacement handles MultiRegionField
         z1 = Field{Center, Center, Nothing}(grid)
