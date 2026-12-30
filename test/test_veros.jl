@@ -29,10 +29,14 @@ using PythonCall, CondaPkg
     @test ndims(u_surf) == 2
     @test ndims(v_surf) == 2
 
-    grid = VerosModule.surface_grid(ocean)
+    grid = VerosModule.surface_grid(ocean.setup)
     @test grid isa Oceananigans.Grids.LatitudeLongitudeGrid
 
     time_step!(ocean, 60.0)
+
+    # After its step the ocean presents the top level of Veros' temperature
+    surface = NumericalEarth.EarthSystemModels.surface_state(ocean)
+    @test interior(surface.temperature, :, :, 1) == NumericalEarth.EarthSystemModels.ocean_temperature(ocean)[:, :, end]
 
     VerosModule.remove_outputs(:global_4deg)
 end

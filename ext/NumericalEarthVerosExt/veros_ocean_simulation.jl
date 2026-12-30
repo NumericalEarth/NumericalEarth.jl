@@ -94,8 +94,33 @@ function patch_veros_signal_handling()
     """, Main)
 end
 
-struct VerosOceanSimulation{S}
-    setup :: S
+struct VerosOceanSimulation{S, G, F, J}
+    setup   :: S
+    grid    :: G # the surface grid
+    surface :: F # the top level of Veros' u, v, temperature and salinity on `grid`
+    fluxes  :: J # the net surface fluxes assembled for Veros
+end
+
+function VerosOceanSimulation(setup::Py)
+    grid = surface_grid(setup)
+
+    surface = (u = Field{Face,   Center, Nothing}(grid),
+               v = Field{Center, Face,   Nothing}(grid),
+               T = Field{Center, Center, Nothing}(grid),
+               S = Field{Center, Center, Nothing}(grid))
+
+    fluxes = (u = Field{Face,   Center, Nothing}(grid),
+              v = Field{Center, Face,   Nothing}(grid),
+              T = Field{Center, Center, Nothing}(grid),
+              S = Field{Center, Center, Nothing}(grid),
+              η = Field{Center, Center, Nothing}(grid),
+              freshwater_heat_content = Field{Center, Center, Nothing}(grid),
+              u_coefficient = nothing,
+              v_coefficient = nothing)
+
+    ocean = VerosOceanSimulation(setup, grid, surface, fluxes)
+    update_state!(ocean)
+    return ocean
 end
 
 Oceananigans.initialize!(::VerosOceanSimulation{Py}) = nothing
@@ -108,6 +133,16 @@ function Oceananigans.TimeSteppers.time_step!(ocean::VerosOceanSimulation, Δt)
 
     # Time-step
     ocean.setup.step(ocean.setup.state)
+    update_state!(ocean)
+end
+
+function Oceananigans.TimeSteppers.update_state!(ocean::VerosOceanSimulation)
+    variables = ocean.setup.state.variables
+    set!(ocean.surface.u, variables.u)
+    set!(ocean.surface.v, variables.v)
+    set!(ocean.surface.T, variables.temp)
+    set!(ocean.surface.S, variables.salt)
+    return nothing
 end
 
 Base.eltype(model::EarthSystemModel{<:Any, <:Any, <:VerosOceanSimulation}) = Float64
@@ -121,8 +156,7 @@ function NumericalEarth.EarthSystemModels.ocean_surface_velocities(ocean::VerosO
     v = PyArray(ocean.setup.state.variables.v)
     Nxu, Nyu, Nzu = size(u)
     Nxv, Nyv, Nzv = size(v)
-    grid = surface_grid(ocean)
-    TX, TY, _  = topology(grid)
+    TX, TY, _  = topology(ocean.grid)
     i_indices  = TX == Periodic ? UnitRange(3, Nxu-2) : UnitRange(2, Nxu-2)
 
     u_view = view(u, i_indices, 3:Nyu-2, Nzu, 1)
@@ -232,27 +266,27 @@ function NumericalEarth.Oceans.ocean_simulation(ocean::Py)
     return VerosOceanSimulation(ocean)
 end
 
-Grids.grid(ocean::VerosOceanSimulation) = surface_grid(ocean)
+Grids.grid(ocean::VerosOceanSimulation) = ocean.grid
 
 """
-    surface_grid(ocean::VerosOceanSimulation)
+$(SIGNATURES)
 
-Constructs a `LatitudeLongitudeGrid` representing the surface grid of the given `VerosOceanSimulation` object.
+Constructs a `LatitudeLongitudeGrid` representing the surface grid of the given Veros `setup`.
 Notes: Veros always uses a LatitudeLongitudeGrid with 2 halos in both the latitude and longitude directions.
 Both latitude and longitude can be either stretched or uniform, depending on the setup, and while the meridional
 direction (latitude) is always Bounded, the zonal direction (longitude) can be either Periodic or Bounded.
 
 Arguments
 ==========
-- `ocean::VerosOceanSimulation`: The ocean simulation object containing the grid state variables.
+- `setup`: The Veros setup containing the grid state variables.
 """
-function surface_grid(ocean::VerosOceanSimulation)
+function surface_grid(setup)
 
-    xf = Array(PyArray(ocean.setup.state.variables.xu))
-    yf = Array(PyArray(ocean.setup.state.variables.yu))
+    xf = Array(PyArray(setup.state.variables.xu))
+    yf = Array(PyArray(setup.state.variables.yu))
 
-    xc = Array(PyArray(ocean.setup.state.variables.xt))
-    yc = Array(PyArray(ocean.setup.state.variables.yt))
+    xc = Array(PyArray(setup.state.variables.xt))
+    yc = Array(PyArray(setup.state.variables.yt))
 
     xf = xf[2:end-2]
     yf = yf[2:end-2]
