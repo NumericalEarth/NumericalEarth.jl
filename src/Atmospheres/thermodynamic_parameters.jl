@@ -166,10 +166,58 @@ const PTP{FT} = PhaseTransitionParameters{FT} where FT
 @inline Thermodynamics.Parameters.press_triple(p::PTP) = p.triple_point_pressure
 @inline Thermodynamics.Parameters.T_0(p::PTP)          = p.reference_temperature
 
+"""
+    SaturationVaporPressureCoefficients{FT}
+
+Coefficients of the Rankine-Kirchhoff saturation vapor pressure over liquid water and over ice,
+
+    pᵛ⁺ = pᵗʳ exp[a log(1 + ΔT / Tᵗʳ) + b ΔT / T],    ΔT = T - Tᵗʳ,
+
+with `a = Δcᵖ / Rᵛ` and `b = (ℒ⁰ - Δcᵖ T⁰) / (Rᵛ Tᵗʳ)`. Each of `a`, `b`, `pᵗʳ` and the part of `Tᵗʳ` that is
+not a whole number of kelvin is held as a leading value and a remainder, both in `FT`, so that their sum
+carries the value to the precision it was given in.
+"""
+struct SaturationVaporPressureCoefficients{FT}
+    liquid_power                  :: NTuple{2, FT}
+    liquid_exponent               :: NTuple{2, FT}
+    ice_power                     :: NTuple{2, FT}
+    ice_exponent                  :: NTuple{2, FT}
+    triple_point_pressure         :: NTuple{2, FT}
+    triple_point_temperature      :: FT
+    whole_triple_point_temperature :: FT
+    triple_point_temperature_part :: FT
+end
+
+function two_parts(FT, c)
+    leading = convert(FT, c)
+    return (leading, convert(FT, c - leading))
+end
+
+function SaturationVaporPressureCoefficients(FT, constitutive, heat_capacity, phase_transitions)
+    Rᵛ  = R_v(constitutive)
+    Tᵗʳ = T_triple(phase_transitions)
+    T⁰  = T_0(phase_transitions)
+    Δcˡ = cp_v(heat_capacity) - cp_l(heat_capacity)
+    Δcⁱ = cp_v(heat_capacity) - cp_i(heat_capacity)
+    ℒᵛ⁰ = LH_v0(phase_transitions)
+    ℒˢ⁰ = LH_s0(phase_transitions)
+    whole = round(Tᵗʳ)
+
+    return SaturationVaporPressureCoefficients{FT}(two_parts(FT, Δcˡ / Rᵛ),
+                                                   two_parts(FT, (ℒᵛ⁰ - Δcˡ * T⁰) / (Rᵛ * Tᵗʳ)),
+                                                   two_parts(FT, Δcⁱ / Rᵛ),
+                                                   two_parts(FT, (ℒˢ⁰ - Δcⁱ * T⁰) / (Rᵛ * Tᵗʳ)),
+                                                   two_parts(FT, press_triple(phase_transitions)),
+                                                   convert(FT, Tᵗʳ),
+                                                   convert(FT, whole),
+                                                   convert(FT, Tᵗʳ - whole))
+end
+
 struct AtmosphereThermodynamicsParameters{FT} <: AbstractThermodynamicsParameters{FT}
     constitutive      :: ConstitutiveParameters{FT}
     heat_capacity     :: HeatCapacityParameters{FT}
     phase_transitions :: PhaseTransitionParameters{FT}
+    saturation        :: SaturationVaporPressureCoefficients{FT}
 end
 
 const ATP{FT} = AtmosphereThermodynamicsParameters{FT} where FT
@@ -208,13 +256,28 @@ function Base.show(io::IO, p::AtmosphereThermodynamicsParameters)
         "    └── total_ice_nucleation_temperature (Tⁱ): ", prettysummary(pt.total_ice_nucleation_temperature))
 end
 
-function AtmosphereThermodynamicsParameters(FT = Oceananigans.defaults.FloatType;
-                                            constitutive = ConstitutiveParameters(FT),
-                                            phase_transitions = PhaseTransitionParameters(FT),
-                                            heat_capacity = HeatCapacityParameters(FT))
+"""
+$(SIGNATURES)
 
-    return AtmosphereThermodynamicsParameters(constitutive, heat_capacity, phase_transitions)
+Return the thermodynamic parameters of moist air in the float type `FT`. The component parameters may be given
+in any float type, and by default are built in `Float64`: the coefficients of the saturation vapor pressure are
+derived from them before they are converted to `FT`.
+"""
+function AtmosphereThermodynamicsParameters(FT = Oceananigans.defaults.FloatType;
+                                            constitutive = ConstitutiveParameters(Float64),
+                                            phase_transitions = PhaseTransitionParameters(Float64),
+                                            heat_capacity = HeatCapacityParameters(Float64))
+
+    saturation = SaturationVaporPressureCoefficients(FT, constitutive, heat_capacity, phase_transitions)
+
+    return AtmosphereThermodynamicsParameters(convert_parameters(FT, constitutive),
+                                              convert_parameters(FT, heat_capacity),
+                                              convert_parameters(FT, phase_transitions),
+                                              saturation)
 end
+
+convert_parameters(FT, p::T) where T <: AbstractThermodynamicsParameters =
+    Base.typename(T).wrapper{FT}((convert(FT, getfield(p, name)) for name in fieldnames(T))...)
 
 const ATP = AtmosphereThermodynamicsParameters
 
@@ -246,3 +309,52 @@ const ATP = AtmosphereThermodynamicsParameters
 @inline Thermodynamics.Parameters.kappa_d(p::ATP)      = kappa_d(p.heat_capacity)
 @inline Thermodynamics.Parameters.cp_d(p::ATP)         = R_d(p) / kappa_d(p)
 @inline Thermodynamics.Parameters.cv_v(p::ATP)         = cp_v(p) - R_v(p)
+
+#####
+##### Saturation vapor pressure
+#####
+
+@inline saturation_coefficients(c, ::Thermodynamics.Liquid) = c.liquid_power, c.liquid_exponent
+@inline saturation_coefficients(c, ::Thermodynamics.Ice)    = c.ice_power, c.ice_exponent
+
+# The product of the two-part coefficient `c` and `x`: its rounded value, and what the rounding left out.
+@inline function two_part_product(c, x)
+    product = c[1] * x
+    return product, fma(c[1], x, -product) + c[2] * x
+end
+
+@inline Thermodynamics.saturation_vapor_pressure(p::ATP, T, phase::Thermodynamics.Liquid) = rankine_kirchhoff_vapor_pressure(p, T, phase)
+@inline Thermodynamics.saturation_vapor_pressure(p::ATP, T, phase::Thermodynamics.Ice)    = rankine_kirchhoff_vapor_pressure(p, T, phase)
+
+# The Rankine-Kirchhoff saturation vapor pressure of Thermodynamics.jl,
+#
+#   pᵛ⁺ = pᵗʳ (T / Tᵗʳ)^(Δcᵖ / Rᵛ) exp[(ℒ⁰ - Δcᵖ T⁰) / Rᵛ (1 / Tᵗʳ - 1 / T)],
+#
+# written on ΔT = T - Tᵗʳ, with 1 / Tᵗʳ - 1 / T = ΔT / (T Tᵗʳ) and T / Tᵗʳ = 1 + ΔT / Tᵗʳ. The exponent is of order
+# one and multiplies every error of its constants, and the errors of constants are the same in every evaluation:
+# in single precision the first form is 3 × 10⁻⁷ too large everywhere, from Tᵗʳ = 273.16 K and 1 / Tᵗʳ alone.
+# Here ΔT is exact up to the rounding of T, the coefficients carry their remainders, and the round-off of the
+# exponent is applied to the result to first order.
+@inline function rankine_kirchhoff_vapor_pressure(p, T, phase)
+    FT = eltype(p)
+    c  = p.saturation
+    a, b = saturation_coefficients(c, phase)
+
+    # A non-positive temperature is a transient solver iterate: the limit is zero, as in Thermodynamics.jl.
+    T⁺ = max(convert(FT, T), eps(FT))
+    ΔT = (T⁺ - c.whole_triple_point_temperature) - c.triple_point_temperature_part
+
+    power, power_remainder       = two_part_product(a, log1p(ΔT / c.triple_point_temperature))
+    exponent, exponent_remainder = two_part_product(b, ΔT / T⁺)
+
+    total = power + exponent
+    partial = total - power
+    total_remainder = (power - (total - partial)) + (exponent - partial)
+    remainder = total_remainder + power_remainder + exponent_remainder
+
+    pᵗʳ = c.triple_point_pressure
+    growth = exp(total)
+    pᵛ⁺ = pᵗʳ[1] * growth + growth * (pᵗʳ[1] * remainder + pᵗʳ[2])
+
+    return ifelse(T <= 0, zero(pᵛ⁺), pᵛ⁺)
+end
