@@ -259,43 +259,6 @@ end
 @inline kelvin_temperature(i, j, k, grid, units, temperature) =
     convert_to_kelvin(units, state2dindex(temperature, i, j))
 
-# The land's radiating surface, blended with the ocean's where the surface partition shares a cell.
-# Emissivity and albedos are area means, and the temperature is the one whose ϵ σ T⁴ is the area-mean emission.
-function radiative_surface(interfaces::ComponentInterfaces, direct_albedo, diffuse_albedo, emissivity)
-    land = radiative_surface(interfaces.atmosphere_land_interface, direct_albedo, diffuse_albedo, emissivity)
-    isnothing(interfaces.atmosphere_ocean_interface) && return land
-    ocean = radiative_surface(interfaces.atmosphere_ocean_interface, direct_albedo, diffuse_albedo, emissivity)
-
-    grid = interfaces.exchanger.grid
-    ℵᵒᶜ = interfaces.surface_partition.ocean_fraction
-    ocean_units = interfaces.ocean_properties.temperature_units
-
-    temperature = KernelFunctionOperation{Center, Center, Nothing}(radiative_temperature, grid, ℵᵒᶜ,
-                                                                   land.temperature, land.emissivity,
-                                                                   ocean.temperature, ocean_units, ocean.emissivity)
-
-    return (; temperature,
-              direct_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.direct_albedo, ocean.direct_albedo),
-              diffuse_albedo = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.diffuse_albedo, ocean.diffuse_albedo),
-              emissivity = KernelFunctionOperation{Center, Center, Nothing}(area_mean, grid, ℵᵒᶜ, land.emissivity, ocean.emissivity))
-end
-
-@inline function area_mean(i, j, k, grid, ocean_fraction, land_value, ocean_value)
-    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
-    return (1 - ℵᵒᶜ) * state2dindex(land_value, i, j) + ℵᵒᶜ * state2dindex(ocean_value, i, j)
-end
-
-@inline function radiative_temperature(i, j, k, grid, ocean_fraction, land_temperature, land_emissivity,
-                                       ocean_temperature, ocean_units, ocean_emissivity)
-    ℵᵒᶜ = state2dindex(ocean_fraction, i, j)
-    Tˡᵃ = state2dindex(land_temperature, i, j)
-    ϵˡᵃ = state2dindex(land_emissivity, i, j)
-    Tᵒᶜ = convert_to_kelvin(ocean_units, state2dindex(ocean_temperature, i, j))
-    ϵᵒᶜ = state2dindex(ocean_emissivity, i, j)
-    ϵ = (1 - ℵᵒᶜ) * ϵˡᵃ + ℵᵒᶜ * ϵᵒᶜ
-    return sqrt(sqrt(((1 - ℵᵒᶜ) * ϵˡᵃ * Tˡᵃ^4 + ℵᵒᶜ * ϵᵒᶜ * Tᵒᶜ^4) / ϵ))
-end
-
 ground_conductance(interface::AtmosphereInterface) = ground_conductance(temperature_formulation(interface.formulation.state))
 
 land_state_accessors(interface::AtmosphereInterface) = land_state_accessors(interface.formulation)
@@ -581,13 +544,22 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
     properties = merge((; gravitational_acceleration, surface_layer_height = zᵃᵗ, stefan_boltzmann_constant),
                           biogeochemical_interface(exchanger, ocean; biogeochemistry_interface_kwargs...))
 
-    # The origins a surface receives from: the interfaces, then the components, through their exchangers
+    # The origins a component receives from: the interfaces, then the components, through their exchangers, and the
+    # surface partition. The atmosphere–land interface gives the land what it consumes and the atmosphere its fluxes.
     if isnothing(atmosphere_land_interface)
         land_interface_fields = nothing
     else
         rain = liquid_precipitation(exchanger.atmosphere.state)
+        fluxes = computed_fluxes(atmosphere_land_interface)
         land_interface_fields = merge((; throughfall = rain),
-                                      land_surface_fluxes(atmosphere_land_interface, exchanger.land.state.temperature))
+                                      land_surface_fluxes(atmosphere_land_interface, exchanger.land.state.temperature),
+                                      (; fluxes.sensible_heat,
+                                         fluxes.water_vapor,
+                                         fluxes.x_momentum,
+                                         fluxes.y_momentum,
+                                         fluxes.upwelling_longwave,
+                                         fluxes.absorbed_longwave,
+                                         fluxes.reflected_shortwave))
     end
 
     interface_origins = (atmosphere_ocean_interface   = ao_interface,
@@ -600,10 +572,22 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                          sea_ice    = exchanger.sea_ice,
                          ocean      = exchanger.ocean)
 
-    origins  = merge(interface_origins, component_origins)
+    origins  = merge(interface_origins, component_origins, (; surface_partition))
     received = NamedTuple()
 
-    for (name, component) in pairs((; land, sea_ice, ocean))
+    # An atmosphere that receives the surfaces' radiation needs every surface it covers to radiate
+    atmosphere_interfaces = (atmosphere_ocean_interface   = ao_interface,
+                             atmosphere_sea_ice_interface = ai_interface,
+                             atmosphere_land_interface    = atmosphere_land_interface)
+
+    for (origin, field_names) in pairs(boundaries(atmosphere))
+        interface = get(atmosphere_interfaces, origin, nothing)
+        if :absorbed_longwave in field_names && !isnothing(interface) && isnothing(radiative_properties(interface))
+            throw(ArgumentError("the $origin has no radiative properties, which the atmosphere's radiation needs"))
+        end
+    end
+
+    for (name, component) in pairs((; atmosphere, land, sea_ice, ocean))
         component_boundaries = NamedTuple()
         receives = false
         for (origin, field_names) in pairs(boundaries(component))
@@ -646,6 +630,7 @@ received_field(::Nothing, name, FT) = ZeroField(FT)
 received_field(fields::NamedTuple, name, FT) = get(fields, name, ZeroField(FT))
 received_field(exchanger::ComponentExchanger, name, FT) = get(exchanger.state, name, ZeroField(FT))
 received_field(interface::SeaIceOceanInterface, name, FT) = getproperty(interface.fluxes, name)
+received_field(partition::SurfacePartition, name, FT) = getproperty(partition, name)
 
 function received_field(interface::AtmosphereInterface, name, FT)
     if hasproperty(interface.fluxes, name)

@@ -9,11 +9,12 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations:
     CanopyInterface, CanopyConductanceHumidity, CriticalSaturation, AbsorbedPhotosyntheticallyActiveRadiation,
     TiledLandInterface
 using NumericalEarth.Lands: BucketHydrology, SlabEnergy, SlabLand
-using NumericalEarth.Radiations: default_stefan_boltzmann_constant
+using NumericalEarth.Radiations: SurfaceRadiationProperties, default_stefan_boltzmann_constant
 
 const rtm_albedo = 0.2
 const rtm_emissivity = 0.95
 const σ = default_stefan_boltzmann_constant
+const surface_optics = SurfaceRadiationProperties(rtm_albedo, rtm_emissivity)
 
 # Explicit acoustics on 125 m cells keep Δt under Δz / c ≈ 0.35 s.
 const Δt = 0.25
@@ -43,7 +44,8 @@ end
 
 function rtm_canopy_model(arch; hour = 12, canopy_air_depth = nothing)
     atmosphere, land, canopy = rtm_canopy_components(arch; hour, canopy_air_depth)
-    return AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state=canopy)
+    return AtmosphereLandModel(atmosphere, land; atmosphere_land_interface_state = canopy,
+                               atmosphere_land_radiative_properties = surface_optics)
 end
 
 @testset "Breeze RadiativeTransferModel driving a CanopyInterface" begin
@@ -71,7 +73,8 @@ end
         @testset "Tiled interface keeps the bare tile's configured optics on $A" begin
             f = 0.6
             atmosphere, land, canopy = rtm_canopy_components(arch)
-            tiled = TiledLandInterface(land.grid, atmosphere, land; vegetated = canopy, cover_fraction = f)
+            tiled = TiledLandInterface(land.grid, atmosphere, land; vegetated = canopy, cover_fraction = f,
+                                       radiative_properties = surface_optics)
             model = AtmosphereLandModel(atmosphere, land; atmosphere_land_interface = tiled)
             update_state!(model)
 
@@ -111,7 +114,9 @@ end
             ## Land to the west, ocean to the east, shared across the middle.
             ocean_fraction(x) = clamp(1/2 + x / 1kilometer, 0, 1)
             model = EarthSystemModel(; atmosphere, land, ocean, ocean_fraction,
-                                       atmosphere_land_interface_state = canopy)
+                                       atmosphere_land_interface_state = canopy,
+                                       atmosphere_land_radiative_properties = surface_optics,
+                                       atmosphere_ocean_radiative_properties = surface_optics)
 
             ## The second step falls between the solves of `IterationInterval(3)`. A step's radiation
             ## sees the interface state published before it.

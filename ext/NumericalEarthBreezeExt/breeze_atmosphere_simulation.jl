@@ -62,7 +62,7 @@ BCs on the prognostic momentum, energy, and moisture fields are pre-wired to
 `radiation` is a `Breeze.RadiativeTransferModel`, or `nothing` (the default) for an atmosphere without radiative
 transfer. The model gets `Field`s for its surface temperature, emissivity and direct and diffuse albedos, which hold its
 configured values (a surface temperature it does not configure starts at `potential_temperature`); a coupled model
-writes the surface temperature at each coupling point and binds the optics of a land surface.
+writes them at each coupling point.
 
 `formulation` selects the thermodynamic formulation (for example a
 `Breeze.LiquidIcePotentialTemperatureFormulation` with non-default options); `nothing` (the default) keeps Breeze's
@@ -144,7 +144,8 @@ function NumericalEarth.Atmospheres.atmosphere_model(grid;
 end
 
 # A radiative transfer model with its surface temperature, emissivity and direct and diffuse albedos made `Field`s that
-# hold its configured values. A surface temperature it does not configure starts at `surface_temperature`.
+# hold its configured values, the surface a coupled model writes at each coupling point. A surface temperature it does
+# not configure starts at `surface_temperature`.
 function materialize_surface_radiation(radiation::Breeze.RadiativeTransferModel, grid, surface_temperature)
     configured             = radiation.surface_radiation
     temperature            = Field{Center, Center, Nothing}(grid)

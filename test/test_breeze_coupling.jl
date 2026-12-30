@@ -594,9 +594,9 @@ end
             set!(ocean, T = (x, y, t) -> 292 + cos(2π * x / L) + sin(2π * y / L))
             model = AtmosphereOceanModel(atmosphere, ocean)
 
-            # The flux kernels compute the i = 0 / j = 0 halo stresses that the face average reads
+            # The coupled model's first coupling point wrote the atmosphere's bottom stresses, from the i = 0 / j = 0
+            # halo stresses the flux kernels compute.
             fluxes = model.interfaces.atmosphere_ocean_interface.fluxes
-            NumericalEarth.EarthSystemModels.update_net_fluxes!(model, atmosphere.model)
             ρτˣ = Array(interior(atmosphere.model.momentum.ρu.boundary_conditions.bottom.condition, :, :, 1))
             ρτʸ = Array(interior(atmosphere.model.momentum.ρv.boundary_conditions.bottom.condition, :, :, 1))
             τˣ = Array(interior(fluxes.x_momentum, :, :, 1))

@@ -62,8 +62,10 @@ dynamics = AnelasticDynamics(reference_state)
 # Each atmosphere carries its own all-sky RRTMGP `RadiativeTransferModel`, which sees the
 # clouds that form in the convecting boundary layer. The run starts at 9 am local time on
 # the equinox at the latitude of the Coriolis parameter, so the sun climbs through the run.
-# The radiative fluxes are recomputed every 10 minutes. The coupled model emits from each
-# ocean's surface temperature, and the responsive oceans absorb the net surface radiation.
+# The radiative fluxes are recomputed every 10 minutes. Each ocean reflects 6% of the sunlight and
+# emits with emissivity 0.97, the optics of its coupling below; the radiative transfer model sees the
+# surface whose emission and reflection are the ocean's, and the responsive oceans absorb the net
+# surface radiation.
 
 solar_position = ApparentSolarPosition(coordinate = (0, 33), epoch = DateTime(2024, 3, 20, 9))
 
@@ -169,11 +171,12 @@ set!(nh_ocean.model, T=Tᵢ, S=35)
 # wind speed is determined entirely by the resolved velocity field.
 
 atmosphere_ocean_fluxes = SimilarityTheoryFluxes(subgrid_velocities = nothing)
+atmosphere_ocean_radiative_properties = SurfaceRadiationProperties(0.06, 0.97)
 
-prescribed_model = AtmosphereOceanModel(prescribed_ocean_atmos, prescribed_ocean; atmosphere_ocean_fluxes)
-slab_model = AtmosphereOceanModel(slab_ocean_atmos, slab_ocean; atmosphere_ocean_fluxes)
-full_model = AtmosphereOceanModel(full_ocean_atmos, ocean; atmosphere_ocean_fluxes)
-nh_model = AtmosphereOceanModel(nh_ocean_atmos, nh_ocean; atmosphere_ocean_fluxes)
+prescribed_model = AtmosphereOceanModel(prescribed_ocean_atmos, prescribed_ocean; atmosphere_ocean_fluxes, atmosphere_ocean_radiative_properties)
+slab_model = AtmosphereOceanModel(slab_ocean_atmos, slab_ocean; atmosphere_ocean_fluxes, atmosphere_ocean_radiative_properties)
+full_model = AtmosphereOceanModel(full_ocean_atmos, ocean; atmosphere_ocean_fluxes, atmosphere_ocean_radiative_properties)
+nh_model = AtmosphereOceanModel(nh_ocean_atmos, nh_ocean; atmosphere_ocean_fluxes, atmosphere_ocean_radiative_properties)
 
 Δt = 5seconds
 stop_time = 4hours

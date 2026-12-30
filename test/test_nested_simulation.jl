@@ -5,6 +5,7 @@ using NumericalEarth.NestedModels: NestedModel, ParentSnapshots, exchange_state!
                                    interpolate_from_parent!, interpolation_node, step_until!, Interpolated, blend_parent_terrain!
 using NumericalEarth.EarthSystemModels: component_model
 using NumericalEarth.DataWrangling: BoundingBox
+using NumericalEarth.Radiations: SurfaceRadiationProperties
 using Oceananigans
 using Oceananigans: prognostic_fields, instantiated_location
 using Oceananigans.OutputReaders: interpolating_time_indices, memory_index, OnDisk, InMemory, Cyclical
@@ -1767,7 +1768,8 @@ function radiating_nest(interval)
     nest = nested_atmosphere_model(live_telescope_root(4.0), grid; terrain = telescope_terrain(grid), terrain_blend_width = 2,
                                    relaxation_rate = 1/300, relaxation_width = 2, balancer = false,
                                    thermodynamic_constants, radiation)
-    model = AtmosphereLandModel(Simulation(nest; Δt = 2, verbose = false), telescope_land(2.0))
+    model = AtmosphereLandModel(Simulation(nest; Δt = 2, verbose = false), telescope_land(2.0);
+                                atmosphere_land_radiative_properties = SurfaceRadiationProperties(0.2, 0.95))
     return Simulation(model; Δt = 2, verbose = false)
 end
 

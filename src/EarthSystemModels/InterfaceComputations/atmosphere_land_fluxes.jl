@@ -64,57 +64,6 @@ end
 @inline build_interface_state(temperature_formulation, grid) = TemperatureHumidityState(grid)
 @inline build_interface_state(surface::CanopyInterface, grid) = CanopyState(grid)
 
-function initialize_land_interface!(coupled_model)
-    interface = coupled_model.interfaces.atmosphere_land_interface
-    isnothing(interface) && return nothing
-    exchanger = coupled_model.interfaces.exchanger
-    EarthSystemModels.interpolate_state!(exchanger.land, exchanger.grid, coupled_model.land, coupled_model)
-    initialize_land_interface!(coupled_model, interface)
-    return nothing
-end
-
-function initialize_land_interface!(coupled_model, interface)
-    exchanger = coupled_model.interfaces.exchanger
-    grid = exchanger.grid
-    arch = architecture(grid)
-    clock = coupled_model.clock
-    state_formulation = interface.formulation.state
-    leaf_area_index = canopy_leaf_area_index(specific_humidity_formulation(state_formulation))
-    vegetation, time_interpolator = kernel_surface_field(leaf_area_index, arch, clock.time)
-    # A prognostic temperature that was set, restored or stepped is kept.
-    keep_temperature = coupled_model.interfaces.initialized && haskey(prognostic_fields(interface), :T)
-    launch!(arch, grid, interface_kernel_parameters(grid), _initialize_land_interface!, interface.state,
-            exchanger.land.state.temperature, grid, clock, state_formulation, vegetation, time_interpolator, keep_temperature)
-    return nothing
-end
-
-@kernel function _initialize_land_interface!(state, bulk_temperature, grid, clock, state_formulation,
-                                             vegetation, time_interpolator, keep_temperature)
-    i, j = @index(Global, NTuple)
-    formulation = local_interface_formulation(state_formulation, i, j)
-    vegetation_state = interface_vegetation_state(i, j, grid, formulation, vegetation, time_interpolator)
-    T = state2dindex(bulk_temperature, i, j, grid, Time(clock.time))
-    Tⁱⁿ = @inbounds ifelse(keep_temperature, state.temperature[i, j, 1], T)
-    initialize_interface_state!(state, i, j, Tⁱⁿ, T, formulation, vegetation_state)
-end
-
-@inline function initialize_interface_state!(state, i, j, Tⁱⁿ, T, formulation, vegetation)
-    @inbounds state.temperature[i, j, 1] = Tⁱⁿ
-    return nothing
-end
-
-@inline function initialize_interface_state!(state::CanopyState, i, j, Tⁱⁿ, T, c, vegetation)
-    transmittance = canopy_transmittance(c.extinction, c.clumping, vegetation.leaf_area_index)
-    @inbounds begin
-        state.temperature[i, j, 1] = Tⁱⁿ
-        state.canopy[i, j, 1] = T
-        state.ground[i, j, 1] = T
-        state.effective[i, j, 1] = T
-        state.effective_albedo[i, j, 1] = (1 - transmittance) * c.leaf_albedo + transmittance * c.ground_albedo
-    end
-    return nothing
-end
-
 # Initial interface values for the fixed point: the bulk land temperature and its
 # saturation humidity, or the state of a prognostic interface.
 @inline initial_interface_values(formulation, state, i, j, T₀, q₀) = (T₀, q₀)

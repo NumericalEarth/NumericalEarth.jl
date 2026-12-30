@@ -34,8 +34,10 @@ EarthSystemModels.interpolate_state!(exchanger, exchange_grid, nm::NestedModel, 
 
 InterfaceComputations.net_fluxes(nm::NestedModel) = InterfaceComputations.net_fluxes(component_model(nm.child))
 
-EarthSystemModels.update_net_fluxes!(coupled_model, nm::NestedModel) =
-    EarthSystemModels.update_net_fluxes!(coupled_model, component_model(nm.child))
+EarthSystemModels.boundaries(nm::NestedModel) = EarthSystemModels.boundaries(component_model(nm.child))
+
+EarthSystemModels.apply_boundaries!(nm::NestedModel, boundaries) =
+    EarthSystemModels.apply_boundaries!(component_model(nm.child), boundaries)
 
 # Simulation-wrapped delegates: unwrap once to the NestedModel.
 
@@ -65,8 +67,10 @@ EarthSystemModels.interpolate_state!(exchanger, exchange_grid, sim::NestedModelS
 InterfaceComputations.net_fluxes(sim::NestedModelSimulation) =
     InterfaceComputations.net_fluxes(component_model(sim))
 
-EarthSystemModels.update_net_fluxes!(coupled_model, sim::NestedModelSimulation) =
-    EarthSystemModels.update_net_fluxes!(coupled_model, component_model(sim))
+EarthSystemModels.boundaries(sim::NestedModelSimulation) = EarthSystemModels.boundaries(component_model(sim))
+
+EarthSystemModels.apply_boundaries!(sim::NestedModelSimulation, boundaries) =
+    EarthSystemModels.apply_boundaries!(component_model(sim), boundaries)
 
 # The advective CFL belongs to the innermost prognostic model (the child).
 Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:NestedModelSimulation}) =

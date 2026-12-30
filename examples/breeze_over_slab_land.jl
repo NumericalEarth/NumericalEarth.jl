@@ -18,8 +18,9 @@
 #     surface fluxes (sensible, latent, momentum) through Monin–Obukhov
 #     similarity theory — using land stability functions
 #     (`atmosphere_land_stability_functions`, the Businger–Dyer /
-#     Large–Yeager form) rather than the ocean Edson default — and binds
-#     the RTM's surface temperature and optics to the land.
+#     Large–Yeager form) rather than the ocean Edson default — and gives
+#     the RTM the surface whose emission and reflection are the land's, with
+#     the land's albedo and emissivity.
 #   * The atmosphere–land interface takes the net surface SW/LW from the RTM
 #     into the slab's `surface_energy_flux`, closing the surface
 #     energy balance.
@@ -212,7 +213,7 @@ radiation = RadiativeTransferModel(grid, AllSkyOptics(), constants;
 
 # ## Atmosphere (Simulation wrapping a Breeze `AtmosphereModel`)
 #
-# The atmosphere carries the RTM; `AtmosphereLandModel` binds it to the land below.
+# The atmosphere carries the RTM; `AtmosphereLandModel` couples it to the land below.
 
 atmos = atmosphere_simulation(grid; dynamics, radiation,
                               thermodynamic_constants = constants,
@@ -262,6 +263,7 @@ canopy = CanopyInterface(; soil_humidity, canopy_humidity)
 
 model = AtmosphereLandModel(atmos, slab_land;
                             atmosphere_land_interface_state = canopy,
+                            atmosphere_land_radiative_properties = SurfaceRadiationProperties(0.20, 0.95),
                             clock = Clock(grid))
 
 # The wizard recomputes Δt every iteration so the step always tracks the

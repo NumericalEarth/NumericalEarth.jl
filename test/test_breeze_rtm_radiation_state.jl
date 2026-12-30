@@ -11,13 +11,16 @@ using Dates: DateTime
 using Test
 
 using NumericalEarth.Lands: BucketHydrology, SlabEnergy, SlabLand
+using NumericalEarth.Radiations: SurfaceRadiationProperties
 
 const rtm_Nx = 8
 const rtm_Hx = 5
 const rtm_albedo = 0.2
 const rtm_emissivity = 0.95
+const surface_optics = SurfaceRadiationProperties(rtm_albedo, rtm_emissivity)
 
-# `hour` is the solar epoch at longitude 0, so 12 is local noon and 0 local midnight.
+# A Breeze atmosphere with a radiative transfer model over a SlabLand whose albedo and emissivity are `rtm_albedo` and
+# `rtm_emissivity`. `hour` is the solar epoch at longitude 0, so 12 is local noon and 0 local midnight.
 function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
                               albedos = (; surface_albedo = rtm_albedo), surface_temperature = nothing)
     FT = Float64
@@ -49,7 +52,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
     set!(land; T = 298)
     fill!(parent(land.water_storage), 45)
 
-    return AtmosphereLandModel(atmosphere, land)
+    return AtmosphereLandModel(atmosphere, land; atmosphere_land_radiative_properties = surface_optics)
 end
 
 @testset "Breeze RadiativeTransferModel publishes its downwelling fluxes" begin
@@ -57,9 +60,10 @@ end
         A = typeof(arch)
 
         @testset "Initial radiation and first land step via $advance on $A" for advance in (:time_step!, :run!)
-            # The RTM radiates at the land's 298 K, not the configured 310 K.
+            # The radiative transfer model's surface is the land's 298 K, not the configured 310 K.
             model = build_rtm_land_model(arch; surface_temperature = 310)
             atmosphere = model.interfaces.exchanger.atmosphere.state
+            rtm = model.atmosphere.model.radiation
             land = model.land
             initial_temperature = Array(interior(land.temperature))
             initial_energy_flux = Array(interior(land.fluxes.surface_energy_flux))
@@ -67,6 +71,7 @@ end
             @test all(Array(interior(atmosphere.ℐꜜˢʷ)) .< 0)
             @test all(Array(interior(atmosphere.ℐꜜˡʷ)) .< 0)
             @test all(initial_energy_flux .< 0)
+            @test Array(interior(rtm.surface_radiation.surface_temperature)) ≈ initial_temperature
 
             σ = NumericalEarth.Radiations.default_stefan_boltzmann_constant
             expected_longwave = rtm_emissivity .* σ .* initial_temperature .^ 4 .-
@@ -114,12 +119,13 @@ end
             @test Jᴱs ≈ 𝒬 .+ ℐꜛˡʷ .+ ℐꜜˡʷ .+ (1 - rtm_albedo) .* ℐꜜˢʷ
         end
 
-        @testset "Two-stream surface shortwave with distinct direct and diffuse albedos on $A" begin
+        @testset "Two-stream surface shortwave from configured direct and diffuse albedos on $A" begin
             model = build_rtm_land_model(arch; optics = ClearSkyOptics(),
                                          albedos = (direct_surface_albedo = 0.2, diffuse_surface_albedo = 0.6))
             rtm = model.atmosphere.model.radiation
             interface = model.interfaces.atmosphere_land_interface
 
+            time_step!(model, 1.0)
             ℐꜜˡʷ = Array(interior(rtm.downwelling_longwave_flux))[:, :, 1]
             ℐꜜˢʷ = Array(interior(rtm.downwelling_shortwave_flux))[:, :, 1]
             ℐꜛˢʷ = Array(interior(rtm.upwelling_shortwave_flux))[:, :, 1]
@@ -130,7 +136,10 @@ end
 
             σ = NumericalEarth.Radiations.default_stefan_boltzmann_constant
 
-            # The land absorbs the RTM's net surface shortwave.
+            # The lower boundary carries the land's albedo, so the land absorbs the radiative transfer model's net
+            # surface shortwave.
+            @test Array(interior(rtm.surface_radiation.direct_surface_albedo)) ≈ fill(rtm_albedo, rtm_Nx, 1, 1)
+            @test Array(interior(rtm.surface_radiation.diffuse_surface_albedo)) ≈ fill(rtm_albedo, rtm_Nx, 1, 1)
             @test Jᴱs ≈ 𝒬 .+ rtm_emissivity .* σ .* Tⁱⁿ .^ 4 .+ rtm_emissivity .* ℐꜜˡʷ .+ ℐꜜˢʷ .+ ℐꜛˢʷ
         end
 
@@ -195,7 +204,7 @@ end
             ocean = SlabOcean(ocean_grid, depth = 50, density = 1025, heat_capacity = 4000)
             set!(ocean, T = 298)
 
-            model = AtmosphereOceanModel(atmosphere, ocean)
+            model = AtmosphereOceanModel(atmosphere, ocean; atmosphere_ocean_radiative_properties = surface_optics)
             interface = model.interfaces.atmosphere_ocean_interface
 
             ℐꜜˡʷ = Array(interior(model.atmosphere.model.radiation.downwelling_longwave_flux))[:, :, 1]

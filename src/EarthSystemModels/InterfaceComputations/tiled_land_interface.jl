@@ -125,13 +125,6 @@ function initialize_atmosphere_land_state!(coupled_model, interface::TiledLandIn
     return nothing
 end
 
-function initialize_land_interface!(coupled_model, interface::TiledLandInterface)
-    initialize_land_interface!(coupled_model, interface.vegetated)
-    initialize_land_interface!(coupled_model, interface.bare)
-    blend_tiles!(coupled_model, interface)
-    return nothing
-end
-
 function blend_tiles!(coupled_model, interface)
     exchanger = coupled_model.interfaces.exchanger
     grid  = exchanger.grid

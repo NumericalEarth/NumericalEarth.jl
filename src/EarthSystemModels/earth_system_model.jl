@@ -139,16 +139,6 @@ heat_capacity(unsupported) =
 """
 $(TYPEDSIGNATURES)
 
-Return `atmosphere` with the surface properties its radiation reads bound to the coupled interfaces:
-the radiating temperature, and any optics the surface computes for itself rather than
-takes as configuration. Atmospheres whose radiation reads surface properties (e.g. Breeze's
-`RadiativeTransferModel`) overload this. Default: no-op, returning `atmosphere` unchanged.
-"""
-materialize_earth_system_surface_properties(atmosphere, interfaces) = atmosphere
-
-"""
-$(TYPEDSIGNATURES)
-
 Return the coupled model's default clock, starting at the time of the first `Simulation` among `atmosphere`
 and `components` (or at zero when there is none), since a `Simulation`'s state is at its clock's time.
 A `Simulation` atmosphere's clock type is fixed by its grid and cannot be coerced, so the coupled clock
@@ -252,9 +242,6 @@ function EarthSystemModel(atmosphere, land, sea_ice, ocean;
                                          land,
                                          interface_kw...)
     end
-
-    # Bind the interfaces' skin temperature into the atmosphere's radiation (a no-op by default)
-    atmosphere = materialize_earth_system_surface_properties(atmosphere, interfaces)
 
     arch = architecture(interfaces.exchanger.grid)
 

@@ -1,16 +1,21 @@
 using Oceananigans.Grids: Center
 using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Oceananigans.Fields: compute!, ZeroField
+using Oceananigans.TimeSteppers: update_state!
 using Breeze.AtmosphereModels: thermodynamic_density, dynamics_pressure,
                                specific_humidity, bottom_precipitation_flux
 using Breeze.TerrainFollowingDiscretization: TerrainFollowingGrid
 using GPUArraysCore: @allowscalar
 using NumericalEarth.Atmospheres: AtmosphereThermodynamicsParameters
-using NumericalEarth.EarthSystemModels: component_model
-using NumericalEarth.EarthSystemModels.InterfaceComputations: interface_kernel_parameters
+using NumericalEarth.EarthSystemModels: EarthSystemModel, component_model, surface_state
+using NumericalEarth.EarthSystemModels.InterfaceComputations: interface_kernel_parameters, net_fluxes, WaterSurface, IceSurface
+using NumericalEarth.NestedModels: NestedModel
+using NumericalEarth.Radiations: SurfaceRadiationProperties, default_stefan_boltzmann_constant, default_water_emissivity
 
-const BreezeAtmosphere    = Breeze.AtmosphereModel
-const BreezeAtmosphereSim = Simulation{<:Breeze.AtmosphereModel}
+const BreezeAtmosphere          = Breeze.AtmosphereModel
+const BreezeAtmosphereSim       = Simulation{<:Breeze.AtmosphereModel}
+const BreezeRTM                 = Breeze.RadiativeTransferModel
+const NestedBreezeAtmosphereSim = Simulation{<:NestedModel{<:Any, <:BreezeAtmosphereSim}}
 
 # Callers in this file work in terms of the underlying `Breeze.AtmosphereModel`,
 # and Simulation-typed entry points delegate to the Model-typed methods via the
@@ -70,80 +75,57 @@ NumericalEarth.EarthSystemModels.boundary_layer_height(atmos::BreezeAtmosphereSi
     NumericalEarth.EarthSystemModels.boundary_layer_height(component_model(atmos))
 
 #####
-##### ComponentExchanger: state fields for flux computations
+##### The state the atmosphere presents: its lowest level, read index for index on the exchange grid
 #####
 
+# The downwelling radiation at the surface face is negative in Breeze, as in the exchanged state. Breeze's bottom flux of
+# every sedimenting condensate, liquid and frozen (positive down, kg m⁻² s⁻¹), enters as rain; Jˢⁿ stays zero. σ is
+# NumericalEarth's default: Breeze's `stefan_bolzmann_constant` is not reachable from the model, so land emission pairs
+# with atmospheric absorption only while Breeze keeps that default.
+function NumericalEarth.EarthSystemModels.surface_state(atmosphere::Union{BreezeAtmosphere, BreezeAtmosphereSim})
+    model = component_model(atmosphere)
+    FT    = eltype(model.grid)
+    rtm   = model.radiation
+
+    if rtm isa BreezeRTM
+        ℐꜜˢʷ = view(rtm.downwelling_shortwave_flux, :, :, 1)
+        ℐꜜˡʷ = view(rtm.downwelling_longwave_flux, :, :, 1)
+    else
+        ℐꜜˢʷ = ZeroField(FT)
+        ℐꜜˡʷ = ZeroField(FT)
+    end
+
+    # Breeze's diagnosed vapor mass fraction, not the scheme-dependent moisture prognostic; `dynamics_pressure` gives
+    # the per-column pressure (a single scalar `base_pressure` would bias fluxes over terrain).
+    return (u    = view(model.velocities.u, :, :, 1),
+            v    = view(model.velocities.v, :, :, 1),
+            T    = view(model.temperature, :, :, 1),
+            p    = view(dynamics_pressure(model.dynamics), :, :, 1),
+            q    = view(specific_humidity(model), :, :, 1),
+            ℐꜜˢʷ = ℐꜜˢʷ,
+            ℐꜜˡʷ = ℐꜜˡʷ,
+            Jʳⁿ  = bottom_precipitation_flux(model),
+            Jˢⁿ  = ZeroField(FT),
+            stefan_boltzmann_constant = convert(FT, default_stefan_boltzmann_constant))
+end
+
+# The exchanger holds the atmosphere's own lowest level, which a correction would overwrite.
 function NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmosphere::BreezeAtmosphere, exchange_grid;
-                                                                                   correction = nothing)
-    # Surface fields are copied index for index from the atmosphere grid.
+                                                                                   correction::Nothing = nothing)
     atmosphere_size = (size(atmosphere.grid, 1), size(atmosphere.grid, 2))
     exchange_size = (size(exchange_grid, 1), size(exchange_grid, 2))
     atmosphere_size == exchange_size ||
         throw(ArgumentError("The Breeze atmosphere's horizontal size $atmosphere_size must match the exchange grid's $exchange_size."))
 
-    # Breeze's bottom flux of every sedimenting condensate, liquid and frozen (positive down,
-    # kg m⁻² s⁻¹), enters as rain; Jˢⁿ stays zero.
-    Jʳⁿ = bottom_precipitation_flux(atmosphere)
-
-    state = (; u    = Oceananigans.CenterField(exchange_grid),
-               v    = Oceananigans.CenterField(exchange_grid),
-               T    = Oceananigans.CenterField(exchange_grid),
-               p    = Oceananigans.CenterField(exchange_grid),
-               q    = Oceananigans.CenterField(exchange_grid),
-               ℐꜜˢʷ = Oceananigans.CenterField(exchange_grid),
-               ℐꜜˡʷ = Oceananigans.CenterField(exchange_grid),
-               Jʳⁿ  = Jʳⁿ,
-               Jˢⁿ  = Oceananigans.CenterField(exchange_grid))
-
-    correction = NumericalEarth.EarthSystemModels.InterfaceComputations.materialize_correction(correction, exchange_grid, atmosphere)
-    return ComponentExchanger(state, nothing, correction)
+    return ComponentExchanger(surface_state(atmosphere), nothing)
 end
 
 NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(atmos::BreezeAtmosphereSim, exchange_grid; kw...) =
     NumericalEarth.EarthSystemModels.InterfaceComputations.ComponentExchanger(component_model(atmos), exchange_grid; kw...)
 
-#####
-##### Interpolate atmospheric state onto exchange grid
-#####
-
-# The downwelling radiation at the surface face is negative in Breeze, as in the exchanged state.
-@kernel function _interpolate_breeze_state!(state, u, v, T, qᵛ, p, ℐꜜˢʷ, ℐꜜˡʷ)
-    i, j = @index(Global, NTuple)
-
-    @inbounds begin
-        state.u[i, j, 1]    = u[i, j, 1]
-        state.v[i, j, 1]    = v[i, j, 1]
-        state.T[i, j, 1]    = T[i, j, 1]
-        state.q[i, j, 1]    = qᵛ[i, j, 1]
-        state.p[i, j, 1]    = p[i, j, 1]
-        state.ℐꜜˢʷ[i, j, 1] = ℐꜜˢʷ[i, j, 1]
-        state.ℐꜜˡʷ[i, j, 1] = ℐꜜˡʷ[i, j, 1]
-        state.Jˢⁿ[i, j, 1]  = 0
-    end
-end
-
+# The precipitation is diagnosed at each coupling point.
 function NumericalEarth.EarthSystemModels.interpolate_state!(exchanger, exchange_grid, atmosphere::BreezeAtmosphere, coupled_model)
-    state = exchanger.state
-    u, v, w = atmosphere.velocities
-    T = atmosphere.temperature
-    qᵛ = specific_humidity(atmosphere)
-
-    # Breeze's diagnosed vapor mass fraction, not the scheme-dependent moisture prognostic;
-    # `dynamics_pressure` gives the per-column pressure (a single scalar `base_pressure`
-    # would bias fluxes over terrain).
-    p = dynamics_pressure(atmosphere.dynamics)
-
-    rtm = atmosphere.radiation
-    ℐꜜˢʷ, ℐꜜˡʷ = isnothing(rtm) ? (ZeroField(), ZeroField()) : (rtm.downwelling_shortwave_flux, rtm.downwelling_longwave_flux)
-
-    arch = architecture(exchange_grid)
-    kernel_parameters = interface_kernel_parameters(exchange_grid)
-    launch!(arch, exchange_grid, kernel_parameters,
-            _interpolate_breeze_state!,
-            state, u, v, T, qᵛ, p, ℐꜜˢʷ, ℐꜜˡʷ)
-
-    compute!(state.Jʳⁿ)   # refresh the precipitation diagnostic
-
+    compute!(exchanger.state.Jʳⁿ)
     return nothing
 end
 
@@ -182,6 +164,19 @@ NumericalEarth.EarthSystemModels.InterfaceComputations.net_fluxes(atmos::BreezeA
 ##### open ocean ℵᵒᶜ (1 - ℵˢⁱ), sea ice ℵᵒᶜ ℵˢⁱ, land (1 - ℵᵒᶜ).
 #####
 
+# Each surface's fluxes per unit area of the surface, and the shares of the cell
+function NumericalEarth.EarthSystemModels.boundaries(atmosphere::Union{BreezeAtmosphere, BreezeAtmosphereSim})
+    names = (:sensible_heat, :water_vapor, :x_momentum, :y_momentum)
+    if component_model(atmosphere).radiation isa BreezeRTM
+        names = (names..., :upwelling_longwave, :absorbed_longwave, :reflected_shortwave)
+    end
+    return (atmosphere_ocean_interface   = names,
+            atmosphere_sea_ice_interface = names,
+            atmosphere_land_interface    = names,
+            surface_partition            = (:ocean_fraction,),
+            sea_ice                      = (:area_fraction,))
+end
+
 # Center-located partition-weighted stress, interpolated to the face-located ρu/ρv
 # only after weighting.
 @inline function ρτᶜᶜᶜ(i, j, k, grid, ρτᵃᵒ, ρτᵃⁱ, ρτᵃˡ, ℵᵒᶜ, ℵˢⁱ)
@@ -208,30 +203,112 @@ end
     end
 end
 
-NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmos::BreezeAtmosphereSim) =
-    NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, component_model(atmos))
+# The surface the radiative transfer model sees: the emissivity that absorbs what the surfaces absorb, the temperature
+# whose emission is what they emit, and the albedo that reflects what they reflect where the sun shines, each surface
+# weighted by the share of the cell it covers. The downwelling fluxes at k = 1 are negative.
+@kernel function _assemble_lower_boundary!(surface_temperature, surface_emissivity, direct_surface_albedo,
+                                           diffuse_surface_albedo, ao_fluxes, ai_fluxes, al_fluxes, ℵᵒᶜ, ℵˢⁱ,
+                                           ℐꜜˢʷ, ℐꜜˡʷ, σ)
+    i, j = @index(Global, NTuple)
+    @inbounds begin
+        ℵᵒᶜᵢ = ℵᵒᶜ[i, j, 1]
+        ℵˢⁱᵢ = ℵˢⁱ[i, j, 1]
 
-function NumericalEarth.EarthSystemModels.update_net_fluxes!(coupled_model, atmosphere::BreezeAtmosphere)
-    net = coupled_model.interfaces.net_fluxes.atmosphere
-    isnothing(net) && return nothing
+        ℐₐˡʷ = ℵᵒᶜᵢ * ((1 - ℵˢⁱᵢ) * ao_fluxes.absorbed_longwave[i, j, 1]   + ℵˢⁱᵢ * ai_fluxes.absorbed_longwave[i, j, 1])   + (1 - ℵᵒᶜᵢ) * al_fluxes.absorbed_longwave[i, j, 1]
+        ℐꜛˡʷ = ℵᵒᶜᵢ * ((1 - ℵˢⁱᵢ) * ao_fluxes.upwelling_longwave[i, j, 1]  + ℵˢⁱᵢ * ai_fluxes.upwelling_longwave[i, j, 1])  + (1 - ℵᵒᶜᵢ) * al_fluxes.upwelling_longwave[i, j, 1]
+        ℐᵣˢʷ = ℵᵒᶜᵢ * ((1 - ℵˢⁱᵢ) * ao_fluxes.reflected_shortwave[i, j, 1] + ℵˢⁱᵢ * ai_fluxes.reflected_shortwave[i, j, 1]) + (1 - ℵᵒᶜᵢ) * al_fluxes.reflected_shortwave[i, j, 1]
 
-    grid = atmosphere.grid
-    arch = architecture(grid)
-    params = interface_kernel_parameters(grid)
+        ϵ = ℐₐˡʷ / ℐꜜˡʷ[i, j, 1]
+        T = (ℐꜛˡʷ / (σ * ϵ))^(one(ϵ) / 4)
+        α = ifelse(ℐꜜˢʷ[i, j, 1] < 0, - ℐᵣˢʷ / ℐꜜˢʷ[i, j, 1], direct_surface_albedo[i, j, 1])
 
-    interfaces = coupled_model.interfaces
-    ao_fluxes = computed_fluxes(interfaces.atmosphere_ocean_interface)
-    ai_fluxes = computed_fluxes(interfaces.atmosphere_sea_ice_interface)
-    al_fluxes = computed_fluxes(interfaces.atmosphere_land_interface)
-    ℵᵒᶜ = interfaces.surface_partition.ocean_fraction
-    ℵˢⁱ = sea_ice_concentration(coupled_model.sea_ice)
+        surface_emissivity[i, j, 1]     = ϵ
+        surface_temperature[i, j, 1]    = T
+        direct_surface_albedo[i, j, 1]  = α
+        diffuse_surface_albedo[i, j, 1] = α
+    end
+end
 
-    launch!(arch, grid, params, _assemble_net_atmosphere_fluxes!,
-            net, ao_fluxes, ai_fluxes, al_fluxes, ℵᵒᶜ, ℵˢⁱ, grid)
+function NumericalEarth.EarthSystemModels.apply_boundaries!(atmosphere::Union{BreezeAtmosphere, BreezeAtmosphereSim},
+                                                            boundaries::NamedTuple)
+    model = component_model(atmosphere)
+    grid  = model.grid
+    arch  = architecture(grid)
 
-    set_surface_temperature!(atmosphere.radiation, interfaces)
+    ocean   = boundaries.atmosphere_ocean_interface
+    sea_ice = boundaries.atmosphere_sea_ice_interface
+    land    = boundaries.atmosphere_land_interface
+    ℵᵒᶜ     = boundaries.surface_partition.ocean_fraction
+    ℵˢⁱ     = boundaries.sea_ice.area_fraction
+
+    launch!(arch, grid, interface_kernel_parameters(grid),
+            _assemble_net_atmosphere_fluxes!,
+            net_fluxes(model),
+            ocean,
+            sea_ice,
+            land,
+            ℵᵒᶜ,
+            ℵˢⁱ,
+            grid)
+
+    rtm = model.radiation
+    if rtm isa BreezeRTM
+        surface = rtm.surface_radiation
+        launch!(arch, grid, :xy,
+                _assemble_lower_boundary!,
+                surface.surface_temperature,
+                surface.surface_emissivity,
+                surface.direct_surface_albedo,
+                surface.diffuse_surface_albedo,
+                ocean,
+                sea_ice,
+                land,
+                ℵᵒᶜ,
+                ℵˢⁱ,
+                rtm.downwelling_shortwave_flux,
+                rtm.downwelling_longwave_flux,
+                convert(eltype(grid), default_stefan_boltzmann_constant))
+    end
 
     return nothing
+end
+
+#####
+##### The radiative transfer model
+#####
+
+radiative_transfer_model(atmosphere::BreezeAtmosphereSim) = atmosphere.model.radiation
+radiative_transfer_model(atmosphere::NestedBreezeAtmosphereSim) = radiative_transfer_model(atmosphere.model.child)
+
+# At iteration 0 the radiative transfer model solves again over the surface of the first coupling point, before the
+# first fluxes.
+function Oceananigans.initialize!(model::EarthSystemModel{<:Union{BreezeAtmosphereSim, NestedBreezeAtmosphereSim}})
+    Oceananigans.initialize!(model.interfaces.exchanger, model)
+    if model.clock.iteration == 0 && radiative_transfer_model(model.atmosphere) isa BreezeRTM
+        update_state!(model)
+        update_state!(component_model(model.atmosphere); compute_tendencies=false)
+    end
+    return nothing
+end
+
+# The ocean and the sea ice radiate through these optics by default; a land radiates through the optics its coupling is
+# given.
+function NumericalEarth.EarthSystemModels.surface_radiative_properties(atmosphere::Union{BreezeAtmosphere, BreezeAtmosphereSim},
+                                                                      ::WaterSurface)
+    if component_model(atmosphere).radiation isa BreezeRTM
+        return SurfaceRadiationProperties(0.05, default_water_emissivity)
+    else
+        return nothing
+    end
+end
+
+function NumericalEarth.EarthSystemModels.surface_radiative_properties(atmosphere::Union{BreezeAtmosphere, BreezeAtmosphereSim},
+                                                                      ::IceSurface)
+    if component_model(atmosphere).radiation isa BreezeRTM
+        return SurfaceRadiationProperties(0.7, 1.0)
+    else
+        return nothing
+    end
 end
 
 #####
