@@ -1,29 +1,15 @@
 # # [Nested regional ocean near Bouvet Island](@id bouvet-nested-ocean)
 #
-# This example nests a regional ocean in the GLORYS daily reanalysis. The domain covers
-# the Antarctic Circumpolar Current around Bouvet Island, 5ᵒW to 20ᵒE and 57ᵒS to 50ᵒS,
-# at 1/8ᵒ horizontal resolution, and all four sides are open to the parent.
+# This example nests a regional ocean around Bouvet Island, from 5ᵒW to 20ᵒE and from 57ᵒS to 50ᵒS at 1/8ᵒ resolution,
+# in the GLORYS daily reanalysis, as described in [Nested regional ocean](@ref nested-ocean), and forces it with ERA5.
 #
-# `nested_ocean_simulation(grid, GLORYSDaily(); dates)` builds the whole nest:
-#
-# - GLORYS strips along each open side, streamed from disk and sampled onto narrow bands
-#   once per child step;
-# - open boundary conditions on the velocities, tracers and the barotropic transport;
-# - a band of relaxation toward GLORYS along the open sides;
-# - a seafloor blended toward GLORYS' own bathymetry at the open sides, so that the boundary
-#   transport fits the water column the parent was run on;
-# - an initial state interpolated from GLORYS at the first date.
-#
-# ERA5 drives the surface fluxes.
-#
-# For this example, we need Oceananigans, NumericalEarth, CopernicusMarine (for GLORYS),
-# CopernicusClimateDataStore (for ERA5), CUDA, and CairoMakie to visualize the simulation.
+# For this example, we need Oceananigans, NumericalEarth, CopernicusMarine (for GLORYS), CopernicusClimateDataStore
+# (for ERA5), CUDA, and CairoMakie to visualize the simulation.
 
 using NumericalEarth
 using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
 using Oceananigans.Units
-using Oceananigans.Architectures: on_architecture
 using CopernicusMarine
 using CopernicusClimateDataStore
 using Dates
@@ -51,12 +37,12 @@ underlying_grid = LatitudeLongitudeGrid(arch;
                                         halo = (7, 7, 7),
                                         z,
                                         longitude = (λ₁, λ₂),
-                                        latitude = (φ₁, φ₂))
+                                        latitude = (φ₁, φ₂),
+                                        topology = (Open, Open, Bounded))
 
-# The bathymetry comes from IBCSO v2, the International Bathymetric Chart of the Southern Ocean,
-# which covers everything south of 50ᵒS. Partial cells represent the seafloor more faithfully
-# than full cells on the steep flanks of the Southwest Indian and Mid-Atlantic ridges,
-# and the active cells map skips the cells under the seafloor.
+# The bathymetry comes from IBCSO v2, the International Bathymetric Chart of the Southern Ocean, which covers everything
+# south of 50ᵒS. Partial cells represent the seafloor more faithfully than full cells on the steep flanks of the
+# Southwest Indian and Mid-Atlantic ridges, and the active cells map skips the cells under the seafloor.
 
 bottom_height = regrid_bathymetry(underlying_grid;
                                   dataset = IBCSOv2(),
@@ -69,17 +55,14 @@ grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height; mi
 
 # ### The nested ocean
 #
-# We nest in GLORYS for the first half of January 2000. The open sides, the width of the
-# relaxation band (2/3ᵒ), the relaxation rate (1/6 hours), and the width of the bathymetry
-# blend (1/3ᵒ) all take their defaults. The remaining keyword arguments go to
-# `ocean_simulation`.
+# We nest in GLORYS over the first half of January 2000.
 
 dates = (DateTime(2000, 1, 1), DateTime(2000, 1, 16))
 
 ocean = nested_ocean_simulation(grid, GLORYSDaily(); dates)
 
-# The simulation's model is a `NestedModel`. Its child is a `Simulation` of an ordinary `HydrostaticFreeSurfaceModel`
-# on the blended bathymetry.
+# The simulation's model is a `NestedModel`, whose child is the regional `HydrostaticFreeSurfaceModel` on the bathymetry
+# blended toward GLORYS' own at the open sides.
 
 child = ocean.model.child.model
 
@@ -105,16 +88,16 @@ wall_time = Ref(time_ns())
 function progress(sim)
     u, v, w = child.velocities
     T = child.tracers.T
-    umax = (maximum(abs, u), maximum(abs, v), maximum(abs, w))
+    maximum_speeds = (maximum(abs, u), maximum(abs, v), maximum(abs, w))
 
     step_time = 1e-9 * (time_ns() - wall_time[])
 
-    msg1 = @sprintf("time: %s, iter: %d", prettytime(sim), iteration(sim))
-    msg2 = @sprintf(", max|u|: (%.1e, %.1e, %.1e) m s⁻¹", umax...)
-    msg3 = @sprintf(", extrema(T): (%.1f, %.1f) ᵒC", minimum(T), maximum(T))
-    msg4 = @sprintf(", wall time: %s", prettytime(step_time))
+    message = @sprintf("time: %s, iter: %d", prettytime(sim), iteration(sim))
+    message *= @sprintf(", max|u|: (%.1e, %.1e, %.1e) m s⁻¹", maximum_speeds...)
+    message *= @sprintf(", extrema(T): (%.1f, %.1f) ᵒC", minimum(T), maximum(T))
+    message *= @sprintf(", wall time: %s", prettytime(step_time))
 
-    @info msg1 * msg2 * msg3 * msg4
+    @info message
 
     wall_time[] = time_ns()
 
@@ -125,8 +108,8 @@ add_callback!(simulation, progress, TimeInterval(1days))
 
 # ### Output
 #
-# We save the surface velocities, temperature and salinity every 6 hours. The free surface
-# lives on its own level above the top cell, so it gets a writer of its own.
+# We save the surface velocities, temperature and salinity every 6 hours. The free surface lives on its own level above
+# the top cell, so it gets a writer of its own.
 
 outputs = (; u = child.velocities.u, v = child.velocities.v,
              T = child.tracers.T, S = child.tracers.S)
@@ -148,7 +131,8 @@ run!(simulation)
 
 # ### A movie
 #
-# We load the surface fields and animate the temperature and the surface speed.
+# We load the surface fields and plot the surface speed, the temperature and the free surface at the end of the run,
+# with color ranges that span that last snapshot.
 
 using CairoMakie
 
@@ -159,59 +143,35 @@ T = FieldTimeSeries("bouvet_nested_surface_fields.jld2", "T"; backend = OnDisk()
 
 times = T.times
 Nt = length(times)
+n = Observable(Nt)
 
-λ, φ, _ = nodes(T.grid, Center(), Center(), Center())
-
-# Land and the seafloor above the surface cell are masked out.
-
-blended_bottom = on_architecture(CPU(), child.grid.immersed_boundary.bottom_height)[1:Nx, 1:Ny, 1]
-land = blended_bottom .>= 0
-
-function masked(a)
-    a[land] .= NaN
-    return a
-end
-
-surface_speed(n) = masked(sqrt.(interior(u[n], 1:Nx, :, 1) .^ 2 .+ interior(v[n], :, 1:Ny, 1) .^ 2))
-surface_temperature(n) = masked(Array(interior(T[n], :, :, 1)))
-free_surface(n) = masked(Array(interior(η[n], :, :, 1)))
-
-# The color ranges span the last snapshot.
-
-colorrange(a) = extrema(filter(!isnan, a))
-
-n = Observable(1)
-
-sn = @lift surface_speed($n)
-Tn = @lift surface_temperature($n)
-ηn = @lift free_surface($n)
+speed = @lift sqrt(u[$n]^2 + v[$n]^2)
+temperature = @lift T[$n]
+sea_surface_height = @lift η[$n]
 
 fig = Figure(size = (1000, 900))
-
-title = @lift string("Nested in GLORYS, ", prettytime(times[$n]))
 
 axs = Axis(fig[1, 1], xlabel = "Longitude (ᵒ)", ylabel = "Latitude (ᵒ)")
 axT = Axis(fig[2, 1], xlabel = "Longitude (ᵒ)", ylabel = "Latitude (ᵒ)")
 axη = Axis(fig[3, 1], xlabel = "Longitude (ᵒ)", ylabel = "Latitude (ᵒ)")
 
-hms = heatmap!(axs, λ, φ, sn; colorrange = colorrange(surface_speed(Nt)), colormap = :deep, nan_color = :lightgray)
-hmT = heatmap!(axT, λ, φ, Tn; colorrange = colorrange(surface_temperature(Nt)), colormap = :magma, nan_color = :lightgray)
-hmη = heatmap!(axη, λ, φ, ηn; colorrange = colorrange(free_surface(Nt)), colormap = :balance, nan_color = :lightgray)
+hms = heatmap!(axs, speed; colorrange = (0, maximum(speed[])), colormap = :deep, nan_color = :lightgray)
+hmT = heatmap!(axT, temperature; colorrange = extrema(T[Nt]), colormap = :magma, nan_color = :lightgray)
+hmη = heatmap!(axη, sea_surface_height; colorrange = extrema(η[Nt]), colormap = :balance, nan_color = :lightgray)
 
 Colorbar(fig[1, 2], hms, label = "Surface speed (m s⁻¹)")
 Colorbar(fig[2, 2], hmT, label = "Surface temperature (ᵒC)")
 Colorbar(fig[3, 2], hmη, label = "Free surface (m)")
 
+title = @lift string("Nested in GLORYS, ", prettytime(times[$n]))
 Label(fig[0, :], title, fontsize = 18)
 
-n[] = Nt
-save("bouvet_nested_surface.png", fig)
-nothing #hide
+fig
 
-# ![](bouvet_nested_surface.png)
+# The movie runs through every snapshot.
 
-CairoMakie.record(fig, "bouvet_nested_surface.mp4", 1:Nt, framerate = 8) do nn
-    n[] = nn
+CairoMakie.record(fig, "bouvet_nested_surface.mp4", 1:Nt, framerate = 8) do frame
+    n[] = frame
 end
 nothing #hide
 

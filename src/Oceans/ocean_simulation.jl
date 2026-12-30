@@ -39,6 +39,16 @@ function merge_boundary_conditions(user::FieldBoundaryConditions, default::Field
                                    keep_user_boundary_condition(user.immersed, default.immersed))
 end
 
+# Names both specify merge side by side; names only one of them specifies pass through.
+function merge_boundary_conditions(user::NamedTuple, default::NamedTuple)
+    merged = default
+    for name in keys(user)
+        condition = haskey(default, name) ? merge_boundary_conditions(user[name], default[name]) : user[name]
+        merged = merge(merged, NamedTuple{(name,)}((condition,)))
+    end
+    return merged
+end
+
 @inline ϕ²(i, j, k, grid, ϕ)    = @inbounds ϕ[i, j, k]^2
 @inline spᶠᶜᶜ(i, j, k, grid, Φ, ub) = @inbounds sqrt(ub^2 + Φ.u[i, j, k]^2 + active_weighted_ℑxyᶠᶜᶜ(i, j, k, grid, ϕ², Φ.v))
 @inline spᶜᶠᶜ(i, j, k, grid, Φ, ub) = @inbounds sqrt(ub^2 + Φ.v[i, j, k]^2 + active_weighted_ℑxyᶜᶠᶜ(i, j, k, grid, ϕ², Φ.u))
@@ -532,12 +542,7 @@ function hydrostatic_ocean_simulation(grid;
                                          v = FieldBoundaryConditions(top=v_top_bc, bottom=v_bot_bc, immersed=v_immersed_bc)),
                                         NamedTuple(name => FieldBoundaryConditions(top=tracer_top_bcs[name]) for name in tracers))
 
-    merged_boundary_conditions = NamedTuple(name => haskey(default_boundary_conditions, name) ?
-                                            merge_boundary_conditions(boundary_conditions[name], default_boundary_conditions[name]) :
-                                            boundary_conditions[name]
-                                            for name in keys(boundary_conditions))
-
-    boundary_conditions = merge(default_boundary_conditions, merged_boundary_conditions)
+    boundary_conditions = merge_boundary_conditions(boundary_conditions, default_boundary_conditions)
     buoyancy = SeawaterBuoyancy(; gravitational_acceleration, equation_of_state)
     buoyancy = BuoyancyForce(grid, buoyancy; materialize_gradients = materialize_buoyancy_gradients)
 

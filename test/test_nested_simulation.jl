@@ -11,7 +11,7 @@ using Oceananigans.OutputReaders: interpolating_time_indices, memory_index, OnDi
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: Time
 using Oceananigans.Fields: location, interpolate
-using Oceananigans.Grids: node, rnode, znode, Sides, Connected, Closed
+using Oceananigans.Grids: node, rnode, znode, λnode, Sides, Connected, Closed
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.BoundaryConditions: ValueBoundaryCondition, FieldBoundaryConditions, fill_halo_regions!,
                                        regularize_boundary_condition, LeftBoundary, RightBoundary, getbc
@@ -231,7 +231,8 @@ end
     X  = node(1, j, k, ccg, ℓu...)
     uₒ = interpolate(X, uˢ, instantiated_location(uˢ), staggered)
     vₒ = interpolate(X, vˢ, instantiated_location(vˢ), staggered)
-    @test evaluate_target(1, j, k, ccg, vc, ℓu, 0.0) ≈ intrinsic_vector(1, j, k, ccg, uₒ, vₒ)[1] rtol = 1e-12
+    θᶠ = conformal_conic_rotation_angle(ccg.conformal_mapping, λnode(1, j, 1, ccg, ℓu...))
+    @test evaluate_target(1, j, k, ccg, vc, ℓu, 0.0) ≈ uₒ * cos(θᶠ) - vₒ * sin(θᶠ) rtol = 1e-12
 
     # Reading the northward component at the consumer's location instead moves the result.
     vₓ = interpolate(X, vˢ, ℓu, staggered)

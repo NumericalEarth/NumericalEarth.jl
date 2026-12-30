@@ -26,8 +26,10 @@ using Oceananigans.AbstractOperations: KernelFunctionOperation, validate_grid
 using Oceananigans.BoundaryConditions: LeftBoundary, RightBoundary
 using Oceananigans.Coriolis: north_angle
 using Oceananigans.Fields: Field, interior
-using Oceananigans.Grids: node, ξnode, ηnode, ξnodes, ηnodes, topology, Face, Center,
+using Oceananigans.Grids: node, ξnode, ηnode, ξnodes, ηnodes, λnode, topology, Face, Center,
                           OrthogonalSphericalShellGrid, Sides, Connected
+using Oceananigans.Operators: Operators
+using Oceananigans.OrthogonalSphericalShellGrids: ConformalConicGrid, conformal_conic_rotation_angle
 using Oceananigans.OutputReaders: FlavorOfFTS
 
 const InterpolatedSource = Union{FlavorOfFTS, Oceananigans.Fields.AbstractField}
@@ -38,8 +40,8 @@ const InterpolatedSource = Union{FlavorOfFTS, Oceananigans.Fields.AbstractField}
 A horizontal vector source whose components are geographic — eastward and northward — wrapped so that
 `Interpolated` returns the `Component` (`:u` or `:v`) of the same vector in the queried grid's own frame.
 Both components are interpolated at the query node, each at its own location, and rotated there by the
-queried grid's `rotation_angle` at the queried location, which vanishes on a `LatitudeLongitudeGrid` or a
-`RectilinearGrid`.
+queried grid's `Oceananigans.Coriolis.north_angle` at the queried location, which vanishes on a `LatitudeLongitudeGrid`
+or a `RectilinearGrid`.
 
 Use it where a parent supplies east/north velocities and the child stores grid-aligned momentum:
 
@@ -103,7 +105,7 @@ end
 # We capture `source.grid` at construction time and carry it as a separate
 # field, mirroring Oceananigans' `FieldTimeSeriesTarget`: this is essential
 # for GPU compilation because `GPUAdaptedFieldTimeSeries` drops the `.grid`
-# field during Adapt, and `_query_source` (below) needs the grid to evaluate
+# field during Adapt, and `query_source` (below) needs the grid to evaluate
 # the interpolation.
 Interpolated(source::S) where S<:Union{InterpolatedSource, VectorComponent} =
     Interpolated{Nothing, Nothing, Nothing, Nothing, Nothing, S, typeof(source.grid)}(source, source.grid)
@@ -196,29 +198,34 @@ validate_source_bracket(source, grid, dim, SideType,
 ##### getbc: evaluate the source at the boundary-face node.
 #####
 #
-# Dispatches via `_query_source` so a `FieldTimeSeries` source is interpolated
+# Dispatches via `query_source` so a `FieldTimeSeries` source is interpolated
 # in space + time, while an `AbstractField` source is interpolated in space at
 # the parent's current state.
 
 # `loc` is passed explicitly because `Adapt` reduces an `AbstractField` source to a bare
 # `OffsetArray` on GPU, where `instantiated_location` is unavailable.
-@inline _query_source(fts::FlavorOfFTS, source_grid, X, loc, t, i, j, k, grid) =
+@inline query_source(fts::FlavorOfFTS, source_grid, X, loc, t, i, j, k, grid) =
     Oceananigans.Fields.interpolate(X, Time(t), fts,
                                     Oceananigans.instantiated_location(fts),
                                     source_grid)
 
 # Without a clock the series is read at the first snapshot in memory
-@inline _query_source(fts::FlavorOfFTS, source_grid, X, loc, ::Nothing, i, j, k, grid) =
+@inline query_source(fts::FlavorOfFTS, source_grid, X, loc, ::Nothing, i, j, k, grid) =
     Oceananigans.Fields.interpolate(X, view(fts.data, :, :, :, 1),
                                     Oceananigans.instantiated_location(fts),
                                     source_grid)
 
-@inline _query_source(source, source_grid, X, loc, t, i, j, k, grid) =
+@inline query_source(source, source_grid, X, loc, t, i, j, k, grid) =
     Oceananigans.Fields.interpolate(X, source, loc, source_grid)
 
-@inline function _query_source(source::VectorComponent{C}, source_grid, X, loc, t, i, j, k, grid) where C
-    uₑ = _query_source(source.eastward,  source_grid, X, source.eastward_loc,  t, i, j, k, grid)
-    vₑ = _query_source(source.northward, source_grid, X, source.northward_loc, t, i, j, k, grid)
+# TODO: move to Oceananigans: the angle between a conformal-conic grid's intrinsic and geographic bases at `(ℓx, ℓy)`
+@inline Operators.rotation_angle(i, j, grid::ConformalConicGrid, ℓx, ℓy) =
+    conformal_conic_rotation_angle(grid.conformal_mapping, λnode(i, j, 1, grid, ℓx, ℓy, Center()))
+
+@inline function query_source(source::VectorComponent{C}, source_grid, X, loc, t, i, j, k, grid) where C
+    uₑ = query_source(source.eastward,  source_grid, X, source.eastward_loc,  t, i, j, k, grid)
+    vₑ = query_source(source.northward, source_grid, X, source.northward_loc, t, i, j, k, grid)
+    # TODO: rotate with a location-aware `intrinsic_vector(i, j, k, grid, ℓx, ℓy, uₑ, vₑ)` once Oceananigans has one
     θ = north_angle(i, j, grid, loc[1], loc[2])
     uᵢ = uₑ * cos(θ) - vₑ * sin(θ)
     vᵢ = uₑ * sin(θ) + vₑ * cos(θ)
@@ -227,7 +234,7 @@ end
 
 @inline function Oceananigans.Forcings.evaluate_target(i, j, k, grid, target::VectorComponent, ℓ, time)
     X = interpolation_node(i, j, k, grid, ℓ..., target.grid)
-    return _query_source(target, target.grid, X, ℓ, time, i, j, k, grid)
+    return query_source(target, target.grid, X, ℓ, time, i, j, k, grid)
 end
 
 @inline _boundary_index(::Type{LeftBoundary},  N) = 1
@@ -246,19 +253,19 @@ end
     # field this must be the face, not the half-cell-inside center; for a Face-normal
     # field (the normal velocity) this is unchanged (its location is already Face).
     X = interpolation_node(i, j, k, grid, Face(), LY(), LZ(), bc.source_grid)
-    return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
+    return query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
 @inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{2, S, LX, LY, LZ},
                                                        i::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     j = _boundary_index(S, grid.Ny)
     X = interpolation_node(i, j, k, grid, LX(), Face(), LZ(), bc.source_grid)   # boundary face in the y-normal direction
-    return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
+    return query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end
 
 @inline function Oceananigans.BoundaryConditions.getbc(bc::Interpolated{3, S, LX, LY, LZ},
                                                        i::Integer, j::Integer, grid::AbstractGrid, clock=nothing, args...) where {S, LX, LY, LZ}
     k = _boundary_index(S, grid.Nz)
     X = interpolation_node(i, j, k, grid, LX(), LY(), Face(), bc.source_grid)   # boundary face in the z-normal direction
-    return _query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
+    return query_source(bc.source, bc.source_grid, X, (LX(), LY(), LZ()), clock_time(clock, grid), i, j, k, grid)
 end

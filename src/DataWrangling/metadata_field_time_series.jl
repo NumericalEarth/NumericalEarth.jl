@@ -60,7 +60,7 @@ function Oceananigans.OutputReaders.FieldTimeSeries(metadata::Metadata, grid::Ab
     grid = local_serial_grid(grid)
 
     # Float64 like the model clock: past 2^28 s a Float32 axis rounds the nodes by up to 32 s
-    times = native_times(metadata, time_type; start_time)
+    times = time_type === DateTime ? native_times(metadata, DateTime) : native_times(metadata, time_type; start_time)
     time_indexing = cyclical_time_indexing(metadata, time_indexing, time_type)
     validate_time_coverage(metadata, time_indexing)
 

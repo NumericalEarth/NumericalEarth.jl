@@ -49,11 +49,11 @@ $(TYPEDSIGNATURES)
 Return the `BoundingBox` of the cell corners `i × j` of `grid`. A patch whose edge circles a pole spans every
 longitude and reaches that pole; a patch across the antimeridian is labeled in [0, 360).
 """
-function BoundingBox(grid::OrthogonalSphericalShellGrid; 
+function BoundingBox(grid::OrthogonalSphericalShellGrid;
                      padding = 0,
-                     i = 1:size(grid, 1)+1, 
+                     i = 1:size(grid, 1)+1,
                      j = 1:size(grid, 2)+1)
-    
+
     δλ, δφ = axis_padding(padding)
     cpu_grid = on_architecture(CPU(), grid)
     λ = [λnode(i′, j′, 1, cpu_grid, Face(), Face(), Center()) for i′ in i, j′ in j]
@@ -79,7 +79,7 @@ function BoundingBox(grid::OrthogonalSphericalShellGrid;
 end
 
 """
-    bounding_box_intersects(bounds, bbox::BoundingBox)
+$(SIGNATURES)
 
 Whether `bounds`, anything with `west`, `south`, `east`, and `north` fields, overlaps `bbox`. Used to select the files of a
 tiled dataset that cover a region. Both boxes must label longitudes in the same convention, with `west < east`; a box folded
@@ -92,13 +92,13 @@ function bounding_box_intersects(bounds, bbox::BoundingBox)
 end
 
 """
-    bounding_box_suffix(region)
+$(SIGNATURES)
 
-Filename suffix identifying the window a regionally-downloaded dataset was cached for: `"global"` for `nothing`, and 
+Filename suffix identifying the window a regionally-downloaded dataset was cached for: `"global"` for `nothing`, and
 `"lon_<west>_<east>_lat_<south>_<north>"` for a `BoundingBox`, so windows of one dataset never collide on disk.
 Datasets whose products follow a different filename convention define their own suffix instead.
 """
-bounding_box_suffix(::Nothing) = "global"
+bounding_box_suffix(region::Nothing) = "global"
 
 function bounding_box_suffix(region::BoundingBox)
     λ = region.longitude
@@ -116,8 +116,15 @@ bounds_string(bounds)    = string(bounds[1], "_", bounds[2])
 struct Linear end
 struct Nearest end
 
+struct Column{X, Y, Z, I}
+    longitude :: X
+    latitude :: Y
+    z :: Z
+    interpolation :: I
+end
+
 """
-    Column(longitude, latitude; z=nothing, interpolation=Linear())
+$(SIGNATURES)
 
 Create a column region at a single horizontal point `(longitude, latitude)`. When used as a `Metadata` region, `native_grid`
 returns a single-column `RectilinearGrid` and `location` reduces horizontal dimensions to `Nothing`.
@@ -130,13 +137,6 @@ Keyword Arguments
 - `interpolation`: method for extracting data from the surrounding grid cells. `Linear()` (default) bilinearly interpolates to the exact point;
   `Nearest()` selects the closest grid cell.
 """
-struct Column{X, Y, Z, I}
-    longitude :: X
-    latitude :: Y
-    z :: Z
-    interpolation :: I
-end
-
 Column(longitude, latitude; z=nothing, interpolation=Linear()) = Column(longitude, latitude, z, interpolation)
 
 Base.summary(col::Column) = string("Column(longitude=", prettysummary(col.longitude),
@@ -270,12 +270,17 @@ function bracketing_dates(dataset, name, dates)
     available = collect(all_dates(dataset, name))
     native = expand_dates(dataset, name, dates)
     start, stop = comparable_datetime(first(dates)), comparable_datetime(last(dates))
-    center(date) = window_center(Metadatum(name; dataset, date))
 
     n₁ = findfirst(==(first(native)), available)
     n₂ = findfirst(==(last(native)), available)
-    n₁ > 1 && center(available[n₁]) > start && (n₁ -= 1)
-    n₂ < length(available) && center(available[n₂]) < stop && (n₂ += 1)
+
+    if n₁ > 1 && window_center(Metadatum(name; dataset, date = available[n₁])) > start
+        n₁ -= 1
+    end
+
+    if n₂ < length(available) && window_center(Metadatum(name; dataset, date = available[n₂])) < stop
+        n₂ += 1
+    end
 
     return available[n₁:n₂]
 end
@@ -743,7 +748,7 @@ function native_times(metadata, ::Type{FT} = Float64; start_time = first(metadat
     return times
 end
 
-native_times(metadata, ::Type{DateTime}; start_time = nothing) = [window_center(data) for data in metadata]
+native_times(metadata, ::Type{DateTime}) = [window_center(data) for data in metadata]
 
 """
     averaging_window(metadatum)

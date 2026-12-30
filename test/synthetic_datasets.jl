@@ -98,14 +98,16 @@ function write_synthetic_netcdf(path, metadatum)
         defVar(ds, "longitude", Float64, ("longitude",))[:] = λ
         defVar(ds, "latitude", Float64, ("latitude",))[:] = φ
         if three_dimensional
+            # A three-dimensional ocean field
             defDim(ds, "z", length(z))
             defVar(ds, "z", Float64, ("z",))[:] = z
             defVar(ds, string(metadatum.name), Float32, ("longitude", "latitude", "z"))[:, :, :] = data
         elseif metadatum.dataset isa SyntheticOcean
-            # Surface ocean fields carry a time dimension, as in the ocean reanalyses
+            # A surface ocean field, with a time dimension as in the ocean reanalyses
             defDim(ds, "time", 1)
             defVar(ds, string(metadatum.name), Float32, ("longitude", "latitude", "time"))[:, :, :] = data
         else
+            # An atmospheric field or the bathymetry
             defVar(ds, string(metadatum.name), Float32, ("longitude", "latitude"))[:, :] = data[:, :, 1]
         end
     end

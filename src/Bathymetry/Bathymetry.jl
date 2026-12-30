@@ -35,7 +35,6 @@ include("regrid_bathymetry.jl")
 include("ocean_basin.jl")
 include("smooth_topography.jl")
 include("connect_basins.jl")
-include("bottom_height_from_mask.jl")
 include("orca_grid.jl")
 
 end # module

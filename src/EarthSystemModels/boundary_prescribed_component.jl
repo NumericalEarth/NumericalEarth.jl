@@ -69,6 +69,9 @@ Oceananigans.prognostic_state(component::BoundaryPrescribedComponent) = (; clock
 
 function Oceananigans.restore_prognostic_state!(component::BoundaryPrescribedComponent, state)
     restore_prognostic_state!(component.clock, state.clock)
+    for strip in boundary_strips(component)
+        restore_prognostic_state!(strip, state)
+    end
     return component
 end
 
@@ -81,8 +84,8 @@ Oceananigans.restore_prognostic_state!(component::BoundaryPrescribedComponent, :
 """
 $(TYPEDSIGNATURES)
 
-Return a [`BoundaryPrescribedComponent`](@ref NumericalEarth.EarthSystemModels.BoundaryPrescribedComponent) whose strips are `Component`s of `dataset` 
-at `dates` along the lateral boundaries of `grid`. Each strip reaches `width` cells of `grid` inward, matching a lateral boundary relaxation zone 
+Return a [`BoundaryPrescribedComponent`](@ref NumericalEarth.EarthSystemModels.BoundaryPrescribedComponent) whose strips are `Component`s of `dataset`
+at `dates` along the lateral boundaries of `grid`. Each strip reaches `width` cells of `grid` inward, matching a lateral boundary relaxation zone
 of `width` cells; every strip is padded by `padding` degrees, a number or a `(longitude, latitude)` pair. Keyword arguments `kw` go to each strip's
 `Component(region, dates, dataset; kw...)`, for example `Component = PrescribedAtmosphere`.
 """
@@ -91,18 +94,21 @@ function BoundaryPrescribedComponent(Component, grid::AbstractGrid, dates, datas
                                                        padding = default_horizontal_padding(dataset),
                                                        sides = (:west, :east, :south, :north),
                                                        kw...)
-    regions = boundary_strip_regions(grid, width, padding)
+    regions = boundary_strip_bounding_boxes(grid, width, padding)
     strips  = map(region -> Component(region, dates, dataset; architecture = architecture(grid), kw...), regions[sides])
 
-    return BoundaryPrescribedComponent(; clock = boundary_clock(strips, grid), strips...)
+    if isempty(strips)
+        # A rank of a distributed grid away from every open side
+        clock = Clock(time = zero(eltype(grid)))
+    else
+        # The strips share the dates, so they start at the same time
+        clock = Clock(time = first(strips).clock.time)
+    end
+
+    return BoundaryPrescribedComponent(; clock, strips...)
 end
 
-boundary_clock(strips, grid) = Clock(time = first(strips).clock.time)
-
-# A rank of a distributed grid can lie away from every open side.
-boundary_clock(::NamedTuple{()}, grid) = Clock(time = zero(eltype(grid)))
-
-function boundary_strip_regions(grid, width, padding)
+function boundary_strip_bounding_boxes(grid, width, padding)
     box = BoundingBox(grid)
     λ₁, λ₂ = box.longitude
     φ₁, φ₂ = box.latitude
@@ -118,7 +124,7 @@ function boundary_strip_regions(grid, width, padding)
 end
 
 # The sides of a curvilinear grid are not lines of longitude or latitude: each strip bounds the corners of its band.
-function boundary_strip_regions(grid::OrthogonalSphericalShellGrid, width, padding)
+function boundary_strip_bounding_boxes(grid::OrthogonalSphericalShellGrid, width, padding)
     Nx, Ny, _ = size(grid)
     return (west  = BoundingBox(grid; padding, i = 1:width+1),
             east  = BoundingBox(grid; padding, i = Nx-width+1:Nx+1),

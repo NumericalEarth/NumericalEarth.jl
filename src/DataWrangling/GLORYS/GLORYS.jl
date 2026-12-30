@@ -93,8 +93,8 @@ function DataWrangling.metadata_filename(dataset::GLORYSDataset, name, date, reg
     return string(prefix, ".nc")
 end
 
-DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) = 
-    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centered.jld2")
+DataWrangling.inpainted_metadata_filename(metadata::GLORYSMetadatum) =
+    string(metadata_prefix(metadata.dataset, metadata.name, metadata.dates, metadata.region), "_inpainted_centred.jld2")
 
 # Ice-free ocean and land are both missing in the sea-ice variables, and both read as zero ice.
 function DataWrangling.retrieve_data(metadata::GLORYSMetadatum)
@@ -105,11 +105,11 @@ function DataWrangling.retrieve_data(metadata::GLORYSMetadatum)
     return DataWrangling.is_three_dimensional(metadata) ? data : dropdims(data, dims=3)
 end
 
-const GLORYS_surface_variables = (:free_surface, 
-                                  :depth, 
-                                  :sea_ice_thickness, 
+const GLORYS_surface_variables = (:free_surface,
+                                  :depth,
+                                  :sea_ice_thickness,
                                   :sea_ice_concentration,
-                                  :sea_ice_u_velocity, 
+                                  :sea_ice_u_velocity,
                                   :sea_ice_v_velocity)
 
 function DataWrangling.dataset_location(::GLORYSDataset, name)

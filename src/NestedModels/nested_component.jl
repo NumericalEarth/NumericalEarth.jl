@@ -8,42 +8,42 @@
 const NestedModelSimulation = Simulation{<:NestedModel}
 const NestedComponent = Union{NestedModel, NestedModelSimulation}
 
-child(nm::NestedModel) = nm.child
-child(simulation::NestedModelSimulation) = simulation.model.child
-
-EarthSystemModels.thermodynamics_parameters(nm::NestedComponent) = EarthSystemModels.thermodynamics_parameters(child(nm))
-EarthSystemModels.surface_layer_height(nm::NestedComponent)      = EarthSystemModels.surface_layer_height(child(nm))
-EarthSystemModels.boundary_layer_height(nm::NestedComponent)     = EarthSystemModels.boundary_layer_height(child(nm))
+EarthSystemModels.thermodynamics_parameters(nm::NestedComponent) = EarthSystemModels.thermodynamics_parameters(component_model(nm).child)
+EarthSystemModels.surface_layer_height(nm::NestedComponent)      = EarthSystemModels.surface_layer_height(component_model(nm).child)
+EarthSystemModels.boundary_layer_height(nm::NestedComponent)     = EarthSystemModels.boundary_layer_height(component_model(nm).child)
 
 # Forward the grid-aware form too: a child on a terrain-following grid resolves its
 # reference height per column, which the generic scalar fallback cannot express.
 EarthSystemModels.surface_layer_height(nm::NestedComponent, exchange_grid) =
-    EarthSystemModels.surface_layer_height(child(nm), exchange_grid)
+    EarthSystemModels.surface_layer_height(component_model(nm).child, exchange_grid)
 
 InterfaceComputations.ComponentExchanger(nm::NestedComponent, exchange_grid; kw...) =
-    ComponentExchanger(child(nm), exchange_grid; kw...)
+    ComponentExchanger(component_model(nm).child, exchange_grid; kw...)
 
 EarthSystemModels.interpolate_state!(exchanger, exchange_grid, nm::NestedComponent, coupled_model) =
-    EarthSystemModels.interpolate_state!(exchanger, exchange_grid, child(nm), coupled_model)
+    EarthSystemModels.interpolate_state!(exchanger, exchange_grid, component_model(nm).child, coupled_model)
 
-InterfaceComputations.net_fluxes(nm::NestedComponent) = InterfaceComputations.net_fluxes(child(nm))
+InterfaceComputations.net_fluxes(nm::NestedComponent) = InterfaceComputations.net_fluxes(component_model(nm).child)
 
 EarthSystemModels.update_net_fluxes!(coupled_model, nm::NestedComponent) =
-    EarthSystemModels.update_net_fluxes!(coupled_model, child(nm))
+    EarthSystemModels.update_net_fluxes!(coupled_model, component_model(nm).child)
 
 EarthSystemModels.prognostic_model(nm::NestedModel) = EarthSystemModels.prognostic_model(nm.child)
 
 # The ocean interface: a nested ocean couples like its child.
-for f in (:is_sea_ice_component, :reference_density, :heat_capacity,
-          :ocean_temperature, :ocean_salinity,
-          :ocean_surface_temperature, :ocean_surface_salinity, :ocean_surface_velocities)
-    @eval EarthSystemModels.$f(nm::NestedComponent) = EarthSystemModels.$f(child(nm))
-end
+EarthSystemModels.is_sea_ice_component(nm::NestedComponent)      = EarthSystemModels.is_sea_ice_component(component_model(nm).child)
+EarthSystemModels.reference_density(nm::NestedComponent)         = EarthSystemModels.reference_density(component_model(nm).child)
+EarthSystemModels.heat_capacity(nm::NestedComponent)             = EarthSystemModels.heat_capacity(component_model(nm).child)
+EarthSystemModels.ocean_temperature(nm::NestedComponent)         = EarthSystemModels.ocean_temperature(component_model(nm).child)
+EarthSystemModels.ocean_salinity(nm::NestedComponent)            = EarthSystemModels.ocean_salinity(component_model(nm).child)
+EarthSystemModels.ocean_surface_temperature(nm::NestedComponent) = EarthSystemModels.ocean_surface_temperature(component_model(nm).child)
+EarthSystemModels.ocean_surface_salinity(nm::NestedComponent)    = EarthSystemModels.ocean_surface_salinity(component_model(nm).child)
+EarthSystemModels.ocean_surface_velocities(nm::NestedComponent)  = EarthSystemModels.ocean_surface_velocities(component_model(nm).child)
 
 EarthSystemModels.surface_layer_velocities(nm::NestedComponent, reference_depth) =
-    EarthSystemModels.surface_layer_velocities(child(nm), reference_depth)
+    EarthSystemModels.surface_layer_velocities(component_model(nm).child, reference_depth)
 
-Oceananigans.Grids.grid(nm::NestedComponent) = component_model(child(nm)).grid
+Oceananigans.Grids.grid(nm::NestedComponent) = EarthSystemModels.prognostic_model(nm).grid
 
 # The advective CFL belongs to the innermost prognostic model (the child).
 Oceananigans.Advection.cell_advection_timescale(esm::EarthSystemModels.EarthSystemModel{<:Any, <:NestedModelSimulation}) =

@@ -83,11 +83,8 @@ Oceananigans.Architectures.architecture(nm::NestedModel) = architecture(componen
 Base.eltype(nm::NestedModel)                             = eltype(component_model(nm.child))
 Oceananigans.Simulations.iteration(nm::NestedModel)      = nm.clock.iteration
 
-Oceananigans.Diagnostics.default_nan_checker(nm::NestedModel) =
-    Oceananigans.Diagnostics.default_nan_checker(component_model(nm.child))
-
-Oceananigans.Advection.cell_advection_timescale(nm::NestedModel) =
-    Oceananigans.Advection.cell_advection_timescale(component_model(nm.child))
+Oceananigans.Diagnostics.default_nan_checker(nm::NestedModel) = Oceananigans.Diagnostics.default_nan_checker(component_model(nm.child))
+Oceananigans.Advection.cell_advection_timescale(nm::NestedModel) = Oceananigans.Advection.cell_advection_timescale(component_model(nm.child))
 
 model_callbacks(sim::Simulation) = Tuple(cb for cb in values(sim.callbacks) if cb.callsite isa ModelCallsite)
 
@@ -197,7 +194,6 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
         nm.parent.Δt = get(state, :parent_Δt, nm.parent.Δt)
     end
     nm.child.Δt = get(state, :child_Δt, nm.child.Δt)
-    restore_parent!(nm.parent, nm.clock)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.parent))
     exchange_state!(nm.exchanger, nm.clock.time)
     EarthSystemModels.refresh_atmosphere_fields!(component_model(nm.child))
@@ -207,11 +203,6 @@ function Oceananigans.restore_prognostic_state!(nm::NestedModel, state)
 end
 
 Oceananigans.restore_prognostic_state!(nm::NestedModel, ::Nothing) = nm
-
-# A prescribed parent restores only its clock, so its data is refreshed at the restored time.
-restore_parent!(parent::Union{AbstractPrescribedComponent, BoundaryPrescribedComponent}, clock) = advance_parent!(parent, clock)
-restore_parent!(parent, clock) = nothing
-
 Base.summary(nm::NestedModel) = string("NestedModel(", summary(nm.parent), " → ", summary(component_model(nm.child)), ")")
 
 function Base.show(io::IO, nm::NestedModel)

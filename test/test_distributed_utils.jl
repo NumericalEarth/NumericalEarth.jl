@@ -301,10 +301,9 @@ end
         return parent_ocean
     end
 
-    function nested_child(arch; kw...)
+    function nested_child(arch; topology = (Open, Open, Bounded))
         underlying_grid = LatitudeLongitudeGrid(arch; size = (32, 32, 6), halo = (7, 7, 7), longitude = (-1, 1),
-                                                latitude = (29, 31), z = (-1000, 0),
-                                                topology = (Bounded, Bounded, Bounded))
+                                                latitude = (29, 31), z = (-1000, 0), topology)
         bottom = PartialCellBottom((λ, φ) -> -900 + 100 * sin(3λ) * cos(3φ); minimum_fractional_cell_height = 0.2)
         grid = ImmersedBoundaryGrid(underlying_grid, bottom; active_cells_map = true)
         parent_bottom_height = Field{Center, Center, Nothing}(underlying_grid)
@@ -314,7 +313,7 @@ end
                                     bathymetry_blend_width = 3,
                                     normal_velocity_scheme = NormalRadiation(inflow_timescale = 3 * 86400, outflow_timescale = 360 * 86400),
                                     tangential_velocity_scheme = default_velocity_scheme(),
-                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6), kw...)
+                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 6))
         for _ in 1:5
             time_step!(nested, 60)
         end
@@ -335,13 +334,16 @@ end
 
         Rx, Ry, _ = arch.ranks
         rx, ry, _ = arch.local_index
-        walls = (west = rx == 1, east = rx == Rx, south = ry == 1, north = ry == Ry)
-        @test Set(open_boundary_sides(grid)) == Set(side for side in keys(walls) if walls[side])
+        sides = open_boundary_sides(grid)
+        @test (:west ∈ sides) == (rx == 1)
+        @test (:east ∈ sides) == (rx == Rx)
+        @test (:south ∈ sides) == (ry == 1)
+        @test (:north ∈ sides) == (ry == Ry)
 
         @test ==(window(bottom_height_field(grid), bottom_height_field(serial.grid))...)
 
-        masks = relaxation_masks(grid, open_boundary_sides(grid), 4)
-        for name in (:c, :u, :v)
+        masks = relaxation_masks(grid, sides, 4)
+        for name in (:u, :v, :T)
             @test ==(window(masks[name], serial_masks[name])...)
         end
 
@@ -356,9 +358,9 @@ end
     end
 
     # The two middle ranks of a nest open only to the west and east touch no open side
-    serial = nested_child(CPU(); open_sides = (:west, :east))
+    serial = nested_child(CPU(); topology = (Open, Bounded, Bounded))
     arch = Distributed(CPU(); partition = Partition(4, 1))
-    child = nested_child(arch; open_sides = (:west, :east))
+    child = nested_child(arch; topology = (Open, Bounded, Bounded))
     Nx, Ny, _ = size(child.grid)
     irange, jrange = rank_window(arch, size(serial.grid), size(child.grid))
     for (field, serial_field) in zip((child.velocities.u, child.velocities.v, child.tracers.T, child.tracers.S),
@@ -379,7 +381,7 @@ end
 
     function nested_sea_ice_child(arch)
         grid = LatitudeLongitudeGrid(arch; size = (32, 32, 6), halo = (7, 7, 7), longitude = (-1, 1),
-                                     latitude = (29, 31), z = (-1000, 0), topology = (Bounded, Bounded, Bounded))
+                                     latitude = (29, 31), z = (-1000, 0), topology = (Open, Open, Bounded))
         model = nested_ocean_model(nested_sea_ice_parent(), grid; relaxation_width = 4,
                                    normal_velocity_scheme = NormalRadiation(inflow_timescale = 3 * 86400, outflow_timescale = 360 * 86400),
                                    tangential_velocity_scheme = default_velocity_scheme(),
@@ -388,9 +390,8 @@ end
         grid = model.child.model.grid
 
         times = [0.0, 864000.0]
-        series(LX, LY) = FieldTimeSeries{LX, LY, Nothing}(grid, times)
-        parent_ice = (h = series(Center, Center), ℵ = series(Center, Center),
-                      u = series(Center, Center), v = series(Center, Center))
+        series() = FieldTimeSeries{Center, Center, Nothing}(grid, times)
+        parent_ice = (h = series(), ℵ = series(), u = series(), v = series())
         for n in eachindex(times)
             set!(parent_ice.h[n], (λ, φ) -> 1 + (λ + 1) / 4 + (φ - 29) / 8 + n / 10)
             set!(parent_ice.ℵ[n], (λ, φ) -> φ > 30.5 ? NaN : 0.9)
@@ -421,11 +422,11 @@ end
     window(field, serial_field) = (Array(interior(serial_field))[irange, jrange, :],
                                    Array(interior(field))[1:Nx, 1:Ny, :])
 
-    fields = (h = ice.ice_thickness, ℵ = ice.ice_concentration, uᵢ = ice.velocities.u, vᵢ = ice.velocities.v,
-              u = ocean.velocities.u, T = ocean.tracers.T)
-    serial_fields = (h = serial_ice.ice_thickness, ℵ = serial_ice.ice_concentration,
-                     uᵢ = serial_ice.velocities.u, vᵢ = serial_ice.velocities.v,
-                     u = serial_ocean.velocities.u, T = serial_ocean.tracers.T)
+    fields = (hˢⁱ = ice.ice_thickness, ℵˢⁱ = ice.ice_concentration, uˢⁱ = ice.velocities.u, vˢⁱ = ice.velocities.v,
+              uᵒᶜ = ocean.velocities.u, Tᵒᶜ = ocean.tracers.T)
+    serial_fields = (hˢⁱ = serial_ice.ice_thickness, ℵˢⁱ = serial_ice.ice_concentration,
+                     uˢⁱ = serial_ice.velocities.u, vˢⁱ = serial_ice.velocities.v,
+                     uᵒᶜ = serial_ocean.velocities.u, Tᵒᶜ = serial_ocean.tracers.T)
     for name in keys(fields)
         expected, local_values = window(fields[name], serial_fields[name])
         @test maximum(abs, local_values .- expected) < 1e-5

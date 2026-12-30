@@ -74,7 +74,8 @@ Integral of BinaryOperation at (Center, Face, Center) over dims (1, 3)
 """
 function meridional_heat_transport(esm::EarthSystemModel; reference_temperature=0)
 
-    grid = prognostic_model(esm.ocean).grid
+    ocean_model = prognostic_model(esm.ocean)
+    grid = ocean_model.grid
 
     validation_grid = grid isa ImmersedBoundaryGrid ? grid.underlying_grid : grid
 
@@ -87,8 +88,8 @@ function meridional_heat_transport(esm::EarthSystemModel; reference_temperature=
     ρᵒᶜ = reference_density(esm.ocean)
     cᵒᶜ = heat_capacity(esm.ocean)
 
-    T = prognostic_model(esm.ocean).tracers.T
-    v = prognostic_model(esm.ocean).velocities.v
+    T = ocean_model.tracers.T
+    v = ocean_model.velocities.v
 
     MHT = Integral(ρᵒᶜ * cᵒᶜ * v * (T - reference_temperature), dims=(1, 3))
     return MHT
