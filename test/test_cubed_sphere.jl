@@ -5,6 +5,7 @@ using Oceananigans.Utils: getregion
 using NumericalEarth.EarthSystemModels: EarthSystemModel, ocean_surface_temperature, ocean_surface_salinity,
                                         allocate_interface_fluxes!, interpolate_state!, update_net_fluxes!, adopt_clock
 using NumericalEarth.EarthSystemModels.InterfaceComputations: ComponentExchanger, SimilarityTheoryFluxes,
+                                                              AtmosphereSurfaceFluxes, fill_momentum_flux_halos!,
                                                               interface_kernel_parameters, validate_zero_plane_displacement,
                                                               kernel_radiation_properties, net_fluxes
 using NumericalEarth.Oceans: ocean_simulation, Frazil
@@ -51,6 +52,17 @@ Oceananigans.Simulations.reset_clock!(::TestCustomRadiation) = nothing
         # interface_kernel_parameters avoids unfilled cubed-sphere corner halos
         kp = interface_kernel_parameters(grid)
         @test kp == Oceananigans.Utils.KernelParameters(1:8, 1:8)
+
+        # Panel 1 has a quarter turn on the west edge and an aligned east edge.
+        stresses = AtmosphereSurfaceFluxes(grid)
+        set!(stresses.x_momentum, 2)
+        set!(stresses.y_momentum, 3)
+        fill_momentum_flux_halos!(grid, stresses)
+        ρτˣ = on_architecture(CPU(), getregion(stresses.x_momentum, 1).data)
+        ρτʸ = on_architecture(CPU(), getregion(stresses.y_momentum, 1).data)
+        Nx = size(grid, 1)
+        @test (ρτˣ[0, 1, 1], ρτʸ[0, 1, 1]) == (3, -2)
+        @test (ρτˣ[Nx+1, 1, 1], ρτʸ[Nx+1, 1, 1]) == (2, 3)
 
         # validate_zero_plane_displacement handles MultiRegionField
         z1 = Field{Center, Center, Nothing}(grid)

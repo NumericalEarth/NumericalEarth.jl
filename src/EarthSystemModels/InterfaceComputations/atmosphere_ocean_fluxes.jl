@@ -74,10 +74,7 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
             radiation_kernel_props,
             radiation_state)
 
-    if grid isa ConformalCubedSphereGridOfSomeKind
-        fill_halo_regions!(interface_fluxes.x_momentum, interface_fluxes.y_momentum; signed = true)
-    end
-
+    fill_momentum_flux_halos!(grid, interface_fluxes)
     return nothing
 end
 
