@@ -26,7 +26,7 @@ include("setup.jl")
         set!(interface.fluxes.sensible_heat, 80)
         set!(interface.fluxes.latent_heat, 120)
 
-        Reactant.@jit NumericalEarth.EarthSystemModels.update_net_fluxes!(model, land)
+        Reactant.@jit NumericalEarth.EarthSystemModels.apply_boundaries!(land, model.interfaces.boundaries.land)
         @test only(Array(interior(land.fluxes.surface_energy_flux))) ≈ expected_flux
     end
 end
