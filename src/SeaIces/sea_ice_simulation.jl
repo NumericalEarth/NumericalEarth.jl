@@ -8,7 +8,8 @@ using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind
 
 using ..EarthSystemModels: ocean_surface_salinity, surface_layer_velocities, reference_density
-using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, SkinTemperature
+using ..EarthSystemModels.InterfaceComputations: InterfaceComputations, SkinTemperature, MomentumBasedFrictionVelocity,
+                                                   deprecate_constant_friction_velocity
 
 default_rotation_rate = Oceananigans.defaults.planet_rotation_rate
 
@@ -275,8 +276,9 @@ end
 function InterfaceComputations.ThreeEquationHeatFlux(sea_ice::Simulation{<:SeaIceModel}, FT::DataType = Oceananigans.defaults.FloatType;
                                                      heat_transfer_coefficient = 0.0095,
                                                      salt_transfer_coefficient = heat_transfer_coefficient / 35,
-                                                     friction_velocity = convert(FT, 0.002))
+                                                     friction_velocity = MomentumBasedFrictionVelocity(FT))
 
+    friction_velocity = deprecate_constant_friction_velocity(friction_velocity)
     conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
     ice_temperature = sea_ice.model.ice_thermodynamics.top_surface_temperature
 
