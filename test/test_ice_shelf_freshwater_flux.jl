@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth: IceShelfOceanInterface, compute_ice_shelf_fluxes!, ice_shelf_tracer_forcing
+using NumericalEarth: IceShelfOceanInterface, compute_ice_shelf_fluxes!, ice_shelf_forcing
 using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
 
 using Oceananigans.Units
@@ -30,7 +30,7 @@ function freshwater_test_model(grid, free_surface, timestepper; ice_salinity = 0
     model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
                                         tracers = (:T, :S),
                                         buoyancy = SeawaterBuoyancy(),
-                                        forcing = ice_shelf_tracer_forcing(interface),
+                                        forcing = ice_shelf_forcing(interface),
                                         vertical_coordinate = ZStarCoordinate())
 
     set!(model, T = 1, S = 34.5)
@@ -43,10 +43,10 @@ end
     for arch in test_architectures
         @testset "Volume forcing only on a mutable grid [$(typeof(arch))]" begin
             grid = freshwater_test_grid(arch, GridFittedVerticalBoundaries)
-            @test keys(ice_shelf_tracer_forcing(IceShelfOceanInterface(grid))) == (:T, :S, :η)
+            @test keys(ice_shelf_forcing(IceShelfOceanInterface(grid))) == (:T, :S, :u, :v, :η)
 
             static_grid = freshwater_test_grid(arch, GridFittedVerticalBoundaries; z = (-100, 0))
-            @test keys(ice_shelf_tracer_forcing(IceShelfOceanInterface(static_grid))) == (:T, :S)
+            @test keys(ice_shelf_forcing(IceShelfOceanInterface(static_grid))) == (:T, :S, :u, :v)
         end
 
         for VerticalBoundaries in (GridFittedVerticalBoundaries, PartialCellVerticalBoundaries),

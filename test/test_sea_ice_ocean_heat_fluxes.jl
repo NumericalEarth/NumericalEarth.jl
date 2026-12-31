@@ -5,7 +5,6 @@ using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
                                         MomentumBasedFrictionVelocity
 
 using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_heat_flux,
-                                                              get_friction_velocity,
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces,

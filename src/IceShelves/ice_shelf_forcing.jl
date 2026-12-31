@@ -1,12 +1,12 @@
 #####
-##### Ice shelf tracer flux forcing spread over the boundary layer
+##### Ice shelf tracer flux and drag forcing spread over the boundary layer
 #####
 
 using Oceananigans.Forcings: Forcing
 
-# Spread the flux over the sensed boundary layer, weighted by cell thickness
-@inline function ice_shelf_tracer_flux_forcing(i, j, k, grid, clock, model_fields, p)
-    kt = @inbounds p.k_draft[i, j, 1]
+# Fraction per unit thickness of column (i, j)'s interface flux that goes into cell k, spread over the sensed boundary layer
+@inline function boundary_layer_weight(i, j, k, grid, k_draft, H)
+    kt = @inbounds k_draft[i, j, 1]
     kt_safe = max(kt, 1)
 
     FT = eltype(grid)
@@ -14,7 +14,7 @@ using Oceananigans.Forcings: Forcing
 
     total_weight = zero(FT)
     own_weight   = zero(FT)
-    remaining    = p.boundary_layer_thickness
+    remaining    = H
 
     if active
         for kk in kt_safe:-1:1
@@ -28,11 +28,20 @@ using Oceananigans.Forcings: Forcing
         end
     end
 
-    J      = - ice_shelf_tracer_flux(p.tracer, i, j, kt_safe, grid, p, model_fields)
-    Δz_own = Δzᶜᶜᶜ(i, j, k, grid)
-
-    return ifelse(own_weight > zero(FT), J * own_weight / total_weight / Δz_own, zero(grid))
+    return ifelse(own_weight > zero(FT), own_weight / total_weight / Δzᶜᶜᶜ(i, j, k, grid), zero(grid))
 end
+
+@inline function ice_shelf_tracer_flux_forcing(i, j, k, grid, clock, model_fields, p)
+    kt = max(@inbounds(p.k_draft[i, j, 1]), 1)
+    J  = - ice_shelf_tracer_flux(p.tracer, i, j, kt, grid, p, model_fields)
+    return J * boundary_layer_weight(i, j, k, grid, p.k_draft, p.boundary_layer_thickness)
+end
+
+@inline ice_shelf_drag(i, j, k, grid, τ, p) =
+    - @inbounds(τ[i, j, 1]) * boundary_layer_weight(i, j, k, grid, p.k_draft, p.boundary_layer_thickness)
+
+@inline ice_shelf_u_drag_forcing(i, j, k, grid, clock, model_fields, p) = ℑxᶠᵃᵃ(i, j, k, grid, ice_shelf_drag, p.fluxes.x_stress, p)
+@inline ice_shelf_v_drag_forcing(i, j, k, grid, clock, model_fields, p) = ℑyᵃᶠᵃ(i, j, k, grid, ice_shelf_drag, p.fluxes.y_stress, p)
 
 @inline ice_shelf_tracer_flux(::Val{:T}, i, j, k, grid, p, fields) =
     @inbounds p.fluxes.interface_heat[i, j, 1] / (p.reference_density * p.heat_capacity)
@@ -49,14 +58,15 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return a `NamedTuple` `(T = Forcing(...), S = Forcing(...))` that injects the
-ice shelf melt/heat/salt fluxes computed by [`compute_ice_shelf_fluxes!`](@ref)
-as an explicit tracer tendency (Losch, 2008). The tendency is spread, weighted by
-cell thickness, across the same boundary layer (thickness
+Return a `NamedTuple` `(T = Forcing(...), S = Forcing(...), u = Forcing(...), v = Forcing(...))`
+that injects the ice shelf melt/heat/salt fluxes and the ice-ocean drag computed by
+[`compute_ice_shelf_fluxes!`](@ref) as explicit tendencies (Losch, 2008). The tendencies are spread,
+weighted by cell thickness, across the same boundary layer (thickness
 `interface.properties.boundary_layer_thickness`) that the ocean state is averaged
 over, rather than concentrated in the topmost active cell. This avoids an amplified tendency in thin
 `PartialCellVerticalBoundaries` cells and a mismatch between the sensing and forcing layers in shallow
-water columns. On a grid with a `MutableVerticalDiscretization` the tuple also has an `η` entry holding
+water columns, and makes the drag the one that sets the friction velocity, ``|\\boldsymbol{τ}| = ρ_o u_*^2``.
+On a grid with a `MutableVerticalDiscretization` the tuple also has an `η` entry holding
 the freshwater volume flux. Merge into a model's own `forcing` `NamedTuple` before passing to the model constructor:
 
 ```jldoctest
@@ -69,15 +79,15 @@ bottom(x, y) = -1
 grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom))
 
 interface = IceShelfOceanInterface(grid)
-forcing = ice_shelf_tracer_forcing(interface)
+forcing = ice_shelf_forcing(interface)
 
 keys(forcing)
 
 # output
-(:T, :S)
+(:T, :S, :u, :v)
 ```
 """
-function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
+function ice_shelf_forcing(interface::IceShelfOceanInterface)
     properties = interface.properties
     parameters = (k_draft = interface.k_draft,
                   fluxes = interface.fluxes,
@@ -88,10 +98,12 @@ function ice_shelf_tracer_forcing(interface::IceShelfOceanInterface)
     temperature_parameters = merge(parameters, (; tracer = Val(:T)))
     salinity_parameters = merge(parameters, (; tracer = Val(:S)))
 
-    tracer_forcing = (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = temperature_parameters),
-                      S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = salinity_parameters))
+    forcing = (T = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = temperature_parameters),
+               S = Forcing(ice_shelf_tracer_flux_forcing; discrete_form = true, parameters = salinity_parameters),
+               u = Forcing(ice_shelf_u_drag_forcing; discrete_form = true, parameters),
+               v = Forcing(ice_shelf_v_drag_forcing; discrete_form = true, parameters))
 
-    return merge(tracer_forcing, freshwater_forcing(interface.k_draft.grid, interface.fluxes.freshwater))
+    return merge(forcing, freshwater_forcing(interface.k_draft.grid, interface.fluxes.freshwater))
 end
 
 freshwater_forcing(grid, Jʷ) = NamedTuple()

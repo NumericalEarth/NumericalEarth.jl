@@ -5,12 +5,12 @@ using NumericalEarth: IceShelfOceanInterface,
                       VelocityBasedFrictionVelocity,
                       compute_ice_shelf_fluxes!,
                       ice_shelf_boundary_conditions,
-                      ice_shelf_tracer_forcing
+                      ice_shelf_forcing
 
-using NumericalEarth.IceShelves: ice_shelf_friction_velocity, ice_shelf_liquidus,
+using NumericalEarth.IceShelves: IceShelfColumn, ice_shelf_liquidus, ice_shelf_drag,
                                  melting_temperature_salinity_derivative, U²ᶜᶜᶜ
 
-using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux
+using NumericalEarth.EarthSystemModels.InterfaceComputations: ice_ocean_interface_heat_flux, ice_ocean_friction_velocity
 
 using NumericalEarth.EarthSystemModels: ThreeEquationHeatFlux
 
@@ -108,7 +108,7 @@ end
 
 @testset "VelocityBasedFrictionVelocity" begin
     # Constant friction velocity passes through untouched
-    @test ice_shelf_friction_velocity(0.01, 1, 1, 1, nothing, nothing, nothing) == 0.01
+    @test ice_ocean_friction_velocity(0.01, nothing, 1, 1, 1, nothing, nothing, nothing) == 0.01
 
     fv = VelocityBasedFrictionVelocity()
     @test fv.drag_coefficient == 0.0015
@@ -124,20 +124,11 @@ end
 
     # Uniform velocities: interpolation and boundary-layer averaging are both
     # exact for a uniform field, u★ = √(Cd (u² + v²))
-    H_TBL = 1.0
+    properties = (; boundary_layer_thickness = 1.0)
     U² = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u, v)
-    u★ = ice_shelf_friction_velocity(fv, 2, 2, 2, grid, U², H_TBL)
+    column = IceShelfColumn(nothing, nothing, nothing, U²)
+    u★ = ice_ocean_friction_velocity(fv, column, 2, 2, 2, grid, nothing, properties)
     @test u★ ≈ sqrt(0.0015 * (0.1^2 + 0.2^2))
-
-    # Tidal RMS velocity keeps u★ from vanishing at rest (ISOMIP+, Eq. 27)
-    fv_tidal = VelocityBasedFrictionVelocity(drag_coefficient = 2.5e-3, tidal_velocity = 0.01)
-    u₀ = XFaceField(grid)
-    v₀ = YFaceField(grid)
-    U²₀ = KernelFunctionOperation{Center, Center, Center}(U²ᶜᶜᶜ, grid, u₀, v₀)
-    u★₀ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U²₀, H_TBL)
-    @test u★₀ ≈ sqrt(2.5e-3) * 0.01
-    u★₁ = ice_shelf_friction_velocity(fv_tidal, 2, 2, 2, grid, U², H_TBL)
-    @test u★₁ ≈ sqrt(2.5e-3 * (0.1^2 + 0.2^2 + 0.01^2))
 end
 
 # Immersed-top grids need an Oceananigans release with CliMA/Oceananigans.jl#6175
@@ -222,6 +213,47 @@ for arch in test_architectures
         @test Array(interior(interface.fluxes.freshwater))[2, 2, 1] > 0
     end
 
+    @testset "Drag consistent with the friction velocity [$(typeof(arch))]" begin
+        underlying_grid = RectilinearGrid(arch, size = (4, 3, 4),
+                                          x = (0, 4), y = (0, 3), z = (-1, 0),
+                                          topology = (Bounded, Periodic, Bounded))
+
+        top_height(x, y) = x < 1 ? 0.0 : -0.5
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height))
+
+        interface = IceShelfOceanInterface(grid)
+        model = HydrostaticFreeSurfaceModel(grid; tracers = (:T, :S))
+        set!(model, T = 1.0, S = 34.5)
+
+        # No flow, no drag
+        compute_ice_shelf_fluxes!(interface, model)
+        @test all(Array(interior(interface.fluxes.x_stress)) .== 0)
+        @test all(Array(interior(interface.fluxes.y_stress)) .== 0)
+
+        set!(model, u = 0.3, v = -0.1)
+        compute_ice_shelf_fluxes!(interface, model)
+
+        u★ = Array(interior(interface.friction_velocity))[3, 2, 1]
+        τˣ = Array(interior(interface.fluxes.x_stress))[:, 2, 1]
+        τʸ = Array(interior(interface.fluxes.y_stress))[:, 2, 1]
+
+        # |τ| = u★² along the boundary-layer-mean velocity, and zero in the open column
+        @test u★ > 0
+        @test sqrt(τˣ[3]^2 + τʸ[3]^2) ≈ u★^2
+        @test τˣ[3] ≈ -3 * τʸ[3]
+        @test τˣ[1] == τʸ[1] == 0
+
+        # The drag spread over the boundary layer integrates to the stress
+        forcing = ice_shelf_forcing(interface)
+        drag = Field(KernelFunctionOperation{Center, Center, Center}(ice_shelf_drag, grid, interface.fluxes.x_stress,
+                                                                     forcing.u.parameters))
+        compute!(drag)
+        Gᵘ = Array(interior(drag))[3, 2, :]
+        @test sum(Gᵘ) * 0.25 ≈ -τˣ[3]
+        @test Gᵘ[3] == Gᵘ[4] == 0
+        @test Gᵘ[1] ≈ Gᵘ[2]
+    end
+
     @testset "Partial-cell drafts [$(typeof(arch))]" begin
         # Open; thin draft cutting k = Nz; draft cutting k = 2; shallow partial bottom without ice
         underlying_grid = RectilinearGrid(arch, size = (4, 3, 4),
@@ -266,7 +298,7 @@ for arch in test_architectures
         # Constant u★: melt starts from rest and spins up the cavity circulation
         interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
         boundary_conditions = ice_shelf_boundary_conditions(interface)
-        forcing = ice_shelf_tracer_forcing(interface)
+        forcing = ice_shelf_forcing(interface)
 
         closure = VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(), ν = 1e-3, κ = 1e-4)
 

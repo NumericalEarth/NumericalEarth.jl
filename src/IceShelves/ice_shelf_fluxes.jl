@@ -7,9 +7,11 @@ using DocStringExtensions: TYPEDSIGNATURES
 """
 $(TYPEDSIGNATURES)
 
-Compute the heat, salt and freshwater fluxes at the ice shelf-ocean
+Compute the heat, salt and freshwater fluxes and the stress at the ice shelf-ocean
 interface, storing them in `interface.fluxes` (and the interface temperature,
 salinity, and friction velocity in the corresponding `interface` fields).
+The stress has magnitude ``u_*^2`` and the direction of the ocean velocity averaged
+over the boundary layer, so the drag on the ocean is the one that sets the melt.
 
 `ocean` may be a `Simulation` or the ocean model itself. For each cavity
 column the three-equation system is solved with the ocean state averaged over
@@ -19,7 +21,7 @@ see [`ice_ocean_interface_heat_flux`](@ref InterfaceComputations.ice_ocean_inter
 
 Call this every time step, for example with
 `add_callback!(simulation, sim -> compute_ice_shelf_fluxes!(interface, sim), IterationInterval(1))`,
-so that the fluxes applied by [`ice_shelf_tracer_forcing`](@ref) stay in sync
+so that the fluxes applied by [`ice_shelf_forcing`](@ref) stay in sync
 with the ocean state.
 """
 compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, ocean::Simulation) =
@@ -40,7 +42,36 @@ function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
 
     fill_halo_regions!(interface.fluxes.freshwater)
 
+    ū = KernelFunctionOperation{Center, Center, Center}(ℑxᶜᵃᵃ, grid, model.velocities.u)
+    v̄ = KernelFunctionOperation{Center, Center, Center}(ℑyᵃᶜᵃ, grid, model.velocities.v)
+
+    τˣ = interface.fluxes.x_stress
+    τʸ = interface.fluxes.y_stress
+    launch!(architecture(grid), grid, :xy, _compute_ice_shelf_stress!, τˣ, τʸ, grid, interface.k_draft,
+            interface.friction_velocity, ū, v̄, interface.properties.boundary_layer_thickness)
+
+    fill_halo_regions!((τˣ, τʸ))
+
     return nothing
+end
+
+# The stress has magnitude u★² and the direction of the boundary-layer-mean velocity, so |τ| = u★² exactly
+@kernel function _compute_ice_shelf_stress!(τˣ, τʸ, grid, k_draft, u★, ū, v̄, H)
+    i, j = @index(Global, NTuple)
+
+    kd = @inbounds k_draft[i, j, 1]
+    k  = max(kd, 1)
+
+    Ū = surface_layer_average(i, j, k, grid, Center(), Center(), ū, H)
+    V̄ = surface_layer_average(i, j, k, grid, Center(), Center(), v̄, H)
+    S = sqrt(Ū^2 + V̄^2)
+
+    τ = ifelse((kd > 0) & (S > 0), @inbounds(u★[i, j, 1])^2 / S, zero(grid))
+
+    @inbounds begin
+        τˣ[i, j, 1] = τ * Ū
+        τʸ[i, j, 1] = τ * V̄
+    end
 end
 
 #####
@@ -73,12 +104,15 @@ Adapt.adapt_structure(to, column::IceShelfColumn) =
     ocean_state = (; T = Tᵈ, S = Sᵈ)
     ice_state = (; S = properties.ice_salinity, h = zero(FT), hc = zero(FT), ℵ = @inbounds(column.ice_concentration[i, j, 1]), T = zero(FT))
 
-    u★ = ice_shelf_friction_velocity(flux_formulation.friction_velocity, i, j, k, grid, column.U², H)
+    u★ = ice_ocean_friction_velocity(flux_formulation.friction_velocity, column, i, j, k, grid, fluxes, properties)
 
     zᵈ = ice_base_height(i, j, k, grid)
 
     return zᵈ, ocean_state, ice_state, u★
 end
+
+@inline relative_speed²(column::IceShelfColumn, i, j, k, grid, properties) =
+    surface_layer_average(i, j, k, grid, Center(), Center(), column.U², properties.boundary_layer_thickness)
 
 @inline function meltwater_fluxes(::IceShelfColumn, i, j, q, Tᵦ, Sˢⁱ, properties)
     Jʷ = q / properties.reference_density
