@@ -11,7 +11,7 @@ using Oceananigans.OutputReaders: OutputReaders, AbstractInMemoryBackend, InMemo
 using Thermodynamics: Liquid
 
 using ..DataWrangling: Metadata, MetadataSet, BoundingBox, first_date, last_date,
-                       native_grid, default_download_directory
+                       native_grid, default_download_directory, clock_time_type
 using ..DataWrangling.ERA5: ERA5Dataset, ERA5PressureLevelsDataset, ERA5HourlySingleLevel, ERA5HourlyPressureLevels,
                             download_ERA5_cache, per_column_geopotential_discretization, _with_z, era5_native_pressure_fts,
                             pressure_level_field
@@ -182,7 +182,8 @@ requested `dates` — a range or vector of dates, or a `(start_date, end_date)` 
 with a **time-varying** geopotential-height vertical (each pressure level's height follows the reanalysis as the atmosphere's
 clock advances). Each variable loads natively and raw (per pressure level, no vertical remap); a downstream model (e.g. a
 `NestedSimulation` child) interpolates the parent onto its own grid on the fly, at the current heights.
-`time_indices_in_memory` defaults to all dates.
+`time_indices_in_memory` defaults to all dates. `clock` is the atmosphere's clock, seconds from the first date
+by default; a calendar `Clock` puts every series, the geopotential included, on a `DateTime` axis.
 
 The atmosphere holds eastward/northward `velocities`, `temperature`, `specific_humidity`, `microphysical_variables = (; qᶜˡ, qʳ, qᶜⁱ, qˢ)`
 (cloud liquid/ice + rain/snow water content), and `pressure` (the level coordinate, via `pressure_level_field`).
@@ -194,6 +195,7 @@ function ERA5PrescribedAtmosphere(bounding_box::BoundingBox, dates;
                                   dir = download_ERA5_cache,
                                   time_indices_in_memory = nothing,
                                   thermodynamics_parameters = nothing,
+                                  clock = nothing,
                                   other_kw...)
 
     region = bounding_box
@@ -211,9 +213,11 @@ function ERA5PrescribedAtmosphere(bounding_box::BoundingBox, dates;
 
     # One clock drives both the atmosphere's own time and the pressure levels' time-varying
     # geopotential heights. `time_step!(atmosphere, Δt)` advances it, so the grid geometry a child
-    # interpolates over follows the reanalysis in time.
+    # interpolates over follows the reanalysis in time. A calendar clock puts every series on a
+    # `DateTime` axis, the only one it can index.
     temperature_metadata = Metadata(:temperature; dataset, dates, region, dir)
-    clock = default_clock(architecture, eltype(temperature_metadata))
+    clock = something(clock, default_clock(architecture, eltype(temperature_metadata)))
+    time_type = clock_time_type(clock, eltype(temperature_metadata))
 
     # Build the native PressureLevelGrid once, with a geopotential `TimeSeriesInterpolation` bound to
     # `clock`. `_with_z` carries the fully built vertical only into this transient grid construction —
@@ -221,7 +225,8 @@ function ERA5PrescribedAtmosphere(bounding_box::BoundingBox, dates;
     plvd = per_column_geopotential_discretization(temperature_metadata; clock)
     grid = native_grid(Metadata(:temperature; dataset = _with_z(dataset, plvd), dates, region, dir), architecture)
 
-    era5_fts(name) = era5_native_pressure_fts(Metadata(name; dataset, dates, region, dir), grid; time_indices_in_memory, other_kw...)
+    era5_fts(name) = era5_native_pressure_fts(Metadata(name; dataset, dates, region, dir), grid;
+                                              time_indices_in_memory, time_type, other_kw...)
 
     u   = era5_fts(:eastward_velocity)
     v   = era5_fts(:northward_velocity)

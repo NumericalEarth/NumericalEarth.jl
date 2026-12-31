@@ -20,7 +20,7 @@ using Oceananigans.Grids: Sides, Closed
 using Oceananigans.Operators: Azᶜᶜᶜ
 using NumericalEarth.Lands: build_flux_routing
 using NumericalEarth.Oceans: river_mouth_vertical_diffusivity
-using SeawaterPolynomials.TEOS10: θ_from_Θ
+using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
 using Oceananigans.BoundaryConditions: regularize_boundary_condition, LeftBoundary
@@ -146,7 +146,7 @@ end
 
         Tᵉˣ = model.interfaces.exchanger.ocean.state.T
         Nx, Ny, Nz = size(grid)
-        @test all(Tᵉˣ[i, j, 1] == θ_from_Θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
+        @test all(Tᵉˣ[i, j, 1] == θᴾ_from_θ(max(0, S[i, j, Nz]), T[i, j, Nz]) for i in 0:Nx+1, j in 0:Ny+1)
     end
 end
 
@@ -338,6 +338,11 @@ end
     arch.local_rank == 0 && update_field_time_series!(alone, 3)
     @test all_reduce(min, arch.field_count[], arch) == all_reduce(max, arch.field_count[], arch)
 
+    # A window loaded on a background task holds what a direct reload holds
+    prefetched = FieldTimeSeries(metadata, grid; prefetch = true, kw...)
+    arch.local_rank == 0 && foreach(n -> update_field_time_series!(prefetched, n), (2, 3))
+    @test parent(prefetched.data) == parent(alone.data)
+
     immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-500))
     immersed = FieldTimeSeries(metadata, immersed_grid; kw...)
     @test immersed.grid isa ImmersedBoundaryGrid
@@ -423,7 +428,7 @@ end
         for _ in 1:4
             time_step!(model, 0.5)
         end
-        return model.child
+        return model.child.model
     end
 
     function blended_terrain(child_arch)

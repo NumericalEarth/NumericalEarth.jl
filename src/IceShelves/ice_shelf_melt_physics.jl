@@ -367,7 +367,6 @@ const DefaultMeltPhysics = NamedTuple{(:transfer_coefficients, :convective_limit
     cᵒᶜ = properties.heat_capacity
     Tᵒᶜ = ocean_state.T
     Sᵒᶜ = ocean_state.S
-    ℵ   = ice_state.ℵ
 
     κ, Tˢ, ζ = conduction_parameters(physics.ice_heat_conduction, zᵈ, ρᵒᶜ, ℰ)
     sinθ = basal_slope_sine(physics.basal_slope, i, j)
@@ -382,9 +381,9 @@ const DefaultMeltPhysics = NamedTuple{(:transfer_coefficients, :convective_limit
                                                     γᵀ, γˢ, Tᵦ, Sᵦ, q, Tᵒᶜ, Sᵒᶜ, u★, sinθ, flux,
                                                     liquidus, coefficients)
 
-    𝒬 = ρᵒᶜ * cᵒᶜ * γᵀ * (Tᵒᶜ - Tᵦ) * ℵ
+    𝒬 = ρᵒᶜ * cᵒᶜ * γᵀ * (Tᵒᶜ - Tᵦ)
 
-    return 𝒬, q * ℵ, Tᵦ, Sᵦ
+    return 𝒬, q, Tᵦ, Sᵦ
 end
 
 # Solve with turbulent transfer velocities γᵀ, γˢ (m s⁻¹), relinearizing a TEOS-10 liquidus about Sᵦ.

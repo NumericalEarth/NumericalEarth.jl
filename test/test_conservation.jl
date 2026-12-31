@@ -1,7 +1,7 @@
 include("runtests_setup.jl")
 
 using Oceananigans.Units
-using Oceananigans.Architectures: architecture, on_architecture
+using Oceananigans.Architectures: architecture
 using Oceananigans.Fields: interior
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
@@ -214,8 +214,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
 
     record!(history, coupled_model, 0, 0.0, 0.0, 0.0)
 
-    # `𝒬ᶠʳᶻ` is preserved across the phase-boundary refresh and added back into the sea-ice bottom
-    # heat flux, so the latent energy the frazil already deposited into the ocean is not stranded.
+    # The pending frazil flux `𝒬ᶠʳᶻ` belongs to the ocean's `Frazil` and survives the phase-boundary refresh.
     function run_phase!(coupled_model, spec, phase_id; Nsteps, Δt, history, atmosphere, radiation)
         set_forcing!(atmosphere, radiation;
                      T_air = spec.T_air, q_air = spec.q_air,
@@ -224,12 +223,7 @@ function test_coupled_energy_conservation(grid, atmosphere_grid; ocean_kwargs...
                      SW_down = spec.SW_down, LW_down = spec.LW_down,
                      rain_flux = spec.rain_flux, snow_flux = spec.snow_flux)
 
-        𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
-        ΣQb  = coupled_model.interfaces.net_fluxes.sea_ice.bottom.heat
-        𝒬⁻   = Array(interior(𝒬ᶠʳᶻ))                                         # pending frazil
         update_state!(coupled_model)
-        interior(𝒬ᶠʳᶻ) .= on_architecture(arch, 𝒬⁻)
-        interior(ΣQb)  .+= on_architecture(arch, 𝒬⁻)
 
         # The last record's fluxes apply to the upcoming interval, so recompute them under this
         # phase's forcing (the phase-boundary `update_state!` reassembled them). The snowfall

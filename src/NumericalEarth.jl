@@ -179,6 +179,7 @@ export
     breeze_prognostic_state,
     hydrostatic_pressure_from_surface,
     ocean_simulation,
+    Frazil,
     river_mouth_vertical_diffusivity,
     earth_tidal_harmonics,
     earth_tidal_constituents,

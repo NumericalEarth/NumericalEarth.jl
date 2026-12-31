@@ -172,14 +172,17 @@ Keyword Arguments
 
 - `time_indexing`: The time indexing scheme for the field time series. Default: `Cyclical()`.
 
+- `time_type`: The type of the field time series' time axis, `DateTime` for a model keeping a
+               calendar clock. Default: `Float64`, the seconds since the first sample.
+
 - `inpainting`: inpainting algorithm, see [`inpaint_mask!`](@ref). Default: `NearestNeighborInpainting(Inf)`.
 
 - `cache_inpainted_data`: If `true`, the data is cached to disk after inpainting for later retrieving.
                           Default: `true`.
 
 - `prefetch`: If `true`, the next window is loaded on a background task, so that reloading it costs one copy.
-              Doubles the memory the series holds, needs at least two Julia threads, and is not available
-              on a distributed grid. Default: `false`.
+              Doubles the memory the series holds and needs at least two Julia threads. On a distributed
+              grid each rank loads its own windows. Default: `false`.
 """
 function DatasetRestoring(metadata::Metadata,
                           arch_or_grid = CPU();
@@ -187,6 +190,7 @@ function DatasetRestoring(metadata::Metadata,
                           mask = 1,
                           time_indices_in_memory = default_time_indices_in_memory(metadata),
                           time_indexing = Cyclical(),
+                          time_type = Float64,
                           inpainting = NearestNeighborInpainting(Inf),
                           cache_inpainted_data = true,
                           prefetch = false,
@@ -197,6 +201,7 @@ function DatasetRestoring(metadata::Metadata,
     fts = FieldTimeSeries(metadata, arch_or_grid;
                           time_indices_in_memory,
                           time_indexing,
+                          time_type,
                           inpainting,
                           cache_inpainted_data,
                           prefetch)
