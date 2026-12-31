@@ -1,6 +1,6 @@
 include("runtests_setup.jl")
 
-using NumericalEarth.EarthSystemModels: IceBathHeatFlux,
+using NumericalEarth.EarthSystemModels: frazil_heat, IceBathHeatFlux,
                                         ThreeEquationHeatFlux,
                                         MomentumBasedFrictionVelocity
 
@@ -9,12 +9,14 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: compute_interface_
                                                               solve_interface_conditions,
                                                               SeaIceOceanInterface,
                                                               ComponentInterfaces,
+                                                              ZeroHeatContentMeltwater,
+                                                              InterfaceTemperatureMeltwater,
                                                               compute_sea_ice_ocean_fluxes!
 
 using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature, ConductiveFlux
 using ClimaSeaIce.SeaIceDynamics: SemiImplicitStress
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: ConstantField
+using Oceananigans.Fields: ConstantField, ZeroField
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
@@ -28,6 +30,8 @@ end
     @testset "IceBathHeatFlux construction" begin
         flux = IceBathHeatFlux()
         @test flux.heat_transfer_coefficient == 0.006
+        @test flux.friction_velocity isa MomentumBasedFrictionVelocity
+        @test flux.friction_velocity.minimum_friction_velocity == 0.005
 
         flux2 = IceBathHeatFlux(heat_transfer_coefficient = 0.01,
                                 friction_velocity = MomentumBasedFrictionVelocity())
@@ -37,12 +41,17 @@ end
 
         flux3 = IceBathHeatFlux(Float32)
         @test flux3.heat_transfer_coefficient isa Float32
+        @test flux3.friction_velocity.minimum_friction_velocity isa Float32
+
+        deprecated = @test_logs (:warn, r"deprecated") IceBathHeatFlux(friction_velocity = 0.01)
+        @test deprecated.friction_velocity == 0.01
     end
 
     @testset "ThreeEquationHeatFlux construction" begin
         flux = ThreeEquationHeatFlux()
         @test flux.heat_transfer_coefficient == 0.0095  # Default from Hieronymus et al. (2021)
         @test flux.salt_transfer_coefficient ≈ 0.0095 / 35  # R = 35
+        @test flux.friction_velocity isa MomentumBasedFrictionVelocity
 
         flux2 = ThreeEquationHeatFlux(heat_transfer_coefficient = 0.01,
                                       salt_transfer_coefficient = 0.001,
@@ -219,7 +228,7 @@ end
 
             @test T★ ≈ T★′
             @test S★ ≈ S★′
-            @test Q ≈ Fᵒ * ℵ
+            @test Q ≈ Fᵒ
             @test ℰ * q ≈ Fᵒ + Fᶜ
         end
 
@@ -286,6 +295,55 @@ end
                 # ... and releases the salt held in the ice into it
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 @test all(Jˢ_cpu .< 0)
+            end
+        end
+    end
+end
+
+@testset "Interface heat flux and meltwater under partial sea ice cover" begin
+    # The interface heat flux is per unit area of ice, so it does not depend on the ice concentration,
+    # while the bottom meltwater heat content is per unit cell area and scales linearly with it.
+
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing interface fluxes under partial sea ice cover on $A"
+
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+
+        for sea_ice_ocean_heat_flux in (IceBathHeatFlux(), ThreeEquationHeatFlux())
+            @testset "$(nameof(typeof(sea_ice_ocean_heat_flux)))" begin
+                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                                 radiation,
+                                                 sea_ice_ocean_heat_flux,
+                                                 ice_meltwater_enthalpy = InterfaceTemperatureMeltwater())
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+                fluxes = coupled_model.interfaces.sea_ice_ocean_interface.fluxes
+
+                𝒬ⁱⁿ = Dict()
+                Jᴴ = Dict()
+
+                for ℵ in (1.0, 0.5)
+                    set!(ocean.model, T=2.0, S=35.0)
+                    set!(sea_ice.model, h=1.0, ℵ=ℵ)
+                    compute_sea_ice_ocean_fluxes!(coupled_model)
+                    𝒬ⁱⁿ[ℵ] = Array(interior(fluxes.interface_heat, :, :, 1))
+                    Jᴴ[ℵ] = Array(interior(fluxes.freshwater_heat_content, :, :, 1))
+                end
+
+                @test all(𝒬ⁱⁿ[1.0] .> 0)
+                @test 𝒬ⁱⁿ[0.5] ≈ 𝒬ⁱⁿ[1.0]
+                @test all(Jᴴ[1.0] .!= 0)
+                @test Jᴴ[0.5] ≈ Jᴴ[1.0] / 2
             end
         end
     end
@@ -465,7 +523,7 @@ end
 
                 # Get the computed fluxes
                 Jˢ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.salt
-                𝒬ᶠʳᶻ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat
+                𝒬ᶠʳᶻ = frazil_heat(ocean)
 
                 Jˢ_cpu = Array(interior(Jˢ, :, :, 1))
                 𝒬ᶠʳᶻ_cpu = Array(interior(𝒬ᶠʳᶻ, :, :, 1))
@@ -478,6 +536,51 @@ end
                 @test all(isfinite.(𝒬ᶠʳᶻ_cpu))
             end
         end
+    end
+end
+
+@testset "Frazil as an ocean-only callback" begin
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing the ocean's Frazil on $A"
+
+        grid = RectilinearGrid(arch; size=(2, 2, 4), extent=(100e3, 100e3, 100), topology=(Periodic, Periodic, Bounded))
+        kw = (; momentum_advection=nothing, tracer_advection=nothing, closure=nothing, coriolis=nothing, warn=false)
+        Δt = 60
+
+        # The first step initializes the simulation, which runs the frazil callback once before stepping
+        ocean = ocean_simulation(grid; kw...)
+        time_step!(ocean, Δt)
+        set!(ocean.model, T=-2.5, S=35)
+        time_step!(ocean, Δt)
+
+        frazil = ocean.callbacks[:frazil].func
+        z = reshape(Array(znodes(grid, Center())), 1, 1, :)
+        Tₘ = melting_temperature.(Ref(frazil.liquidus), 35, z)
+        ρᵒᶜ = NumericalEarth.EarthSystemModels.reference_density(ocean)
+        cᵒᶜ = NumericalEarth.EarthSystemModels.heat_capacity(ocean)
+        𝒬ᶠʳᶻ = - ρᵒᶜ * cᵒᶜ * sum(Tₘ .+ 2.5) * 25 / Δt
+
+        @test all(Array(interior(ocean.model.tracers.T)) .≈ Tₘ)
+        @test all(Array(interior(frazil.heat, :, :, 1)) .≈ 𝒬ᶠʳᶻ)
+
+        unclipped = ocean_simulation(grid; frazil=nothing, kw...)
+        time_step!(unclipped, Δt)
+        set!(unclipped.model, T=-2.5, S=35)
+        time_step!(unclipped, Δt)
+
+        @test !haskey(unclipped.callbacks, :frazil)
+        @test all(Array(interior(unclipped.model.tracers.T)) .≈ -2.5)
+
+        # The coupled sea ice reads the ocean's frazil heat, which must freeze at the ice's liquidus
+        fresh = ocean_simulation(grid; kw...)
+        coupled_model = OceanSeaIceModel(fresh, sea_ice_simulation(grid, fresh))
+        @test frazil_heat(fresh) === fresh.callbacks[:frazil].func.heat
+        @test frazil_heat(unclipped) isa ZeroField
+        @test !hasproperty(coupled_model.interfaces.sea_ice_ocean_interface.fluxes, :frazil_heat)
+
+        mismatched = ocean_simulation(grid; frazil=Frazil(liquidus=LinearLiquidus(Float64; salinity_slope=0.06)), kw...)
+        @test_throws ArgumentError OceanSeaIceModel(mismatched, sea_ice_simulation(grid, mismatched))
     end
 end
 
@@ -507,13 +610,14 @@ if isdefined(Oceananigans, :TopPressure)
 
         set!(ocean.model, T=-2.5, S=35)
         set!(sea_ice.model, h=1, ℵ=0.5)
-        compute_sea_ice_ocean_fluxes!(coupled_model)
+        ocean.model.clock.last_Δt = 600
+        ocean.callbacks[:frazil](ocean)
 
         liquidus = sea_ice.model.phase_transitions.liquidus
         z = reshape(Array(znodes(grid, Center())), 1, 1, :)
         Tₘ = melting_temperature.(Ref(liquidus), 35, z)
         T = Array(interior(ocean.model.tracers.T))
-        𝒬ᶠʳᶻ = Array(interior(coupled_model.interfaces.sea_ice_ocean_interface.fluxes.frazil_heat, :, :, 1))
+        𝒬ᶠʳᶻ = Array(interior(frazil_heat(ocean), :, :, 1))
 
         @test all(T[3:4, :, :] .≈ Tₘ)
         @test all(T[1:2, :, 1:2] .== -2.5)
@@ -530,8 +634,10 @@ if isdefined(Oceananigans, :TopPressure)
         @test all(ℵ[1:2, :] .== 0)
         @test all(h[3:4, :] .> 0)
 
-        for name in (:interface_heat, :frazil_heat, :salt, :freshwater)
-            J = Array(interior(getproperty(fluxes, name), :, :, 1))
+        bottom_heat = coupled_model.interfaces.net_fluxes.sea_ice.bottom.heat
+
+        for flux in (bottom_heat, frazil_heat(ocean), fluxes.salt, fluxes.freshwater)
+            J = Array(interior(flux, :, :, 1))
             @test all(J[1:2, :] .== 0)
         end
     end
@@ -578,7 +684,7 @@ end
 
         for sea_ice_ocean_heat_flux in [IceBathHeatFlux(),
                                         ThreeEquationHeatFlux(),
-                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity())]
+                                        ThreeEquationHeatFlux(friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002))]
 
             @testset "Time stepping with $(nameof(typeof(sea_ice_ocean_heat_flux))), u★ = $(sea_ice_ocean_heat_flux.friction_velocity)" begin
                 interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
@@ -588,6 +694,63 @@ end
                 @test begin
                     time_step!(coupled_model, 60)
                     true
+                end
+            end
+        end
+    end
+end
+
+@testset "Ice meltwater heat content" begin
+    # Jᴴ is the heat content the ice meltwater carries into the ocean. It must vanish in open water
+    # (h = ℵ = 0) for any friction velocity: the interface melt rate q is per unit ice area, so it is
+    # scaled by ℵ. Note Jᴴ only reaches the temperature equation on mutable (z★) grids, so we check
+    # the flux field itself rather than the ocean temperature.
+    for arch in test_architectures
+        A = typeof(arch)
+        @info "Testing ice meltwater heat content on $A"
+
+        grid = LatitudeLongitudeGrid(arch,
+                                     size = (4, 4, 1),
+                                     latitude = (-10, 10),
+                                     longitude = (0, 10),
+                                     z = (-100, 0))
+
+        ocean = ocean_simulation(grid, momentum_advection=nothing, closure=nothing, tracer_advection=nothing)
+        sea_ice = sea_ice_simulation(grid, ocean)
+
+        atmosphere = synthetic_prescribed_atmosphere(arch)
+        radiation = synthetic_prescribed_radiation(arch)
+
+        for friction_velocity in (0.002, MomentumBasedFrictionVelocity()),
+            ice_meltwater_enthalpy in (ZeroHeatContentMeltwater(), InterfaceTemperatureMeltwater())
+
+            u★_name = friction_velocity isa Number ? "constant u★" : "momentum-based u★"
+            @testset "$(nameof(typeof(ice_meltwater_enthalpy))) with $u★_name" begin
+                sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(; friction_velocity)
+                interfaces = ComponentInterfaces(atmosphere, ocean, sea_ice;
+                                                 radiation,
+                                                 sea_ice_ocean_heat_flux,
+                                                 ice_meltwater_enthalpy)
+                coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, interfaces)
+
+                Jᴴ = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.freshwater_heat_content
+
+                # Open water: warm, moving ocean and no ice
+                set!(ocean.model, T=10.0, S=35.0, u=0.4)
+                set!(sea_ice.model, h=0, ℵ=0)
+                time_step!(coupled_model, 60)
+                @test all(Array(interior(Jᴴ, :, :, 1)) .== 0)
+
+                # Melting ice: meltwater at Conservative Temperature 0 carries no heat content;
+                # meltwater at the interface temperature Tᵦ < 0 removes heat from the ocean
+                set!(ocean.model, T=2.0, S=35.0, u=0)
+                set!(sea_ice.model, h=1, ℵ=1)
+                time_step!(coupled_model, 60)
+                Jᴴ_cpu = Array(interior(Jᴴ, :, :, 1))
+                if ice_meltwater_enthalpy isa ZeroHeatContentMeltwater
+                    @test all(Jᴴ_cpu .== 0)
+                else
+                    @test all(Jᴴ_cpu .< 0)
                 end
             end
         end
@@ -615,12 +778,12 @@ end
         clock  = Clock{Float64}(time = 0)
         u★     = CenterField(grid)
 
-        function friction_velocity(uᵒ₀, uⁱ₀)
+        function friction_velocity(uᵒ₀, uⁱ₀; u★ₘᵢₙ = 0)
             set!(uᵒ, uᵒ₀)
             set!(uⁱ, uⁱ₀)
             fill_halo_regions!((uᵒ, vᵒ, uⁱ, vⁱ))
             launch!(arch, grid, :xy, _compute_friction_velocity!,
-                    u★, MomentumBasedFrictionVelocity(), grid, τₛ, clock, fields, ρᵒᶜ)
+                    u★, MomentumBasedFrictionVelocity(minimum_friction_velocity = u★ₘᵢₙ), grid, τₛ, clock, fields, ρᵒᶜ)
             return Array(interior(u★))
         end
 
@@ -630,10 +793,17 @@ end
         # Stationary ice under a moving ocean
         @test all(friction_velocity(Δu, 0) .≈ expected)
 
-        # Ice drifting with the ocean: no shear, no friction velocity
+        # Ice drifting with the ocean: no shear, so only the floor remains
         @test all(friction_velocity(Δu, Δu) .== 0)
+        @test all(friction_velocity(Δu, Δu; u★ₘᵢₙ = 0.005) .== 0.005)
+        @test all(friction_velocity(Δu, 0; u★ₘᵢₙ = 0.005) .≈ max(expected, 0.005))
 
         # Only the velocity difference matters
         @test all(friction_velocity(0.3, 0.3 - Δu) .≈ expected)
+
+        # Without sea-ice dynamics there is no stress, so only the floor remains
+        launch!(arch, grid, :xy, _compute_friction_velocity!,
+                u★, MomentumBasedFrictionVelocity(), grid, nothing, clock, fields, ρᵒᶜ)
+        @test all(Array(interior(u★)) .== 0.005)
     end
 end

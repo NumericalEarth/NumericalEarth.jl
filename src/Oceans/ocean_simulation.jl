@@ -17,6 +17,12 @@ using Statistics: mean
 ##### Utilities
 #####
 
+# Oceananigans #6900 added regional IMEX boundary fluxes after v0.121.0.
+# Probe the actual dispatch so that development versions work before the next release.
+const regional_imex_fluxes = let flux = IMEXFlux(MultiRegionObject((1, 2)), nothing)
+    getregion(flux, 2).explicit_flux === 2
+end
+
 keep_user_boundary_condition(user, default) = user isa DefaultBoundaryCondition ? default : user
 
 merge_boundary_conditions(user, default) = user
@@ -111,6 +117,7 @@ freshwater_exchange(J::Field) = (; carrying_flux = Field{Center, Center, Nothing
 @inline extract_freshwater_flux(bc) = freshwater_exchange(bc).carrying_flux
 
 free_surface_grid(grid, free_surface) = grid
+free_surface_grid(grid, ::SplitExplicitFreeSurface{false}) = grid
 
 function free_surface_grid(grid, free_surface::SplitExplicitFreeSurface)
     TX, TY, _ = topology(grid)
@@ -126,6 +133,7 @@ default_tracer_advection() = WENO(order=5)
 
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
 estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
+estimate_maximum_Δt(grid::MultiRegionGrids) = minimum(estimate_maximum_Δt(getregion(grid, r)) for r in 1:number_of_regions(grid))
 
 function estimate_maximum_Δt(grid)
     arch = architecture(grid)
@@ -154,6 +162,12 @@ function default_free_surface(grid::TripolarOfSomeKind;
                               cfl = 0.7)
     free_surface = SplitExplicitFreeSurface(grid; cfl, fixed_Δt)
     return free_surface
+end
+
+function default_free_surface(grid::ConformalCubedSphereGridOfSomeKind;
+                              fixed_Δt = estimate_maximum_Δt(grid),
+                              cfl = 0.7)
+    return SplitExplicitFreeSurface(grid; cfl, fixed_Δt, extend_halos = false)
 end
 
 function default_free_surface(grid::DistributedGrid;
@@ -245,11 +259,12 @@ Simulation of HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds
 ├── stop_iteration: Inf
 ├── wall_time_limit: Inf
 ├── minimum_relative_step: 0.0
-├── callbacks: OrderedDict with 4 entries:
+├── callbacks: OrderedDict with 5 entries:
 │   ├── stop_time_exceeded => Callback of stop_time_exceeded on IterationInterval(1)
 │   ├── stop_iteration_exceeded => Callback of stop_iteration_exceeded on IterationInterval(1)
 │   ├── wall_time_limit_exceeded => Callback of wall_time_limit_exceeded on IterationInterval(1)
-│   └── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   ├── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   └── frazil => Callback of Frazil with LinearLiquidus on IterationInterval(1)
 └── output_writers: OrderedDict with no entries
 
 julia> les = ocean_simulation(grid; model = :nonhydrostatic, Δt = 2)
@@ -374,6 +389,7 @@ override the defaults on a per-field basis.
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
+- `frazil`: frazil formation at the end of each step, a [`Frazil`](@ref), or `nothing` for none. Default: `Frazil(eltype(grid))`.
 - `warn`: If `true`, warnings are emitted for potentially unintended setups.
 - `verbose`: If `true`, prints additional setup information.
 """
@@ -407,8 +423,13 @@ function hydrostatic_ocean_simulation(grid;
                                       river_routing = nothing,
                                       river_mouth_diffusivity = 0.1,
                                       river_mouth_mixing_depth = 10,
+                                      frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind && !regional_imex_fluxes
+        throw(ArgumentError("A cubed-sphere ocean requires Oceananigans with regional IMEX boundary fluxes (Oceananigans.jl#6900)."))
+    end
 
     FT = eltype(grid)
 
@@ -565,6 +586,7 @@ function hydrostatic_ocean_simulation(grid;
                                               boundary_conditions)
 
     ocean = Simulation(ocean_model; Δt, stop_time, verbose)
+    add_frazil!(ocean, frazil)
 
     return ocean
 end

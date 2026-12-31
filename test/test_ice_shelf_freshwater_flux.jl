@@ -25,7 +25,7 @@ area_integral(J) = sum(Array(interior(J))) * (Lx / Nx) * (Ly / Ny)
 
 function freshwater_test_model(grid, free_surface, timestepper; ice_salinity = 0)
     interface = IceShelfOceanInterface(grid; free_surface, ice_salinity,
-                                       flux_formulation = ThreeEquationHeatFlux())
+                                       flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
 
     model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
                                         tracers = (:T, :S),

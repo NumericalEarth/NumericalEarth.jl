@@ -27,7 +27,8 @@ using ..DataWrangling: DataWrangling, Metadata, Metadatum, MetadataSet, InverseG
                        MetersPerHour, JoulesPerSquareMeterPerHour, metadata_path, metadata_filename,
                        native_grid, dataset_variable_name, available_variables, retrieve_data,
                        native_times, set_metadata_field!, DatasetBackend, PrefetchingBackend, BoundingBox, group_by_calendar_month,
-                       instantiate, DatewiseFilename, window_span, validate_time_coverage, unzip, is_zip,
+                       instantiate, DatewiseFilename, cyclical_time_indexing, clock_time_type,
+                       validate_time_coverage, unzip, is_zip,
                        retrieve_with_retries
 using ..DataWrangling: default_cds_client, cds_retrieve
 using ..DataWrangling: PressureLevelVerticalDiscretization, PressureLevelGrid, NearestNeighborInpainting

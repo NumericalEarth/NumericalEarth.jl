@@ -58,21 +58,21 @@ function update_net_ocean_fluxes!(coupled_model, ocean_model, grid)
     ocean_surface_temperature = EarthSystemModels.ocean_surface_temperature(ocean_model)
     ocean_properties = coupled_model.interfaces.ocean_properties
 
-    launch!(arch, grid, :xy,
-            _assemble_net_ocean_fluxes!,
-            net_ocean_fluxes,
-            grid,
-            clock,
-            atmos_ocean_fluxes,
-            sea_ice_ocean_fluxes,
-            ocean_surface_temperature,
-            ice_concentration,
-            rainfall,
-            snowfall,
-            intercepted_snowfall_flux,
-            runoff_freshwater_flux,
-            iceberg_freshwater_flux,
-            ocean_properties)
+    @apply_regionally launch!(arch, grid, :xy,
+                              _assemble_net_ocean_fluxes!,
+                              net_ocean_fluxes,
+                              grid,
+                              clock,
+                              atmos_ocean_fluxes,
+                              sea_ice_ocean_fluxes,
+                              ocean_surface_temperature,
+                              ice_concentration,
+                              rainfall,
+                              snowfall,
+                              intercepted_snowfall_flux,
+                              runoff_freshwater_flux,
+                              iceberg_freshwater_flux,
+                              ocean_properties)
 
     if grid isa MutableGridOfSomeKind
         fill_halo_regions!(net_ocean_fluxes.η)
@@ -155,7 +155,7 @@ Base.@propagate_inbounds get_land_freshwater_flux(i, j, flux) = flux[i, j, 1]
         Jʷio = sea_ice_ocean_fluxes.freshwater[i, j, 1]
         Jᴴio = sea_ice_ocean_fluxes.freshwater_heat_content[i, j, 1]
         Jᵀao = ΣQao * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
-        Jᵀio =  𝒬ⁱⁿ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
+        Jᵀio = ℵˢⁱ * 𝒬ⁱⁿ * ρᵒᶜ⁻¹ * cᵒᶜ⁻¹
 
         τˣᵃᵒ = ℑxᶠᵃᵃ(i, j, 1, grid, τᶜᶜᶜ, ρᵒᶜ⁻¹, sea_ice_concentration, ρτˣᵃᵒ)
         τʸᵃᵒ = ℑyᵃᶠᵃ(i, j, 1, grid, τᶜᶜᶜ, ρᵒᶜ⁻¹, sea_ice_concentration, ρτʸᵃᵒ)

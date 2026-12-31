@@ -887,15 +887,18 @@ the ocean warms the ice). The formulation used to compute this heat flux can sig
 
 ### Frazil ice formation
 
-Both formulations handle frazil ice formation identically. When ocean temperature drops below the local freezing point
-``T_m(S, z)``, which decreases with salinity and depth, the temperature is reset to the freezing point and the corresponding heat is extracted:
+Frazil formation belongs to the ocean, so both formulations handle it identically. At the end of each ocean step,
+the ocean's [`Frazil`](@ref) callback (on by default in `ocean_simulation`) finds where the ocean temperature has dropped
+below the local freezing point ``T_m(S, z)``, which decreases with salinity and depth. There it resets the temperature to
+the freezing point and extracts the corresponding heat:
 
 ```math
 Q_f = -\sum_{k=1}^{N_z} \rho_o c_o (T_m(S_k, z_k) - T_k) \frac{\Delta z_k}{\Delta t}
 ```
 
 where the sum is over all vertical levels where ``T_k < T_m(S_k, z_k)``. This heat flux (negative, indicating heat transfer
-from ice to ocean) represents the latent heat released during frazil ice formation.
+from ice to ocean) represents the latent heat released during frazil ice formation. A coupled sea ice reads it directly
+from the ocean, and its liquidus must match the one of the ocean's `Frazil`.
 
 ### Bulk heat flux formulation (`IceBathHeatFlux`)
 
@@ -923,14 +926,15 @@ using NumericalEarth.EarthSystemModels: IceBathHeatFlux
 flux = IceBathHeatFlux()
 ```
 
-The friction velocity can be specified as a constant value or computed dynamically from the ice-ocean momentum stress:
+The friction velocity is computed from the sea ice-ocean stress, ``u_* = \max(\sqrt{|\boldsymbol{\tau}| / \rho_o}, u_{*, \min})``,
+so that heat and salt exchange are consistent with the momentum exchange. Without sea-ice dynamics, ``u_* = u_{*, \min}``.
+A constant friction velocity is deprecated. The floor ``u_{*, \min}`` (default 0.005 m/s) can be changed:
 
 ```@example interface_fluxes
 using NumericalEarth.EarthSystemModels: MomentumBasedFrictionVelocity
 
-# With momentum-based friction velocity
 flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006,
-                       friction_velocity = MomentumBasedFrictionVelocity())
+                       friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005))
 ```
 
 ### Three-equation formulation (`ThreeEquationHeatFlux`)
@@ -1102,16 +1106,15 @@ when constructing `ComponentInterfaces`. The default is `ThreeEquationHeatFlux()
 To use the bulk formulation instead:
 
 ```@example interface_fluxes
-bulk_flux = IceBathHeatFlux(heat_transfer_coefficient = 0.005,
-                            friction_velocity = 0.01)
+bulk_flux = IceBathHeatFlux(heat_transfer_coefficient = 0.005)
 ```
 
-To customize the three-equation formulation with momentum-based friction velocity:
+To customize the three-equation formulation and the floor of the friction velocity:
 
 ```@example interface_fluxes
 custom_flux = ThreeEquationHeatFlux(heat_transfer_coefficient = 0.01,
                                     salt_transfer_coefficient = 0.0003,
-                                    friction_velocity = MomentumBasedFrictionVelocity())
+                                    friction_velocity = MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.002))
 ```
 
 These formulations are then passed to `ComponentInterfaces`:

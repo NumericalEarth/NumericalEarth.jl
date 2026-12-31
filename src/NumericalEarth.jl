@@ -179,6 +179,7 @@ export
     breeze_prognostic_state,
     hydrostatic_pressure_from_surface,
     ocean_simulation,
+    Frazil,
     river_mouth_vertical_diffusivity,
     earth_tidal_harmonics,
     earth_tidal_constituents,
@@ -251,6 +252,24 @@ function visualize_nested_domain end
 #####
 ##### Source code
 #####
+
+# Oceananigans 0.118 and 0.119 have regional dispatch but no @regional macro.
+@static if !isdefined(Oceananigans.Utils, Symbol("@regional"))
+    macro regional(types)
+        names = Meta.isexpr(types, :tuple) ? types.args : (types,)
+        definitions = Expr(:block)
+        for name in names
+            T = esc(name)
+            push!(definitions.args, quote
+                @inline Oceananigans.Utils.getregion(x::$T, r) =
+                    $T(map(f -> Oceananigans.Utils._getregion(getfield(x, f), r), fieldnames($T))...)
+                @inline Oceananigans.Utils._getregion(x::$T, r) =
+                    $T(map(f -> Oceananigans.Utils.getregion(getfield(x, f), r), fieldnames($T))...)
+            end)
+        end
+        return definitions
+    end
+end
 
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")

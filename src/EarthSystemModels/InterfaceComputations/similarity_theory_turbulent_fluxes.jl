@@ -288,7 +288,12 @@ end
 validate_zero_plane_displacement(flux_formulation, zᵃᵗ) = nothing
 
 function validate_zero_plane_displacement(fluxes::SimilarityTheoryFluxes, zᵃᵗ)
-    Δhᵈ = minimum(zᵃᵗ - fluxes.zero_plane_displacement)
+    @apply_regionally check_displaced_height(zᵃᵗ, fluxes.zero_plane_displacement)
+    return nothing
+end
+
+function check_displaced_height(zᵃᵗ, displacement)
+    Δhᵈ = minimum(zᵃᵗ - displacement)
     Δhᵈ > 0 || throw(ArgumentError("zero_plane_displacement must be below the surface layer height, found a displaced profile height of $Δhᵈ m"))
     return nothing
 end
@@ -690,7 +695,7 @@ end
     z = cbrt(1 + ζ⁺)
     B = cbrt((1 - b) / b)
 
-    rt3 = sqrt(3)
+    rt3 = sqrt(oftype(b, 3))
     Ψ₁ = - 3 * a * (z - 1) / b
     Ψ₂ = a * B / 2b * (2 * log((z + B) / (1 + B))
                        - log((z^2 - B * z + B^2) / (1 - B + B^2))

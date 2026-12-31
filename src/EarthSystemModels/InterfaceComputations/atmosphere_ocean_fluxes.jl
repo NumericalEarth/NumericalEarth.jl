@@ -14,6 +14,24 @@ atmosphere_ocean_radiation_state(coupled_model) = begin
     return isnothing(radiation_exchanger) ? nothing : radiation_exchanger.state
 end
 
+# Before the first flux solve, the interface radiates at the ocean's surface temperature.
+function initialize_ocean_interface!(coupled_model)
+    interface = coupled_model.interfaces.atmosphere_ocean_interface
+    isnothing(interface) && return nothing
+    exchanger = coupled_model.interfaces.exchanger
+    grid = exchanger.grid
+    EarthSystemModels.interpolate_state!(exchanger.ocean, grid, coupled_model.ocean, coupled_model)
+    @apply_regionally launch!(architecture(grid), grid, :xy, _initialize_ocean_interface!,
+                              interface.state.temperature, exchanger.ocean.state.T, grid)
+    return nothing
+end
+
+@kernel function _initialize_ocean_interface!(Tⁱⁿ, T, grid)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    @inbounds Tⁱⁿ[i, j, 1] = T[i, j, kᴺ]
+end
+
 function compute_atmosphere_ocean_fluxes!(coupled_model)
     exchanger = coupled_model.interfaces.exchanger
     grid = exchanger.grid
@@ -41,21 +59,22 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
 
     kernel_parameters = interface_kernel_parameters(grid)
 
-    launch!(arch, grid, kernel_parameters,
-            _compute_atmosphere_ocean_interface_state!,
-            interface_fluxes,
-            interface_temperature,
-            interface_specific_humidity,
-            grid,
-            clock,
-            interface_formulation,
-            ocean_state,
-            atmosphere_data,
-            atmosphere_properties,
-            ocean_properties,
-            radiation_kernel_props,
-            radiation_state)
+    @apply_regionally launch!(arch, grid, kernel_parameters,
+                              _compute_atmosphere_ocean_interface_state!,
+                              interface_fluxes,
+                              interface_temperature,
+                              interface_specific_humidity,
+                              grid,
+                              clock,
+                              interface_formulation,
+                              ocean_state,
+                              atmosphere_data,
+                              atmosphere_properties,
+                              ocean_properties,
+                              radiation_kernel_props,
+                              radiation_state)
 
+    fill_momentum_flux_halos!(grid, interface_fluxes)
     return nothing
 end
 
