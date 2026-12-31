@@ -336,7 +336,8 @@ end
 # Here ΔT is exact up to the rounding of T, the coefficients carry their remainders, and the round-off of the
 # exponent is applied to the result to first order.
 @inline function rankine_kirchhoff_vapor_pressure(p, T, phase)
-    FT = eltype(p)
+    # The wider of the two types: a double precision surface temperature is not rounded to the precision of the constants.
+    FT = promote_type(eltype(p), typeof(T))
     c  = p.saturation
     a, b = saturation_coefficients(c, phase)
 
