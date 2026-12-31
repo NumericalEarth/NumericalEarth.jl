@@ -24,7 +24,7 @@ mutable struct IceShelfOceanInterface{K, A, J, F, L, T, S, U, P}
     k_draft :: K
     "fraction of each column's immersed top that is ice, by which the heat, salt and melt fluxes are scaled"
     ice_concentration :: A
-    "2D `interface_heat` (W m⁻²) and `salt` fluxes out of the ocean, `freshwater` flux (m s⁻¹) into it, and `freshwater_heat_content`"
+    "2D `interface_heat` (W m⁻²) and `salt` fluxes out of the ocean, `freshwater` flux (m s⁻¹) into it, `freshwater_heat_content`, and the kinematic `x_stress` and `y_stress` (m² s⁻²) of the ocean on the ice"
     fluxes :: J
     "`ThreeEquationHeatFlux` or `IceBathHeatFlux`"
     flux_formulation :: F
@@ -88,6 +88,7 @@ function IceShelfOceanInterface(grid;
 
     k_draft = Field{Center, Center, Nothing}(grid, Int)
     launch!(architecture(grid), grid, :xy, _compute_draft_index!, k_draft, grid)
+    fill_halo_regions!(k_draft)
 
     F = Field{Center, Center, Nothing}
     ℵ = F(grid)
@@ -96,7 +97,9 @@ function IceShelfOceanInterface(grid;
     fluxes = (interface_heat          = F(grid),
               salt                    = F(grid),
               freshwater              = F(free_surface_grid(grid, free_surface)),
-              freshwater_heat_content = F(grid))
+              freshwater_heat_content = F(grid),
+              x_stress                = F(grid),
+              y_stress                = F(grid))
 
     temperature = F(grid)
     salinity = F(grid)

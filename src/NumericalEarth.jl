@@ -183,7 +183,7 @@ export
     VelocityBasedFrictionVelocity,
     compute_ice_shelf_fluxes!,
     ice_shelf_boundary_conditions,
-    ice_shelf_tracer_forcing,
+    ice_shelf_forcing,
     initialize!,
     net_ocean_heat_flux, sea_ice_ocean_heat_flux, atmosphere_ocean_heat_flux,
     net_ocean_freshwater_flux, sea_ice_ocean_freshwater_flux, atmosphere_ocean_freshwater_flux,
