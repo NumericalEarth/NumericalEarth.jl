@@ -20,7 +20,7 @@ Fields
 ======
 
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (`MomentumBasedFrictionVelocity`)
 
 Example
 =======
@@ -28,12 +28,12 @@ Example
 ```jldoctest
 using NumericalEarth.EarthSystemModels: IceBathHeatFlux
 
-flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006, friction_velocity = 0.002)
+flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006)
 
 # output
 IceBathHeatFlux{Float64}
 ├── heat_transfer_coefficient: 0.006
-└── friction_velocity: 0.002
+└── friction_velocity: MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005)
 ```
 
 References
@@ -56,11 +56,13 @@ Keyword Arguments
 =================
 
 - `heat_transfer_coefficient`: turbulent heat exchange coefficient. Default: 0.006.
-- `friction_velocity`: friction velocity value or formulation. Default: 0.02.
+- `friction_velocity`: friction velocity formulation. Default: `MomentumBasedFrictionVelocity(FT)`.
+  A constant `Number` is deprecated.
 """
 function IceBathHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                          heat_transfer_coefficient = convert(FT, 0.006),
-                         friction_velocity = convert(FT, 0.02))
+                         friction_velocity = MomentumBasedFrictionVelocity(FT))
+    friction_velocity = deprecate_constant_friction_velocity(friction_velocity)
     return IceBathHeatFlux(convert(FT, heat_transfer_coefficient), friction_velocity)
 end
 
@@ -91,7 +93,7 @@ Fields
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
 - `salt_transfer_coefficient::FT`: turbulent salt exchange coefficient ``\\alpha_s`` (dimensionless)
 - `internal_heat_flux::FT`: diffusive flux inside the sea ice (`ConductiveFlux`)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (`MomentumBasedFrictionVelocity`)
 
 Example
 =======
@@ -105,7 +107,7 @@ flux = ThreeEquationHeatFlux()
 ThreeEquationHeatFlux{Nothing}
 ├── heat_transfer_coefficient: 0.0095
 ├── salt_transfer_coefficient: 0.00027142857142857144
-└── friction_velocity: 0.002
+└── friction_velocity: MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005)
 ```
 
 References
@@ -131,6 +133,8 @@ Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) =
                           f.salt_transfer_coefficient,
                           Adapt.adapt(to, f.friction_velocity))
 
+@regional ThreeEquationHeatFlux
+
 """
 $(SIGNATURES)
 
@@ -143,12 +147,14 @@ Keyword Arguments
 
 - `heat_transfer_coefficient`: turbulent heat exchange coefficient ``\\alpha_h``. Default: 0.0095.
 - `salt_transfer_coefficient`: turbulent salt exchange coefficient ``\\alpha_s``. Default: ``\\alpha_h / 35 \\approx 0.000271``.
-- `friction_velocity`: friction velocity value or formulation. Default: 0.002.
+- `friction_velocity`: friction velocity formulation. Default: `MomentumBasedFrictionVelocity(FT)`.
+  A constant `Number` is deprecated.
 """
 function ThreeEquationHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                                heat_transfer_coefficient = 0.0095,
                                salt_transfer_coefficient = heat_transfer_coefficient / 35,
-                               friction_velocity = convert(FT, 0.002))
+                               friction_velocity = MomentumBasedFrictionVelocity(FT))
+    friction_velocity = deprecate_constant_friction_velocity(friction_velocity)
     return ThreeEquationHeatFlux(nothing,
                                  nothing,
                                  convert(FT, heat_transfer_coefficient),
