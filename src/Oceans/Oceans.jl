@@ -31,7 +31,6 @@ using Oceananigans.Simulations: Simulation, Callback
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
-                                                                     CATKEMixingLength,
                                                                      CATKEEquation
 using Oceananigans.Units: minutes, hours
 using Oceananigans.Utils: Utils, with_tracers, launch!, IterationInterval, SIGNATURES, TYPEDSIGNATURES,
