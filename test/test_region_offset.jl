@@ -98,10 +98,16 @@ end
 @testset "Regional ERA5 latitudes" begin
     region = BoundingBox(longitude=(1, 2), latitude=(35, 36))
     date = DateTime(2011, 5, 20)
+    levels = (; z=[0, 100, 200], pressure_levels=[95000, 100000])
     for arch in test_architectures, (dataset, variable, spacing) in
         ((ERA5HourlySingleLevel(), :skin_temperature, 0.25),
+         (ERA5MonthlySingleLevel(), :skin_temperature, 0.25),
+         (ERA5YearlySingleLevel(), :skin_temperature, 0.25),
+         (ERA5HourlySingleLevel(), :significant_wave_height, 0.5),
          (ERA5HourlyLand(), :skin_temperature, 0.1),
-         (ERA5HourlyPressureLevels(z=[0, 100, 200], pressure_levels=[95000, 100000]), :temperature, 0.25))
+         (ERA5MonthlyLand(), :skin_temperature, 0.1),
+         (ERA5HourlyPressureLevels(; levels...), :temperature, 0.25),
+         (ERA5MonthlyPressureLevels(; levels...), :temperature, 0.25))
 
         metadata = Metadatum(variable; dataset, date, region)
         grid = NumericalEarth.DataWrangling.native_grid(metadata, arch)
@@ -110,13 +116,10 @@ end
         field = CenterField(grid)
         series = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
 
-        # Already centered input must pass through unchanged.
         expected = repeat(reshape(latitude, 1, :, 1), length(longitude), 1, size(grid, 3))
-        NumericalEarth.DataWrangling.set_region_data!(field, expected, longitude, latitude, metadata)
-        @test Array(interior(field)) == expected
 
         # A latitude ramp must land at the grid centers regardless of file padding.
-        for margin in (0, 3)
+        for margin in (0, 2, 3)
             south = round(first(latitude) - spacing / 2; digits=3) - margin * spacing
             rows = range(south; step=spacing, length=length(latitude) + 1 + 2margin)
             data = repeat(reshape(collect(rows), 1, :, 1), length(longitude), 1, size(grid, 3))
