@@ -93,9 +93,14 @@ struct ColumnInfo{F, I}
 end
 
 # `region_info` resolves the target's region to a kernel-friendly struct.
-region_info(::Nothing, target, λc, φc) = nothing
+region_info(::Nothing, target, λc, φc, mangling=nothing) = nothing
 
-function region_info(::BoundingBox, target, λc, φc)
+function region_info(::BoundingBox, target, λc, φc, mangling=nothing)
+    # Locate the window at the midpoints of the row pairs being averaged.
+    if mangling isa AverageNorthSouth
+        φc = @views (φc[1:end-1] .+ φc[2:end]) ./ 2
+    end
+
     LX, LY, _  = Oceananigans.Fields.location(target)
     λmin, λmax = compute_bounding_nodes(target.grid, LX, λnodes)
     φmin, φmax = compute_bounding_nodes(target.grid, LY, φnodes)
@@ -126,7 +131,7 @@ function validate_region_coverage(Nλ, Nx, Nφ, Ny)
     return nothing
 end
 
-function region_info(col::Column, target, λc, φc)
+function region_info(col::Column, target, λc, φc, mangling=nothing)
     i⁻, i⁺, wx = bracket_with_weight(λc, col.longitude; period = infer_longitudinal_period(λc))
     j⁻, j⁺, wy = bracket_with_weight(φc, col.latitude)  # latitude is never cyclic
     FT = eltype(target)
@@ -173,8 +178,6 @@ function mangling_for(metadata, data_lat_count)
            data_lat_count == Ny + 1 ? AverageNorthSouth() :
                                       nothing
 end
-
-latitude_mapping(metadata, φc) = (φc, mangling_for(metadata, length(φc)))
 
 # `read_data(data, i, j, k, region, mangling, FT)` returns the file value at
 # the grid's (i, j, k) as `FT`, with `Missing` converted to NaN.
@@ -232,10 +235,9 @@ Fill the region of `target` (Field or FieldTimeSeries) implied by `metadata.regi
 applying mangling, NaN conversion, and unit conversion in a single GPU-friendly kernel pass.
 """
 function set_region_data!(target::Field, data, λc, φc, metadata;
-                          latitudes = latitude_mapping(metadata, φc),
-                          mangling = last(latitudes),
+                          mangling = mangling_for(metadata, size(data, 2)),
                           conversion = conversion_units(metadata),
-                          region = region_info(metadata.region, target, λc, first(latitudes)),
+                          region = region_info(metadata.region, target, λc, φc, mangling),
                           parameters = :xyz)
 
     FT          = eltype(target)
@@ -249,12 +251,11 @@ function set_region_data!(target::Field, data, λc, φc, metadata;
 end
 
 function set_region_data!(target::FieldTimeSeries, data, λc, φc, metadata;
-                          latitudes = latitude_mapping(metadata, φc),
-                          mangling = last(latitudes),
+                          mangling = mangling_for(metadata, size(data, 2)),
                           conversion = conversion_units(metadata),
                           slot_indices = 1:size(target, 4))
 
-    region      = region_info(metadata.region, target, λc, first(latitudes))
+    region      = region_info(metadata.region, target, λc, φc, mangling)
     grid        = target.grid
     arch        = architecture(grid)
     FT          = eltype(target)

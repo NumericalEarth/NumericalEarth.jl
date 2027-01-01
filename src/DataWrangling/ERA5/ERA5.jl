@@ -64,12 +64,8 @@ DataWrangling.longitude_interfaces(::ERA5Metadata) = (-0.125, 359.875)
 DataWrangling.latitude_interfaces(::ERA5Metadata) = (-90, 90)
 DataWrangling.default_horizontal_padding(::ERA5Dataset) = 1/2  # two native (1/4°) cells
 
-# ERA5 latitude samples lie on the native grid faces. Locate a regional
-# window using the same pairwise centers as the field values.
-function DataWrangling.latitude_mapping(::Metadata{<:ERA5Dataset, <:Any, <:BoundingBox}, φ)
-    centers = @views (φ[1:end-1] .+ φ[2:end]) ./ 2
-    return centers, DataWrangling.AverageNorthSouth()
-end
+# Regional ERA5 files sample latitude on cell faces, regardless of the number of rows downloaded.
+DataWrangling.mangling_for(::Metadata{<:ERA5Dataset, <:Any, <:BoundingBox}, n) = DataWrangling.AverageNorthSouth()
 
 # ERA5 single-levels (2-D) data product
 DataWrangling.z_interfaces(::ERA5Metadata) = (0, 1)
