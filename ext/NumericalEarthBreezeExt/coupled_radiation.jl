@@ -93,6 +93,11 @@ function Breeze.AtmosphereModels.update_radiation!(r::CoupledRadiation, model)
     return Breeze.AtmosphereModels.update_radiation!(r.radiative_transfer_model, model)
 end
 
+# After the first stage of a step, Breeze only updates the fluxes of the last solve for the sun and the surface
+# temperature. Without this method its fallback for an unknown radiation type would silently do nothing.
+Breeze.AtmosphereModels.update_radiation_between_solves!(r::CoupledRadiation, model) =
+    Breeze.AtmosphereModels.update_radiation_between_solves!(r.radiative_transfer_model, model)
+
 # The proxy carries no state of its own: what it aliases is checkpointed with the radiative transfer model.
 Oceananigans.prognostic_state(::CoupledRadiation) = nothing
 

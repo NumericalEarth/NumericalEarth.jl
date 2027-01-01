@@ -2,6 +2,7 @@ include("runtests_setup.jl")
 
 using CUDA
 using Oceananigans.OrthogonalSphericalShellGrids
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity
 using SeawaterPolynomials.TEOS10: θᴾ_from_θ
 
 @testset "OceanOnly Time stepping test" begin
@@ -15,6 +16,8 @@ using SeawaterPolynomials.TEOS10: θᴾ_from_θ
                                 z = (-400, 0), topology = (Flat, Flat, Bounded))
 
         ocean = ocean_simulation(grid)
+        @test ocean.model.closure.mixing_length == CATKEVerticalDiffusivity(eltype(grid)).mixing_length
+
         data = Int[]
         pushdata(sim) = push!(data, iteration(sim))
         add_callback!(ocean, pushdata)

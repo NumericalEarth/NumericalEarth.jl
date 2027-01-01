@@ -16,7 +16,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids
 using Oceananigans.Simulations: Simulation
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Units: minutes
-using Oceananigans.Utils: launch!, SIGNATURES
+using Oceananigans.Utils: launch!, SIGNATURES, @apply_regionally
 using KernelAbstractions: @kernel, @index
 
 using ..EarthSystemModels: EarthSystemModels, component_model, default_stop_time
@@ -37,11 +37,16 @@ EarthSystemModels.is_ocean_component(::Simulation{<:SeaIceModel}) = false
 EarthSystemModels.interpolate_state!(exchanger, grid, ::Simulation{<:SeaIceModel},       coupled_model) = nothing
 EarthSystemModels.interpolate_state!(exchanger, grid, ::FreezingLimitedOceanTemperature, coupled_model) = nothing
 
-# The first interface fluxes average the ice state to the velocity faces, so its halos are filled first
 function Oceananigans.initialize!(::ComponentExchanger, grid, sea_ice::Simulation{<:SeaIceModel})
     model = sea_ice.model
-    ice_state = (model.ice_concentration, model.ice_thickness, model.velocities.u, model.velocities.v)
-    fill_halo_regions!(ice_state, model.clock, Oceananigans.fields(model))
+    return fill_sea_ice_halos!(Oceananigans.fields(model), model.clock)
+end
+
+# A pair of cell-centered fields can be interpreted as a horizontal vector at panel seams.
+function fill_sea_ice_halos!(fields, clock)
+    fill_halo_regions!(fields.ℵ, clock, fields)
+    fill_halo_regions!(fields.h, clock, fields)
+    fill_halo_regions!((fields.u, fields.v), clock, fields)
     return nothing
 end
 

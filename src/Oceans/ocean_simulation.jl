@@ -8,7 +8,6 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.TimeSteppers: VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
-                                                                     CATKEMixingLength,
                                                                      CATKEEquation
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 using Statistics: mean
@@ -16,6 +15,12 @@ using Statistics: mean
 #####
 ##### Utilities
 #####
+
+# Oceananigans #6900 added regional IMEX boundary fluxes after v0.121.0.
+# Probe the actual dispatch so that development versions work before the next release.
+const regional_imex_fluxes = let flux = IMEXFlux(MultiRegionObject((1, 2)), nothing)
+    getregion(flux, 2).explicit_flux === 2
+end
 
 keep_user_boundary_condition(user, default) = user isa DefaultBoundaryCondition ? default : user
 
@@ -129,6 +134,7 @@ default_tracer_advection() = WENO(order=5)
 
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
 estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
+estimate_maximum_Δt(grid::MultiRegionGrids) = minimum(estimate_maximum_Δt(getregion(grid, r)) for r in 1:number_of_regions(grid))
 
 function estimate_maximum_Δt(grid)
     arch = architecture(grid)
@@ -159,6 +165,12 @@ function default_free_surface(grid::TripolarOfSomeKind;
     return free_surface
 end
 
+function default_free_surface(grid::ConformalCubedSphereGridOfSomeKind;
+                              fixed_Δt = estimate_maximum_Δt(grid),
+                              cfl = 0.7)
+    return SplitExplicitFreeSurface(grid; cfl, fixed_Δt, extend_halos = false)
+end
+
 function default_free_surface(grid::DistributedGrid;
                               fixed_Δt = estimate_maximum_Δt(grid),
                               cfl = 0.7)
@@ -172,9 +184,8 @@ function default_free_surface(grid::DistributedGrid;
 end
 
 function default_ocean_closure(FT=Oceananigans.defaults.FloatType)
-    mixing_length = CATKEMixingLength(Cᵇ=0.01)
     turbulent_kinetic_energy_equation = CATKEEquation(Cᵂϵ=1.0)
-    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; mixing_length, turbulent_kinetic_energy_equation)
+    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; turbulent_kinetic_energy_equation)
 end
 
 @inline masked_river_mouth_diffusivity(i, j, k, grid, clock, fields, mask) = @inbounds mask[i, j, k]
@@ -341,7 +352,7 @@ override the defaults on a per-field basis.
   `DateTime(9999, 12, 31, 23, 59, 59)` for `DateTime` clocks. On Reactant architectures it defaults to `nothing`, since
   Reactant does not support `stop_time`.
 - `Δt`: Timestep used by the `Simulation`. Defaults to the maximum stable timestep estimated from the `grid`.
-- `closure`: A turbulence or mixing closure. Defaults to `default_ocean_closure()`.
+- `closure`: A turbulence or mixing closure. Defaults to CATKE with the Oceananigans mixing length and `Cᵂϵ = 1.0`.
 - `tracers`: Tuple of tracer names. Defaults to `(:T, :S)`.
 - `free_surface`: Free–surface solver. Defaults to `default_free_surface(grid)`.
 - `reference_density`: Reference seawater density used by the equation of state.
@@ -415,6 +426,10 @@ function hydrostatic_ocean_simulation(grid;
                                       frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind && !regional_imex_fluxes
+        throw(ArgumentError("A cubed-sphere ocean requires Oceananigans with regional IMEX boundary fluxes (Oceananigans.jl#6900)."))
+    end
 
     FT = eltype(grid)
 
@@ -499,7 +514,9 @@ function hydrostatic_ocean_simulation(grid;
     implicit_meridional_momentum_coefficient = λʸ = Field{Center, Face, Nothing}(grid)
 
     TX, TY, _ = topology(grid)
-    η_grid = if free_surface isa SplitExplicitFreeSurface
+    η_grid = if free_surface isa SplitExplicitFreeSurface{false}
+        grid
+    elseif free_surface isa SplitExplicitFreeSurface
         maybe_extend_halos(TX, TY, grid, free_surface.substepping)
     else
         grid

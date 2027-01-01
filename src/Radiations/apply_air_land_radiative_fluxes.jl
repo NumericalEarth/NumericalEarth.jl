@@ -24,7 +24,7 @@ EarthSystemModels.apply_air_land_radiative_fluxes!(coupled_model::EarthSystemMod
 apply_air_land_radiative_fluxes!(coupled_model, ::Nothing) = nothing
 
 # Diagnostic radiative fluxes at the land surface; a radiation that keeps none gets empty slots.
-land_interface_radiation_flux(radiation) = InterfaceRadiationFlux(nothing, nothing, nothing)
+land_interface_radiation_flux(radiation) = interface_radiation_flux(radiation, :land)
 land_interface_radiation_flux(radiation::PrescribedRadiation) = radiation.interface_fluxes.land
 
 function apply_air_land_radiative_fluxes!(coupled_model, land)
@@ -51,17 +51,17 @@ function apply_air_land_radiative_fluxes!(coupled_model, land)
     land_shortwave_upwelling_flux = land_surface_shortwave_up(land)
     land_longwave_upwelling_flux = land_surface_longwave_up(land)
 
-    launch!(arch, grid, :xy,
-            _apply_air_land_radiative_fluxes!,
-            land_energy_flux,
-            land_interface_radiation_flux(radiation),
-            grid,
-            clock,
-            rk,
-            radiation_state,
-            radiative_surface(atmosphere_land_interface, nothing, nothing, nothing),
-            land_shortwave_upwelling_flux,
-            land_longwave_upwelling_flux)
+    @apply_regionally launch!(arch, grid, :xy,
+                              _apply_air_land_radiative_fluxes!,
+                              land_energy_flux,
+                              land_interface_radiation_flux(radiation),
+                              grid,
+                              clock,
+                              rk,
+                              radiation_state,
+                              radiative_surface(atmosphere_land_interface, nothing, nothing, nothing),
+                              land_shortwave_upwelling_flux,
+                              land_longwave_upwelling_flux)
 
     return nothing
 end
