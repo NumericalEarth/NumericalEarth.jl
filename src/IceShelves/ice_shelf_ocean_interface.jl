@@ -67,7 +67,8 @@ Container for the melt-rate computation at the base of a static ice shelf,
 following the sea ice-ocean interface pattern (`SeaIceOceanInterface`).
 `fluxes` holds the 2D
 `interface_heat` (W m⁻²), its kinematic form `temperature` (K m s⁻¹) and the `salt` flux out of the ocean,
-the `freshwater` flux (m s⁻¹) into it, and `freshwater_heat_content`, and `temperature`, `salinity` and `friction_velocity` the interface
+the `freshwater` flux (m s⁻¹) into it, `freshwater_heat_content`, and the kinematic `x_stress` and `y_stress`
+(m² s⁻²) of the ocean on the ice, and `temperature`, `salinity` and `friction_velocity` the interface
 state at the ice base.
 """
 mutable struct IceShelfOceanInterface{A, J, F, L, T, S, U, P}
@@ -109,11 +110,12 @@ fluxes are computed, so they are not stored on the interface.
 
 `boundary_layer_thickness` sets the fixed physical thickness over which the
 ocean state feeding the melt-rate solver is averaged, default 30 m
-(Mathiot et al., 2017).
+(Mathiot et al., 2017). The stress has magnitude ``u_*^2`` and the direction of the ocean velocity
+averaged over the same layer, so the drag on the ocean is the one that sets the melt.
 
 The fluxes are computed by `compute_ice_shelf_fluxes!(interface, ocean)`, where `ocean` is a
 `Simulation` or an ocean model. Call it every time step so that the fluxes applied by
-[`ice_shelf_tracer_forcing`](@ref) stay in sync with the ocean state, for example with
+[`ice_shelf_forcing`](@ref) stay in sync with the ocean state, for example with
 `add_callback!(simulation, sim -> compute_ice_shelf_fluxes!(interface, sim), IterationInterval(1))`.
 """
 function IceShelfOceanInterface(grid;
@@ -135,7 +137,9 @@ function IceShelfOceanInterface(grid;
               temperature             = F(grid),
               salt                    = F(grid),
               freshwater              = F(grid),
-              freshwater_heat_content = F(grid))
+              freshwater_heat_content = F(grid),
+              x_stress                = F(grid),
+              y_stress                = F(grid))
 
     temperature = F(grid)
     salinity = F(grid)

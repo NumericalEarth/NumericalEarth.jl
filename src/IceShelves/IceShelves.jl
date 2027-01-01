@@ -5,17 +5,17 @@ export IceShelfOceanInterface,
        VelocityBasedFrictionVelocity,
        compute_ice_shelf_fluxes!,
        ice_shelf_boundary_conditions,
-       ice_shelf_tracer_forcing
+       ice_shelf_forcing
 
 using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: architecture
-using Oceananigans.BoundaryConditions: FieldBoundaryConditions
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!
 using Oceananigans.BuoyancyFormulations: BuoyancyForce, SeawaterBuoyancy
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: Center, Face, rnode
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition, ImmersedTopIBG, immersed_cell, top_cell
-using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, Δzᶜᶜᶜ
+using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, Δzᶜᶜᶜ
 using Oceananigans.Simulations: Simulation
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
@@ -34,6 +34,6 @@ include("teos10_liquidus.jl")
 include("ice_shelf_ocean_interface.jl")
 include("ice_shelf_fluxes.jl")
 include("ice_shelf_boundary_conditions.jl")
-include("ice_shelf_tracer_forcing.jl")
+include("ice_shelf_forcing.jl")
 
 end # module IceShelves
