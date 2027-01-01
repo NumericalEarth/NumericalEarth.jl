@@ -118,6 +118,9 @@ The transfer coefficients are ``\\max(γ, γ^{conv})``. The thermal contribution
 to the buoyancy is neglected, as in [yung2025](@citet). Requires the
 `basal_slope` keyword of [`IceShelfOceanInterface`](@ref).
 
+Direct numerical simulations by [zhao2026](@citet) support a convective melt rate that persists
+without external flow on steep ice, but find a weaker dependence on slope than ``\\sin^{2/3} θ``.
+
 Its fields are `coefficient`, the convective prefactor ``χ``; `molecular_viscosity`, the molecular
 kinematic viscosity ``ν`` (m² s⁻¹); `prandtl_number`, the Prandtl number ``ν / κ_T``;
 `schmidt_number`, the Schmidt number ``ν / κ_S``; `haline_contraction`, the haline contraction

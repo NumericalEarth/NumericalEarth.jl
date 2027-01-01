@@ -206,6 +206,13 @@ melt_physics(; transfer_coefficients = nothing, convective_limit = nothing,
                                           convective_limit = ConvectiveMeltLimit(), basal_slope = steep), warm, liquidus; u★ = 1e-4)
         @test qˢ ≥ q * (1 - 1e-6)
 
+        # Vertical ice without external flow melts at 3.9 μm s⁻¹ in the simulations of Zhao et al. (2026)
+        vertical = fill(1e3, 1, 1, 1)
+        limit = ConvectiveMeltLimit()
+        _, q, _, _ = ice_ocean_interface_fluxes(melt_physics(convective_limit = limit, basal_slope = vertical), 1, 1, flux,
+                                                (; T = 5.4, S = 34.9, f = 0.0), ice_state, liquidus, 0.0, properties, ℰ, 1e-4)
+        @test q / limit.ice_density ≈ 3.9e-6 rtol = 0.2
+
         # Conduction into cold ice takes heat away from melting
         _, q₀, _, _ = fluxes(melt_physics(), warm, liquidus)
         𝒬, q, Tᵦ, _ = fluxes(melt_physics(ice_heat_conduction = IceHeatConduction()), warm, liquidus)
@@ -384,7 +391,10 @@ for arch in test_architectures
         reduced_melt_rate = Array(interior(reduced_interface.fluxes.freshwater))[:, 2, 1]
         @test 0 < reduced_melt_rate[2] < melt_rate[2]
         @test reduced_melt_rate[[1, 3, 4]] == [0, 0, 0]
-        @test Array(interior(half_reduced_interface.fluxes.freshwater))[2, 2, 1] ≈ reduced_melt_rate[2] / 2
+        for name in (:interface_heat, :freshwater)
+            @test Array(interior(half_reduced_interface.fluxes[name]))[2, 2, 1] ≈
+                  Array(interior(reduced_interface.fluxes[name]))[2, 2, 1] / 2
+        end
         @test Array(interior(convective_interface.fluxes.freshwater))[2, 2, 1] >
               Array(interior(weak_interface.fluxes.freshwater))[2, 2, 1]
 
