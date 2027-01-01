@@ -14,13 +14,14 @@ struct Temperature end
 struct Salinity end
 struct UVelocity end
 struct VVelocity end
-# Add NumericalEarthBiogeochemistry fields
+# Add biogeochemistry fields
 struct DissolvedInorganicCarbon end
 struct Alkalinity end
 struct Nitrate end
 struct Phosphate end
 struct DissolvedOrganicPhosphorus end
 struct ParticulateOrganicPhosphorus end
+struct ParticulateInorganicCarbon end
 struct DissolvedIron end
 struct DissolvedSilicate end
 struct DissolvedOxygen end
@@ -36,6 +37,7 @@ const oceananigans_fieldnames = Dict(
     :nitrate                        => Nitrate(),
     :dissolved_organic_phosphorus   => DissolvedOrganicPhosphorus(),
     :particulate_organic_phosphorus => ParticulateOrganicPhosphorus(),
+    :particulate_inorganic_carbon   => ParticulateInorganicCarbon(),
     :dissolved_iron                 => DissolvedIron(),
     :dissolved_silicate             => DissolvedSilicate(),
     :dissolved_oxygen               => DissolvedOxygen(),
@@ -51,6 +53,7 @@ const oceananigans_fieldnames = Dict(
 @inline Base.getindex(fields, i, j, k, ::Nitrate)                      = @inbounds fields.NO₃[i, j, k]
 @inline Base.getindex(fields, i, j, k, ::DissolvedOrganicPhosphorus)   = @inbounds fields.DOP[i, j, k]
 @inline Base.getindex(fields, i, j, k, ::ParticulateOrganicPhosphorus) = @inbounds fields.POP[i, j, k]
+@inline Base.getindex(fields, i, j, k, ::ParticulateInorganicCarbon)   = @inbounds fields.PIC[i, j, k]
 @inline Base.getindex(fields, i, j, k, ::DissolvedIron)                = @inbounds fields.Fe[i, j, k]
 @inline Base.getindex(fields, i, j, k, ::DissolvedSilicate)            = @inbounds fields.SiO₂[i, j, k]
 @inline Base.getindex(fields, i, j, k, ::DissolvedOxygen)              = @inbounds fields.O₂[i, j, k]
@@ -65,6 +68,7 @@ Base.summary(::Phosphate)                    = "phosphate"
 Base.summary(::Nitrate)                      = "nitrate"
 Base.summary(::DissolvedOrganicPhosphorus)   = "dissolved_organic_phosphorus"
 Base.summary(::ParticulateOrganicPhosphorus) = "particulate_organic_phosphorus"
+Base.summary(::ParticulateInorganicCarbon)   = "particulate_inorganic_carbon"
 Base.summary(::DissolvedIron)                = "dissolved_iron"
 Base.summary(::DissolvedSilicate)            = "dissolved_silicate"
 Base.summary(::DissolvedOxygen)              = "dissolved_oxygen"

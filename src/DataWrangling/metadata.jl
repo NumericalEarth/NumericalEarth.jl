@@ -990,6 +990,7 @@ struct HectogramPerCubicMeter end
 struct GramPerKilogram end
 struct DecigramPerKilogram end
 struct WeightPercent end            # mass fraction in % → kg/kg (soil texture)
+struct NanomolePerSquareMeterPerSecond end # Aeolian iron flux
 
 struct InverseSign end
 struct InverseGravity end
