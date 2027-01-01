@@ -64,6 +64,17 @@ DataWrangling.longitude_interfaces(::ERA5Metadata) = (-0.125, 359.875)
 DataWrangling.latitude_interfaces(::ERA5Metadata) = (-90, 90)
 DataWrangling.default_horizontal_padding(::ERA5Dataset) = 1/2  # two native (1/4°) cells
 
+# Regional files can carry any number of padding rows. ERA5 samples latitude
+# on cell faces, so locate the window by the centers of the pairs we average.
+function DataWrangling.latitude_mapping(metadata::Metadata{<:ERA5Dataset, <:Any, <:BoundingBox}, φc)
+    Δφ = 180 / size(metadata)[2]
+    if isapprox(first(φc), round(first(φc) / Δφ) * Δφ; atol=Δφ / 4)
+        centers = (@view(φc[1:end-1]) .+ @view(φc[2:end])) ./ 2
+        return centers, DataWrangling.AverageNorthSouth()
+    end
+    return φc, nothing
+end
+
 # ERA5 single-levels (2-D) data product
 DataWrangling.z_interfaces(::ERA5Metadata) = (0, 1)
 

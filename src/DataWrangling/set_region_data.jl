@@ -174,6 +174,8 @@ function mangling_for(metadata, data_lat_count)
                                       nothing
 end
 
+latitude_mapping(metadata, φc) = (φc, mangling_for(metadata, length(φc)))
+
 # `read_data(data, i, j, k, region, mangling, FT)` returns the file value at
 # the grid's (i, j, k) as `FT`, with `Missing` converted to NaN.
 @inline read_data(data, i, j, k, ::Nothing,     mangling, missing_val, FT) = nan_convert_missing(FT, mangle(i, j, k, data, mangling), missing_val)
@@ -230,9 +232,10 @@ Fill the region of `target` (Field or FieldTimeSeries) implied by `metadata.regi
 applying mangling, NaN conversion, and unit conversion in a single GPU-friendly kernel pass.
 """
 function set_region_data!(target::Field, data, λc, φc, metadata;
-                          mangling = mangling_for(metadata, size(data, 2)),
+                          latitudes = latitude_mapping(metadata, φc),
+                          mangling = last(latitudes),
                           conversion = conversion_units(metadata),
-                          region = region_info(metadata.region, target, λc, φc),
+                          region = region_info(metadata.region, target, λc, first(latitudes)),
                           parameters = :xyz)
 
     FT          = eltype(target)
@@ -246,11 +249,12 @@ function set_region_data!(target::Field, data, λc, φc, metadata;
 end
 
 function set_region_data!(target::FieldTimeSeries, data, λc, φc, metadata;
-                          mangling = mangling_for(metadata, size(data, 2)),
+                          latitudes = latitude_mapping(metadata, φc),
+                          mangling = last(latitudes),
                           conversion = conversion_units(metadata),
                           slot_indices = 1:size(target, 4))
 
-    region      = region_info(metadata.region, target, λc, φc)
+    region      = region_info(metadata.region, target, λc, first(latitudes))
     grid        = target.grid
     arch        = architecture(grid)
     FT          = eltype(target)
