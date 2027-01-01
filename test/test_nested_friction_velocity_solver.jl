@@ -4,6 +4,7 @@ using ClimaSeaIce.SeaIceThermodynamics: melting_temperature
 using NumericalEarth.EarthSystemModels.InterfaceComputations:
     NestedFrictionVelocitySolver, FixedPointSolver, DefaultInterfaceSolver, SimilarityTheoryFluxes, ComponentInterfaces, CanopyInterface, SoilConductiveFlux,
     BulkTemperature, SoilSkinTemperature, ConvectiveGustiness, AirLandInterfaceState,
+    default_atmosphere_ocean_fluxes, atmosphere_sea_ice_similarity_theory, default_atmosphere_land_fluxes,
     MomentumRoughnessLength, ScalarRoughnessLength, atmosphere_land_stability_functions,
     atmosphere_sea_ice_stability_functions,
     atmosphere_land_solve_inputs, local_atmosphere_land_state, temperature_formulation,
@@ -338,6 +339,24 @@ end
         root_fluxes = ocean_fluxes(arch, Float64, NestedFrictionVelocitySolver(Float64); still...)
         fixed_point_fluxes = ocean_fluxes(arch, Float64, FixedPointSolver(Float64); still...)
         @test all(isapprox.(root_fluxes, fixed_point_fluxes; rtol = 1e-6, atol = 1e-12))
+    end
+end
+
+@testset "Default tolerance of the atmosphere-ocean solver" begin
+    column = (; wind = 5, air_temperature = 290, air_specific_humidity = 0.008, shortwave = 0, longwave = 350)
+    for arch in test_architectures, (FT, tolerance) in ((Float64, 1e-8), (Float32, 1f-7))
+        grid, atmosphere, radiation, ocean = ocean_column_components(arch, FT; column...)
+        interfaces = ComponentInterfaces(atmosphere, ocean; radiation)
+        solver = interfaces.atmosphere_ocean_interface.formulation.turbulent_fluxes.solver
+        @test solver === DefaultInterfaceSolver(FT; tolerance)
+
+        # The other interfaces keep the tolerance of the solver
+        @test atmosphere_sea_ice_similarity_theory(FT).solver === DefaultInterfaceSolver(FT)
+        @test default_atmosphere_land_fluxes(true, FT).solver === DefaultInterfaceSolver(FT)
+
+        fluxes = ocean_fluxes(arch, FT, default_atmosphere_ocean_fluxes(FT).solver; column...)
+        reference = ocean_fluxes(arch, FT, DefaultInterfaceSolver(FT; tolerance = 1e-8); column...)
+        @test all(isapprox.(fluxes, reference; rtol = 1e-5))
     end
 end
 
