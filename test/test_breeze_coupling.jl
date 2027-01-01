@@ -311,6 +311,37 @@ end
     end
 end
 
+@testset "Surface-flux thermodynamics parameters in the float type of the atmosphere's grid" begin
+    default_float_type = Oceananigans.defaults.FloatType
+    for arch in test_architectures
+        A = typeof(arch)
+        @testset "on $A" begin
+            fluxes = map((Float32, Float64)) do FT
+                Oceananigans.defaults.FloatType = FT
+                model = try
+                    build_land_test_model(arch)
+                finally
+                    Oceananigans.defaults.FloatType = default_float_type
+                end
+
+                @test eltype(model.atmosphere.model.grid) == FT
+                parameters = NumericalEarth.EarthSystemModels.thermodynamics_parameters(model.atmosphere)
+                @test parameters isa NumericalEarth.Atmospheres.AtmosphereThermodynamicsParameters{FT}
+
+                (; latent_heat, sensible_heat, x_momentum) = model.interfaces.atmosphere_land_interface.fluxes
+                map(field -> Array(interior(field)), (; latent_heat, sensible_heat, x_momentum))
+            end
+
+            # `Float32` parameters give the fluxes of the `Float64` model to within the rounding of the state
+            for name in (:sensible_heat, :x_momentum)
+                single, double = (flux[name] for flux in fluxes)
+                @test maximum(abs, double) > 0
+                @test single ≈ double rtol=1e-3
+            end
+        end
+    end
+end
+
 @testset "Surface partition blends land and ocean" begin
     for arch in test_architectures
         A = typeof(arch)
