@@ -2,6 +2,7 @@ include("runtests_setup.jl")
 
 using NumericalEarth.Diagnostics: Diagnostics
 using SeawaterPolynomials: TEOS10EquationOfState
+using SeawaterPolynomials.TEOS10: RecenteredTEOS10EquationOfState
 
 for arch in test_architectures
     A = typeof(arch)
@@ -135,5 +136,33 @@ for arch in test_architectures
         set!(T, z -> z > -200 ? 10 : 9)
         h = compute!(Diagnostics.MixedLayerDepthField(buoyancy, grid, (; T, S)))
         @test 195 < Array(interior(h))[1, 1, 1] < 205
+    end
+end
+
+for arch in test_architectures
+    A = typeof(arch)
+
+    @testset "Single-precision MixedLayerDepthField with a re-centered equation of state [$A]" begin
+        z = (-1000, 0)
+        reference_temperature = [2 + 16 * exp((k - 100.5) / 20) for k in 1:100]
+        reference_salinity = fill(35, 100)
+        reference_height = [-1000 + 10 * (k - 1/2) for k in 1:100]
+        temperature(z) = 18 * exp(z / 400) + 1e-2 * sin(z / 7)
+
+        depths = map((Float64, Float32)) do FT
+            grid = RectilinearGrid(arch, FT; size = 100, z, topology = (Flat, Flat, Bounded))
+            equation_of_state = RecenteredTEOS10EquationOfState(FT, reference_temperature, reference_salinity, reference_height)
+            buoyancy = SeawaterBuoyancy(FT; equation_of_state)
+            T = CenterField(grid)
+            S = CenterField(grid)
+            set!(T, temperature)
+            set!(S, 35)
+            h = compute!(Diagnostics.MixedLayerDepthField(buoyancy, grid, (; T, S)))
+            Array(interior(h))[1, 1, 1]
+        end
+
+        # The rounding of a density near 1025 kg m⁻³ would move the single-precision depth by centimeters
+        @test 10 < depths[1] < 1000
+        @test abs(depths[2] - depths[1]) < 1e-3
     end
 end

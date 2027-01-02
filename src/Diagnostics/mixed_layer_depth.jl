@@ -22,6 +22,21 @@ Base.summary(mldo::MixedLayerDepthOperand) = "MixedLayerDepthOperand"
     return - bm.gravitational_acceleration * ρ′₀ / equation_of_state.reference_density
 end
 
+# With a re-centered equation of state every cell takes its density difference from the reference state of the
+# top level, at the surface. The density itself, which is near 1025 kg m⁻³ and so in single precision is spaced by
+# 1.2 × 10⁻⁴ kg m⁻³ against a criterion of 0.03 kg m⁻³, is then never formed. The residuals of `Compensated`
+# tracer sums enter to first order, as they do in the buoyancy of the model.
+@inline function potential_buoyancyᶜᶜᶜ(i, j, k, grid, bm::RecenteredSeawaterBuoyancy, tracers)
+    T, S = get_temperature_and_salinity(bm, tracers)
+    θ, sᴬ = θ_and_sᴬ(i, j, k, T, S)
+    equation_of_state = bm.equation_of_state
+    Nz = size(grid, 3)
+    δZ = - reference_geopotential_height(Nz, equation_of_state)
+    ρ″₀ = ρ″(θ, sᴬ, δZ, Nz, equation_of_state)
+    bᵢ = - bm.gravitational_acceleration * ρ″₀ / equation_of_state.reference_density
+    return with_residual_buoyancy(bᵢ, i, j, k, grid, bm, tracers)
+end
+
 """
 $(SIGNATURES)
 
