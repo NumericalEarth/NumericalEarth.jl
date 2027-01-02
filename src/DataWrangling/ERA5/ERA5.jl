@@ -27,7 +27,8 @@ using ..DataWrangling: DataWrangling, Metadata, Metadatum, MetadataSet, InverseG
                        MetersPerHour, JoulesPerSquareMeterPerHour, metadata_path, metadata_filename,
                        native_grid, dataset_variable_name, available_variables, retrieve_data,
                        native_times, set_metadata_field!, DatasetBackend, PrefetchingBackend, BoundingBox, group_by_calendar_month,
-                       instantiate, DatewiseFilename, window_span, validate_time_coverage, unzip, is_zip,
+                       instantiate, DatewiseFilename, cyclical_time_indexing, clock_time_type,
+                       validate_time_coverage, unzip, is_zip,
                        retrieve_with_retries
 using ..DataWrangling: default_cds_client, cds_retrieve
 using ..DataWrangling: PressureLevelVerticalDiscretization, PressureLevelGrid, NearestNeighborInpainting
@@ -62,6 +63,9 @@ const ERA5Metadatum = Metadatum{<:ERA5Dataset}
 DataWrangling.longitude_interfaces(::ERA5Metadata) = (-0.125, 359.875)
 DataWrangling.latitude_interfaces(::ERA5Metadata) = (-90, 90)
 DataWrangling.default_horizontal_padding(::ERA5Dataset) = 1/2  # two native (1/4°) cells
+
+# Regional ERA5 files sample latitude on cell faces, regardless of the number of rows downloaded.
+DataWrangling.mangling_for(::Metadata{<:ERA5Dataset, <:Any, <:BoundingBox}, n) = DataWrangling.AverageNorthSouth()
 
 # ERA5 single-levels (2-D) data product
 DataWrangling.z_interfaces(::ERA5Metadata) = (0, 1)

@@ -8,7 +8,6 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.OrthogonalSphericalShellGrids
 using Oceananigans.TimeSteppers: VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
-                                                                     CATKEMixingLength,
                                                                      CATKEEquation
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 using Statistics: mean
@@ -16,6 +15,12 @@ using Statistics: mean
 #####
 ##### Utilities
 #####
+
+# Oceananigans #6900 added regional IMEX boundary fluxes after v0.121.0.
+# Probe the actual dispatch so that development versions work before the next release.
+const regional_imex_fluxes = let flux = IMEXFlux(MultiRegionObject((1, 2)), nothing)
+    getregion(flux, 2).explicit_flux === 2
+end
 
 keep_user_boundary_condition(user, default) = user isa DefaultBoundaryCondition ? default : user
 
@@ -119,6 +124,7 @@ default_tracer_advection() = WENO(order=5)
 
 estimate_maximum_Δt(grid::RectilinearGrid) = 30minutes # ?
 estimate_maximum_Δt(grid::ImmersedBoundaryGrid) = estimate_maximum_Δt(grid.underlying_grid)
+estimate_maximum_Δt(grid::MultiRegionGrids) = minimum(estimate_maximum_Δt(getregion(grid, r)) for r in 1:number_of_regions(grid))
 
 function estimate_maximum_Δt(grid)
     arch = architecture(grid)
@@ -149,6 +155,12 @@ function default_free_surface(grid::TripolarOfSomeKind;
     return free_surface
 end
 
+function default_free_surface(grid::ConformalCubedSphereGridOfSomeKind;
+                              fixed_Δt = estimate_maximum_Δt(grid),
+                              cfl = 0.7)
+    return SplitExplicitFreeSurface(grid; cfl, fixed_Δt, extend_halos = false)
+end
+
 function default_free_surface(grid::DistributedGrid;
                               fixed_Δt = estimate_maximum_Δt(grid),
                               cfl = 0.7)
@@ -162,9 +174,8 @@ function default_free_surface(grid::DistributedGrid;
 end
 
 function default_ocean_closure(FT=Oceananigans.defaults.FloatType)
-    mixing_length = CATKEMixingLength(Cᵇ=0.01)
     turbulent_kinetic_energy_equation = CATKEEquation(Cᵂϵ=1.0)
-    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; mixing_length, turbulent_kinetic_energy_equation)
+    return CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; turbulent_kinetic_energy_equation)
 end
 
 @inline masked_river_mouth_diffusivity(i, j, k, grid, clock, fields, mask) = @inbounds mask[i, j, k]
@@ -238,11 +249,12 @@ Simulation of HydrostaticFreeSurfaceModel{CPU, RectilinearGrid}(time = 0 seconds
 ├── stop_iteration: Inf
 ├── wall_time_limit: Inf
 ├── minimum_relative_step: 0.0
-├── callbacks: OrderedDict with 4 entries:
+├── callbacks: OrderedDict with 5 entries:
 │   ├── stop_time_exceeded => Callback of stop_time_exceeded on IterationInterval(1)
 │   ├── stop_iteration_exceeded => Callback of stop_iteration_exceeded on IterationInterval(1)
 │   ├── wall_time_limit_exceeded => Callback of wall_time_limit_exceeded on IterationInterval(1)
-│   └── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   ├── nan_checker => Callback of NaNChecker for u on IterationInterval(100)
+│   └── frazil => Callback of Frazil with LinearLiquidus on IterationInterval(1)
 └── output_writers: OrderedDict with no entries
 
 julia> les = ocean_simulation(grid; model = :nonhydrostatic, Δt = 2)
@@ -300,8 +312,9 @@ It then wraps the model into an Oceananigans's `Simulation` with the specified t
 For multi-column grids:
 - Quadratic bottom drag is automatically applied to both `u` and `v`.
 - Immersed-boundary bottom drag conditions are constructed for both velocity components.
-- Barotropic potential forcings for `u` and `v` are also added automatically, and
-  user forcing tuples (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
+- Barotropic potential forcings for `u` and `v`, which carry the atmospheric surface pressure
+  gradient, are added unless `atmospheric_pressure = false`, and user forcing tuples
+  (e.g. `forcing = (u = ..., v = ...)`) are appended if provided.
 
 ### Radiative forcing
 By default, `radiative_forcing` is `TwoColorRadiation` scheme.
@@ -329,7 +342,7 @@ override the defaults on a per-field basis.
   `DateTime(9999, 12, 31, 23, 59, 59)` for `DateTime` clocks. On Reactant architectures it defaults to `nothing`, since
   Reactant does not support `stop_time`.
 - `Δt`: Timestep used by the `Simulation`. Defaults to the maximum stable timestep estimated from the `grid`.
-- `closure`: A turbulence or mixing closure. Defaults to `default_ocean_closure()`.
+- `closure`: A turbulence or mixing closure. Defaults to CATKE with the Oceananigans mixing length and `Cᵂϵ = 1.0`.
 - `tracers`: Tuple of tracer names. Defaults to `(:T, :S)`.
 - `free_surface`: Free–surface solver. Defaults to `default_free_surface(grid)`.
 - `reference_density`: Reference seawater density used by the equation of state.
@@ -340,6 +353,7 @@ override the defaults on a per-field basis.
   quadratic drag, `𝛕 = - μ 𝐮 √(ub² + |𝐮|²)`, representing tides and other motions the grid does not carry.
 - `implicit_bottom_drag`: whether the bottom and immersed quadratic drag are applied as affine fluxes
   with the drag coefficient carried in the vertical solver's diagonal. Default: `true`.
+- `atmospheric_pressure`: whether the ocean is forced by the atmospheric surface pressure gradient. Default: `true`.
 - `forcing`: Named tuple of additional forcing(s) for individual fields.
 - `additional_surface_fluxes`: Named tuple of additional top boundary flux conditions (e.g. `(; S=SurfaceFluxRestoring(...))`) for any field (`u`, `v`, or any tracer).
 - `freshwater_tracer_content`: Named tuple giving, per tracer, the concentration carried into that
@@ -365,6 +379,7 @@ override the defaults on a per-field basis.
   `nothing`, which leaves `closure` untouched.
 - `river_mouth_diffusivity`: vertical tracer diffusivity (m² s⁻¹) at the river mouths. Default: `0.1`.
 - `river_mouth_mixing_depth`: depth (m) over which it is applied. Default: `10`.
+- `frazil`: frazil formation at the end of each step, a [`Frazil`](@ref), or `nothing` for none. Default: `Frazil(eltype(grid))`.
 - `warn`: If `true`, warnings are emitted for potentially unintended setups.
 - `verbose`: If `true`, prints additional setup information.
 """
@@ -381,6 +396,7 @@ function hydrostatic_ocean_simulation(grid;
                                       bottom_drag_coefficient = Default(0.003),
                                       bottom_drag_background_velocity = 0,
                                       implicit_bottom_drag = true,
+                                      atmospheric_pressure = true,
                                       forcing = NamedTuple(),
                                       additional_surface_fluxes = NamedTuple(),
                                       freshwater_tracer_content::NamedTuple = NamedTuple(),
@@ -397,8 +413,13 @@ function hydrostatic_ocean_simulation(grid;
                                       river_routing = nothing,
                                       river_mouth_diffusivity = 0.1,
                                       river_mouth_mixing_depth = 10,
+                                      frazil = Frazil(eltype(grid)),
                                       warn = true,
                                       verbose = false)
+
+    if grid isa ConformalCubedSphereGridOfSomeKind && !regional_imex_fluxes
+        throw(ArgumentError("A cubed-sphere ocean requires Oceananigans with regional IMEX boundary fluxes (Oceananigans.jl#6900)."))
+    end
 
     FT = eltype(grid)
 
@@ -449,14 +470,15 @@ function hydrostatic_ocean_simulation(grid;
         u_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(u_immersed_drag_coefficient, u_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
         v_immersed_bc = ImmersedBoundaryCondition(bottom = bottom_drag_bc(v_immersed_drag_coefficient, v_immersed_bottom_drag, drag_parameters, implicit_bottom_drag))
 
-        # Forcing for u, v
-        barotropic_potential = Field{Center, Center, Nothing}(grid)
-        u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
-        v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
+        if atmospheric_pressure
+            barotropic_potential = Field{Center, Center, Nothing}(grid)
+            u_forcing = BarotropicPotentialForcing(XDirection(), barotropic_potential)
+            v_forcing = BarotropicPotentialForcing(YDirection(), barotropic_potential)
 
-        :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
-        :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
-        forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+            :u ∈ keys(forcing) && (u_forcing = (u_forcing, forcing[:u]))
+            :v ∈ keys(forcing) && (v_forcing = (v_forcing, forcing[:v]))
+            forcing = merge(forcing, (u=u_forcing, v=v_forcing))
+        end
     end
 
     if !isnothing(radiative_forcing)
@@ -482,7 +504,9 @@ function hydrostatic_ocean_simulation(grid;
     implicit_meridional_momentum_coefficient = λʸ = Field{Center, Face, Nothing}(grid)
 
     TX, TY, _ = topology(grid)
-    η_grid = if free_surface isa SplitExplicitFreeSurface
+    η_grid = if free_surface isa SplitExplicitFreeSurface{false}
+        grid
+    elseif free_surface isa SplitExplicitFreeSurface
         maybe_extend_halos(TX, TY, grid, free_surface.substepping)
     else
         grid
@@ -561,6 +585,7 @@ function hydrostatic_ocean_simulation(grid;
                                               boundary_conditions)
 
     ocean = Simulation(ocean_model; Δt, stop_time, verbose)
+    add_frazil!(ocean, frazil)
 
     return ocean
 end

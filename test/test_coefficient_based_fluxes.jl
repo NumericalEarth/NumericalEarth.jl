@@ -149,7 +149,7 @@ end
     formulations = ("constant coefficients"            => CoefficientBasedFluxes(transfer_coefficients = SimilarityScales(2e-3, 2e-3, 2e-3)),
                     "PolynomialNeutralDragCoefficient" => CoefficientBasedFluxes(transfer_coefficients = SimilarityScales(poly_drag, 1e-3, 1e-3)),
                     "LargeYeagerTransferCoefficients"  => CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
-                                                                                 solver_stop_criteria = FixedIterations(5)))
+                                                                                 solver = NumericalEarth.EarthSystemModels.InterfaceComputations.FixedPointSolver(FixedIterations(5))))
 
     for arch in test_architectures, (name, flux_formulation) in formulations
         @info "Testing CoefficientBasedFluxes with $name..."

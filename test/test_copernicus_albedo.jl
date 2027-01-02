@@ -5,13 +5,15 @@ using NumericalEarth.DataWrangling: BoundingBox, Metadata, Metadatum, native_gri
     dataset_variable_name, metadata_filename,
     longitude_name, latitude_name, all_dates, native_times,
     longitude_interfaces, latitude_interfaces,
-    averaging_window, window_bounds, window_center, window_span, spans_whole_cycle
+    averaging_window, window_bounds, window_center, window_span, spans_whole_cycle,
+    cyclical_time_indexing
+using Oceananigans.OutputReaders: Cyclical
 using NumericalEarth.DataWrangling.CopernicusLandAlbedo: bluesky_blend, copernicus_albedo_decode,
     copernicus_albedo_ten_day_dates, albedo_satellite,
     albedo_cds_request_variables,
     albedo_read_window
 using Oceananigans.Grids: λnodes, φnodes
-using Dates: DateTime, Day, day, month, daysinmonth
+using Dates: DateTime, Day, Year, day, month, daysinmonth
 
 @testset "Copernicus land albedo helpers" begin
     @test bluesky_blend(0.3, 0.5, 0.0) == 0.3
@@ -88,6 +90,10 @@ end
     times = native_times(months)
     @test times[1] == 15.5 * 86400
     @test times[2] == (31 + 14) * 86400
+
+    # On a calendar axis the climatology sits at its window centers and repeats by calendar year.
+    @test native_times(months, DateTime)[1] == DateTime(2018, 1, 16, 12)
+    @test cyclical_time_indexing(months, Cyclical(), DateTime) == Cyclical(Year(1))
 end
 
 @testset "Copernicus land albedo interface" begin

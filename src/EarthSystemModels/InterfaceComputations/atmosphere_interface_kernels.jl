@@ -69,6 +69,8 @@ end
         interface_fluxes.friction_velocity[i, j, 1] = u★
         interface_fluxes.temperature_scale[i, j, 1] = θ★
         interface_fluxes.water_vapor_scale[i, j, 1] = q★
+        interface_fluxes.temperature_transfer_coefficient[i, j, 1] = Ψⁱⁿ.fluxes.Ξθ
+        interface_fluxes.water_vapor_transfer_coefficient[i, j, 1] = Ψⁱⁿ.fluxes.Ξq
     end
 
     return nothing

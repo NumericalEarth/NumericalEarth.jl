@@ -152,6 +152,7 @@ function Oceananigans.Fields.set!(fts::ERA5NetCDFFTSMultipleYears, backend=fts.b
 
     # Reverse latitude dimension (ERA5 stores 90→-90, we want -90→90)
     raw = reverse(raw, dims=2)
+    reverse!(φc)
 
     # Reshape to FieldTimeSeries format: (Nx, Ny, 1, Nt)
     full_data = reshape(raw, length(λc), length(φc), 1, length(nn))

@@ -20,7 +20,7 @@ Fields
 ======
 
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (`MomentumBasedFrictionVelocity`)
 
 Example
 =======
@@ -28,12 +28,12 @@ Example
 ```jldoctest
 using NumericalEarth.EarthSystemModels: IceBathHeatFlux
 
-flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006, friction_velocity = 0.002)
+flux = IceBathHeatFlux(heat_transfer_coefficient = 0.006)
 
 # output
 IceBathHeatFlux{Float64}
 ├── heat_transfer_coefficient: 0.006
-└── friction_velocity: 0.002
+└── friction_velocity: MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005)
 ```
 
 References
@@ -56,11 +56,13 @@ Keyword Arguments
 =================
 
 - `heat_transfer_coefficient`: turbulent heat exchange coefficient. Default: 0.006.
-- `friction_velocity`: friction velocity value or formulation. Default: 0.02.
+- `friction_velocity`: friction velocity formulation. Default: `MomentumBasedFrictionVelocity(FT)`.
+  A constant `Number` is deprecated.
 """
 function IceBathHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                          heat_transfer_coefficient = convert(FT, 0.006),
-                         friction_velocity = convert(FT, 0.02))
+                         friction_velocity = MomentumBasedFrictionVelocity(FT))
+    friction_velocity = deprecate_constant_friction_velocity(friction_velocity)
     return IceBathHeatFlux(convert(FT, heat_transfer_coefficient), friction_velocity)
 end
 
@@ -91,7 +93,7 @@ Fields
 - `heat_transfer_coefficient::FT`: turbulent heat exchange coefficient ``\\alpha_h`` (dimensionless)
 - `salt_transfer_coefficient::FT`: turbulent salt exchange coefficient ``\\alpha_s`` (dimensionless)
 - `internal_heat_flux::FT`: diffusive flux inside the sea ice (`ConductiveFlux`)
-- `friction_velocity::U`: friction velocity value or formulation (constant `Number` or `MomentumBasedFrictionVelocity`)
+- `friction_velocity::U`: friction velocity value or formulation (`MomentumBasedFrictionVelocity`)
 
 Example
 =======
@@ -105,7 +107,7 @@ flux = ThreeEquationHeatFlux()
 ThreeEquationHeatFlux{Nothing}
 ├── heat_transfer_coefficient: 0.0095
 ├── salt_transfer_coefficient: 0.00027142857142857144
-└── friction_velocity: 0.002
+└── friction_velocity: MomentumBasedFrictionVelocity(minimum_friction_velocity = 0.005)
 ```
 
 References
@@ -131,6 +133,8 @@ Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) =
                           f.salt_transfer_coefficient,
                           Adapt.adapt(to, f.friction_velocity))
 
+@regional ThreeEquationHeatFlux
+
 """
 $(SIGNATURES)
 
@@ -143,12 +147,14 @@ Keyword Arguments
 
 - `heat_transfer_coefficient`: turbulent heat exchange coefficient ``\\alpha_h``. Default: 0.0095.
 - `salt_transfer_coefficient`: turbulent salt exchange coefficient ``\\alpha_s``. Default: ``\\alpha_h / 35 \\approx 0.000271``.
-- `friction_velocity`: friction velocity value or formulation. Default: 0.002.
+- `friction_velocity`: friction velocity formulation. Default: `MomentumBasedFrictionVelocity(FT)`.
+  A constant `Number` is deprecated.
 """
 function ThreeEquationHeatFlux(FT::DataType = Oceananigans.defaults.FloatType;
                                heat_transfer_coefficient = 0.0095,
                                salt_transfer_coefficient = heat_transfer_coefficient / 35,
-                               friction_velocity = convert(FT, 0.002))
+                               friction_velocity = MomentumBasedFrictionVelocity(FT))
+    friction_velocity = deprecate_constant_friction_velocity(friction_velocity)
     return ThreeEquationHeatFlux(nothing,
                                  nothing,
                                  convert(FT, heat_transfer_coefficient),
@@ -166,7 +172,7 @@ ThreeEquationHeatFlux(::Nothing, FT::DataType = Oceananigans.defaults.FloatType;
 """
     compute_interface_heat_flux(flux::IceBathHeatFlux, ocean_state, ice_state, liquidus, ocean_properties, ℰ, u★)
 
-Compute the heat flux at the sea ice-ocean interface using bulk formulation.
+Compute the heat flux per unit area of sea ice at the sea ice-ocean interface using bulk formulation.
 Returns `(Q, Tb, Sb, q)` where:
 - `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tb, Sb` are the interface temperature and salinity
@@ -177,7 +183,6 @@ Returns `(Q, Tb, Sb, q)` where:
                                              liquidus, ocean_properties, ℰ, u★)
     Tᵒᶜ = ocean_state.T
     Sᵒᶜ = ocean_state.S
-    ℵˢⁱ = ice_state.ℵ
 
     ρᵒᶜ = ocean_properties.reference_density
     cᵒᶜ = ocean_properties.heat_capacity
@@ -187,7 +192,7 @@ Returns `(Q, Tb, Sb, q)` where:
     Tₘ = melting_temperature(liquidus, Sᵒᶜ)
 
     # Heat flux: Q > 0 means heat flux from ocean to ice (ocean cooling)
-    Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - Tₘ) * ℵˢⁱ
+    Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - Tₘ)
 
     # Implied ocean-driven melt rate (positive for melting), consistent with Qᵢₒ
     q = Qᵢₒ / ℰ
@@ -220,7 +225,7 @@ Dispatches to the appropriate `solve_interface_conditions` based on whether the 
 conductive flux or not.
 
 Returns `(Q, Tb, Sb, q)` where:
-- `Q = ρᵒᶜ cᵒᶜ αₕ u★ (Tᵒᶜ - Tb) ℵˢⁱ` is the turbulent ocean heat flux at the interface;
+- `Q = ρᵒᶜ cᵒᶜ αₕ u★ (Tᵒᶜ - Tb)` is the turbulent ocean heat flux per unit area of sea ice;
   `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tb, Sb` are the interface temperature and salinity
 - `q` is the three-equation balance's own ocean-driven melt rate (positive for melting),
@@ -242,7 +247,6 @@ leaking top-surface melt into the ocean's heat/salt budget.
     # Unpack states
     Tᵒᶜ = ocean_state.T
     Sᵒᶜ = ocean_state.S
-    ℵˢⁱ = ice_state.ℵ
 
     ρᵒᶜ = ocean_properties.reference_density
     cᵒᶜ = ocean_properties.heat_capacity
@@ -255,7 +259,7 @@ leaking top-surface melt into the ocean's heat/salt budget.
     T★, S★, q = solve_interface_conditions(flux, Tᵒᶜ, Sᵒᶜ, ice_state, αₕ, αₛ, u★, ℰ, ρᵒᶜ, cᵒᶜ, liquidus)
 
     # Turbulent ocean flux only: the sea-ice model accounts for conduction through the ice
-    Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - T★) * ℵˢⁱ
+    Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - T★)
 
     return Qᵢₒ, T★, S★, q
 end

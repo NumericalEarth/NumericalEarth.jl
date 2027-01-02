@@ -22,6 +22,11 @@ NumericalEarth.jl provides infrastructure for running Earth system model compone
 - Quick syntax check without loading packages:
   `julia -e 'Meta.parseall(read("file.jl", String))'`.
 
+## Reactant compilation
+
+Use `julia -O0 --project=...` for Reactant workflows, including precompilation,
+native reference runs, gradient tests, and resume jobs.
+
 ## Critical Rules
 
 ### Kernel Functions (GPU compatibility)

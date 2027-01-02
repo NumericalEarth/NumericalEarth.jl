@@ -28,8 +28,8 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
     atmosphere_data = atmosphere_sea_ice_data(coupled_model)
 
     interface_fluxes = coupled_model.interfaces.atmosphere_sea_ice_interface.fluxes
-    interface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.temperature
-    interface_specific_humidity = coupled_model.interfaces.atmosphere_sea_ice_interface.specific_humidity
+    interface_temperature = coupled_model.interfaces.atmosphere_sea_ice_interface.state.temperature
+    interface_specific_humidity = coupled_model.interfaces.atmosphere_sea_ice_interface.state.specific_humidity
     interface_formulation = coupled_model.interfaces.atmosphere_sea_ice_interface.formulation
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
     ocean_properties = coupled_model.interfaces.ocean_properties
@@ -42,22 +42,23 @@ function compute_atmosphere_sea_ice_fluxes!(coupled_model)
 
     kernel_parameters = interface_kernel_parameters(grid)
 
-    launch!(arch, grid, kernel_parameters,
-            _compute_atmosphere_sea_ice_interface_state!,
-            interface_fluxes,
-            interface_temperature,
-            interface_specific_humidity,
-            grid,
-            clock,
-            interface_formulation,
-            interior_state,
-            atmosphere_data,
-            atmosphere_properties,
-            sea_ice_properties,
-            ocean_properties,
-            radiation_kernel_props,
-            radiation_state)
+    @apply_regionally launch!(arch, grid, kernel_parameters,
+                              _compute_atmosphere_sea_ice_interface_state!,
+                              interface_fluxes,
+                              interface_temperature,
+                              interface_specific_humidity,
+                              grid,
+                              clock,
+                              interface_formulation,
+                              interior_state,
+                              atmosphere_data,
+                              atmosphere_properties,
+                              sea_ice_properties,
+                              ocean_properties,
+                              radiation_kernel_props,
+                              radiation_state)
 
+    fill_momentum_flux_halos!(grid, interface_fluxes)
     return nothing
 end
 
@@ -116,7 +117,7 @@ end
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
     ice_free = ℵˢⁱ == 0
 
-    stop_criteria = interface_formulation.turbulent_fluxes.solver_stop_criteria
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
     needs_to_converge = stop_criteria isa ConvergenceStopCriteria
 
     if (needs_to_converge && not_water) || ice_free

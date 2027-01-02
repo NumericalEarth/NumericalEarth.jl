@@ -59,8 +59,6 @@ export
     PowerLawTortuosity,
     CanopyConductanceHumidity,
     CanopyInterface,
-    PrognosticCanopyAir,
-    PrognosticSkin,
     AreaIndexUndercanopyVelocity,
     FrictionVelocityUndercanopyVelocity,
     ExponentialSoilResistance,
@@ -99,6 +97,9 @@ export
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     CoefficientBasedFluxes,
     SimilarityScales,
     MomentumRoughnessLength,
@@ -118,7 +119,6 @@ export
     BucketHydrology,
     WaterCoupledEnergy,
     VariablySaturatedHydrology,
-    InterceptingHydrology,
     VanGenuchtenRetention, VanGenuchtenConductivity,
     WaterViscosity, CosbyConductivity, saturated_conductivity,
     NoDeepLiquidWaterFlux, FreeDrainageFlux, DarcyDeepLiquidWaterFlux, LinearReservoirDrainage,
@@ -132,6 +132,7 @@ export
     urban_roughness,
     fill_aerodynamic_roughness_gaps!,
     surface_temperature,
+    AboveDisplacement,
     surface_layer_diagnostics,
     regrid_bathymetry,
     regrid_topography,
@@ -155,6 +156,7 @@ export
     MCD15A2H, MCD12Q1, MODISLAIClimatology, build_lai_climatology!,
     GLORYSDaily, GLORYSMonthly, GLORYSStatic,
     AVISODaily, AVISOMonthly, AVISOMetadatum,
+    TOPAZ4bDaily, TOPAZ4bMonthly, TOPAZECOSMOMonthly,
     RepeatYearJRA55, MultiYearJRA55,
     ERA5HourlySingleLevel, ERA5MonthlySingleLevel, ERA5YearlySingleLevel,
     ERA5HourlyPressureLevels, ERA5MonthlyPressureLevels,
@@ -177,11 +179,17 @@ export
     breeze_prognostic_state,
     hydrostatic_pressure_from_surface,
     ocean_simulation,
+    Frazil,
     river_mouth_vertical_diffusivity,
     earth_tidal_harmonics,
     earth_tidal_constituents,
     sea_ice_simulation,
     default_sea_ice,
+    IceShelfOceanInterface,
+    VelocityBasedFrictionVelocity,
+    compute_ice_shelf_fluxes!,
+    ice_shelf_boundary_conditions,
+    ice_shelf_tracer_forcing,
     initialize!,
     net_ocean_heat_flux, sea_ice_ocean_heat_flux, atmosphere_ocean_heat_flux,
     net_ocean_freshwater_flux, sea_ice_ocean_freshwater_flux, atmosphere_ocean_freshwater_flux,
@@ -245,6 +253,24 @@ function visualize_nested_domain end
 ##### Source code
 #####
 
+# Oceananigans 0.118 and 0.119 have regional dispatch but no @regional macro.
+@static if !isdefined(Oceananigans.Utils, Symbol("@regional"))
+    macro regional(types)
+        names = Meta.isexpr(types, :tuple) ? types.args : (types,)
+        definitions = Expr(:block)
+        for name in names
+            T = esc(name)
+            push!(definitions.args, quote
+                @inline Oceananigans.Utils.getregion(x::$T, r) =
+                    $T(map(f -> Oceananigans.Utils._getregion(getfield(x, f), r), fieldnames($T))...)
+                @inline Oceananigans.Utils._getregion(x::$T, r) =
+                    $T(map(f -> Oceananigans.Utils.getregion(getfield(x, f), r), fieldnames($T))...)
+            end)
+        end
+        return definitions
+    end
+end
+
 include("DataWrangling/DataWrangling.jl")
 include("EarthSystemModels/EarthSystemModels.jl")
 include("Oceans/Oceans.jl")
@@ -252,6 +278,7 @@ include("Atmospheres/Atmospheres.jl")
 include("Lands/Lands.jl")
 include("Radiations/Radiations.jl")
 include("SeaIces/SeaIces.jl")
+include("IceShelves/IceShelves.jl")
 include("Bathymetry/Bathymetry.jl")
 include("Diagnostics/Diagnostics.jl")
 include("NestedModels/NestedModels.jl")   # last: wraps a parent + a child (any component) model
@@ -265,6 +292,7 @@ using .Lands
 using .Radiations
 using .Oceans
 using .SeaIces
+using .IceShelves
 using .Diagnostics
 using .EarthSystemModels: ComponentInterfaces, MomentumRoughnessLength, ScalarRoughnessLength, default_sea_ice
 using .NestedModels

@@ -1,6 +1,6 @@
 using Oceananigans.Fields: ZeroField
 
-using ..EarthSystemModels: sea_ice_concentration, NoAtmosInterfaceModel
+using ..EarthSystemModels: sea_ice_concentration, frazil_heat, NoAtmosInterfaceModel
 using ..EarthSystemModels.InterfaceComputations: computed_fluxes
 
 EarthSystemModels.update_net_fluxes!(coupled_model, ::FreezingLimitedOceanTemperature) = nothing
@@ -24,17 +24,18 @@ function EarthSystemModels.update_net_fluxes!(coupled_model, sea_ice::Simulation
     sea_ice_properties = coupled_model.interfaces.sea_ice_properties
     ice_concentration = sea_ice_concentration(sea_ice)
 
-    launch!(arch, grid, :xy,
-            _assemble_net_sea_ice_fluxes!,
-            top_fluxes,
-            bottom_heat_flux,
-            grid,
-            clock,
-            atmosphere_sea_ice_fluxes,
-            sea_ice_ocean_fluxes,
-            snowfall,
-            ice_concentration,
-            sea_ice_properties)
+    @apply_regionally launch!(arch, grid, :xy,
+                              _assemble_net_sea_ice_fluxes!,
+                              top_fluxes,
+                              bottom_heat_flux,
+                              grid,
+                              clock,
+                              atmosphere_sea_ice_fluxes,
+                              sea_ice_ocean_fluxes,
+                              frazil_heat(ocean),
+                              snowfall,
+                              ice_concentration,
+                              sea_ice_properties)
 
     return nothing
 end
@@ -45,6 +46,7 @@ end
                                                clock,
                                                atmosphere_sea_ice_fluxes,
                                                sea_ice_ocean_fluxes,
+                                               frazil_heat_flux,
                                                snowfall_flux,
                                                ice_concentration,
                                                sea_ice_properties)
@@ -53,10 +55,10 @@ end
     kᴺ = size(grid, 3)
 
     @inbounds begin
-        ℵi = ice_concentration[i, j, 1]
+        ℵˢⁱ  = ice_concentration[i, j, 1]
         𝒬ᵀ   = atmosphere_sea_ice_fluxes.sensible_heat[i, j, 1]   # sensible heat flux
         𝒬ᵛ   = atmosphere_sea_ice_fluxes.latent_heat[i, j, 1]     # latent heat flux
-        𝒬ᶠʳᶻ = sea_ice_ocean_fluxes.frazil_heat[i, j, 1]          # frazil heat flux
+        𝒬ᶠʳᶻ = frazil_heat_flux[i, j, 1]                         # the ocean's frazil heat flux
         𝒬ⁱⁿ  = sea_ice_ocean_fluxes.interface_heat[i, j, 1]       # interfacial heat flux
         Jˢⁿ  = snowfall_flux[i, j, 1]
     end
@@ -64,11 +66,10 @@ end
     ρτˣ = atmosphere_sea_ice_fluxes.x_momentum # zonal momentum flux
     ρτʸ = atmosphere_sea_ice_fluxes.y_momentum # meridional momentum flux
 
-    ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵi
+    ΣQt = (𝒬ᵀ + 𝒬ᵛ) * ℵˢⁱ
 
-    # Frazil ice does not depend on the ice concentration (it is already per-cell)
-    # While interface heat is pre-multiplied by concentration
-    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ
+    # Frazil heat is per unit cell area, interface heat per unit ice area
+    ΣQb = 𝒬ᶠʳᶻ + 𝒬ⁱⁿ * ℵˢⁱ
 
     # Mask fluxes over land for convenience
     inactive = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())

@@ -4,19 +4,26 @@ using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using Oceananigans: Oceananigans, location, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
+using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: AbstractField, Field, Face, Center, FractionalIndices, ZeroField
-using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node
+using Oceananigans.Grids: Flat, Periodic, halo_size, topology, _node, znode
+using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind
 using Oceananigans.OutputReaders: FieldTimeSeries, cpu_interpolating_time_indices, update_field_time_series!
 using Oceananigans.Simulations: Simulation
-using Oceananigans.Utils: KernelParameters, worksize
+using Oceananigans.Utils: KernelParameters, worksize, @apply_regionally
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 export
     ComponentInterfaces,
+    ZeroHeatContentMeltwater,
+    InterfaceTemperatureMeltwater,
     SurfacePartition,
     SimilarityTheoryFluxes,
     FixedIterations,
     ConvergenceStopCriteria,
+    FixedPointSolver,
+    NestedFrictionVelocitySolver,
+    DefaultInterfaceSolver,
     MomentumRoughnessLength,
     ScalarRoughnessLength,
     CoefficientBasedFluxes,
@@ -65,12 +72,19 @@ export
     AbsorbedPhotosyntheticallyActiveRadiation,
     AltitudeCorrection,
     atmosphere_land_interface,
+    AboveDisplacement,
     surface_layer_diagnostics,
     # Sea ice-ocean heat flux formulations
     IceBathHeatFlux,
     ThreeEquationHeatFlux,
     # Friction velocity formulations
     MomentumBasedFrictionVelocity
+
+@static if isdefined(Oceananigans.Utils, Symbol("@regional"))
+    using Oceananigans.Utils: @regional
+else
+    using NumericalEarth: @regional
+end
 
 using ...NumericalEarth: NumericalEarth
 using ..EarthSystemModels: EarthSystemModels,
@@ -157,20 +171,26 @@ end
 
 function interface_kernel_parameters(grid)
     Sx, Sy, _ = worksize(grid)
+    Sx == 1 && Sy == 1 && return KernelParameters(1:1, 1:1)
+
     TX, TY, _ = topology(grid)
-    single_column_grid = Sx == 1 && Sy == 1
+    Hx, Hy, _ = halo_size(grid)
+    x_range = (TX === Flat || Hx == 0) ? (1:Sx) : (0:Sx+1)
+    y_range = (TY === Flat || Hy == 0) ? (1:Sy) : (0:Sy+1)
+    return KernelParameters(x_range, y_range)
+end
 
-    if single_column_grid
-        kernel_parameters = KernelParameters(1:1, 1:1)
-    else
-        # Compute fluxes into halo regions (0:N+1) for non-Flat dimensions.
-        # Flat dimensions have no halo cells, so only iterate over the interior.
-        x_range = TX === Flat ? (1:Sx) : (0:Sx+1)
-        y_range = TY === Flat ? (1:Sy) : (0:Sy+1)
-        kernel_parameters = KernelParameters(x_range, y_range)
-    end
+# Panel corners have no diagonal neighbor. Compute interior fluxes and rotate stresses across edges.
+function interface_kernel_parameters(grid::ConformalCubedSphereGridOfSomeKind)
+    Sx, Sy, _ = worksize(grid)
+    return KernelParameters(1:Sx, 1:Sy)
+end
 
-    return kernel_parameters
+fill_momentum_flux_halos!(grid, fluxes) = nothing
+
+function fill_momentum_flux_halos!(::ConformalCubedSphereGridOfSomeKind, fluxes)
+    fill_halo_regions!(fluxes.x_momentum, fluxes.y_momentum; signed=true)
+    return nothing
 end
 
 # Halo columns read the component's own halo, so the index is held where interpolation can
@@ -204,6 +224,7 @@ include("canopy_air_space.jl")
 include("compute_interface_state.jl")
 include("similarity_theory_turbulent_fluxes.jl")
 include("coefficient_based_turbulent_fluxes.jl")
+include("nested_friction_velocity_solver.jl")
 
 # State exchanger and interfaces
 include("state_exchanger.jl")
@@ -212,6 +233,7 @@ include("surface_partition.jl")
 # Sea ice-ocean heat flux formulations
 include("friction_velocity.jl")
 include("sea_ice_ocean_heat_flux_formulations.jl")
+include("ice_ocean_interface_fluxes.jl")
 
 include("component_interfaces.jl")
 include("atmosphere_state_correction.jl")
