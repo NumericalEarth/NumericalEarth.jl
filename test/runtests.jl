@@ -26,8 +26,9 @@ delete!(testsuite, "test_distributed_utils")
 
 gpu_test = parse(Bool, get(ENV, "GPU_TEST", "false"))
 
-# Tests that need real remote datasets
-remote_data_tests = ["test_bathymetry",
+# Tests that need real remote datasets. The doctests need them too, and a GPU.
+remote_data_tests = ["test_doctests",
+                     "test_bathymetry",
                      "test_polar_bathymetry",
                      "test_jra55",
                      "test_jra55_region",
