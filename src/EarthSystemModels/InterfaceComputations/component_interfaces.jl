@@ -443,7 +443,8 @@ Keyword Arguments
 - `radiation`: radiation component. Default: `nothing`.
 - `freshwater_density`: reference density of freshwater. Default: `default_freshwater_density`.
 - `latent_heat_of_fusion`: latent heat [J kg⁻¹] the ocean supplies to melt snowfall and icebergs. Default: `default_latent_heat_of_fusion`.
-- `atmosphere_ocean_fluxes`: flux formulation for atmosphere-ocean interface. Default: `SimilarityTheoryFluxes()`.
+- `atmosphere_ocean_fluxes`: flux formulation for atmosphere-ocean interface. Default: `SimilarityTheoryFluxes()`, whose
+   solver stops at a tolerance of 1e-7 in `Float32` and 1e-8 in `Float64`.
 - `atmosphere_sea_ice_fluxes`: flux formulation for atmosphere-sea ice interface. Default: `SimilarityTheoryFluxes()`.
 - `atmosphere_ocean_interface_temperature`: temperature formulation for atmosphere-ocean interface.
    Options are `BulkTemperature()` (default) and `SkinTemperature(internal_flux)`, where for the ocean
@@ -472,7 +473,7 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                              exchange_grid = exchange_grid(atmosphere, ocean, sea_ice, land),
                              freshwater_density = default_freshwater_density,
                              latent_heat_of_fusion = default_latent_heat_of_fusion,
-                             atmosphere_ocean_fluxes = SimilarityTheoryFluxes(eltype(exchange_grid)),
+                             atmosphere_ocean_fluxes = default_atmosphere_ocean_fluxes(eltype(exchange_grid)),
                              atmosphere_sea_ice_fluxes = atmosphere_sea_ice_similarity_theory(eltype(exchange_grid)),
                              atmosphere_land_fluxes = default_atmosphere_land_fluxes(land, eltype(exchange_grid)),
                              sea_ice_ocean_heat_flux = ThreeEquationHeatFlux(sea_ice),
@@ -593,6 +594,14 @@ function ComponentInterfaces(atmosphere, ocean, sea_ice=nothing;
                                surface_partition,
                                false)
 end
+
+# Default atmosphere--ocean flux formulation. In `Float32` the rounding error of the characteristic scales
+# keeps the fixed point of some cells from ever reaching 1e-8, so that they iterate to `maxiter`.
+default_atmosphere_ocean_fluxes(FT) =
+    SimilarityTheoryFluxes(FT; solver = DefaultInterfaceSolver(FT; tolerance = atmosphere_ocean_solver_tolerance(FT)))
+
+atmosphere_ocean_solver_tolerance(FT) = 1e-8
+atmosphere_ocean_solver_tolerance(::Type{Float32}) = 1e-7
 
 default_al_interface_state(land) = (temperature = BulkTemperature(),
                                     specific_humidity = BulkHumidity(AtmosphericThermodynamics.Liquid()))
