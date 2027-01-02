@@ -165,7 +165,11 @@ fig
 # geopotential, and `Oceananigans.interpolate!` bisects each column's actual
 # heights inside the kernel — see [issue #236](https://github.com/NumericalEarth/NumericalEarth.jl/issues/236).
 
-precip_meta = Metadata(:total_precipitation; dataset, dates, region = synoptic_region)
+# The regional grid needs latitude samples beyond the box to center its edge cells.
+# Keep these downloads separate from older ERA5 files that stop at the box boundaries.
+
+regional_dir = NumericalEarth.DataWrangling.download_cache("ERA5-RICO")
+precip_meta = Metadata(:total_precipitation; dataset, dates, region = synoptic_region, dir = regional_dir)
 precip_series = @suppress_out FieldTimeSeries(precip_meta)
 nothing #hide
 
@@ -176,7 +180,7 @@ nothing #hide
 selected_levels = filter(≥(250hPa), ERA5_all_pressure_levels)
 ds_pl = ERA5HourlyPressureLevels(selected_levels)
 
-qv_meta = Metadata(:specific_humidity; dataset = ds_pl, dates, region = synoptic_region)
+qv_meta = Metadata(:specific_humidity; dataset = ds_pl, dates, region = synoptic_region, dir = regional_dir)
 qv_series = @suppress_out FieldTimeSeries(qv_meta)
 nothing #hide
 
@@ -405,11 +409,11 @@ fig3
 variables = [:temperature, :specific_humidity,
              :eastward_velocity, :northward_velocity,
              :geopotential]
-download(variables, ds_pl, dates; region = rico_region)
+download(variables, ds_pl, dates; region = rico_region, dir = regional_dir)
 
 rico_set = MetadataSet(:temperature, :specific_humidity,
                        :eastward_velocity, :northward_velocity;
-                       dataset = ds_pl, dates, region = rico_region)
+                       dataset = ds_pl, dates, region = rico_region, dir = regional_dir)
 
 rico_series = @suppress_out NamedTuple(name => FieldTimeSeries(rico_set[name]) for name in rico_set.names)
 T_series = rico_series.temperature
