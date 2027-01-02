@@ -47,15 +47,30 @@ function window_columns(field)
     grid = underlying_grid(field)
     i = window_indices(field.indices[1], 1:size(grid, 1))
     j = window_indices(field.indices[2], 1:size(grid, 2))
+    return columns_grid(grid, first(i):last(i)+1, first(j):last(j)+1)
+end
+
+function columns_grid(grid::LatitudeLongitudeGrid, iᶠ, jᶠ)
     λᶠ = on_architecture(CPU(), grid.λᶠᵃᵃ)
     φᶠ = on_architecture(CPU(), grid.φᵃᶠᵃ)
     return LatitudeLongitudeGrid(architecture(grid), eltype(grid);
-                                 size = (length(i), length(j)),
-                                 longitude = Array(λᶠ[first(i):last(i)+1]),
-                                 latitude = Array(φᶠ[first(j):last(j)+1]),
+                                 size = (length(iᶠ) - 1, length(jᶠ) - 1),
+                                 longitude = Array(λᶠ[iᶠ]),
+                                 latitude = Array(φᶠ[jᶠ]),
                                  halo = (1, 1),
                                  topology = (Bounded, Bounded, Flat),
                                  precompute_metrics = false)
+end
+
+function columns_grid(grid::RectilinearGrid, iᶠ, jᶠ)
+    xᶠ = on_architecture(CPU(), grid.xᶠᵃᵃ)
+    yᶠ = on_architecture(CPU(), grid.yᵃᶠᵃ)
+    return RectilinearGrid(architecture(grid), eltype(grid);
+                           size = (length(iᶠ) - 1, length(jᶠ) - 1),
+                           x = Array(xᶠ[iᶠ]),
+                           y = Array(yᶠ[jᶠ]),
+                           halo = (1, 1),
+                           topology = (Bounded, Bounded, Flat))
 end
 
 """
@@ -64,8 +79,8 @@ end
 Set each cell of `target` to the area-weighted mean of the finite values of `source` under it:
 `source` is regridded conservatively and normalized by the area its finite cells cover rather
 than by the target cell's area. A cell with no finite value under it is `NaN`. Both fields live
-on latitude-longitude grids, either may be a window of its grid, and the mean is taken layer by
-layer, so they hold equally many vertical layers.
+on latitude-longitude grids or both on rectilinear grids, either may be a window of its grid, and
+the mean is taken layer by layer, so they hold equally many vertical layers.
 """
 function valid_area_mean!(target, source)
     target_columns = window_columns(target)
