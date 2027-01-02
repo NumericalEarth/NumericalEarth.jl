@@ -78,21 +78,20 @@ function compute_atmosphere_ocean_fluxes!(coupled_model)
     return nothing
 end
 
-@inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, ocean_properties, temperature_formulation)
+@inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, temperature_formulation)
     @inbounds begin
-        uᵒᶜ = ℑxᶜᵃᵃ(i, j, kᴺ, grid, interior_state.u)
-        vᵒᶜ = ℑyᵃᶜᵃ(i, j, kᴺ, grid, interior_state.v)
-        Tᵒᶜ = interior_state.T[i, j, kᴺ]
-        Tᵒᶜ = convert_to_kelvin(ocean_properties.temperature_units, Tᵒᶜ)
-        Sᵒᶜ = interior_state.S[i, j, kᴺ]
+        x_velocity  = ℑxᶜᵃᵃ(i, j, kᴺ, grid, interior_state.u)
+        y_velocity  = ℑyᵃᶜᵃ(i, j, kᴺ, grid, interior_state.v)
+        temperature = interior_state.T[i, j, kᴺ]
+        salinity    = interior_state.S[i, j, kᴺ]
     end
-    return (u=uᵒᶜ, v=vᵒᶜ, T=Tᵒᶜ, S=Sᵒᶜ)
+    return (; x_velocity, y_velocity, temperature, salinity)
 end
 
-@inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, ocean_properties, ::IDST)
-    Ψᵢ = assemble_interior_state(i, j, kᴺ, grid, interior_state, ocean_properties, nothing)
-    κ  = @inbounds interior_state.κ[i, j, 1]
-    return merge(Ψᵢ, (; κ))
+@inline function assemble_interior_state(i, j, kᴺ, grid, interior_state, ::IDST)
+    Ψᵢ = assemble_interior_state(i, j, kᴺ, grid, interior_state, nothing)
+    vertical_diffusivity = @inbounds interior_state.κ[i, j, 1]
+    return merge(Ψᵢ, (; vertical_diffusivity))
 end
 
 """ Compute turbulent fluxes between an atmosphere and an interface state using similarity theory """
@@ -113,24 +112,20 @@ end
     kᴺ   = size(grid, 3) # index of the top ocean cell
     time = Time(clock.time)
 
-    ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
-    Ψₐ  = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+    Ψₐ = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
 
-    local_interior_state = assemble_interior_state(i, j, kᴺ, grid, interior_state, ocean_properties, temperature_formulation(interface_formulation.state))
-    Tᵒᶜ = local_interior_state.T
-    Sᵒᶜ = local_interior_state.S
+    ocean = merge(assemble_interior_state(i, j, kᴺ, grid, interior_state, temperature_formulation(interface_formulation.state)),
+                  ocean_properties)
 
     radiation_state = air_sea_interface_radiation_state(radiation_kernel_props,
                                                         radiation_exchanger_state,
                                                         i, j, kᴺ, grid, time)
 
-    FT = typeof(Tᵒᶜ)
-    u★ = convert(FT, 1e-4)
+    inputs = (upper     = atmosphere_properties,
+              lower     = ocean,
+              radiation = radiation_state)
 
-    # Estimate interface specific humidity using interior temperature
-    q_formulation = specific_humidity_formulation(interface_formulation.state)
-    qⁱⁿ = surface_specific_humidity(q_formulation, ℂᵃᵗ, Ψₐ.p, Tᵒᶜ, Sᵒᶜ)
-    initial_interface_state = AirSeaInterfaceState(u★, u★, u★, local_interior_state.u, local_interior_state.v, Tᵒᶜ, Sᵒᶜ, qⁱⁿ)
+    FT = typeof(ocean.temperature)
 
     # Don't use convergence criteria in an inactive cell
     stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
@@ -138,22 +133,15 @@ end
     not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
 
     if needs_to_converge && not_water
-        interface_state = zero_interface_state(FT)
+        Ψⁱⁿ = zero_interface_state(FT)
     else
-        interface_state = compute_interface_state(interface_formulation,
-                                                  initial_interface_state,
-                                                  Ψₐ,
-                                                  local_interior_state,
-                                                  radiation_state,
-                                                  atmosphere_properties,
-                                                  ocean_properties)
+        Ψⁱⁿ = interface_state(interface_formulation.surface, interface_formulation, Ψₐ, inputs)
     end
 
     # In the case of FixedIterations, make sure interface state is zero'd
-    Ψⁱⁿ = ifelse(not_water, zero_interface_state(FT), interface_state)
-    ℒˡ = AtmosphericThermodynamics.latent_heat_vapor(ℂᵃᵗ, Ψₐ.T)
+    Ψⁱⁿ = ifelse(not_water, zero_interface_state(FT), Ψⁱⁿ)
     Tⁱⁿ = convert_from_kelvin(ocean_properties.temperature_units, Ψⁱⁿ.temperature)
 
     store_interface_fluxes!(interface_fluxes, interface_temperature, interface_specific_humidity, i, j,
-                            Ψⁱⁿ, Ψₐ, ℂᵃᵗ, ℒˡ, Tⁱⁿ, interface_formulation)
+                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tⁱⁿ, interface_formulation)
 end

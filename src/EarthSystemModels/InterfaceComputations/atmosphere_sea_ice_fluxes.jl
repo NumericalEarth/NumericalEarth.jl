@@ -82,60 +82,41 @@ end
     FT   = eltype(grid)
     time = Time(clock.time)
 
+    Ψₐ = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
+
+    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
+    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
+    not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
+
     @inbounds begin
+        # Where the solver must converge, a dry cell is ice free
+        ℵˢⁱ = ifelse(needs_to_converge & not_water, zero(FT), interior_state.ℵ[i, j, 1])
+
+        ice = merge((temperature                 = interface_temperature[i, j, 1],
+                     area_fraction               = ℵˢⁱ,
+                     ice_thickness               = interior_state.hi[i, j, 1],
+                     snow_thickness              = interior_state.hs[i, j, 1],
+                     ice_consolidation_thickness = interior_state.hc[i, j, 1]),
+                    sea_ice_properties)
+
         # Ocean properties below sea ice
-        Tᵒᶜ = convert_to_kelvin(ocean_properties.temperature_units, interior_state.Tᵒᶜ[i, j, kᴺ])
-        Sᵒᶜ = interior_state.Sᵒᶜ[i, j, kᴺ]
-
-        # Sea ice properties
-        uˢⁱ = zero(FT) # ℑxᶜᵃᵃ(i, j, 1, grid, interior_state.u)
-        vˢⁱ = zero(FT) # ℑyᵃᶜᵃ(i, j, 1, grid, interior_state.v)
-        hˢⁱ = interior_state.hi[i, j, 1]
-        hˢⁿ = interior_state.hs[i, j, 1]
-        hc  = interior_state.hc[i, j, 1]
-        ℵˢⁱ = interior_state.ℵ[i, j, 1]
-        Tⁱⁿ  = convert_to_kelvin(sea_ice_properties.temperature_units, interface_temperature[i, j, 1])
+        ocean = (temperature       = interior_state.Tᵒᶜ[i, j, kᴺ],
+                 temperature_units = ocean_properties.temperature_units,
+                 salinity          = interior_state.Sᵒᶜ[i, j, kᴺ])
     end
-
-    ℂᵃᵗ = atmosphere_properties.thermodynamics_parameters
-    Ψₐ  = local_atmosphere_state(i, j, atmosphere_state, atmosphere_properties)
-
-    local_interior_state = (u=uˢⁱ, v=vˢⁱ, T=Tᵒᶜ, S=Sᵒᶜ, hi=hˢⁱ, hs=hˢⁿ, hc=hc)
 
     radiation_state = air_sea_ice_interface_radiation_state(radiation_kernel_props,
                                                             radiation_exchanger_state,
                                                             i, j, kᴺ, grid, time)
 
-    # Estimate initial interface state (FP32 compatible)
-    u★ = convert(FT, 1f-4)
+    inputs = (upper     = atmosphere_properties,
+              lower     = ice,
+              base      = ocean,
+              radiation = radiation_state)
 
-    q_formulation = specific_humidity_formulation(interface_formulation.state)
-    qⁱⁿ = surface_specific_humidity(q_formulation, ℂᵃᵗ, Ψₐ.p, Tⁱⁿ, Sᵒᶜ)
-
-    # Air–ice sublimation is over fresh ice — no interface salinity.
-    initial_interface_state = AirIceInterfaceState(u★, u★, u★, uˢⁱ, vˢⁱ, Tⁱⁿ, convert(FT, qⁱⁿ))
-    not_water = inactive_node(i, j, kᴺ, grid, Center(), Center(), Center())
-    ice_free = ℵˢⁱ == 0
-
-    stop_criteria = solver_stop_criteria(interface_formulation.turbulent_fluxes)
-    needs_to_converge = stop_criteria isa ConvergenceStopCriteria
-
-    if (needs_to_converge && not_water) || ice_free
-        Tᶠ = convert_to_kelvin(sea_ice_properties.temperature_units, melting_temperature(sea_ice_properties.liquidus, Sᵒᶜ))
-        Ψⁱⁿ = AirIceInterfaceState(zero(FT), zero(FT), zero(FT), uˢⁱ, vˢⁱ, Tᶠ, zero(FT))
-    else
-        Ψⁱⁿ = compute_interface_state(interface_formulation,
-                                     initial_interface_state,
-                                     Ψₐ,
-                                     local_interior_state,
-                                     radiation_state,
-                                     atmosphere_properties,
-                                     sea_ice_properties)
-    end
-
-    ℒⁱ = AtmosphericThermodynamics.latent_heat_sublim(ℂᵃᵗ, Ψₐ.T)
-    Tᵢ = convert_from_kelvin(sea_ice_properties.temperature_units, Ψⁱⁿ.temperature)
+    Ψⁱⁿ = interface_state(interface_formulation.surface, interface_formulation, Ψₐ, inputs)
+    Tᵢ  = convert_from_kelvin(sea_ice_properties.temperature_units, Ψⁱⁿ.temperature)
 
     store_interface_fluxes!(interface_fluxes, interface_temperature, interface_specific_humidity, i, j,
-                            Ψⁱⁿ, Ψₐ, ℂᵃᵗ, ℒⁱ, Tᵢ, interface_formulation)
+                            Ψⁱⁿ, Ψₐ, atmosphere_properties, Tᵢ, interface_formulation)
 end

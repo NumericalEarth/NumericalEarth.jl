@@ -237,6 +237,7 @@ include("ice_ocean_interface_fluxes.jl")
 
 include("component_interfaces.jl")
 include("atmosphere_state_correction.jl")
+include("atmosphere_surface_fluxes.jl")
 include("atmosphere_interface_kernels.jl")
 include("atmosphere_ocean_fluxes.jl")
 include("atmosphere_sea_ice_fluxes.jl")
