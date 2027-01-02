@@ -30,7 +30,36 @@ function compute_ice_shelf_fluxes!(interface::IceShelfOceanInterface, model)
             interface.flux_formulation, ice_shelf_liquidus(interface, model),
             Tᵒᶜ, Sᵒᶜ, U², properties)
 
+    ū = KernelFunctionOperation{Center, Center, Center}(ℑxᶜᵃᵃ, grid, uᵒᶜ)
+    v̄ = KernelFunctionOperation{Center, Center, Center}(ℑyᵃᶜᵃ, grid, vᵒᶜ)
+    τˣ = interface.fluxes.x_stress
+    τʸ = interface.fluxes.y_stress
+
+    launch!(arch, grid, :xy, _compute_ice_shelf_stress!, τˣ, τʸ, grid,
+            interface.friction_velocity, ū, v̄, interface.properties.boundary_layer_thickness)
+
+    fill_halo_regions!((τˣ, τʸ))
+
     return nothing
+end
+
+# The stress has magnitude u★² and the direction of the boundary-layer-mean velocity
+@kernel function _compute_ice_shelf_stress!(τˣ, τʸ, grid, u★, ū, v̄, H_TBL)
+    i, j = @index(Global, NTuple)
+
+    kd = ice_draft_cell(i, j, grid)
+    k  = max(kd, 1)
+
+    Ū = surface_layer_average(i, j, k, grid, Center(), Center(), ū, H_TBL)
+    V̄ = surface_layer_average(i, j, k, grid, Center(), Center(), v̄, H_TBL)
+    S = sqrt(Ū^2 + V̄^2)
+
+    τ = ifelse((kd > 0) & (S > 0), @inbounds(u★[i, j, 1])^2 / S, zero(grid))
+
+    @inbounds begin
+        τˣ[i, j, 1] = τ * Ū
+        τʸ[i, j, 1] = τ * V̄
+    end
 end
 
 @kernel function _compute_ice_shelf_fluxes!(fluxes, T★, S★, u★_field, ℵ, grid,
