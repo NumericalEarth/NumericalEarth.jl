@@ -1298,12 +1298,15 @@ end
     function fake_retrieve(product, request, path)
         times = vec([DateTime(parse(Int, y), parse(Int, m), parse(Int, d), parse(Int, h[1:2]))
                      for y in request["year"], m in request["month"], d in request["day"], h in request["time"]])
+        north, west, south, east = request["area"]
+        longitude = west:0.25:east
+        latitude = north:-0.25:south
         NCDataset(path, "c") do ds
-            defDim(ds, "longitude", 5)
-            defDim(ds, "latitude", 5)
+            defDim(ds, "longitude", length(longitude))
+            defDim(ds, "latitude", length(latitude))
             defDim(ds, "valid_time", length(times))
-            defVar(ds, "longitude", collect(0:0.25:1), ("longitude",))
-            defVar(ds, "latitude", collect(41:-0.25:40), ("latitude",))
+            defVar(ds, "longitude", collect(longitude), ("longitude",))
+            defVar(ds, "latitude", collect(latitude), ("latitude",))
             time_var = defVar(ds, "valid_time", Float64, ("valid_time",),
                               attrib = Dict("units" => "seconds since 1970-01-01"))
             time_var[:] = times

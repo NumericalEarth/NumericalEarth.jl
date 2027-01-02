@@ -50,8 +50,8 @@ function (frazil::Frazil)(simulation)
     cᵒᶜ   = heat_capacity(simulation)
     Δt    = convert(eltype(grid), model.clock.last_Δt)
 
-    launch!(architecture(grid), grid, :xy, _frazil!,
-            frazil.heat, model.tracers.T, model.tracers.S, frazil.liquidus, grid, ρᵒᶜ, cᵒᶜ, Δt)
+    @apply_regionally launch!(architecture(grid), grid, :xy, _frazil!,
+                              frazil.heat, model.tracers.T, model.tracers.S, frazil.liquidus, grid, ρᵒᶜ, cᵒᶜ, Δt)
 
     return nothing
 end

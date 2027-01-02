@@ -442,6 +442,37 @@ const CDSExt = Base.get_extension(NumericalEarth, :NumericalEarthCopernicusClima
         end
     end
 
+    @testset "Yearly ERA5 time series with descending latitude and asymmetric padding" begin
+        mktempdir() do dir
+            dataset = ERA5YearlySingleLevel()
+            region = BoundingBox(longitude=(1, 2), latitude=(35, 36))
+            dates = DateTime(2011, 5, 20):Hour(1):DateTime(2011, 5, 20, 1)
+            metadata = Metadata(:temperature; dataset, dates, region, dir)
+            initial = Metadatum(:temperature; dataset, date=first(dates), region, dir)
+            grid = NumericalEarth.DataWrangling.native_grid(initial, CPU())
+            longitude = collect(λnodes(grid, Center()))
+            latitude = collect(φnodes(grid, Center()))
+            rows = (last(latitude) + 0.375):-0.25:(first(latitude) - 0.875)
+            file = metadata_path(initial)
+            mkpath(dirname(file))
+            NCDataset(file, "c") do ds
+                for (name, values) in (("longitude", longitude), ("latitude", rows))
+                    defDim(ds, name, length(values))
+                    defVar(ds, name, Float64, (name,))[:] = values
+                end
+                defDim(ds, "valid_time", length(dates))
+                t = defVar(ds, "valid_time", Float64, ("valid_time",); attrib=["units"=>"hours since 2011-05-20"])
+                t[:] = [0, 1]
+                temp = defVar(ds, "t2m", Float32, ("longitude", "latitude", "valid_time"))
+                temp[:,:,:] = [y + h for _ in longitude, y in rows, h in 0:1]
+            end
+            fts = FieldTimeSeries(metadata, CPU())
+            for n in 1:2
+                @test Array(interior(fts[n]))[:, :, 1] ≈ [y + (n-1) for _ in longitude, y in latitude]
+            end
+        end
+    end
+
     @testset "download_era5_land through an injected retrieve" begin
         dataset = ERA5MonthlyLand()
         requests = []

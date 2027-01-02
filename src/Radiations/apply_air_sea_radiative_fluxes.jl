@@ -46,18 +46,18 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
     penetrating_radiation = get_radiative_forcing(ocean)
     compute_absorption_coefficient!(penetrating_radiation, Time(clock.time))
 
-    launch!(arch, grid, :xy,
-            _apply_air_sea_radiative_fluxes!,
-            net_ocean_fluxes,
-            ocean_interface_radiation_flux(radiation),
-            penetrating_radiation,
-            grid,
-            clock,
-            rk,
-            radiation_state,
-            ice_concentration,
-            interface_temperature,
-            ocean_properties)
+    @apply_regionally launch!(arch, grid, :xy,
+                              _apply_air_sea_radiative_fluxes!,
+                              net_ocean_fluxes,
+                              ocean_interface_radiation_flux(radiation),
+                              penetrating_radiation,
+                              grid,
+                              clock,
+                              rk,
+                              radiation_state,
+                              ice_concentration,
+                              interface_temperature,
+                              ocean_properties)
 
     apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, ocean)
 
@@ -65,7 +65,7 @@ function EarthSystemModels.apply_air_sea_radiative_fluxes!(coupled_model::EarthS
 end
 
 # Diagnostic radiative fluxes at the ocean surface; a radiation that keeps none gets empty slots.
-ocean_interface_radiation_flux(radiation) = InterfaceRadiationFlux(nothing, nothing, nothing)
+ocean_interface_radiation_flux(radiation) = interface_radiation_flux(radiation, :ocean)
 ocean_interface_radiation_flux(radiation::PrescribedRadiation) = radiation.interface_fluxes.ocean
 
 apply_air_sea_biogeochemical_radiative_fluxes!(coupled_model, biogeochemistry) = nothing

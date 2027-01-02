@@ -78,7 +78,7 @@ end
 
 @testset "Three-equation solve with pressure-dependent liquidus" begin
     liquidus = TEOS10Liquidus()
-    flux = ThreeEquationHeatFlux() # constant friction velocity u★ = 0.002
+    flux = ThreeEquationHeatFlux()
 
     ℰ = 334e3
     u★ = 0.002
@@ -169,12 +169,12 @@ for arch in test_architectures
 
         # An immersed top with zero ice concentration is inert; fluxes scale with the concentration
         rock_interface = IceShelfOceanInterface(grid; ice_concentration = (x, y) -> x > 2,
-                                                flux_formulation = ThreeEquationHeatFlux())
+                                                flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
         half_interface = IceShelfOceanInterface(grid; ice_concentration = 1/2,
-                                                flux_formulation = ThreeEquationHeatFlux())
+                                                flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
 
         # Melt fluxes with a constant friction velocity and quiescent warm water
-        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
+        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
         model = HydrostaticFreeSurfaceModel(grid; tracers = (:T, :S))
         set!(model, T = 1.0, S = 34.5)
 
@@ -242,7 +242,7 @@ for arch in test_architectures
         top_height(x, y) = x < 1 ? 0.0 : (x < 2 ? -0.1 : (x < 3 ? -0.6 : 0.0))
 
         grid = ImmersedBoundaryGrid(underlying_grid, PartialCellVerticalBoundaries(; bottom_height = bottom, top_height))
-        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
+        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
 
         @test ice_draft_cells(grid, 2) == [0, 4, 2, 0]
 
@@ -274,7 +274,7 @@ for arch in test_architectures
         grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height = -1, top_height = cavity_test_top_height))
 
         # Constant u★: melt starts from rest and spins up the cavity circulation
-        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux())
+        interface = IceShelfOceanInterface(grid; flux_formulation = ThreeEquationHeatFlux(friction_velocity = 0.002))
         boundary_conditions = ice_shelf_boundary_conditions(interface)
         forcing = ice_shelf_tracer_forcing(interface)
 

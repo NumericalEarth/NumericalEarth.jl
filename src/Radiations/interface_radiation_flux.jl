@@ -32,3 +32,14 @@ Oceananigans.Architectures.on_architecture(arch, fluxes::InterfaceRadiationFlux)
     InterfaceRadiationFlux(on_architecture(arch, fluxes.upwelling_longwave),
                            on_architecture(arch, fluxes.downwelling_longwave),
                            on_architecture(arch, fluxes.downwelling_shortwave))
+
+@regional InterfaceRadiationFlux
+
+# Diagnostic radiative fluxes at `surface` (:ocean, :sea_ice, :land); a radiation that keeps none gets empty slots.
+function interface_radiation_flux(radiation, surface::Symbol)
+    if hasproperty(radiation, :interface_fluxes)
+        fluxes = radiation.interface_fluxes
+        !isnothing(fluxes) && haskey(fluxes, surface) && return fluxes[surface]
+    end
+    return InterfaceRadiationFlux(nothing, nothing, nothing)
+end

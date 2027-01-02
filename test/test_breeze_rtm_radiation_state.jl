@@ -3,6 +3,7 @@ include("runtests_setup.jl")
 using Breeze
 using NumericalEarth
 using Oceananigans
+using Oceananigans: UpdateStateCallsite
 using Oceananigans.Units
 using Oceananigans.OutputWriters: Checkpointer
 using Oceananigans.TimeSteppers: time_step!
@@ -19,7 +20,8 @@ const rtm_emissivity = 0.95
 
 # `hour` is the solar epoch at longitude 0, so 12 is local noon and 0 local midnight.
 function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
-                              albedos = (; surface_albedo = rtm_albedo), surface_temperature = nothing)
+                              albedos = (; surface_albedo = rtm_albedo), surface_temperature = nothing,
+                              schedule = IterationInterval(1), atmosphere_kw...)
     FT = Float64
 
     grid = RectilinearGrid(arch, FT; size = (rtm_Nx, rtm_Nx), halo = (rtm_Hx, rtm_Hx),
@@ -28,7 +30,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
 
     constants = ThermodynamicConstants(FT)
     atmosphere = atmosphere_simulation(grid; thermodynamic_constants = constants,
-                                      potential_temperature = 295)
+                                      potential_temperature = 295, atmosphere_kw...)
     set!(atmosphere.model, θ = atmosphere.model.dynamics.reference_state.surface_potential_temperature, u = 2)
 
     land_grid = RectilinearGrid(arch, FT; size = grid.Nx, halo = grid.Hx,
@@ -46,7 +48,7 @@ function build_rtm_land_model(arch; hour = 12, optics = GrayOptics(),
                                        albedos...,
                                        surface_emissivity = rtm_emissivity,
                                        surface_temperature,
-                                       schedule = IterationInterval(1))
+                                       schedule)
 
     return AtmosphereLandModel(atmosphere, land; radiation)
 end
@@ -139,6 +141,27 @@ end
 
             @test all(Array(interior(night.interfaces.exchanger.radiation.state.ℐꜜˢʷ)) .== 0)
             @test all(Array(interior(night.interfaces.exchanger.radiation.state.ℐꜜˡʷ)) .< 0)
+        end
+
+        @testset "The fluxes follow the sun at every stage between solves on $A" begin
+            dynamics = CompressibleDynamics(SplitExplicitTimeDiscretization(); reference_potential_temperature = 295)
+            model = build_rtm_land_model(arch; hour = 9, schedule = IterationInterval(100), dynamics)
+            time_step!(model, 10.0)
+
+            shortwave = Float64[]
+            record(_) = push!(shortwave, -sum(Array(interior(model.radiation.downwelling_shortwave_flux))))
+            time_step!(model.atmosphere.model, 10.0;
+                       callbacks = [Callback(record, IterationInterval(1); callsite = UpdateStateCallsite())])
+
+            # The morning sun climbs from stage to stage
+            @test length(shortwave) == 3
+            @test all(diff(shortwave) .> 0)
+        end
+
+        @testset "A coupled atmosphere without radiation on $A" begin
+            atmosphere = build_rtm_land_model(arch).atmosphere.model
+            skeleton = atmosphere_simulation(atmosphere.grid).model
+            @test isnothing(Breeze.AtmosphereModels.update_radiation_between_solves!(skeleton.radiation, skeleton))
         end
 
         @testset "Checkpoint restores the coupled atmosphere and land on $A" begin
