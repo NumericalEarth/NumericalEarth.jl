@@ -213,6 +213,24 @@ end
     end
 end
 
+@testset "Time-step wizard on an ocean-only coupled Simulation" begin
+    for arch in test_architectures
+        grid = RectilinearGrid(arch; size=(8, 8, 8), halo=(7, 7, 7), x=(0, 1e5), y=(0, 1e5), z=(-100, 0))
+        ocean = ocean_simulation(grid; closure=nothing)
+        coupled_model = OceanOnlyModel(ocean)
+        set!(ocean.model, u=0.1)
+
+        τ = Oceananigans.Advection.cell_advection_timescale(coupled_model)
+        @test isfinite(τ)
+        @test τ == Oceananigans.Advection.cell_advection_timescale(ocean.model)
+
+        simulation = Simulation(coupled_model; Δt=60, stop_iteration=2)
+        conjure_time_step_wizard!(simulation, cfl=0.5)
+        run!(simulation)
+        @test iteration(simulation) == 2
+    end
+end
+
 @testset "reset! rewinds prescribed forcing windows and the ocean Simulation" begin
     for arch in test_architectures
         # Horizontal coordinates are read as longitude and latitude when interpolating the

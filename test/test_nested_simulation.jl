@@ -716,6 +716,21 @@ end
     @test all(isfinite, Array(interior(atmos.model.dynamics.total_density)))
 end
 
+@testset "Advective timescale with a bare NestedModel atmosphere on $(arch)" for arch in test_architectures
+    grid = RectilinearGrid(arch; size = (8, 8, 8), halo = (5, 5, 5),
+                           x = (0, 8000), y = (0, 8000), z = (0, 8000), topology = (Periodic, Periodic, Bounded))
+    ocean_grid = RectilinearGrid(arch; size = (8, 8), halo = (5, 5),
+                                 x = (0, 8000), y = (0, 8000), topology = (Periodic, Periodic, Flat))
+
+    atmosphere = atmosphere_simulation(grid; dynamics = CompressibleDynamics(base_pressure = 1e5)).model
+    set!(atmosphere; ρ = 1.2, θˡⁱ = 288.0, u = 5.0)
+    parent = PrescribedAtmosphere(grid, [0.0, 100.0]; thermodynamics_parameters = nothing)
+    model = AtmosphereOceanModel(NestedModel(parent, atmosphere), SlabOcean(ocean_grid))
+
+    @test Oceananigans.Advection.cell_advection_timescale(model) ==
+          Oceananigans.Advection.cell_advection_timescale(atmosphere)
+end
+
 @testset "Breeze nested_atmosphere_model holds as many derived levels as the parent on $(arch)" for arch in test_architectures
     parent_grid = LatitudeLongitudeGrid(arch; size = (8, 8, 4),
                                          longitude = (-1.5, 1.5), latitude = (-1.5, 1.5),
