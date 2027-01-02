@@ -28,7 +28,7 @@
 
 ## Overview
 
-NumericalEarth.jl provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and others—coupled together or driven by prescribed datasets. The coupling interface is generic: plug in Oceananigans for ocean dynamics, ClimaSeaIce for sea ice, SpeedyWeather or other atmospheric models, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
+NumericalEarth.jl provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and land—coupled together or driven by prescribed datasets. The coupling interface is generic: plug in Oceananigans for ocean dynamics, [ClimaSeaIce](https://github.com/CliMA/ClimaSeaIce.jl) for sea ice, [Breeze](https://github.com/NumericalEarth/Breeze.jl) or [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) for the atmosphere, [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) for land, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
 
 The package handles the complexity of component communication: interpolating between grids, computing air-sea fluxes via similarity theory, managing radiative transfer, and synchronizing time-stepping across components with different temporal resolutions.
 
@@ -140,7 +140,7 @@ Use `Pkg.add(url="https://github.com/NumericalEarth/NumericalEarth.jl.git", rev=
 If you use NumericalEarth for your research, teaching, or fun 🤩, everyone in our community will be grateful
 if you give credit by citing the corresponding Zenodo record, e.g.,
 
-> Wagner, G. L. et al. (2026). NumericalEarth/NumericalEarth.jl: v0.1.1 (v0.1.1). Zenodo. https://doi.org/10.5281/zenodo.18665405
+> Wagner, G. L. et al. (2026). NumericalEarth/NumericalEarth.jl. Zenodo. https://doi.org/10.5281/zenodo.18665405
 
 and also the recent [preprint submitted to the Journal of Advances in Modeling Earth Systems](https://doi.org/10.48550/arXiv.2502.14148) that presents an overview of all the things that make Oceananigans unique:
 

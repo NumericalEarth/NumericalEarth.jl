@@ -22,7 +22,8 @@ const BreezeAtmosphereSim = Simulation{<:Breeze.AtmosphereModel}
 
 # This is a _hack_: the parameters should ideally be derived from Breeze.ThermodynamicConstants,
 # but the ESM similarity theory expects CliMA Thermodynamics parameters.
-NumericalEarth.EarthSystemModels.thermodynamics_parameters(::BreezeAtmosphere) = AtmosphereThermodynamicsParameters(Float64)
+NumericalEarth.EarthSystemModels.thermodynamics_parameters(atmos::BreezeAtmosphere) =
+    AtmosphereThermodynamicsParameters(eltype(atmos.grid))
 NumericalEarth.EarthSystemModels.thermodynamics_parameters(atmos::BreezeAtmosphereSim) =
     NumericalEarth.EarthSystemModels.thermodynamics_parameters(component_model(atmos))
 
