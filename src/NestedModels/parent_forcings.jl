@@ -66,3 +66,19 @@ function parent_forcings(; variables, rate, mask=1)
 
     return (; field_pairs...)
 end
+
+@kernel function _add_forcing!(G, grid, forcing, clock, model_fields)
+    i, j, k = @index(Global, NTuple)
+    @inbounds G[i, j, k] += forcing(i, j, k, grid, clock, model_fields)
+end
+
+function relax_boundary_strips!(model, strips)
+    grid = model.grid
+    arch = architecture(grid)
+    model_fields = Oceananigans.fields(model)
+    for strip in strips, name in keys(strip.forcings)
+        launch!(arch, grid, strip.region, _add_forcing!,
+                model.timestepper.Gⁿ[name], grid, strip.forcings[name], model.clock, model_fields)
+    end
+    return nothing
+end

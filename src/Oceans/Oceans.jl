@@ -1,6 +1,6 @@
 module Oceans
 
-export ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
+export ocean_simulation, nested_ocean_model, nested_ocean_simulation, river_mouth_vertical_diffusivity, SlabOcean, PrescribedOcean,
        TwoColorRadiation, ChlorophyllOptics, absorption_coefficient, equivalent_chlorophyll,
        earth_tidal_harmonics, earth_tidal_constituents, Frazil
 
@@ -27,7 +27,7 @@ using Oceananigans.Models.NonhydrostaticModels: NonhydrostaticModel
 using Oceananigans.MultiRegion: MultiRegionGrids, ConformalCubedSphereGridOfSomeKind, number_of_regions
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Operators: Δzᶜᶜᶜ, active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
-using Oceananigans.Simulations: Simulation, Callback
+using Oceananigans.Simulations: Simulation, Callback, add_callback!
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.TurbulenceClosures: κzᶜᶜᶠ, VerticalScalarDiffusivity
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVerticalDiffusivity,
@@ -90,6 +90,18 @@ include("ocean_simulation.jl")
 include("nonhydrostatic_ocean_simulation.jl")
 include("surface_layer_velocities.jl")
 include("assemble_net_ocean_fluxes.jl")
+include("nested_ocean/ocean_boundary_bands.jl")
+include("nested_ocean/ocean_open_boundaries.jl")
+include("nested_ocean/ocean_inverse_barometer.jl")
+include("nested_ocean/ocean_boundary_relaxation.jl")
+include("nested_ocean/ocean_boundary_bathymetry.jl")
+include("nested_ocean/ocean_boundary_exchanger.jl")
+include("nested_ocean/nested_ocean_model.jl")
+
+forcing_barotropic_potential(nm::NestedModel) = forcing_barotropic_potential(nm.child)
+
+frazil(ocean::Simulation{<:NestedModel}) = frazil(ocean.model.child)
+add_frazil!(ocean::Simulation{<:NestedModel}, frazil::Frazil) = add_frazil!(ocean.model.child, frazil)
 
 @regional TwoColorRadiation, BarotropicPotentialForcing, MultipleFluxes
 

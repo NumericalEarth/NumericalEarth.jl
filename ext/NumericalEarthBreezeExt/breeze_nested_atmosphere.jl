@@ -22,7 +22,8 @@ using NumericalEarth.EarthSystemModels: BoundaryPrescribedComponent, EarthSystem
                                         relaxation_zone_width, default_relaxation_width
 using NumericalEarth.DataWrangling: default_download_directory, default_horizontal_padding, matching_single_level_dataset
 using NumericalEarth.NestedModels: NestedModel, parent_boundary_conditions, parent_forcings, blend_parent_terrain!,
-                                   VectorComponent, ParentSnapshots, interpolate_from_parent!, initialize_on!
+                                   VectorComponent, ParentSnapshots, interpolate_from_parent!, initialize_on!,
+                                   relax_boundary_strips!
 
 using Oceananigans:
     Oceananigans,
@@ -183,23 +184,6 @@ function domain_boundaries(grid)
             north = on_boundary(2, NestedModels.RightBoundary))
 end
 
-@kernel function _add_forcing!(G, grid, forcing, clock, model_fields)
-    i, j, k = @index(Global, NTuple)
-    @inbounds G[i, j, k] += forcing(i, j, k, grid, clock, model_fields)
-end
-
-function relax_boundary_strips!(model, strips)
-    grid = model.grid
-    arch = architecture(grid)
-    model_fields = Oceananigans.fields(model)
-    for strip in strips, name in keys(strip.forcings)
-        strip.on_domain_boundary || continue
-        launch!(arch, grid, strip.region, _add_forcing!,
-                model.timestepper.Gⁿ[name], grid, strip.forcings[name], model.clock, model_fields)
-    end
-    return nothing
-end
-
 # `Relaxation` has a trailing time discretization field since CliMA/Oceananigans.jl#6548 (Oceananigans 0.119).
 time_discretization_argument(time_discretization) = fieldcount(Relaxation) == 7 ? (time_discretization,) : ()
 
@@ -233,13 +217,15 @@ function boundary_relaxation(child, prognostic, rate, mask, width, time_discreti
     regions = boundary_strip_regions(child.grid, width, sides)
     boundaries = domain_boundaries(child.grid)
     names = (:ρθ, :ρu, :ρv, moisture_name)
-    strips = NamedTuple{sides}(
-        (forcings = NamedTuple{names}((specific(:ρθ, θ, prognostic.θ[side]),
-                                       specific(:ρu, child.velocities.u, VectorComponent{:u}(prognostic.u[side], prognostic.v[side])),
-                                       specific(:ρv, child.velocities.v, VectorComponent{:v}(prognostic.u[side], prognostic.v[side])),
-                                       relaxation(child_fields[moisture_name], prognostic.ρqᵛᵉ[side]))),
-         region = regions[side], on_domain_boundary = boundaries[side])
-        for side in sides)
+    strips = ()
+    for side in sides
+        boundaries[side] || continue
+        forcings = NamedTuple{names}((specific(:ρθ, θ, prognostic.θ[side]),
+                                      specific(:ρu, child.velocities.u, VectorComponent{:u}(prognostic.u[side], prognostic.v[side])),
+                                      specific(:ρv, child.velocities.v, VectorComponent{:v}(prognostic.u[side], prognostic.v[side])),
+                                      relaxation(child_fields[moisture_name], prognostic.ρqᵛᵉ[side])))
+        strips = (strips..., (; forcings, region = regions[side]))
+    end
 
     return Callback(relax_boundary_strips!; callsite = TendencyCallsite(), parameters = strips)
 end

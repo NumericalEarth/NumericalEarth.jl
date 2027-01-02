@@ -80,13 +80,11 @@ end
 Oceananigans.fields(nm::NestedModel)                     = fields(component_model(nm.child))
 Oceananigans.prognostic_fields(nm::NestedModel)          = prognostic_fields(component_model(nm.child))
 Oceananigans.Architectures.architecture(nm::NestedModel) = architecture(component_model(nm.child))
+Base.eltype(nm::NestedModel)                             = eltype(component_model(nm.child))
 Oceananigans.Simulations.iteration(nm::NestedModel)      = nm.clock.iteration
 
-Oceananigans.Diagnostics.default_nan_checker(nm::NestedModel) =
-    Oceananigans.Diagnostics.default_nan_checker(component_model(nm.child))
-
-Oceananigans.Advection.cell_advection_timescale(nm::NestedModel) =
-    Oceananigans.Advection.cell_advection_timescale(component_model(nm.child))
+Oceananigans.Diagnostics.default_nan_checker(nm::NestedModel) = Oceananigans.Diagnostics.default_nan_checker(component_model(nm.child))
+Oceananigans.Advection.cell_advection_timescale(nm::NestedModel) = Oceananigans.Advection.cell_advection_timescale(component_model(nm.child))
 
 model_callbacks(sim::Simulation) = Tuple(cb for cb in values(sim.callbacks) if cb.callsite isa ModelCallsite)
 

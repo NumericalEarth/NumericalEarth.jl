@@ -20,7 +20,7 @@ using Oceananigans.Models: buoyancy_operation
 using Oceananigans.Utils: launch!, SIGNATURES
 
 using ..EarthSystemModels: EarthSystemModel, NoSeaIceInterfaceModel,
-                           NoOceanInterfaceModel, NoInterfaceModel, frazil_heat, sea_ice_concentration
+                           NoOceanInterfaceModel, NoInterfaceModel, prognostic_model, frazil_heat, sea_ice_concentration
 using ..Oceans: MultipleFluxes
 
 include("mixed_layer_depth.jl")
