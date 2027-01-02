@@ -2,7 +2,7 @@ include("runtests_setup.jl")
 
 using NCDatasets: NCDataset, defDim, defVar
 using NumericalEarth.TPXO: TPXO10Atlas
-using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, NormalRadiation
+using Oceananigans.BoundaryConditions: NormalFlowBoundaryCondition, NormalRadiation, tidal_atlas_constants
 using Oceananigans.Units: hours
 
 # A TPXO-like atlas holding one constituent, written in the atlas's own layout: [latitude, longitude]
@@ -132,4 +132,49 @@ end
         @test isapprox(constants.amplitude, amplitude; rtol = 0.1)
         @test min(constants.phase_lag, 2π - constants.phase_lag) < 0.2
     end
+end
+
+# A global atlas on a 1° grid whose elevation varies with longitude, to read across the atlas's first meridian
+function write_global_atlas(dir, constituent; latitude = (-10, 10))
+    λᶠ = collect(0.0:359.0)
+    φᶠ = collect(Float64, latitude[1]:(latitude[2] - 1))
+    elevation(λ) = 0.3 + 0.1 * sind(λ)
+
+    function define_grid!(atlas)
+        defDim(atlas, "nx", length(λᶠ))
+        defDim(atlas, "ny", length(φᶠ))
+    end
+
+    NCDataset(joinpath(dir, "grid_tpxo10atlas_v2.nc"), "c") do atlas
+        define_grid!(atlas)
+        defVar(atlas, "lon_u", Float64, ("nx",))[:] = λᶠ
+        defVar(atlas, "lat_v", Float64, ("ny",))[:] = φᶠ
+    end
+
+    NCDataset(joinpath(dir, "h_$(constituent)_tpxo10_atlas_30_v2.nc"), "c") do atlas
+        define_grid!(atlas)
+        defVar(atlas, "hRe", Int32, ("ny", "nx"))[:, :] = [round(Int32, 1e3 * elevation(λ + 1/2)) for φ in φᶠ, λ in λᶠ]
+        defVar(atlas, "hIm", Int32, ("ny", "nx"))[:, :] .= Int32(0)
+    end
+
+    NCDataset(joinpath(dir, "u_$(constituent)_tpxo10_atlas_30_v2.nc"), "c") do atlas
+        define_grid!(atlas)
+        for name in ("uRe", "vRe")
+            defVar(atlas, name, Int32, ("ny", "nx"))[:, :] .= Int32(100)
+        end
+        for name in ("uIm", "vIm")
+            defVar(atlas, name, Int32, ("ny", "nx"))[:, :] .= Int32(0)
+        end
+    end
+
+    return (; dir, elevation)
+end
+
+@testset "TPXO atlas across its first meridian" begin
+    atlas = write_global_atlas(mktempdir(), "m2")
+    nodes = [(λ, 1/2) for λ in (-2.5, -0.5, 0.5, 2.5)]
+
+    constants = tidal_atlas_constants(TPXO10Atlas(), nodes, :M2; dir = atlas.dir)
+    @test all(@. isapprox(real(constants.sea_surface_height), atlas.elevation(first(nodes)); atol = 1e-3))
+    @test all(@. isapprox(real(constants.eastward_transport), 1e-2; rtol = 1e-6))
 end
