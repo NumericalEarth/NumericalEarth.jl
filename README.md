@@ -28,7 +28,7 @@
 
 ## Overview
 
-NumericalEarth.jl provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and others—coupled together or driven by prescribed datasets. The coupling interface is generic: plug in Oceananigans for ocean dynamics, ClimaSeaIce for sea ice, SpeedyWeather or other atmospheric models, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
+NumericalEarth.jl provides infrastructure for running Earth system model components—ocean, atmosphere, sea ice, and land—coupled together or driven by prescribed datasets. The coupling interface is generic: plug in Oceananigans for ocean dynamics, [ClimaSeaIce](https://github.com/CliMA/ClimaSeaIce.jl) for sea ice, [Breeze](https://github.com/NumericalEarth/Breeze.jl) or [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) for the atmosphere, [Terrarium](https://github.com/NumericalEarth/Terrarium.jl) for land, or use reanalysis products like JRA55 and ERA5 as prescribed forcing.
 
 The package handles the complexity of component communication: interpolating between grids, computing air-sea fluxes via similarity theory, managing radiative transfer, and synchronizing time-stepping across components with different temporal resolutions.
 
